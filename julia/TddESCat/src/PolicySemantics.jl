@@ -140,7 +140,7 @@ function prepare_policy_learning!(knowledge,config,store,root,control;
     cutoff = isnothing(entries) ? 0 : length(control.samples)
     reads = isnothing(entries) ? NamedTuple[] : trajectory_reads(corpus,control)
     if !isempty(reads)
-        conflicts = trajectory_counterexamples(reads,cutoff,live_agenda)
+        conflicts = trajectory_counterexamples(reads,0,live_agenda)
         if !isempty(conflicts)
             atomic_json(joinpath(job,"policy-rejection.json"),
                 (;key,cutoff,reads,conflicts,reason="trajectory_dependencies_changed"))
@@ -200,7 +200,10 @@ function collect_policy_learning!(knowledge,store,prepared,status;available_afte
         "result"=>"no_verified_policy_body")))
     verified = [selected[id] for id in sort!(collect(keys(selected)))]
     for policy in verified
-        if !haskey(policy.body,"scope")
+        if haskey(policy.body,"scope")
+            training = Set(policy.training)
+            policy.body["trajectory_reads"] = filter(read->read.event in training,prepared.reads)
+        else
             union!(policy.training,corpus.events)
         end
     end
@@ -212,6 +215,7 @@ function collect_policy_learning!(knowledge,store,prepared,status;available_afte
         end
         push!(knowledge.policies,policy)
     end
+    index_policy_qualifications!(knowledge)
     merge!(knowledge.definition_depths,confirmed[])
     return record_program_assessment(job,merge(assessment,Dict("result"=>"published","publication"=>id)))
 end

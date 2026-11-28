@@ -241,6 +241,10 @@ def evaluate_one(task_dir, *, native_docker=False):
                 policy_results[
                     f"{branch['control']}_{str(branch['outcome']).lower()}"
                 ] += 1
+        if gap := decision.get("relation_policy_gap"):
+            assert trace[gap["last_observed"]][0]["sequence"] < event["sequence"]
+            policy_results[f"binding_{gap['truth']}_{gap['reason']}"] += 1
+            first_obligations.setdefault("policy_binding", event["event_id"])
         if withdrawal := decision.get("relation_policy_withdrawal"):
             assert trace[withdrawal["last_observed"]][0]["sequence"] < event["sequence"]
             policy_results["unbound_next_task"] += 1

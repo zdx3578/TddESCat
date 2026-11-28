@@ -35,13 +35,14 @@ mutable struct OnlineKnowledge
     programs::Vector{Any}
     program_producers::Dict{String,Vector{Any}}
     policies::Vector{Any}
+    policy_reads::Dict{Tuple{String,PublicActionKey},Vector{NamedTuple}}
     observations::Dict{String,PublicEffects}
     projections::ProjectionMemory
     receipt::Union{Nothing,ReceiptRegions}
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict{String,PublicEffects}(),ProjectionMemory(),nothing)
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing)
 
 function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry))
     event = entry.event
@@ -1190,9 +1191,14 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_choice)
         end
-        policy_withdrawal = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
+        policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
-            (;definition=prior.policy.definition,last_observed=last(prior.observed),reason="unbound_next_task")
+            policy_interface_gap(prior,obs,decision,relations)
+        end
+        if !isnothing(policy_gap) && isnothing(relations.restart)
+            alternatives = filter(p->p !== relation_policy_cursor.policy,knowledge.policies)
+            relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
+                relations,obs,decision;meters,relation=relation_choice)
         end
         frontier = if relation_tasks && !isnothing(exploration_frontier)
             (;search=exploration_frontier,agenda=relations,observation=obs,decision,context)
@@ -1204,7 +1210,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
-            continuing_policy=!isnothing(relation_policy_cursor),policy_yield,frontier)
+            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier)
         prediction_started = time_ns()
         selected = arbitration.choice
         program_selected = selected.source == :program
@@ -1246,7 +1252,6 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         object_probes && (intervention = executed_intervention(intervention,click_scene,item.action))
         intervention_goal = isnothing(intervention) ? nothing : intervention.goal
         selected.source == :relation_policy || (relation_policy = nothing)
-        isnothing(policy_withdrawal) || (relation_policy_cursor = nothing)
         relation_proposal = if relation_tasks
             if !isnothing(relation_policy)
                 relation_policy.proposal
@@ -1373,7 +1378,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
-            isnothing(policy_withdrawal) || (decision_record["relation_policy_withdrawal"] = policy_withdrawal)
+            isnothing(policy_gap) || (decision_record["relation_policy_gap"] = policy_gap)
             policy_yield && (decision_record["exploration_after_policy"] = policy_experiment_after)
         end
         if !isnothing(relation_policy)
@@ -1524,6 +1529,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
             observation
         end
+        policy_conflicts = relation_tasks && !frozen ? invalidate_policy_reads!(knowledge,relations) : NamedTuple[]
+        if !isnothing(policy_gap) && policy_gap.truth == :disproven
+            relation_policy_cursor = nothing
+        end
         if relation_tasks && haskey(backends,"circuit_python")
             refinement = get(relation_feedback,:history_refinement,nothing)
             batch = config.learning["batch_confirmed_events"]
@@ -1539,6 +1548,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             policy_experiment_after = feedback.experiment_after
             (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
                 definition=relation_policy.cursor.policy.definition)
+        end
+        if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
+            relation_policy_cursor = nothing
         end
         projection_feedback = if !isnothing(projected)
             local_feedback = projection_choice === item.chosen ? assessment :
@@ -1648,7 +1660,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 "intervention_feedback"=>intervention_feedback,
                 "public_relation_feedback"=>relation_feedback,
                 "observed_condition_revisions"=>observed_condition_revisions,
-                "relation_policy_feedback"=>relation_policy_feedback,
+                "relation_policy_feedback"=>relation_policy_feedback,"relation_policy_invalidations"=>policy_conflicts,
                 "learned_policy_feedback"=>policy_result,
                 "spatial_feedback"=>spatial_feedback,
                 "visual_feedback"=>visual_feedback,"contact_feedback"=>contact_feedback,

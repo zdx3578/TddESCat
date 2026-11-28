@@ -301,3 +301,41 @@ end
     @test only(frozen.entries).event["event_id"] == "original"
     @test only(only(frozen.entries).observation.frames)[1] == 1
 end
+
+@testset "A new public counterexample invalidates a published trace before the next choice" begin
+    agenda, knowledge = TC.RelationAgenda(), TC.OnlineKnowledge()
+    before = fill(UInt8(0),12,12)
+    after = copy(before)
+    after[4:5,7:8] .= 4
+    function attempt(id,frame)
+        root = recorded_frame(id*"root",nothing,before,Dict("id"=>0),[1,2])
+        TC.begin_relation_attempt!(agenda,nothing;observation=root.observation)
+        event = recorded_frame(id,id*"root",frame,Dict("id"=>1),[1,2])
+        TC.observe_relations!(agenda,root,event,TC.observed_effects(root,event),nothing,[],nothing)
+    end
+    attempt("first",after)
+    reads = TC.trajectory_reads((episodes=[(members=[1],)],),agenda)
+    body = Dict{String,Any}("scope"=>"validated","trajectory_reads"=>reads)
+    policy = TC.LearnedPolicy("pub","program",1,"trace",body,["first"],"first")
+    independent = TC.LearnedPolicy("pub","other",1,"trace",Dict("scope"=>"other"),String[],"first")
+    append!(knowledge.policies,[policy,independent])
+    TC.index_policy_qualifications!(knowledge)
+    attempt("consistent",after)
+    @test isempty(TC.invalidate_policy_reads!(knowledge,agenda))
+    attempt("contradiction",before)
+    conflict = only(TC.invalidate_policy_reads!(knowledge,agenda))
+    @test conflict.expected_from=="first" && conflict.event=="contradiction"
+    @test knowledge.policies == [independent] && isempty(knowledge.policy_reads)
+    @test "contradiction" in TC.trajectory_counterexamples(reads,0,agenda)
+
+    support = TC.public_components(after)[1]
+    instruction = (;shared=[(1,1)])
+    cursor = (;observed=["first"],outputs=[support])
+    missing = TC.policy_port_conflict(cursor,instruction,agenda,TC.public_components(before))
+    @test (missing.truth,missing.reason) == (:disproven,:required_role_absent)
+    agenda.uses.roles[support] = (;writer=2,output_port=1)
+    replaced = TC.policy_port_conflict(cursor,instruction,agenda,TC.public_components(after))
+    @test (replaced.reason,replaced.writer,replaced.actual) == (:replaced_role,"first","consistent")
+    delete!(agenda.uses.roles,support)
+    @test TC.policy_port_conflict(cursor,instruction,agenda,TC.public_components(after)).truth == :unknown
+end

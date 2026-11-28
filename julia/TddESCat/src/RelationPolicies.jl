@@ -774,20 +774,48 @@ function trajectory_reads(corpus,agenda)
     end for index in indices]
 end
 
+function trajectory_conflict(read,row,agenda)
+    scope = RelationHistoryScope(get(read,:history_width,1),get(read,:history_receipts,false))
+    same_history = hasproperty(read,:history) ?
+        relation_history_key(agenda,row.context,row.preceding;scope) == read.history :
+        previous_key(agenda,row.preceding) == read.previous
+    return same_history && (row.next_context,row.state,row.advanced) != (read.after,read.state,read.advanced)
+end
+
 function trajectory_counterexamples(reads,cutoff,agenda)
     conflicts = Set{String}()
     for read in reads, index in get(agenda.visits,(read.context,read.action),Int[])
         index > cutoff || continue
         row = agenda.samples[index]
-        scope = RelationHistoryScope(get(read,:history_width,1),get(read,:history_receipts,false))
-        same_history = hasproperty(read,:history) ?
-            relation_history_key(agenda,row.context,row.preceding;scope) == read.history :
-            previous_key(agenda,row.preceding) == read.previous
-        same_history || continue
-        (row.next_context,row.state,row.advanced) == (read.after,read.state,read.advanced) && continue
-        push!(conflicts,relation_ref(row))
+        trajectory_conflict(read,row,agenda) && push!(conflicts,relation_ref(row))
     end
     return sort!(collect(conflicts))
+end
+
+# The online index only holds qualifications in the current published library.
+# Losing a qualification leaves the shared program definition available for a new proof.
+function index_policy_qualifications!(knowledge)
+    empty!(knowledge.policy_reads)
+    for policy in knowledge.policies, read in get(policy.body,"trajectory_reads",())
+        push!(get!(Vector{NamedTuple},knowledge.policy_reads,(read.context,read.action)),(;policy,read))
+    end
+end
+
+function invalidate_policy_reads!(knowledge,agenda)
+    row = last(agenda.samples)
+    subscriptions = get(knowledge.policy_reads,(row.context,action_key(row.effects.action)),())
+    conflicts = NamedTuple[]
+    for sub in subscriptions
+        trajectory_conflict(sub.read,row,agenda) || continue
+        push!(conflicts,(;definition=sub.policy.definition,publication=sub.policy.publication,
+            scope=sub.policy.body["scope"],expected_from=sub.read.event,event=relation_ref(row)))
+    end
+    if !isempty(conflicts)
+        invalid = Set(c.scope for c in conflicts)
+        filter!(p->get(p.body,"scope",nothing) ∉ invalid,knowledge.policies)
+        index_policy_qualifications!(knowledge)
+    end
+    return unique!(conflicts)
 end
 
 function policy_task_options(agenda,instruction,obs,decision;meters=(),test_precondition=false,preparers=())
@@ -969,7 +997,47 @@ function bound_policy_preparations(instruction,cursor,agenda,groups)
     return reads
 end
 
+# Check one assignment shared by the whole prefix. An equal-looking support
+# produced by another receipt cannot discharge the original writer's port.
+function policy_port_conflict(cursor,instruction,agenda,groups)
+    slots = Tuple{Int,Int}[(1,i) for (i,_) in instruction.shared]
+    append!(slots,((1,i) for (i,_) in get(instruction,:required_outputs,())))
+    append!(slots,((back,i) for (back,i,_,_) in get(instruction,:preparations,())))
+    for (back,port) in unique!(slots)
+        if !(1 <= back <= length(cursor.observed)) || (back > 1 && back > length(cursor.output_history))
+            return (;truth=:unknown,reason=:unknown_writer,back,port)
+        end
+        writer = cursor.observed[end-back+1]
+        outputs = back==1 ? cursor.outputs : cursor.output_history[end-back+1]
+        if !checkbounds(Bool,outputs,port) || !(outputs[port] isa MotionShape)
+            return (;truth=:unknown,reason=:unresolved_output,writer,port)
+        end
+        support = outputs[port]
+        isnothing(groups) && return (;truth=:unknown,reason=:missing_frame_roles,writer,port)
+        support in groups || return (;truth=:disproven,reason=:required_role_absent,writer,port)
+        agenda.previous>0 && relation_ref(agenda.samples[agenda.previous])==writer && continue
+        fact = get(agenda.uses.roles,support,nothing)
+        isnothing(fact) && return (;truth=:unknown,reason=:unwitnessed_role_continuity,writer,port)
+        actual = relation_ref(agenda.samples[fact.writer])
+        (actual==writer && fact.output_port==port) ||
+            return (;truth=:disproven,reason=:replaced_role,writer,port,actual)
+    end
+    return nothing
+end
+
+function policy_interface_gap(cursor,obs,decision,agenda)
+    next = peek_relation_instruction(cursor,obs)
+    gap = if next.status == :task
+        something(policy_port_conflict(cursor,next.instruction,agenda,decision.groups),
+            (;truth=:unknown,reason=:unbound_next_task))
+    else
+        (;truth=:unknown,reason=next.status)
+    end
+    return merge((;definition=cursor.policy.definition,last_observed=last(cursor.observed)),gap)
+end
+
 function bind_relation_instruction(cursor,instruction,obs,decision,agenda;meters=())
+    isnothing(policy_port_conflict(cursor,instruction,agenda,get(decision,:groups,nothing))) || return nothing
     isempty(get(instruction,:preparations,())) && return bind_policy_task(cursor,instruction,obs,decision,agenda;meters)
     roles = bound_policy_preparations(instruction,cursor,agenda,decision.groups)
     isnothing(roles) && return nothing
@@ -1393,10 +1461,12 @@ function confirm_relation_policy!(selection,agenda,feedback,after)
     end
     save_policy_outputs!(cursor,outputs)
     # Peek through zero-action control nodes only after the receipt.
-    next = next_relation_instruction!(cursor,after.observation)
+    next = peek_relation_instruction(cursor,after.observation)
     if next.status == :task
-        push!(cursor.pending,next.instruction)
-        return (;cursor,result=:continue,branches=next.branches,experiment_after=nothing)
+        push!(next.cursor.pending,next.instruction)
+        return (;cursor=next.cursor,result=:continue,branches=next.branches,experiment_after=nothing)
+    elseif next.status in (:unknown_guard,:unresolved_repeat_progress)
+        return (;cursor,result=next.status,branches=next.branches,experiment_after)
     end
     return (;cursor=nothing,result=next.status,branches=next.branches,experiment_after)
 end
