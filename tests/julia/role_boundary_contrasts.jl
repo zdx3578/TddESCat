@@ -233,6 +233,7 @@ end
     @test trial([a,merge(b,(roles=[merge(p,(port=[(1,2,UInt8(8))],))],))])["guard_truth"] == "unknown"
     @test trial([a,merge(b,(expected=Dict("translation-1-2"=>(1,0)),))])["guard_truth"] == "unknown"
     @test trial([a,merge(b,(scope=:unverified,expected=Dict("translation-1-2"=>(1,0))))])["guard_truth"] == "unknown"
-    unknown = (execution="completed",answer="unknown",value=nothing)
+    unknown = (execution_status="completed",result_kind="Boolean",semantic_status="unknown",
+        completeness="complete",value=nothing)
     @test trial([a,b];proof=unknown)["guard_truth"] == "unknown"
 end
