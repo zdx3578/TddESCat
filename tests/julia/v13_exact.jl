@@ -197,8 +197,12 @@ end
     TC.with_compute(config) do workers
         factor = workers["factor_kernel"]
         @test factor.capabilities["numeric"] == "exact_rational"
+        cap = TC.compute_request!(factor,"scope","capabilities")
+        @test cap.requested_scope == cap.covered_scope == only(cap.read_dependencies)
+        @test cap.result_kind == "Capabilities" && cap.semantic_status == "available"
+        @test isempty(cap.remaining_work) && cap.completeness == "complete"
         count = factor.request_id
-        @test TC.compute_request!(factor,"scope","query_circuit").execution == "unsupported"
+        @test TC.compute_request!(factor,"scope","query_circuit").execution_status == "unsupported"
         @test factor.request_id == count
         @test workers["circuit_python"].capabilities["cirkit"]["version"] == "0.3.1"
         @test "synthesize_guard" in workers["policy_synthesis"].capabilities["operations"]
@@ -233,7 +237,7 @@ end
         lease = value("acquire",(;value=example,lease_id="reader"))
         @test value("acquire",(;value=example,lease_id="reader")) == lease
         @test value("release",(;value=example)) && value("release",(;value=example))
-        @test request("count_models",(;value=example)).execution == "invalidated"
+        @test request("count_models",(;value=example)).execution_status == "invalidated"
         @test value("count_models",(;value=lease)) == "3"
 
         image = fill(UInt8(0),64,64)
@@ -258,7 +262,7 @@ end
             TC.factor_rows(tree,[(0,),(4,),(7,)])))
         # Arena construction is post-order, so an n=3 right-linear root is 4.
         rotated = value("rotate_bool",(;value=diagram,node=4,left=true))
-        @test request("equal_bool",(;left=rotated,right=diagram)).execution == "unsupported"
+        @test request("equal_bool",(;left=rotated,right=diagram)).execution_status == "unsupported"
         assignments = [TC.encode_factor_row(tree,(row,)) for row in 0:7]
         @test value("evaluate_bool_batch",(;value=rotated,assignments)) ==
             value("evaluate_bool_batch",(;value=diagram,assignments))

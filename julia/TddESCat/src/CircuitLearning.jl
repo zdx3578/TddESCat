@@ -159,7 +159,7 @@ function request_response_model!(memory,worker,agenda,snapshot,batch)
         steps = isempty(role_domain) ? 24 : 256
         result = compute_request!(worker,snapshot,"train_circuit",
             (;dimensions,units=2,steps,samples,seed=0))
-        result.execution == "completed" && result.answer == "value" &&
+        compute_has_value(result) &&
             result.value["status"] == "fitted" || return nothing
         model = result.value
         model["events"] == [row.event for row in training] ||
@@ -171,7 +171,7 @@ function request_response_model!(memory,worker,agenda,snapshot,batch)
         append!(evidence,[[row.conditions[1:end-1];nothing;nothing] for row in marginals])
         evaluated = compute_request!(worker,snapshot,"query_circuit",
             (;artifact=model["artifact"],evidence,target=length(dimensions)-1))
-        evaluated.execution == "completed" && evaluated.answer == "value" &&
+        compute_has_value(evaluated) &&
             evaluated.value["status"] == "supported" || return nothing
         predictions = evaluated.value["rows"]
         length(predictions) == length(evidence) || error("Circuit query changed the requested conditions")
@@ -291,7 +291,7 @@ function collect_history_model!(memory,store,agenda)
     result = fetch(fit.job)
     fit.job = nothing
     reply = result.response
-    learned = reply.execution == "completed" && reply.answer == "value" && reply.value["status"] == "learned"
+    learned = compute_has_value(reply) && reply.value["status"] == "learned"
     model = learned ? reply.value : nothing
     corpus = learned && result.level == memory.level ? response_history_task(agenda,result.level) : nothing
     applicable = if !isnothing(corpus)
@@ -306,7 +306,7 @@ function collect_history_model!(memory,store,agenda)
         fit.scope = result.snapshot
     end
     atomic_json(store_path(store,"learning","histories",result.snapshot * ".json"),
-        (;result.snapshot,result.level,model,applicable,reply.execution,reply.answer,reply.detail))
+        (;result.snapshot,result.level,model,applicable,reply.execution_status,reply.semantic_status,reply.detail))
     return nothing
 end
 

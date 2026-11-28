@@ -62,7 +62,7 @@ function factor_membership_proof!(worker,snapshot,encoding::FiniteEncoding,requi
     try
         for rows in (required,observed)
             result = factor_compile!(worker,snapshot,encoding,factor_rows(encoding,rows))
-            result.execution == "completed" && result.answer == "value" || return result
+            compute_has_value(result) || return result
             push!(handles,result.value)
         end
         return compute_request!(worker,snapshot,"entails_bool",(;left=handles[1],right=handles[2]))
@@ -114,8 +114,8 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
     # regions continue to use the exact observed region view.
     length(required) <= 64 || return nothing
     all(checkbounds(Bool,before,y+1,x+1) for (x,y,_) in required) ||
-        return (;execution="invalid_input",answer="unknown",coverage="unavailable",
-            value=nothing,detail="bound role outside the public frame")
+        return unavailable_computation("invalid_input",compute_scope(snapshot,"entails_bool",nothing),
+            "bound role outside the public frame")
     origin = (minimum(first,required),minimum(row->row[2],required))
     local_required = [(x-origin[1],y-origin[2],c) for (x,y,c) in required]
     local_observed = [(x-origin[1],y-origin[2],before[y+1,x+1]) for (x,y,_) in required]
@@ -128,7 +128,7 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
         encoding = finite_encoding((0:size(before,2)-1,0:size(before,1)-1,UInt8(0):UInt8(15)))
         proof = factor_membership_proof!(worker,snapshot,encoding,local_required,local_observed)
         result = (;proof,proved_at=snapshot,proof_origin=origin)
-        if !isnothing(memo) && proof.execution == "completed" && proof.answer == "value" && proof.coverage == "complete"
+        if !isnothing(memo) && compute_has_value(proof)
             memo[key] = result
         end
         result
@@ -157,14 +157,14 @@ function competing_entry_colors(query,expected,observed)
         assignment(colors) = [(i-1,c in colors) for (i,c) in enumerate(palette)]
         formula = (;op="cube",literals=assignment(required))
         compiled = compute_request!(worker,query.snapshot,"compile_bool",(;layout,formula))
-        if compiled.execution == "completed" && compiled.answer == "value"
+        if compute_has_value(compiled)
             answer = try
                 compute_request!(worker,query.snapshot,"evaluate_bool_batch",
                     (;value=compiled.value,assignments=assignment.(unseen)))
             finally
                 compute_request!(worker,query.snapshot,"release",(;value=compiled.value))
             end
-            if answer.execution == "completed" && answer.answer == "value" && answer.coverage == "complete"
+            if compute_has_value(answer)
                 answers = answer.value
                 length(answers) == length(unseen) && all(v->v isa Bool,answers) ||
                     error("Factor returned an invalid entry condition result")

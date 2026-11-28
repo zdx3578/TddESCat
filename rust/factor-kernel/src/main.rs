@@ -283,11 +283,13 @@ fn request(session: &mut Session, line: &str) -> Value {
         return outcome(
             Value::Null,
             Value::Null,
+            Value::Null,
             Err(input_error("invalid request JSON")),
         );
     };
     let id = request.remove("request_id").unwrap_or(Value::Null);
     let snapshot = request.remove("snapshot").unwrap_or(Value::Null);
+    let op = request.get("operation").cloned().unwrap_or(Value::Null);
     let result = if id.as_u64().is_some()
         && snapshot.as_str().is_some_and(|s| !s.is_empty())
         && request.remove("protocol") == Some(json!(PROTOCOL))
@@ -299,17 +301,63 @@ fn request(session: &mut Session, line: &str) -> Value {
     } else {
         Err(input_error("invalid request envelope"))
     };
-    outcome(id, snapshot, result)
+    outcome(id, snapshot, op, result)
 }
 
-fn outcome(id: Value, snapshot: Value, result: OperationResult) -> Value {
-    let (execution, coverage, answer, value, detail) = match result {
-        Ok(value) => ("completed", "complete", "value", value, Value::Null),
-        Err((status, reason)) => (status, "unavailable", "unknown", Value::Null, json!(reason)),
+fn outcome(id: Value, snapshot: Value, op: Value, result: OperationResult) -> Value {
+    let kind = match op.as_str().unwrap_or("") {
+        "capabilities" => "Capabilities",
+        "count_models" => "Integer",
+        "entails_bool" | "evaluate_bool" | "equal_bool" => "Boolean",
+        "evaluate_bool_batch" | "describe" => "Relation",
+        "export_canonical" => "Artifact",
+        "compile_bool" | "apply_bool" | "negate_bool" | "condition_bool" | "project_bool"
+        | "rotate_bool" | "import_canonical" | "acquire" => "Handle",
+        _ => "Acknowledgement",
+    };
+    let scope = json!({"protocol":PROTOCOL,"snapshot":snapshot,"request_id":id,"operation":op});
+    let (execution, completeness, semantic, value, detail, covered, remaining, reads) = match result
+    {
+        Ok(value) => {
+            let semantic = if kind == "Boolean" {
+                match value
+                    .as_bool()
+                    .or_else(|| value.get("entailed").and_then(Value::as_bool))
+                {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "unknown",
+                }
+            } else {
+                "available"
+            };
+            (
+                "completed",
+                "complete",
+                semantic,
+                value,
+                Value::Null,
+                scope.clone(),
+                json!([]),
+                json!([scope]),
+            )
+        }
+        Err((status, reason)) => (
+            status,
+            "unavailable",
+            "unknown",
+            Value::Null,
+            json!(reason),
+            Value::Null,
+            json!([scope]),
+            json!([]),
+        ),
     };
     json!({
-        "protocol":PROTOCOL,"request_id":id,"snapshot":snapshot,
-        "execution":execution,"answer":answer,"coverage":coverage,"value":value,"detail":detail
+        "protocol":PROTOCOL,"request_id":id,"snapshot":snapshot,"requested_scope":scope,
+        "execution_status":execution,"result_kind":kind,"semantic_status":semantic,
+        "covered_scope":covered,"completeness":completeness,"read_dependencies":reads,
+        "remaining_work":remaining,"value":value,"detail":detail
     })
 }
 

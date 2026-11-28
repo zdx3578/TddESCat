@@ -68,15 +68,43 @@ def dispatch(operation, payload):
     raise NotImplementedError(f"Unsupported operation {operation}")
 
 
+RESULT_KINDS = {
+    "capabilities": "Capabilities",
+    "solve": "Boolean",
+    "synthesize_guard": "Candidate",
+    "train_circuit": "Artifact",
+    "query_circuit": "Probability",
+    "learn_history": "Candidate",
+}
+
+
+def semantic_status(operation, value):
+    status = value.get("status")
+    if status in ("unknown", "conflict"):
+        return status
+    if operation == "solve":
+        return {"sat": "true", "unsat": "false"}[status]
+    if operation in ("train_circuit", "query_circuit"):
+        return "model_result"
+    return "available"
+
+
 def handle(request):
     identity = {
         "protocol": PROTOCOL,
         "request_id": request.get("request_id"),
         "snapshot": request.get("snapshot"),
     }
+    operation = request.get("operation")
+    scope = {**identity, "operation": operation}
+    identity["requested_scope"] = scope
+    identity["result_kind"] = (
+        RESULT_KINDS.get(operation, "Acknowledgement") if isinstance(operation, str) else "Acknowledgement"
+    )
     try:
         if (
-            set(request)
+            not isinstance(operation, str)
+            or set(request)
             - {"protocol", "request_id", "snapshot", "operation", "payload"}
             or request.get("protocol") != PROTOCOL
             or type(request.get("request_id")) is not int
@@ -88,9 +116,12 @@ def handle(request):
         value = dispatch(request["operation"], request.get("payload", {}))
         return {
             **identity,
-            "execution": "completed",
-            "answer": "unknown" if value.get("status") == "unknown" else "value",
-            "coverage": "complete",
+            "execution_status": "completed",
+            "semantic_status": semantic_status(operation, value),
+            "covered_scope": scope,
+            "completeness": "complete",
+            "read_dependencies": [scope],
+            "remaining_work": [],
             "value": value,
             "detail": None,
         }
@@ -101,14 +132,19 @@ def handle(request):
         RuntimeError,
         NotImplementedError,
     ) as error:
-        status = (
-            "unsupported" if isinstance(error, NotImplementedError) else "invalid_input"
-        )
+        status = "invalid_input"
+        if isinstance(error, NotImplementedError):
+            status = "unsupported"
+        elif isinstance(error, RuntimeError):
+            status = "failed"
         return {
             **identity,
-            "execution": status,
-            "answer": "unknown",
-            "coverage": "unavailable",
+            "execution_status": status,
+            "semantic_status": "unknown",
+            "covered_scope": None,
+            "completeness": "unavailable",
+            "read_dependencies": [],
+            "remaining_work": [scope],
             "value": None,
             "detail": str(error),
         }

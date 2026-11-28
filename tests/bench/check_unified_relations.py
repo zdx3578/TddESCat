@@ -1597,7 +1597,7 @@ if __name__ == "__main__":
                 if "factor_role_proof" in (row := read(path))
             ]
             assert any(
-                proof["execution"] == "completed" and proof["value"]["entailed"]
+                proof.get("execution_status", proof.get("execution")) == "completed" and proof["value"]["entailed"]
                 for proof in proofs
             ), proofs
         raise SystemExit(0)

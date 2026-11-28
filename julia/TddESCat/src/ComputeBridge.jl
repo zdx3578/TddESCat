@@ -11,16 +11,52 @@ end
 
 ComputeWorker(command::Cmd) = ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,nothing)
 
+const COMPUTE_KINDS = ("Boolean","Integer","Rational","Relation","Probability","Candidate","Checkpoint",
+    "Handle","Artifact","Capabilities","Acknowledgement")
+
+function compute_scope(snapshot,operation,id)
+    return Dict{String,Any}("protocol"=>COMPUTE_PROTOCOL,"snapshot"=>snapshot,"operation"=>operation,"request_id"=>id)
+end
+
+function unavailable_computation(status,scope,detail)
+    return (;execution_status=status,result_kind="Acknowledgement",semantic_status="unknown",requested_scope=scope,
+        covered_scope=nothing,completeness="unavailable",remaining_work=[scope],read_dependencies=[],
+        value=nothing,detail)
+end
+
+function decode_compute_result(row,scope)
+    row["requested_scope"] == scope || error("Compute response scope differs from request")
+    execution_status,result_kind,semantic_status = row["execution_status"],row["result_kind"],row["semantic_status"]
+    covered_scope,completeness = row["covered_scope"],row["completeness"]
+    read_dependencies,remaining_work = row["read_dependencies"],row["remaining_work"]
+    execution_status in COMPUTE_EXECUTION && result_kind in COMPUTE_KINDS &&
+        semantic_status in ("available","true","false","model_result","unknown","conflict") &&
+        completeness in ("complete","partial","unavailable") &&
+        read_dependencies isa AbstractVector && remaining_work isa AbstractVector || error("Invalid compute outcome")
+    if completeness == "complete"
+        covered_scope == scope && execution_status == "completed" && isempty(remaining_work) ||
+            error("Unconfirmed compute coverage")
+    end
+    if execution_status != "completed"
+        semantic_status == "unknown" && isnothing(row["value"]) || error("Incomplete computation claimed a value")
+    end
+    return (;execution_status,result_kind,semantic_status,requested_scope=scope,covered_scope,completeness,
+        remaining_work,read_dependencies,value=row["value"],detail=row["detail"])
+end
+
+compute_has_value(row) = row.execution_status == "completed" && row.completeness == "complete" &&
+    row.semantic_status in ("available","true","false","model_result") && !isnothing(row.value)
+
 function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing)
     return lock(worker.lock) do
-        worker.available || return (;execution="invalidated",answer="unknown",coverage="unavailable",
-            value=nothing,detail="worker generation is closed")
+        scope = compute_scope(snapshot,operation,nothing)
+        worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
         if !isnothing(worker.capabilities) && operation ∉ worker.capabilities["operations"]
-            return (;execution="unsupported",answer="unknown",coverage="unavailable",
-                value=nothing,detail="operation is outside the declared backend capabilities")
+            return unavailable_computation("unsupported",scope,"operation is outside the declared backend capabilities")
         end
         worker.request_id += 1
         id = worker.request_id
+        scope["request_id"] = id
         body = Dict{String,Any}("protocol"=>COMPUTE_PROTOCOL,"request_id"=>id,
             "snapshot"=>snapshot,"operation"=>operation)
         isnothing(payload) || (body["payload"] = payload)
@@ -31,16 +67,11 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             result = parse_json(readline(worker.process))
             result["protocol"] == COMPUTE_PROTOCOL && result["request_id"] == id &&
                 result["snapshot"] == snapshot || error("Compute response identity mismatch")
-            execution,answer,coverage = result["execution"],result["answer"],result["coverage"]
-            execution in COMPUTE_EXECUTION && answer in ("value","unknown") &&
-                coverage in ("complete","partial","unavailable") || error("Invalid compute result status")
-            execution == "completed" || answer == "unknown" || error("Incomplete computation claimed an answer")
-            return (;execution,answer,coverage,value=result["value"],detail=result["detail"])
+            return decode_compute_result(result,scope)
         catch e
             e isa InterruptException && rethrow()
             worker.available = false
-            return (;execution="failed",answer="unknown",coverage="unavailable",
-                value=nothing,detail=sprint(showerror,e))
+            return unavailable_computation("failed",scope,sprint(showerror,e))
         end
     end
 end
@@ -100,7 +131,7 @@ function with_compute(f,config)
 end
 
 function require_compute_value(result)
-    result.execution == "completed" && result.answer == "value" && result.coverage == "complete" ||
-        throw(ArgumentError("Compute value unavailable ($(result.execution), $(result.detail))"))
+    compute_has_value(result) ||
+        throw(ArgumentError("Compute value unavailable ($(result.execution_status), $(result.detail))"))
     return result.value
 end

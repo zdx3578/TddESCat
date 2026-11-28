@@ -113,7 +113,7 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     samples = [(features=row,expected=index<=positive_count)
         for (index,row) in enumerate(valuations)]
     solution = compute_request!(worker,snapshot,"synthesize_guard",(;features=names,samples))
-    solution.execution == "completed" && solution.answer == "value" || return nothing
+    compute_has_value(solution) || return nothing
     solution.value["status"] == "solution" || return nothing
     guard = solution.value["guard"]
     all(evaluate_constraint(guard,Dict(zip(names,row.features))) === row.expected for row in samples) ||

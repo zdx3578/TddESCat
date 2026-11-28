@@ -38,7 +38,7 @@ end
 
 function checked_constraint_query!(worker,snapshot,variables,assertions)
     result = compute_request!(worker,snapshot,"solve",(;variables,assertions))
-    result.execution == "completed" && result.answer == "value" || return result
+    compute_has_value(result) || return result
     status = result.value["status"]
     if status == "sat"
         model = result.value["model"]
@@ -57,11 +57,11 @@ end
 function constraint_implication!(worker,snapshot,variables,domain,premise,consequence)
     assumptions = [domain,premise]
     feasible = checked_constraint_query!(worker,snapshot,variables,assumptions)
-    feasible.execution == "completed" && feasible.answer == "value" ||
+    compute_has_value(feasible) ||
         return (;status=:unknown,feasible,counterexample=nothing)
     feasible.value["status"] == "unsat" && return (;status=:empty_premise,feasible,counterexample=nothing)
     checked = checked_constraint_query!(worker,snapshot,variables,[assumptions;[constraint_term("not",consequence)]])
-    checked.execution == "completed" && checked.answer == "value" ||
+    compute_has_value(checked) ||
         return (;status=:unknown,feasible,counterexample=checked)
     return (;status=checked.value["status"] == "unsat" ? :proven : :refuted,feasible,counterexample=checked)
 end

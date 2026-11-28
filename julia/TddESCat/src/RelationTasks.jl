@@ -1469,7 +1469,7 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
     representative = agreed_role_contract(task.contracts)
     admitted = !isnothing(representative)
     if !isnothing(role_proof)
-        admitted &= role_proof.execution == "completed" && role_proof.answer == "value" &&
+        admitted &= compute_has_value(role_proof) &&
             get(role_proof.value,"entailed",false) === true
     end
     admitted &= isnothing(resource_proof) || resource_proof.status == :proven

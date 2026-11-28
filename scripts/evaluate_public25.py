@@ -105,7 +105,7 @@ def backend_receipts(public):
         decision = json.loads(path.read_bytes())
         if proof := decision.get("factor_role_proof"):
             counts["factor_binding_proofs"] += (
-                proof["execution"] == "completed"
+                proof.get("execution_status", proof.get("execution")) == "completed"
                 and (proof["value"] or {}).get("entailed") is True
             )
         task = decision.get("public_relation_task") or {}

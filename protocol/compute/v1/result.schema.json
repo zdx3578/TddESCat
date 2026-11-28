@@ -3,24 +3,132 @@
   "$id": "https://schemas.tddescat.org/compute/v1/result.schema.json",
   "title": "Compute result envelope",
   "type": "object",
-  "required": ["protocol", "request_id", "snapshot", "execution", "answer", "coverage", "value", "detail"],
+  "required": [
+    "protocol",
+    "request_id",
+    "snapshot",
+    "value",
+    "detail",
+    "execution_status",
+    "result_kind",
+    "semantic_status",
+    "requested_scope",
+    "covered_scope",
+    "completeness",
+    "read_dependencies",
+    "remaining_work"
+  ],
   "properties": {
-    "protocol": {"const": "compute/v1"},
-    "request_id": {"type": ["integer", "null"], "minimum": 0},
-    "snapshot": {"type": ["string", "null"]},
-    "execution": {"enum": ["completed", "incomplete", "unsupported", "invalid_input", "failed", "invalidated"]},
-    "answer": {"enum": ["value", "unknown"]},
-    "coverage": {"enum": ["complete", "partial", "unavailable"]},
+    "protocol": {
+      "const": "compute/v1"
+    },
+    "request_id": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "snapshot": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "value": true,
-    "detail": {"type": ["string", "null"]}
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "completed",
+        "incomplete",
+        "unsupported",
+        "invalid_input",
+        "failed",
+        "invalidated"
+      ]
+    },
+    "result_kind": {
+      "enum": [
+        "Boolean",
+        "Integer",
+        "Rational",
+        "Relation",
+        "Probability",
+        "Candidate",
+        "Checkpoint",
+        "Handle",
+        "Artifact",
+        "Capabilities",
+        "Acknowledgement"
+      ]
+    },
+    "semantic_status": {
+      "enum": [
+        "available",
+        "true",
+        "false",
+        "model_result",
+        "unknown",
+        "conflict"
+      ]
+    },
+    "requested_scope": {
+      "type": "object"
+    },
+    "covered_scope": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "completeness": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "read_dependencies": {
+      "type": "array"
+    },
+    "remaining_work": {
+      "type": "array"
+    }
   },
   "allOf": [
     {
-      "if": {"properties": {"execution": {"const": "completed"}}},
-      "then": {
-        "properties": {"request_id": {"type": "integer"}, "snapshot": {"type": "string"}}
+      "if": {
+        "properties": {
+          "execution_status": {
+            "const": "completed"
+          }
+        }
       },
-      "else": {"properties": {"answer": {"const": "unknown"}, "value": {"type": "null"}}}
+      "then": {
+        "properties": {
+          "request_id": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "type": "string"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "type": "null"
+          },
+          "semantic_status": {
+            "const": "unknown"
+          }
+        }
+      }
     }
   ],
   "additionalProperties": false
