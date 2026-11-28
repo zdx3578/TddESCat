@@ -52,10 +52,30 @@ end
 predicate_record(p::RelationPredicate) = Dict("kind"=>"relation_predicate","definition_ids"=>p.candidates,
     "view"=>"color-support","certificate_sha256"=>p.certificate_sha,"search_macros"=>p.macro_refs)
 
-function observed_relation_context(frame,binding,event; slot=0)
+"""Receipt-local grounding shared by all consumers of a bound relation guard."""
+struct GuardQueryFrame
+    event::String
+    frame::Matrix{UInt8}
+    bindings::Dict{String,NamedTuple}
+end
+GuardQueryFrame(event,frame) = GuardQueryFrame(event,frame,Dict())
+
+function guard_context(frame,binding,source::GuardQueryFrame)
+    frame === source.frame || throw(ArgumentError("Guard query belongs to a different public frame"))
+    key = semantic_hash(sort(binding.support))
+    return get!(source.bindings,key) do
+        observed_relation_context(frame,binding,source.event)
+    end
+end
+
+guard_context(frame,binding,source::AbstractString) = observed_relation_context(frame,binding,source)
+guard_context(frame,binding,::Nothing) = observed_relation_context(frame,binding,
+    semantic_hash([size(frame),frame_key(frame)]);episode="hypothetical-frame")
+
+function observed_relation_context(frame,binding,event; slot=0,episode="visible-frame")
     views = [(connectivity,support_features(frame,binding.support;connectivity)) for connectivity in (4,8)]
-    view = any(row->last(row).composite,views) ? "color-support-" * semantic_hash(sort(binding.support)) : "color-support"
-    scope = RelationScope("visible-frame",event,"components-exact",view,"before")
+    view = "color-support-" * semantic_hash(sort(binding.support))
+    scope = RelationScope(episode,event,"components-exact",view,"before")
     context = RelationEvaluation(scope,Dict(event=>0),1;slot)
     subjects = Dict{Int,Union{String,Nothing}}()
     for (connectivity,support) in views
@@ -236,7 +256,8 @@ function construct_relation(examples)
 end
 
 function persist_relation_certificates!(store, models)
-    for model in models, predicate in model.condition.atoms
+    for model in models, atom in model.condition.atoms
+        predicate = inner_predicate(atom)
         predicate isa RelationPredicate || continue
         path = store_path(store,"publication","constructed",predicate.certificate_sha * ".json")
         isfile(path) && continue
@@ -246,9 +267,12 @@ function persist_relation_certificates!(store, models)
     end
 end
 
-function evaluate_predicate(predicate::RelationPredicate,frame,binding,delta,history)
+evaluate_predicate(predicate::RelationPredicate,frame,binding,delta,history) =
+    evaluate_relation_predicate(predicate,frame,binding,nothing)
+
+function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,source)
     isnothing(binding) && return unknown_truth
-    observed = observed_relation_context(frame,binding,"action-before")
+    observed = guard_context(frame,binding,source)
     truth = [relation_truth(program,predicate.signature,observed,record["connectivity"];library=predicate.library).verdict
         for (program,record) in zip(predicate.programs,predicate.certificate["candidates"])]
     return all(==(first(truth)),truth) ? first(truth) : unknown_truth

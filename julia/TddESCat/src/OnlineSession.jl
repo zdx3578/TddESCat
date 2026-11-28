@@ -1,6 +1,6 @@
 struct JointTrialAssessment
     verdict::Truth
-    binding::Union{Nothing,MotionBinding}
+    roles::Vector{NamedTuple}
     meter_scope::Union{Nothing,Tuple}
 end
 
@@ -108,12 +108,7 @@ function evaluate_joint_trial(rule, trial)
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
         verdict = "refuted" in values(assessed.assessments) ? disproven :
             all(==("supported"),values(assessed.assessments)) ? proven : unknown_truth
-        move = findfirst(effect->effect.family == :translation,rule.effects)
-        binding = if !isnothing(move)
-            part = evaluation.fragments[move]
-            MotionBinding(part.basis,part.value)
-        end
-        return JointTrialAssessment(verdict,binding,measured_scope(evaluation.fragments))
+        return JointTrialAssessment(verdict,effect_role.(evaluation.fragments),measured_scope(evaluation.fragments))
     end
 end
 
@@ -213,7 +208,7 @@ function fit_joint_condition(rule, trials, limits)
     end
     role = fit_role_boundary(rule,trials)
     if !isnothing(role)
-        role_truth(i) = evaluate_predicate(role.predicate,rows[i].before,chosen[i].binding,(0,0),())
+        role_truth(i) = evaluate_predicate(role.predicate,rows[i].before,only(chosen[i].roles).binding,(0,0),())
         if all(i->role_truth(i) == proven,support) && all(i->role_truth(i) == disproven,broken)
             condition = GuardSearch(MotionPredicate[role.predicate],unique([ids[support];setdiff(role.support,ids[broken])]),
                 ids[broken],String[],true,true,length(role.predicate.offsets))
@@ -224,28 +219,25 @@ function fit_joint_condition(rule, trials, limits)
         condition = GuardSearch(MotionPredicate[],ids[support],String[],String[],true,!isempty(support),1)
         return ActiveMechanism(rule,condition,ids[broken],unknowns,scopes)
     end
-    move_index = findfirst(effect -> effect.family == :translation, rule.effects)
-    effect = isnothing(move_index) ? first(rule.effects) : rule.effects[move_index]
-    bindings = [item.binding for item in chosen]
-    delta = isnothing(move_index) ? (0,0) : Tuple(effect.values)
-    if get(limits,:association,false) && !isnothing(move_index)
-        examples = [AssociationExample(row,item.binding,item.verdict)
-            for (row,item) in zip(rows,chosen) if item.verdict != unknown_truth]
-        query = construct_relation(examples)
-        if !isnothing(query)
-            condition = GuardSearch(MotionPredicate[query],ids[support],ids[broken],String[],true,true,
-                length(query.programs))
+    default = findfirst(e->e.family == :translation,rule.effects)
+    if get(limits,:association,false)
+        for slot in eachindex(rule.effects)
+            indices = findall(t->t.verdict != unknown_truth,chosen)
+            all(i->!isnothing(chosen[i].roles[slot].binding),indices) || continue
+            examples = [AssociationExample(rows[i],chosen[i].roles[slot].binding,chosen[i].verdict) for i in indices]
+            query = construct_relation(examples)
+            isnothing(query) && continue
+            all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].binding,
+                rows[i].before_id) == chosen[i].verdict,indices) || continue
+            atom = slot == default ? query : EffectPortPredicate(slot,query)
+            condition = GuardSearch(MotionPredicate[atom],ids[support],ids[broken],String[],true,true,length(query.programs))
             return ActiveMechanism(rule,condition,ids[broken],unknowns,scopes)
         end
     end
-    pool = predicate_pool(rows,effect.template,delta;
-        context_radii=get(limits,:context_radii,(1,2,4)),
-        allow_full_frame=get(limits,:allow_full_frame,true),
-        history_lengths=get(limits,:history_lengths,(1,)),bindings,
-        relative_support=support)
+    pool = effect_predicate_pool(rule,rows,chosen,support,limits)
     components = [color_components(row.before) for row in rows]
-    test = (atom,i)->evaluate_predicate(atom,rows[i].before,bindings[i],delta,rows[i].previous_actions,
-        components[i],rows[i].previous_transients)
+    test = (atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
+        components[i],rows[i].previous_transients,rows[i].before_id)
     found = search_guards(ids,support,broken,pool.pool,test)
     updated = GuardSearch(found.atoms,found.support,found.excluded,found.unresolved,
         found.complete && pool.complete,found.feasible,found.visited)
@@ -330,11 +322,9 @@ function mechanism_key(rule; composing=false)
 end
 
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),
-                              observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false)
-    rule = active.rule
+                              observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,rule=active.rule)
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
-        part -> conjunction(active.condition.atoms,before,MotionBinding(part.basis,part.value),
-            part.expected,history;transients)
+        parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source)
     role_condition = role_boundary_condition(active.condition)
     result = evaluate_joint_rule(rule,before,groups,enclosure,action;
         meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition)
@@ -345,11 +335,7 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     end
     active.condition.feasible ||
         return (truth=unknown_truth,fragments=result.fragments,reason="unresolved_condition")
-    index = findfirst(effect -> effect.family == :translation, rule.effects)
-    moving = isnothing(index) ? nothing : result.fragments[index]
-    binding = isnothing(moving) ? nothing : MotionBinding(moving.basis,moving.value)
-    delta = isnothing(moving) ? (0,0) : moving.expected
-    truth = conjunction(active.condition.atoms,before,binding,delta,history;transients)
+    truth = effect_condition_truth(active.condition.atoms,result.fragments,before,history;transients,source)
     truth == proven && return result
     return (truth, fragments=result.fragments, reason=
         truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
@@ -416,7 +402,7 @@ end
 
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing, programs_pending=false, program_cursor=nothing,meters=(),
-        object_probes=false, regions=nothing,competition=nothing)
+        object_probes=false, regions=nothing,competition=nothing,guard_source=nothing)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = receipt_transient_colors(observation.frames)
     if programs_pending
@@ -456,9 +442,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             trained_click = isnothing(scope) ? nothing : get!(
                 () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
-                transients,meters,observed_click,trained_click,role_index)
+                transients,meters,observed_click,trained_click,role_index,
+                source=guard_source)
             for atom in model.condition.atoms
-                atom isa RelationPredicate || continue
+                inner_predicate(atom) isa RelationPredicate || continue
                 selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown") || continue
                 push!(relation_reads,merge(predicate_record(atom),Dict("truth"=>string(selected.truth),
                     "model"=>version(model))))
@@ -678,10 +665,10 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
     trial_result = evaluate_joint_trial(previous.rule,trial)
     (isnothing(trial_result) || trial_result.verdict != proven) && return revisions
     frame = trial.sample.before
-    position = findfirst(part->part.family == :translation,rule.effects)
-    delta = isnothing(position) ? (0,0) : Tuple(rule.effects[position].values)
-    truth = conjunction(previous.condition.atoms,frame,trial_result.binding,delta,trial.sample.previous_actions;
-        transients=trial.sample.previous_transients)
+    default = findfirst(e->e.family == :translation,rule.effects)
+    accepts = [effect_condition_value(atom,trial_result.roles,default,frame,trial.sample.previous_actions,nothing,
+        trial.sample.previous_transients,trial.sample.before_id) for atom in previous.condition.atoms]
+    truth = all(==(proven),accepts) ? proven : unknown_truth
     if truth == proven
         add_condition_support!(knowledge,key,previous,ref)
     else
@@ -706,7 +693,7 @@ function relation_condition_view(knowledge,rec,history,obs)
     end
     receipts = Dict{String,Vector{String}}()
     reads(model) = get!(() -> recovery_reads(rec,model),receipts,model.rule.id)
-    return (;models,history,reads,transients=receipt_transient_colors(obs.frames))
+    return (;models,history,reads,source=rec.before_ref,transients=receipt_transient_colors(obs.frames))
 end
 
 function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing)
@@ -1029,10 +1016,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         ranking_started = time_ns()
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
             backend=role_backend,snapshot=rec.before_ref)
+        guard_source = GuardQueryFrame(rec.before_ref,last(obs.frames))
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
-            composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition)
+            guard_source,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
-        isnothing(condition_view) || (condition_view = merge(condition_view,(;competition)))
+        isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         decision = merge(decision,(;condition_view))
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
@@ -1237,7 +1225,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
                 decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
-                    composing,required_action=selected.action,meters,object_probes,regions=knowledge.receipt,competition)
+                    composing,required_action=selected.action,meters,object_probes,regions=knowledge.receipt,competition,guard_source)
                 decision = merge(decision,(;condition_view))
                 choice = findfirst(row->row.action == selected.action,decision.ranked)
             end
@@ -1415,8 +1403,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             decision_record["mechanism_version"] = active_id(model)
             decision_record["binding_views"] = binding_view.(model.rule.effects)
             decision_record["condition_atoms"] = predicate_record.(model.condition.atoms)
-            decision_record["relations"] = predicate_record.(filter(p->p isa RelationPredicate,model.condition.atoms))
-            relation_macros = [ref for p in model.condition.atoms if p isa RelationPredicate for ref in p.macro_refs]
+            decision_record["relations"] = predicate_record.(filter(p->inner_predicate(p) isa RelationPredicate,model.condition.atoms))
+            relation_macros = [ref for p in model.condition.atoms if inner_predicate(p) isa RelationPredicate for ref in inner_predicate(p).macro_refs]
             decision_record["definition_refs"] = unique([model.rule.references;relation_macros])
         end
         if program_selected
@@ -1692,12 +1680,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                     worker = backends["policy_synthesis"]
                     known = Set{String}(policy.body["scope"] for policy in knowledge.policies
                         if haskey(policy.body,"tree"))
-                    frozen_agenda = deepcopy(relations)
-                    frozen_entries = copy(sequence_events)
+                    inputs = freeze_policy_inputs(relations,sequence_events)
                     snapshot = rec.before_ref
-                    task = Threads.@spawn policy_corpus(frozen_agenda,frozen_entries;
+                    task = Threads.@spawn policy_corpus(inputs.agenda,inputs.entries;
                         published=known,solver=worker,snapshot)
-                    pending_synthesis = (;task,agenda=frozen_agenda,entries=frozen_entries)
+                    pending_synthesis = (;task,inputs...)
                 else
                     prepared = prepare_policy_learning!(knowledge,config,rec.store,repo_root,relations;
                         entries=sequence_events,completed=submitted_policies)

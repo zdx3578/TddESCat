@@ -288,3 +288,16 @@ end
         end
     end
 end
+
+@testset "Collection reads a private trajectory snapshot" begin
+    source = TC.RelationAgenda()
+    entries = [(event=Dict("event_id"=>"original"), observation=(frames=[fill(UInt8(1),2,2)],))]
+    frozen = TC.freeze_policy_inputs(source,entries)
+    source.previous = 3
+    entries[1].observation.frames[1][1] = 7
+    entries[1].event["event_id"] = "changed"
+    empty!(entries)
+    @test frozen.agenda.previous == 0
+    @test only(frozen.entries).event["event_id"] == "original"
+    @test only(only(frozen.entries).observation.frames)[1] == 1
+end

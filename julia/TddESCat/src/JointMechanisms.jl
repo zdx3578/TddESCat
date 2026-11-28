@@ -308,7 +308,7 @@ function destination_colors(frame,movers)
 end
 
 function joint_motion_fragments(rule,movers,frame,groups,enclosure,index,guard;
-                                rows=motion_role_bindings(rule,movers,groups,enclosure,index))
+                                base,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
     isempty(rows) && return nothing
     fragments = [[motion_fragment(rule.effects[id],shape,index,true) for (id,shape) in zip(movers,row)] for row in rows]
     length(rows) == 1 && return any(isnothing,only(fragments)) ? nothing : only(fragments)
@@ -316,7 +316,12 @@ function joint_motion_fragments(rule,movers,frame,groups,enclosure,index,guard;
     observed = findall(!isnothing,colors)
     competition = isnothing(index) ? nothing : index.competition
     verdicts = fill(unknown_truth,length(rows))
-    guards = [isnothing(guard) || isnothing(first(parts)) ? unknown_truth : guard(first(parts)) for parts in fragments]
+    guards = map(fragments) do parts
+        (isnothing(guard) || any(isnothing,parts)) && return unknown_truth
+        joint = copy(base)
+        joint[movers] = parts
+        return guard(joint)
+    end
     result = competing_entry_colors(competition,rule.entry_colors,colors[observed])
     for (at,same) in zip(observed,result.matches)
         verdicts[at] = ismissing(same) ? unknown_truth : same ? proven : disproven
@@ -456,12 +461,12 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
         shapes = [s for s in domain if length(s) == length(model.template) &&
             position_offsets(s) == position_offsets(model.template)]
         rows = [[s] for s in shapes]
-        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;rows)
+        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;base=fragments,rows)
         fragments[1] = isnothing(bound) ? nothing : merge(only(bound),(;contrast_binding=true))
     elseif !relative && any(isnothing,fragments)
         movers = findall(effect->effect.family == :translation,rule.effects)
         if any(i->isnothing(fragments[i]),movers)
-            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard)
+            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard;base=fragments)
             if !isnothing(bound)
                 for (i,part) in zip(movers,bound)
                     fragments[i] = part

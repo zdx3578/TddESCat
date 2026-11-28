@@ -906,18 +906,16 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
-                    meters,transients=condition_view.transients,role_index,relative_transfer=true)
+                    meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing))
                 assessable_binding(known) || continue
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
                 bound = if model.rule === rule
                     known
                 else
-                    binding_guard = isempty(model.condition.atoms) ? nothing :
-                        part -> conjunction(model.condition.atoms,frame,MotionBinding(part.basis,part.value),
-                            part.expected,condition_view.history;transients=condition_view.transients)
-                    evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,
-                        role_index,binding_guard,role_condition=role_boundary_condition(model.condition))
+                    candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;rule,
+                        meters,transients=condition_view.transients,role_index,relative_transfer=true,
+                        source=get(condition_view,:source,nothing))
                 end
                 assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) || continue
                 push!(matches,(;model,bound))

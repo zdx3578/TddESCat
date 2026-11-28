@@ -114,6 +114,9 @@ function analyze_policy_body(body,registry)
         stop=head(stop)["layout"]["relation"],variant=head(body)["layout"]["variant"])
 end
 
+# Copy as one graph so shared observations stay shared inside the private snapshot.
+freeze_policy_inputs(agenda,entries) = deepcopy((;agenda,entries))
+
 function prepare_policy_learning!(knowledge,config,store,root,control;
         completed=Set{String}(),entries=nothing,solver=nothing,snapshot="trajectory",proposal=nothing,
         live_agenda=control)
@@ -153,7 +156,15 @@ function prepare_policy_learning!(knowledge,config,store,root,control;
         config_text=policy,engine_identity=settings["engine_identity"],intent="program",
         consumer="policy-semantics",obligation_refs=corpus.events)
     atomic_json(joinpath(job,"policy-corpus.json"),merge(corpus,(;cutoff,reads)))
-    return (;job,manifest,corpus,snapshot,key,agenda=isnothing(entries) ? nothing : control,entries,reads,cutoff)
+    inputs = if isnothing(entries)
+        (;agenda=nothing,entries=nothing)
+    elseif control === live_agenda
+        freeze_policy_inputs(control,entries)
+    else
+        # The background synthesis owns this private copy through validation.
+        (;agenda=control,entries)
+    end
+    return (;job,manifest,corpus,snapshot,key,inputs...,reads,cutoff)
 end
 
 function collect_policy_learning!(knowledge,store,prepared,status;available_after,live_agenda=nothing)

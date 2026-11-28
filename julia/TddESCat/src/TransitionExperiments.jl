@@ -1,5 +1,6 @@
 mutable struct TransitionCandidate
     rule::EndpointTransform
+    condition::TransitionCondition
     phase::Int  # zero denotes the final observation; positive indices must return to baseline
     version::String
     witnesses::Vector{String}
@@ -41,8 +42,13 @@ function transition_trials(memory,obs,action,view,context)
         location = (signature,context)
         location in candidate.contradicted_contexts && continue
         conflicted = haskey(candidate.blocked,signature)
-        conflicted && !haskey(candidate.confirmed_contexts,location) && continue
-        candidate.restricted && !haskey(candidate.observed,signature) && continue
+        local_witness = get(candidate.confirmed_contexts,location,nothing)
+        guard = candidate.restricted && isnothing(local_witness) ?
+            applicable_condition(candidate.condition,view,binding.origin) : nothing
+        !isnothing(guard) && !guard.holds && continue
+        inferred = !isnothing(guard)
+        conflicted && isnothing(local_witness) && !inferred && continue
+        candidate.restricted && !haskey(candidate.observed,signature) && !inferred && continue
         expected = endpoint_expectation(rule,input,view,binding.origin)
         isnothing(expected) && continue
         if candidate.phase > 0
@@ -51,13 +57,15 @@ function transition_trials(memory,obs,action,view,context)
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial)
         reads = copy(candidate.witnesses)
-        seen = conflicted ? candidate.confirmed_contexts[location] : get(candidate.observed,signature,nothing)
+        seen = conflicted ? local_witness : get(candidate.observed,signature,nothing)
         isnothing(seen) || push!(reads,seen)
         conflicted && push!(reads,candidate.blocked[signature])
-        scope = conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
+        scope = inferred ? :inferred_context : conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
+        inferred && append!(reads,guard.reads)
         unique!(reads)
-        version = candidate.restricted ? semantic_hash([candidate.version,string(scope),signature,reads]) : candidate.version
-        push!(trials,(;key,version,signature,expected,contrast,scope,reads))
+        clauses = inferred ? guard.clauses : nothing
+        version = candidate.restricted ? semantic_hash([candidate.version,string(scope),signature,clauses,reads]) : candidate.version
+        push!(trials,(;key,version,signature,expected,contrast,scope,reads,clauses))
     end
     return trials
 end
@@ -159,6 +167,12 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
     measured = Set{String}()
+    scene = Ref{Any}(nothing)
+    function label!(candidate,positive)
+        candidate.rule isa EdgeDisplacement || return
+        isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
+        observe_condition!(candidate.condition,scene[],positive,context,(before_ref,event))
+    end
     for trial in trials
         candidate = memory.candidates[trial.key]
         phase = candidate.phase
@@ -189,9 +203,10 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                     context,[before_ref,event],learned)
                 fit == :refuted && (status = :refuted)
             end
-            push!(measured,trial.key)
         end
         status == :established && (candidate.supported = true)
+        status != :unresolved && label!(candidate,status == :established)
+        push!(measured,trial.key)
         push!(checks,(;trial.key,trial.version,phase,status,result.actual,query_status=result.status))
     end
     for phase in 0:length(next.frames)-1
@@ -211,10 +226,11 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             candidate = get!(memory.candidates,key) do
                 push!(get!(Vector{String},memory.triggers,trigger),key)
                 push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
-                TransitionCandidate(example.rule,phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
+                TransitionCandidate(example.rule,TransitionCondition(),phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
             end
             register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
                 context,[before_ref,event],learned;created)
+            label!(candidate,true)
         end
     end
     return (;checks,learned)

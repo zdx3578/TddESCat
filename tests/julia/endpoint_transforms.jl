@@ -151,3 +151,29 @@ end
     @test isnothing(later) || all(t->t.key != learned.key,later.transitions)
     @test isempty(record!(T.RelationAgenda(),base,entry("advance","base",animated([5,3];level=1))).transition_observations)
 end
+
+@testset "Counterexamples qualify a transferable condition on the affected boundary" begin
+    agenda = T.RelationAgenda()
+    action = click(3,19)
+    function run!(a,b,mark,id)
+        obs = screen(bars(a;noise=mark),action)
+        next = screen(bars(b;noise=mark),action)
+        proposal = T.bind_transition_trials(agenda,nothing,obs,action,components(obs))
+        result = record!(agenda,entry(id*"a",nothing,obs),entry(id*"b",id*"a",next),proposal)
+        return (;proposal,result)
+    end
+    run!(3,5,true,"first")
+    @test run!(5,7,true,"second").result.feedback.result == :established
+    @test run!(3,3,false,"negative").result.feedback.result == :refuted
+    positive = screen(bars(9;noise=true),action)
+    negative = screen(bars(9),action)
+    decision(o) = (;groups=components(o),ranked=[(;action)])
+    proposal = T.transition_experiment(agenda,positive,decision(positive),T.relation_context(positive))
+    test = only(proposal.transitions)
+    @test test.scope == :inferred_context && test.expected.box == (5,4,15,6)
+    @test Set(["firsta","firstb","seconda","secondb","negativea","negativeb"]) ⊆ Set(test.reads)
+    @test isnothing(T.transition_experiment(agenda,negative,decision(negative),T.relation_context(negative)))
+    @test run!(9,9,true,"counter").result.feedback.result == :refuted
+    other = screen(bars(10;noise=true),action)
+    @test isnothing(T.bind_transition_trials(agenda,nothing,other,action,components(other)))
+end

@@ -127,3 +127,25 @@ end
     @test check(board((0x03,0x03,0x08))).truth == TC.disproven
     @test check(board((0x03,0x03,0x00))).truth == TC.unknown_truth
 end
+
+@testset "A joint condition reads its declared effect port" begin
+    frame = zeros(UInt8,14,20)
+    frame[5:6,4:5] .= 2
+    frame[5:6,12:13] .= 3
+    frame[4,12] = 6
+    shape(x,y) = only(filter(s->TC.anchor(s)==(x,y),TC.public_components(frame)))
+    left = (;family=:translation,basis=shape(3,4),expected=(1,0))
+    right = (;family=:pigment,basis=shape(11,4),expected=4)
+    clause = TC.RelativeComponentColor((0,-1),[(0,0)],6)
+    condition = [TC.EffectPortPredicate(2,clause)]
+    @test TC.effect_condition_truth(condition,[left,right],frame,[]) == TC.proven
+    @test TC.effect_condition_truth(condition,[right,left],frame,[]) != TC.proven
+    @test TC.effect_condition_truth(condition,[left],frame,[]) == TC.unknown_truth
+    binding = TC.effect_role(right).binding
+    source = TC.GuardQueryFrame("receipt-7",frame)
+    first_read = TC.guard_context(frame,binding,source)
+    @test first_read === TC.guard_context(frame,binding,source)
+    @test first_read.context.scope.frame_ref == "receipt-7"
+    @test_throws ArgumentError TC.guard_context(copy(frame),binding,source)
+    @test TC.guard_context(frame,binding,nothing).context.scope.episode == "hypothetical-frame"
+end
