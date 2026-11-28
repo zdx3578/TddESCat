@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from scripts.compare_public_attempts import compare_attempts, same_role
+from scripts.compare_public_attempts import compare_action_windows, compare_attempts, same_role
 
 
 class PublicAttemptComparison(TestCase):
@@ -18,7 +18,7 @@ class PublicAttemptComparison(TestCase):
             writer_event="right-c2", kind="role_support", output_port=1, action=None
         )
         for path in (self.left, self.right):
-            for directory in ("events", "blobs", "checks", "decisions"):
+            for directory in ("events", "blobs", "checks", "decisions", "commands"):
                 (path / directory).mkdir(parents=True)
 
     def step(
@@ -60,6 +60,13 @@ class PublicAttemptComparison(TestCase):
             frame_count=len(frames),
             frame_shapes=[[len(f), len(f[0])] for f in frames],
         )
+        body = json.dumps({"game_id": "controlled"})
+        req = sha256(body.encode()).hexdigest()
+        event.update(sequence=n, request_sha256=req)
+        command = dict(event, command_id=f"c{n}", expected_game_id="controlled",
+                       path="/api/cmd/RESET" if action == 0 else f"/api/cmd/ACTION{action}",
+                       kind="reset" if action == 0 else "action", request_body=body)
+        (path / "commands" / name).write_text(json.dumps(command))
         (path / "events" / (ref + ".json")).write_text(json.dumps(event))
         if decision is not None:
             (path / "decisions" / name).write_text(
@@ -69,6 +76,27 @@ class PublicAttemptComparison(TestCase):
             (path / "checks" / name).write_text(
                 json.dumps(dict(action=act, event_ref=ref, **check))
             )
+
+    def test_equal_window_counts_confirmed_actions_across_resets(self):
+        self.differing_choices()
+        self.step(self.left, 3, 0, [self.before])
+        self.step(self.left, 4, 1, [self.after], level=1)
+        self.step(self.left, 5, 2, [self.before], level=2)
+        result = compare_action_windows(self.left, self.right, 2)
+        self.assertFalse(result["complete"])
+        self.assertEqual((result["reference"]["actions"], result["reference"]["resets"]), (2, 2))
+        self.assertEqual(result["reference"]["peak_levels"], 1)
+        self.assertEqual(result["candidate"]["status"], "prefix_incomplete")
+        self.step(self.right, 3, 1, [self.after], level=1, state="WIN")
+        result = compare_action_windows(self.left, self.right, 3)
+        self.assertTrue(result["complete"])
+        self.assertEqual(result["candidate"]["status"], "public_win")
+        cmd = self.right / "commands/c2.json"
+        data = json.loads(cmd.read_bytes())
+        data["request_body"] += " "
+        cmd.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "Command binding differs"):
+            compare_action_windows(self.left, self.right, 3)
 
     def differing_choices(self):
         for path in (self.left, self.right):

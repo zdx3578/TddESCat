@@ -1,11 +1,10 @@
 """Recheck dispatched endpoint queries against their pre-action and response pixels."""
 
 import argparse
-from hashlib import sha256
 import json
 from pathlib import Path
 
-from scripts.check_v13_process import load, public_response, require
+from scripts.check_v13_process import check_command_binding, load, public_response, require
 
 
 def exact_rectangle(frame, box, color):
@@ -51,11 +50,7 @@ def replay(public, limit):
         require(event["before_ref"] == parent and event["completion"] == "confirmed", f"Broken prefix at {ref}")
         response = public_response(public, event)
         name = event["command_ref"] + ".json"
-        command = load(public / "commands" / name)
-        require(command["event_id"] == ref and command["completion"] == "confirmed"
-                and command["response_blob"] == event["response_blob"]
-                and sha256(command["request_body"].encode()).hexdigest() == command["request_sha256"] == event["request_sha256"],
-                f"Command binding differs at {ref}")
+        check_command_binding(public, event, response["game_id"])
         cp = public / "checks" / name
         if event["action"]["id"] and cp.exists():
             check = load(cp)

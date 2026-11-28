@@ -251,7 +251,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-d6188341fa8eae16-c000000153"
+          "through": "e-d6188341fa8eae16-c000000153",
+          "window_end_event": "e-d6188341fa8eae16-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-3a41a5ec455a8153-c000000004",
@@ -260,7 +263,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-3a41a5ec455a8153-c000000137"
+          "through": "e-3a41a5ec455a8153-c000000137",
+          "window_end_event": "e-3a41a5ec455a8153-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -283,7 +289,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-6f50d04446733fa0-c000000066"
+          "through": "e-6f50d04446733fa0-c000000066",
+          "window_end_event": "e-6f50d04446733fa0-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-7ae6c649abfb8937-c000000004",
@@ -292,7 +301,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-7ae6c649abfb8937-c000000060"
+          "through": "e-7ae6c649abfb8937-c000000060",
+          "window_end_event": "e-7ae6c649abfb8937-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -315,7 +327,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-d7ed6ea7cf654018-c000000102"
+          "through": "e-d7ed6ea7cf654018-c000000102",
+          "window_end_event": "e-d7ed6ea7cf654018-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-3b3e4c72e61f5de8-c000000004",
@@ -324,7 +339,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-3b3e4c72e61f5de8-c000000102"
+          "through": "e-3b3e4c72e61f5de8-c000000102",
+          "window_end_event": "e-3b3e4c72e61f5de8-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         }
       },
       {
@@ -347,7 +365,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-866971989268e45c-c000000152"
+          "through": "e-866971989268e45c-c000000152",
+          "window_end_event": "e-866971989268e45c-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-203fc5c3c94011f8-c000000006",
@@ -356,7 +377,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-203fc5c3c94011f8-c000000152"
+          "through": "e-203fc5c3c94011f8-c000000152",
+          "window_end_event": "e-203fc5c3c94011f8-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -379,7 +403,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-da83cdd5e8f33d94-c000000130"
+          "through": "e-da83cdd5e8f33d94-c000000130",
+          "window_end_event": "e-da83cdd5e8f33d94-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-8a01fbab4bad6af2-c000000004",
@@ -388,7 +415,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-8a01fbab4bad6af2-c000000130"
+          "through": "e-8a01fbab4bad6af2-c000000130",
+          "window_end_event": "e-8a01fbab4bad6af2-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -411,7 +441,10 @@
           },
           "intent": "distinguish_changed_context",
           "branch_status": "GAME_OVER",
-          "through": "e-50b3d11f0e4c94ea-c000000592"
+          "through": "e-50b3d11f0e4c94ea-c000000592",
+          "window_end_event": "e-50b3d11f0e4c94ea-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-398b643f4a0fac03-c000000118",
@@ -422,7 +455,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-398b643f4a0fac03-c000000143"
+          "through": "e-398b643f4a0fac03-c000000143",
+          "window_end_event": "e-398b643f4a0fac03-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -443,7 +479,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-fb6e979211033b2d-c000000132"
+          "through": "e-fb6e979211033b2d-c000000132",
+          "window_end_event": "e-fb6e979211033b2d-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-c6c59b3c17b0ee84-c000000005",
@@ -452,7 +491,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-c6c59b3c17b0ee84-c000000132"
+          "through": "e-c6c59b3c17b0ee84-c000000132",
+          "window_end_event": "e-c6c59b3c17b0ee84-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -475,7 +517,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-2037fec81b776663-c000000102"
+          "through": "e-2037fec81b776663-c000000102",
+          "window_end_event": "e-2037fec81b776663-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-bd6981ea6c645520-c000000004",
@@ -484,7 +529,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-bd6981ea6c645520-c000000102"
+          "through": "e-bd6981ea6c645520-c000000102",
+          "window_end_event": "e-bd6981ea6c645520-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         }
       },
       {
@@ -507,7 +555,10 @@
           },
           "intent": null,
           "branch_status": "advanced",
-          "through": "e-018955d89923bce8-c000000019"
+          "through": "e-018955d89923bce8-c000000019",
+          "window_end_event": "e-018955d89923bce8-c000000130",
+          "window_peak_levels": 1,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-ead22bb25a5c0084-c000000004",
@@ -516,7 +567,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "advanced",
-          "through": "e-ead22bb25a5c0084-c000000046"
+          "through": "e-ead22bb25a5c0084-c000000046",
+          "window_end_event": "e-ead22bb25a5c0084-c000000130",
+          "window_peak_levels": 1,
+          "window_resets": 1
         }
       },
       {
@@ -539,7 +593,10 @@
           },
           "intent": "distinguish_changed_context",
           "branch_status": "advanced",
-          "through": "e-5dff44f483d9f21a-c000000060"
+          "through": "e-5dff44f483d9f21a-c000000060",
+          "window_end_event": "e-5dff44f483d9f21a-c000000130",
+          "window_peak_levels": 1,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-79d45a610cb65502-c000000006",
@@ -550,7 +607,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "advanced",
-          "through": "e-79d45a610cb65502-c000000063"
+          "through": "e-79d45a610cb65502-c000000063",
+          "window_end_event": "e-79d45a610cb65502-c000000130",
+          "window_peak_levels": 1,
+          "window_resets": 1
         }
       },
       {
@@ -571,7 +631,10 @@
           },
           "intent": null,
           "branch_status": "advanced",
-          "through": "e-45bc2fe056dee466-c000000027"
+          "through": "e-45bc2fe056dee466-c000000027",
+          "window_end_event": "e-45bc2fe056dee466-c000000131",
+          "window_peak_levels": 2,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-187c767825d106c7-c000000004",
@@ -580,7 +643,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "advanced",
-          "through": "e-187c767825d106c7-c000000032"
+          "through": "e-187c767825d106c7-c000000032",
+          "window_end_event": "e-187c767825d106c7-c000000133",
+          "window_peak_levels": 1,
+          "window_resets": 4
         }
       },
       {
@@ -601,7 +667,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-08b08d9e4e0cd127-c000000153"
+          "through": "e-08b08d9e4e0cd127-c000000153",
+          "window_end_event": "e-08b08d9e4e0cd127-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-b3412fc75c2283d4-c000000005",
@@ -612,7 +681,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "advanced",
-          "through": "e-b3412fc75c2283d4-c000000130"
+          "through": "e-b3412fc75c2283d4-c000000130",
+          "window_end_event": "e-b3412fc75c2283d4-c000000130",
+          "window_peak_levels": 1,
+          "window_resets": 1
         }
       },
       {
@@ -635,7 +707,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-43f92a207ba5d353-c000000062"
+          "through": "e-43f92a207ba5d353-c000000062",
+          "window_end_event": "e-43f92a207ba5d353-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         },
         "candidate": {
           "event": "e-1607cb14b6d84615-c000000004",
@@ -646,7 +721,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-1607cb14b6d84615-c000000062"
+          "through": "e-1607cb14b6d84615-c000000062",
+          "window_end_event": "e-1607cb14b6d84615-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -667,7 +745,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-3bf7a567d6275438-c000000102"
+          "through": "e-3bf7a567d6275438-c000000102",
+          "window_end_event": "e-3bf7a567d6275438-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-f0c78b1c71cde64d-c000000004",
@@ -676,7 +757,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-f0c78b1c71cde64d-c000000102"
+          "through": "e-f0c78b1c71cde64d-c000000102",
+          "window_end_event": "e-f0c78b1c71cde64d-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         }
       },
       {
@@ -699,7 +783,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-82c299296e9bc4e8-c000000052"
+          "through": "e-82c299296e9bc4e8-c000000052",
+          "window_end_event": "e-82c299296e9bc4e8-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         },
         "candidate": {
           "event": "e-9e3035b7062c92d9-c000000004",
@@ -710,7 +797,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-9e3035b7062c92d9-c000000052"
+          "through": "e-9e3035b7062c92d9-c000000052",
+          "window_end_event": "e-9e3035b7062c92d9-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -733,7 +823,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-dd510539074c2da2-c000000192"
+          "through": "e-dd510539074c2da2-c000000192",
+          "window_end_event": "e-dd510539074c2da2-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-cb6a877ae5c760d5-c000000004",
@@ -742,7 +835,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-cb6a877ae5c760d5-c000000187"
+          "through": "e-cb6a877ae5c760d5-c000000187",
+          "window_end_event": "e-cb6a877ae5c760d5-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -765,7 +861,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-f1229788f2d3c797-c000000080"
+          "through": "e-f1229788f2d3c797-c000000080",
+          "window_end_event": "e-f1229788f2d3c797-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-ac90b7958b997992-c000000006",
@@ -774,7 +873,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-ac90b7958b997992-c000000067"
+          "through": "e-ac90b7958b997992-c000000067",
+          "window_end_event": "e-ac90b7958b997992-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -797,7 +899,10 @@
           },
           "intent": "probe_partition_binding",
           "branch_status": "GAME_OVER",
-          "through": "e-067c8f786f03e911-c000000375"
+          "through": "e-067c8f786f03e911-c000000375",
+          "window_end_event": "e-067c8f786f03e911-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-95ddbc6ff46aedb4-c000000006",
@@ -806,7 +911,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "confirmed_prefix",
-          "through": "e-95ddbc6ff46aedb4-c000000318"
+          "through": "e-95ddbc6ff46aedb4-c000000318",
+          "window_end_event": "e-95ddbc6ff46aedb4-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -829,7 +937,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-1fefa8307706326d-c000000032"
+          "through": "e-1fefa8307706326d-c000000032",
+          "window_end_event": "e-1fefa8307706326d-c000000134",
+          "window_peak_levels": 0,
+          "window_resets": 5
         },
         "candidate": {
           "event": "e-c9f4da579ac2584d-c000000004",
@@ -838,7 +949,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-c9f4da579ac2584d-c000000032"
+          "through": "e-c9f4da579ac2584d-c000000032",
+          "window_end_event": "e-c9f4da579ac2584d-c000000134",
+          "window_peak_levels": 0,
+          "window_resets": 5
         }
       },
       {
@@ -861,7 +975,10 @@
           },
           "intent": "distinguish_changed_context",
           "branch_status": "GAME_OVER",
-          "through": "e-7ce7df94df7f8f0e-c000000112"
+          "through": "e-7ce7df94df7f8f0e-c000000112",
+          "window_end_event": "e-7ce7df94df7f8f0e-c000000131",
+          "window_peak_levels": 0,
+          "window_resets": 2
         },
         "candidate": {
           "event": "e-1cc3c127149dedda-c000000008",
@@ -872,7 +989,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-1cc3c127149dedda-c000000057"
+          "through": "e-1cc3c127149dedda-c000000057",
+          "window_end_event": "e-1cc3c127149dedda-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -895,7 +1015,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-65ba9f7bf50a0a4d-c000000063"
+          "through": "e-65ba9f7bf50a0a4d-c000000063",
+          "window_end_event": "e-65ba9f7bf50a0a4d-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         },
         "candidate": {
           "event": "e-4b0a72c0f1e62700-c000000004",
@@ -906,7 +1029,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-4b0a72c0f1e62700-c000000063"
+          "through": "e-4b0a72c0f1e62700-c000000063",
+          "window_end_event": "e-4b0a72c0f1e62700-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -927,7 +1053,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-80880fad68d15102-c000000130"
+          "through": "e-80880fad68d15102-c000000130",
+          "window_end_event": "e-80880fad68d15102-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-787b4864db9ffa88-c000000005",
@@ -936,7 +1065,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-787b4864db9ffa88-c000000130"
+          "through": "e-787b4864db9ffa88-c000000130",
+          "window_end_event": "e-787b4864db9ffa88-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       },
       {
@@ -957,7 +1089,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-c8a42a27742b527c-c000000052"
+          "through": "e-c8a42a27742b527c-c000000052",
+          "window_end_event": "e-c8a42a27742b527c-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         },
         "candidate": {
           "event": "e-7e36fe2a30ef3075-c000000004",
@@ -966,7 +1101,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-7e36fe2a30ef3075-c000000052"
+          "through": "e-7e36fe2a30ef3075-c000000052",
+          "window_end_event": "e-7e36fe2a30ef3075-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -989,7 +1127,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-8af5d408417f580c-c000000052"
+          "through": "e-8af5d408417f580c-c000000052",
+          "window_end_event": "e-8af5d408417f580c-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         },
         "candidate": {
           "event": "e-f5d1d48e6dad113b-c000000004",
@@ -1000,7 +1141,10 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-f5d1d48e6dad113b-c000000052"
+          "through": "e-f5d1d48e6dad113b-c000000052",
+          "window_end_event": "e-f5d1d48e6dad113b-c000000132",
+          "window_peak_levels": 0,
+          "window_resets": 3
         }
       },
       {
@@ -1021,7 +1165,10 @@
           },
           "intent": null,
           "branch_status": "GAME_OVER",
-          "through": "e-926d3ac43ce5dba1-c000000202"
+          "through": "e-926d3ac43ce5dba1-c000000202",
+          "window_end_event": "e-926d3ac43ce5dba1-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         },
         "candidate": {
           "event": "e-38ba49ecc5560a66-c000000005",
@@ -1030,9 +1177,13 @@
           },
           "intent": "test_endpoint_transform",
           "branch_status": "GAME_OVER",
-          "through": "e-38ba49ecc5560a66-c000000202"
+          "through": "e-38ba49ecc5560a66-c000000202",
+          "window_end_event": "e-38ba49ecc5560a66-c000000130",
+          "window_peak_levels": 0,
+          "window_resets": 1
         }
       }
-    ]
+    ],
+    "ordinary_action_window": 128
   }
 }

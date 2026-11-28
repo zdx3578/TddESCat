@@ -31,6 +31,28 @@ def public_response(public, event):
     return json.loads(raw)
 
 
+def check_command_binding(public, event, game):
+    ref = event["command_ref"]
+    command = load(public / "commands" / (ref + ".json"))
+    action = parameter_key(event["action"])
+    digest = sha256(command["request_body"].encode()).hexdigest()
+    body = json.loads(command["request_body"])
+    action_name = "RESET" if action == (0,) else f"ACTION{action[0]}"
+    require(
+        command["completion"] == event["completion"] == "confirmed"
+        and command["command_id"] == ref and command["event_id"] == event["event_id"]
+        and command["before_ref"] == event["before_ref"] and command["sequence"] == event["sequence"]
+        and command["response_blob"] == event["response_blob"]
+        and command["request_sha256"] == digest == event["request_sha256"]
+        and command["expected_game_id"] == body["game_id"] == game
+        and command["path"] == f"/api/cmd/{action_name}"
+        and command["kind"] == ("reset" if action == (0,) else "action"),
+        f"Command binding differs at {ref}",
+    )
+    if action[0] == 6:
+        require(parameter_key({"id": 6, "data": body}) == action, f"Request coordinates differ at {ref}")
+
+
 def replay_matches(public, receipts):
     path = public / "replay.json"
     if not path.is_file() or not receipts:
@@ -64,6 +86,7 @@ def audit_case(public, game, report):
             event["completion"] == "confirmed" and event["before_ref"] == parent,
             f"Broken confirmation chain at {ref}",
         )
+        check_command_binding(public, event, game)
         response = public_response(public, event)
         action = parameter_key(event["action"])
         require(

@@ -6,7 +6,7 @@ from itertools import zip_longest
 import json
 from pathlib import Path
 
-from scripts.check_v13_process import load, public_response, require
+from scripts.check_v13_process import check_command_binding, load, public_response, require
 from tests.bench.public_coverage import parameter_key
 
 
@@ -46,6 +46,37 @@ def frozen_receipts(public):
             parent = event["event_id"]
 
     return observations()
+
+
+def compare_action_windows(reference, candidate, ordinary_actions):
+    require(ordinary_actions > 0, "Expected a positive ordinary action window")
+    opening = None
+    arms = {}
+    for label, public in (("reference", reference), ("candidate", candidate)):
+        actions = resets = peak = 0
+        outcome = "prefix_incomplete"
+        for event, obs in frozen_receipts(public):
+            check_command_binding(public, event, obs["game_id"])
+            if not resets:
+                if opening is None:
+                    opening = obs
+                require(same_observation(opening, obs), "Cold initial observations differ")
+            require(obs["game_id"] == opening["game_id"], "Window changed game identity")
+            if event["action"]["id"]:
+                actions += 1
+            else:
+                resets += 1
+            peak = max(peak, obs["levels_completed"])
+            if obs["state"] == "WIN":
+                require(0 < peak == obs["levels_completed"] == obs["win_levels"], "Inconsistent public WIN")
+                outcome = "public_win"
+                break
+            if actions == ordinary_actions:
+                outcome = "budget_reached"
+                break
+        arms[label] = dict(actions=actions, resets=resets, peak_levels=peak, status=outcome, through=event["event_id"])
+    complete = all(arm["status"] != "prefix_incomplete" for arm in arms.values())
+    return dict(ordinary_action_window=ordinary_actions, complete=complete, **arms)
 
 
 def same_observation(a, b):
@@ -347,10 +378,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--through-actions", type=int, help="Compare equal ordinary-action prefixes")
     args = parser.parse_args()
+    result = (compare_attempts(args.reference, args.candidate) if args.through_actions is None
+              else compare_action_windows(args.reference, args.candidate, args.through_actions))
     print(
         json.dumps(
-            compare_attempts(args.reference, args.candidate),
+            result,
             ensure_ascii=False,
             indent=2,
         )
