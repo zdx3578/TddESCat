@@ -439,7 +439,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         end
     end
     transitions = observe_transitions!(agenda.transitions,prev,next,effects.event_id,effects.before_id,
-        proposal,groups,after_groups;context=sample.context)
+        proposal,groups,after_groups;context=sample.context,after_regions)
     if !isempty(transitions.checks)
         feedback = merge(feedback,(transition_checks=transitions.checks,))
         if proposal.intent in (:test_endpoint_transform,:apply_endpoint_transform)

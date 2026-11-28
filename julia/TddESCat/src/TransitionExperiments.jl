@@ -1,5 +1,6 @@
 mutable struct TransitionCandidate
     rule::EndpointTransform
+    phase::Int  # zero denotes the final observation; positive indices must return to baseline
     version::String
     witnesses::Vector{String}
     observed::Dict{String,String}
@@ -44,6 +45,9 @@ function transition_trials(memory,obs,action,view,context)
         candidate.restricted && !haskey(candidate.observed,signature) && continue
         expected = endpoint_expectation(rule,input,view,binding.origin)
         isnothing(expected) && continue
+        if candidate.phase > 0
+            expected = merge(expected,(frame_index=candidate.phase,final_input=input))
+        end
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial)
         reads = copy(candidate.witnesses)
@@ -121,34 +125,54 @@ function register_transition!(candidate,key,trigger,origin,input,output,context,
     get!(candidate.observed,signature,last(refs))
     get!(candidate.confirmed_contexts,(signature,context),last(refs))
     if created || refined
-        push!(learned,(;key,candidate.version,trigger,origin,rule=candidate.rule,reads=copy(candidate.witnesses)))
+        push!(learned,(;key,candidate.version,candidate.phase,trigger,origin,rule=candidate.rule,reads=copy(candidate.witnesses)))
     end
     return :compatible
 end
 
-function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;context=relation_context(prev))
+function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;context=relation_context(prev),after_regions=nothing)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned = NamedTuple[],NamedTuple[]
     left,right = last(prev.frames),last(next.frames)
-    if prev.levels_completed != next.levels_completed || next.state != "NOT_FINISHED" ||
-            size(left) != size(right) || next.action["id"] == 0
+    if !continuous_scene(prev,next) || next.state != "NOT_FINISHED" ||
+            any(frame->size(frame) != size(left),next.frames)
         for trial in trials
             push!(checks,(;trial.key,trial.version,status=:unresolved,actual=nothing))
         end
         return (;checks,learned)
     end
     changed = left != right
-    isempty(trials) && !changed && return (;checks,learned)
+    isempty(trials) && !changed && all(==(left),next.frames) && return (;checks,learned)
     before = EndpointView(left,isnothing(groups) ? public_components(left) : groups)
     binding = transition_binding(next.action,before.groups)
     isnothing(binding) && return (;checks,learned)
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
+    stages = Dict{Int,EndpointView}(0=>after)
+    function stage_view(i)
+        return get!(stages,i) do
+            frame = next.frames[i]
+            frame == left && return before
+            frame == right && return after
+            parts = isnothing(after_regions) ? public_components(frame) : after_regions.frames[i].groups
+            EndpointView(frame,parts)
+        end
+    end
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
     measured = Set{String}()
     for trial in trials
         candidate = memory.candidates[trial.key]
+        phase = candidate.phase
+        if phase >= length(next.frames)
+            push!(checks,(;trial.key,trial.version,phase,status=:unresolved,actual=nothing))
+            continue
+        end
+        response = stage_view(phase)
         push!(candidate.checked,trial.signature)
-        result = endpoint_agreement(candidate.rule,trial.expected,before,after)
+        result = endpoint_agreement(candidate.rule,trial.expected,before,response)
+        if phase > 0
+            restored = endpoint_input(candidate.rule,after,binding.origin) == trial.expected.final_input
+            result = (;status=restored ? result.status : :refuted,actual=(;intermediate=result.actual,restored))
+        end
         status = result.status
         if status == :refuted
             restrict_transition!(candidate,event,trial.signature,context)
@@ -156,7 +180,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             # Unchanged displays also constrain a permutation. Check even the
             # slots whose individual colors could not be forecast at dispatch.
             input = endpoint_input(candidate.rule,before,binding.origin)
-            output = endpoint_input(candidate.rule,after,binding.origin)
+            output = endpoint_input(candidate.rule,response,binding.origin)
             if isnothing(output)
                 restrict_transition!(candidate,event,trial.signature,context)
                 status = :refuted
@@ -168,20 +192,30 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             push!(measured,trial.key)
         end
         status == :established && (candidate.supported = true)
-        push!(checks,(;trial.key,trial.version,status,result.actual,query_status=result.status))
+        push!(checks,(;trial.key,trial.version,phase,status,result.actual,query_status=result.status))
     end
-    changed || return (;checks,learned)
-    for example in endpoint_examples(before,after,binding.origin)
-        key = semantic_hash([trigger,example.identity])
-        key in measured && continue
-        created = !haskey(memory.candidates,key)
-        candidate = get!(memory.candidates,key) do
-            push!(get!(Vector{String},memory.triggers,trigger),key)
-            push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
-            TransitionCandidate(example.rule,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
+    for phase in 0:length(next.frames)-1
+        phase == 0 && !changed && continue
+        if phase > 0
+            frame = next.frames[phase]
+            (frame == left || frame == right || (phase > 1 && frame == next.frames[phase-1])) && continue
         end
-        register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
-            context,[before_ref,event],learned;created)
+        for example in endpoint_examples(before,stage_view(phase),binding.origin)
+            if phase > 0 && endpoint_input(example.rule,after,binding.origin) != example.input
+                continue
+            end
+            key = phase == 0 ? semantic_hash([trigger,example.identity]) :
+                semantic_hash([trigger,example.identity,"returned_at_end",phase])
+            key in measured && continue
+            created = !haskey(memory.candidates,key)
+            candidate = get!(memory.candidates,key) do
+                push!(get!(Vector{String},memory.triggers,trigger),key)
+                push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
+                TransitionCandidate(example.rule,phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
+            end
+            register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
+                context,[before_ref,event],learned;created)
+        end
     end
     return (;checks,learned)
 end

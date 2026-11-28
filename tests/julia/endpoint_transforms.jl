@@ -123,3 +123,31 @@ end
     obs = screen(slots([4,5,6,7]),action)
     @test isnothing(T.bind_transition_trials(agenda,nothing,obs,action,components(obs)))
 end
+
+@testset "Ordered intermediate displacement and restoration constitute one experiment" begin
+    action = click(3,19)
+    agenda = T.RelationAgenda()
+    function animated(widths; level=0)
+        T.PublicObservation("public","session",bars.(widths),"NOT_FINISHED",level,4,action,[3,6],nothing)
+    end
+    base = entry("base",nothing,animated([3]))
+    first = entry("first","base",animated([5,5,3]))
+    result = record!(agenda,base,first)
+    learned = only(result.transition_observations)
+    @test learned.phase == 1 && learned.reads == ["base","first"]
+    obs = first.observation
+    proposal = T.transition_experiment(agenda,obs,(;groups=components(obs),ranked=[]),T.relation_context(obs))
+    @test proposal.action == action && only(proposal.transitions).expected.frame_index == 1
+    ok = entry("ok","first",animated([5,3]))
+    measured = only(record!(agenda,first,ok,proposal).feedback.transition_checks)
+    @test measured.status == :established && measured.actual.restored
+    short = entry("short","ok",animated([3]))
+    unanswered = only(record!(agenda,ok,short,proposal).feedback.transition_checks)
+    @test unanswered.status == :unresolved
+    wrong = entry("wrong","short",animated([5,5]))
+    contradicted = only(record!(agenda,short,wrong,proposal).feedback.transition_checks)
+    @test contradicted.status == :refuted && !contradicted.actual.restored
+    later = T.bind_transition_trials(agenda,nothing,obs,action,components(obs))
+    @test isnothing(later) || all(t->t.key != learned.key,later.transitions)
+    @test isempty(record!(T.RelationAgenda(),base,entry("advance","base",animated([5,3];level=1))).transition_observations)
+end

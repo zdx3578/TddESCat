@@ -97,6 +97,14 @@ function region_partition_change(before,after,left::FrameRegions,right::FrameReg
     return (;status="observed_overlap",splits,merges)
 end
 
+# The predecessor link is durable even across a reset or a scene boundary.
+# Only a continuous public scene admits an inter-event pixel correspondence.
+function continuous_scene(before::PublicObservation, after::PublicObservation)
+    return before.game_id == after.game_id && before.guid == after.guid &&
+        before.state == "NOT_FINISHED" && after.action["id"] != 0 && after.full_reset !== true &&
+        before.levels_completed == after.levels_completed
+end
+
 function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     entry.event["completion"] == "confirmed" || error("Only confirmed receipts can publish regions")
     frames = entry.observation.frames
@@ -104,7 +112,9 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     regions = FrameRegions[]
     differences = Union{Nothing,Int}[]
     topology = Union{Nothing,NamedTuple}[]
-    earlier = isnothing(previous) ? nothing : last(previous.observation.frames)
+    comparable = !isnothing(previous) && (!(entry.observation isa PublicObservation) ||
+        continuous_scene(previous.observation,entry.observation))
+    earlier = comparable ? last(previous.observation.frames) : nothing
     if !isnothing(previous)
         entry.event["before_ref"] == previous.event["event_id"] || error("Region receipt predecessor mismatch")
     end
