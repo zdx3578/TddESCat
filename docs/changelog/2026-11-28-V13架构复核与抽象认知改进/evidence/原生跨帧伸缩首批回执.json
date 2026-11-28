@@ -1,0 +1,165 @@
+{
+  "manifest": {
+    "commit": "bd62cb752cf3db8dcdcaf5d4dde5d9988f614fa9",
+    "game_ids": [
+      "s5i5-a48e4b1d"
+    ],
+    "cpu_assignment": {
+      "s5i5-a48e4b1d": 10
+    },
+    "execution_mode": "native_docker",
+    "profile_sha256": "7871b942129df432942754af590c53014f155bd867290bdd5f7346ff7d66b25a",
+    "policy_sha256": "ba1da488e6cc355c50844ed244e71da8820673a34f4cbd48a18a663f1f14a903",
+    "command_budget": "unlimited",
+    "scope": "targeted"
+  },
+  "through_command": "c000000054",
+  "confirmed_events": 53,
+  "peak_levels": 0,
+  "transform_experiment_dispatches": 32,
+  "all_transform_checks": {
+    "refuted": 43,
+    "established": 29
+  },
+  "two_object_boundary_checks": {
+    "established": 12
+  },
+  "bottom_row_boundary_checks": {
+    "refuted": 43,
+    "established": 17
+  },
+  "examples": [
+    {
+      "command": "c000000014",
+      "action": {
+        "id": 6,
+        "x": 24,
+        "y": 38
+      },
+      "before_event": "e-3b207d48d27bb38b-c000000013",
+      "event": "e-3b207d48d27bb38b-c000000014",
+      "intent": "test_endpoint_transform",
+      "origin_box": [
+        9,
+        28,
+        11,
+        32
+      ],
+      "predicted_box": [
+        9,
+        28,
+        11,
+        29
+      ],
+      "observed_box": [
+        9,
+        28,
+        11,
+        29
+      ],
+      "color": 11,
+      "before_sha256": "7a09801d1819f44b438823e842f4d94ba1c2c1861c0e4e18064f567417ef001d",
+      "after_sha256": "1abaeeba46af9cc6408c01013efb639a8f98260b2b4fa93850f9fa7864de0793",
+      "prediction_sha256": "184acdb1ae58c6570576b1d947a7230d76514cd6cf34bde22da35f18d67be775"
+    },
+    {
+      "command": "c000000016",
+      "action": {
+        "id": 6,
+        "x": 24,
+        "y": 44
+      },
+      "before_event": "e-3b207d48d27bb38b-c000000015",
+      "event": "e-3b207d48d27bb38b-c000000016",
+      "intent": "test_endpoint_transform",
+      "origin_box": [
+        9,
+        28,
+        11,
+        32
+      ],
+      "predicted_box": [
+        9,
+        28,
+        11,
+        35
+      ],
+      "observed_box": [
+        9,
+        28,
+        11,
+        35
+      ],
+      "color": 11,
+      "before_sha256": "30bf7026525803e72a4258d01ca439ff6ab99281cf4cd4c1f2228fa0a40e383e",
+      "after_sha256": "5340048ad609ff49f5f9537617c9751ddc1d63b372501e217ecfb255ee89d081",
+      "prediction_sha256": "753a01b404c5e73bfe335274724aac65d3aa1729b01ef77aa89d85de9588488e"
+    },
+    {
+      "command": "c000000025",
+      "action": {
+        "id": 6,
+        "x": 39,
+        "y": 21
+      },
+      "before_event": "e-3b207d48d27bb38b-c000000024",
+      "event": "e-3b207d48d27bb38b-c000000025",
+      "intent": "test_endpoint_transform",
+      "origin_box": [
+        28,
+        9,
+        32,
+        11
+      ],
+      "predicted_box": [
+        28,
+        9,
+        29,
+        11
+      ],
+      "observed_box": [
+        28,
+        9,
+        29,
+        11
+      ],
+      "color": 14,
+      "before_sha256": "64013bf880e6854aad855a10c95fca6cf51af7123b7494b92f514a660e101b67",
+      "after_sha256": "3c3f8dec59f5219a51bbe6dab455236aa5514e3066121d1ee9a4627f5db3b786",
+      "prediction_sha256": "2fd8b236123713519ec3019ded9e00369469b09f92292b06d090bb70b27a402e"
+    },
+    {
+      "command": "c000000026",
+      "action": {
+        "id": 6,
+        "x": 45,
+        "y": 21
+      },
+      "before_event": "e-3b207d48d27bb38b-c000000025",
+      "event": "e-3b207d48d27bb38b-c000000026",
+      "intent": "test_endpoint_transform",
+      "origin_box": [
+        28,
+        9,
+        29,
+        11
+      ],
+      "predicted_box": [
+        28,
+        9,
+        32,
+        11
+      ],
+      "observed_box": [
+        28,
+        9,
+        32,
+        11
+      ],
+      "color": 14,
+      "before_sha256": "3c3f8dec59f5219a51bbe6dab455236aa5514e3066121d1ee9a4627f5db3b786",
+      "after_sha256": "20d35bb4f5a95b29aac0c416a69547365eec29b00bb57f64004f1dd68a1fc46a",
+      "prediction_sha256": "6b6786064f1ab699174727758f697c21af837426a6fd34bf0077c126b4ec057a"
+    }
+  ]
+}
