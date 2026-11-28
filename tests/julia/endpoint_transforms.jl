@@ -137,7 +137,7 @@ end
     @test learned.phase == 1 && learned.reads == ["base","first"]
     obs = first.observation
     proposal = T.transition_experiment(agenda,obs,(;groups=components(obs),ranked=[]),T.relation_context(obs))
-    @test proposal.action == action && only(proposal.transitions).expected.frame_index == 1
+    @test proposal.action == action && only(proposal.transitions).expected.frame_index == 0
     ok = entry("ok","first",animated([5,3]))
     measured = only(record!(agenda,first,ok,proposal).feedback.transition_checks)
     @test measured.status == :established && measured.actual.restored
@@ -176,4 +176,30 @@ end
     @test run!(9,9,true,"counter").result.feedback.result == :refuted
     other = screen(bars(10;noise=true),action)
     @test isnothing(T.bind_transition_trials(agenda,nothing,other,action,components(other)))
+end
+
+@testset "The first response frame uses the confirmed predecessor within its scene" begin
+    a = bars(3)
+    b = copy(a)
+    b[18,30] = 12
+    act = click(3,19)
+    observation(frames,action,level) = T.PublicObservation("public","session",frames,"NOT_FINISHED",level,4,action,[3,6],nothing)
+    event(id,parent,o) = (;event=Dict("event_id"=>id,"before_ref"=>parent,"completion"=>"confirmed",
+        "frame_count"=>length(o.frames)),observation=o)
+    prev = event("pre",nothing,observation([a],act,0))
+    for (action,level,expected) in ((act,0,Set(UInt8[12])),(act,1,Set{UInt8}()),(Dict("id"=>0),0,Set{UInt8}()))
+        reply = event("reply","pre",observation([b,a],action,level))
+        regions = T.receipt_regions(reply;previous=prev)
+        @test regions.transients == expected
+        @test isequal(first(regions.differences),isempty(expected) ? nothing : 1)
+        @test length(regions.frames) == 2
+    end
+    k = T.OnlineKnowledge()
+    limits = (;)
+    T.activate_trial_domain!(k,prev.observation,limits)
+    source = k.trials
+    T.activate_trial_domain!(k,observation([a],act,1),limits)
+    @test k.trials !== source && k.trial_archive[T.trial_domain(prev.observation)] === source
+    T.activate_trial_domain!(k,prev.observation,limits)
+    @test k.trials === source
 end

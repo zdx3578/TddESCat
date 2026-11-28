@@ -86,10 +86,12 @@ function observed_public_delta(previous, current; regions=nothing)
         left == right || (delta[name]=Dict("before"=>left,"after"=>right))
     end
     if length(b.frames) > 1
-        earlier = last(a.frames)
+        earlier = continuous_scene(a,b) ? last(a.frames) : nothing
         trace = []
         for (index,frame) in enumerate(b.frames)
-            changed_pixels = if isnothing(regions)
+            changed_pixels = if isnothing(earlier)
+                nothing
+            elseif isnothing(regions)
                 change = frame_difference(earlier,frame)
                 change isa AbstractVector ? length(change) : nothing
             else

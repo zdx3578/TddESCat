@@ -60,6 +60,7 @@ struct ReceiptRegions
     frames::Vector{FrameRegions}
     differences::Vector{Union{Nothing,Int}}
     topology::Vector{Union{Nothing,NamedTuple}}
+    transients::Union{Nothing,Set{UInt8}}
 end
 
 function region_partition_change(before,after,left::FrameRegions,right::FrameRegions)
@@ -118,6 +119,7 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     if !isnothing(previous)
         entry.event["before_ref"] == previous.event["event_id"] || error("Region receipt predecessor mismatch")
     end
+    transients = receipt_transient_colors(frames;baseline=earlier)
     prior = if !isnothing(previous_regions)
         isnothing(previous) && error("Region predecessor requires a confirmed receipt")
         previous_regions.event == previous.event["event_id"] || error("Cached region predecessor differs")
@@ -137,7 +139,7 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
         earlier = frame
         prior = region
     end
-    return ReceiptRegions(entry.event["event_id"],regions,differences,topology)
+    return ReceiptRegions(entry.event["event_id"],regions,differences,topology,transients)
 end
 
 function support_candidates(frame; max_support_pixels=96)

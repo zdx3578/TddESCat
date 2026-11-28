@@ -52,7 +52,7 @@ function transition_trials(memory,obs,action,view,context)
         expected = endpoint_expectation(rule,input,view,binding.origin)
         isnothing(expected) && continue
         if candidate.phase > 0
-            expected = merge(expected,(frame_index=candidate.phase,final_input=input))
+            expected = merge(expected,(frame_index=candidate.phase-1,final_input=input))
         end
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial)

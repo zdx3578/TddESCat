@@ -38,11 +38,29 @@ mutable struct OnlineKnowledge
     policy_reads::Dict{Tuple{String,PublicActionKey},Vector{NamedTuple}}
     observations::Dict{String,PublicEffects}
     projections::ProjectionMemory
+    trial_scope::Union{Nothing,Tuple}
+    trial_archive::Dict{Tuple,Vector{PublicTrial}}
+    condition_archive::Dict{Tuple,Dict{String,ActiveMechanism}}
     receipt::Union{Nothing,ReceiptRegions}
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing)
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing)
+
+trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
+
+function activate_trial_domain!(knowledge,obs,limits)
+    domain = trial_domain(obs)
+    domain == knowledge.trial_scope && return
+    if !isnothing(knowledge.trial_scope)
+        knowledge.trial_archive[knowledge.trial_scope] = knowledge.trials
+        knowledge.condition_archive[knowledge.trial_scope] = knowledge.observed_conditions
+        knowledge.trials = pop!(knowledge.trial_archive,domain,PublicTrial[])
+        knowledge.observed_conditions = pop!(knowledge.condition_archive,domain,Dict{String,ActiveMechanism}())
+        knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits) for rule in knowledge.rules]
+    end
+    knowledge.trial_scope = domain
+end
 
 function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry))
     event = entry.event
@@ -53,6 +71,7 @@ function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(ent
         for (index,regions) in enumerate(view.frames)]
     atomic_json(store_path(store,"grounding",view.event * ".json"),
         (;schema_version=1,event=view.event,before=event["before_ref"],frames,
+            transient_colors=isnothing(view.transients) ? nothing : sort!(collect(view.transients)),
             response_blob=event["response_blob"]))
     knowledge.receipt = view
     return view
@@ -405,7 +424,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
-    transients = receipt_transient_colors(observation.frames)
+    transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
     if programs_pending
         for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions)
             action in values.actions || push!(values.actions,action)
@@ -694,7 +713,8 @@ function relation_condition_view(knowledge,rec,history,obs)
     end
     receipts = Dict{String,Vector{String}}()
     reads(model) = get!(() -> recovery_reads(rec,model),receipts,model.rule.id)
-    return (;models,history,reads,source=rec.before_ref,transients=receipt_transient_colors(obs.frames))
+    return (;models,history,reads,source=rec.before_ref,transients=isnothing(knowledge.receipt) ?
+        receipt_transient_colors(obs.frames) : knowledge.receipt.transients)
 end
 
 function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing)
@@ -930,6 +950,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     relation_tasks = !frozen && !isnothing(visual) && relation_goals
     goal = composing ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
+    frozen || activate_trial_domain!(knowledge,rec.observation,limits)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
     consumed_depth = 0
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
@@ -966,6 +987,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             reset_entry = (;event,observation=rec.observation)
             register_evidence_obligation!(rec.store,reset_entry;frozen)
             reset_regions = relation_tasks ? receipt_regions(reset_entry;previous=entry,previous_regions=knowledge.receipt) : nothing
+            frozen || activate_trial_domain!(knowledge,rec.observation,limits)
             entry = reset_entry
             sequence_enabled && push!(sequence_events,entry)
             continuation = nothing
@@ -1449,7 +1471,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"])
         end
         isnothing(experiment) || record_experiment_service!(experiments,rec.store,experiment,event)
-        sample = motion_example(entry,resulting;history)
+        sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
         before_regions = knowledge.receipt
         after_regions = relation_tasks ? receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt) : nothing
         after_groups = isnothing(after_regions) ? nothing : last(after_regions.frames).groups
@@ -1603,14 +1625,16 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         level_changed && (program_cursor = nothing)
         level_changed && empty!(refuted_steps)
         level_changed && empty!(blocked_policies)
-        new_scene = !isnothing(spatial) && level_changed
+        new_scene = trial_domain(obs) != trial_domain(resulting.observation)
         old = if frozen
             Dict()
         elseif new_scene
             previous = Dict(m.rule.id=>m for m in knowledge.active)
-            empty!(knowledge.trials)
-            empty!(knowledge.observed_conditions)
-            knowledge.active = [fit_joint_condition(rule,knowledge.trials,limits) for rule in knowledge.rules]
+            # A scene transition is evidence for a public outcome. Its local
+            # geometry has a separate domain and cannot train either scene's rule.
+            boundary = (:transition,trial_domain(obs),trial_domain(resulting.observation))
+            push!(get!(Vector{PublicTrial},knowledge.trial_archive,boundary),PublicTrial(sample,item.action,effects))
+            activate_trial_domain!(knowledge,resulting.observation,limits)
             previous
         else
             archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits)
@@ -1812,18 +1836,31 @@ function recover_learning!(store, config, repo_root)
     pairs = copy(prior.pairs)
     previous = nothing
     history = Int[]
+    view = nothing
+    limits = mechanism_limits(config)
     for item in sources
         register_evidence_obligation!(store,item; frozen=session["frozen"])
         action = item.observation.action
+        current_view = if action["id"] == 0 && isnothing(item.event["before_ref"])
+            receipt_regions(item)
+        else
+            receipt_regions(item;previous,previous_regions=view)
+        end
         if action["id"] == 0
             empty!(history)
         elseif !session["frozen"]
             !isnothing(previous) && item.event["before_ref"] == previous.event["event_id"] ||
                 error("Recovered action lacks its observed preconditions")
             push!(pairs,(previous,item))
-            push!(knowledge.trials,PublicTrial(motion_example(previous,item;history),action,
-                knowledge.observations[item.event["event_id"]]))
+            from,to = trial_domain(previous.observation),trial_domain(item.observation)
+            trial = PublicTrial(motion_example(previous,item;history,previous_regions=view),action,
+                knowledge.observations[item.event["event_id"]])
+            destination = from == to ? knowledge.trials :
+                get!(Vector{PublicTrial},knowledge.trial_archive,(:transition,from,to))
+            push!(destination,trial)
         end
+        activate_trial_domain!(knowledge,item.observation,limits)
+        view = current_view
         push!(history,action["id"])
         previous = item
     end
