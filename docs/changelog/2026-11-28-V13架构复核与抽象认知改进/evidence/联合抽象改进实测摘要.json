@@ -1,0 +1,1038 @@
+{
+  "solver_commit": "26e1e874de8bd849fc95ba6a0c60c7ac3524b45e",
+  "solver_source_sha256": "5b563c8149075f1044199a59dc660072ff7ae12510179a006e69fd827832100e",
+  "protocol_factor_binary_sha256": "95d0ae715a20e9dfbbf8fd70b6fff8d8fc306becea17b26b995aa8ab3329d46d",
+  "native": {
+    "mode": "native_docker",
+    "workers": 25,
+    "cpu_range": [
+      27,
+      51
+    ],
+    "action_budget": "unlimited",
+    "launch_time_utc": "2026-11-28T14:38:43.803000+00:00",
+    "receipt_snapshot_time_utc": "2026-11-28T15:04:42.344560+00:00",
+    "started": 25,
+    "confirmed_actions": 7970,
+    "confirmed_resets": 101,
+    "finished": 0,
+    "reported_wins": 0,
+    "peak_levels": {
+      "ar25-e3c63847": 0,
+      "bp35-0a0ad940": 0,
+      "cd82-fb555c5d": 0,
+      "cn04-65d47d14": 0,
+      "dc22-4c9bff3e": 0,
+      "ft09-0d8bbf25": 0,
+      "g50t-5849a774": 0,
+      "ka59-9f096b4a": 0,
+      "lf52-271a04aa": 1,
+      "lp85-305b61c3": 1,
+      "ls20-9607627b": 1,
+      "m0r0-dadda488": 1,
+      "r11l-aa269680": 0,
+      "re86-4e57566e": 0,
+      "s5i5-a48e4b1d": 0,
+      "sb26-7fbdac44": 0,
+      "sc25-f9b21a2f": 0,
+      "sk48-41055498": 0,
+      "sp80-0ee2d095": 0,
+      "su15-4c352900": 0,
+      "tn36-ab4f63cc": 0,
+      "tr87-cd924810": 0,
+      "tu93-2b534c15": 0,
+      "vc33-9851e02b": 0,
+      "wa30-ee6fef47": 0
+    },
+    "shared_precompile_seconds": 871,
+    "first_action_file_since_launch_seconds": {
+      "min": 994.696636,
+      "median": 997.554726,
+      "max": 999.432784
+    },
+    "independent_audit_earlier_snapshot": {
+      "P44": "PENDING",
+      "games_started": 25,
+      "confirmed_actions": 230,
+      "confirmed_resets": 25,
+      "verified_wins": 0
+    }
+  },
+  "shared_guard_benchmark": {
+    "receipts": 32,
+    "queries": 128,
+    "samples": [
+      {
+        "shared": false,
+        "seconds": 1.643131911,
+        "allocated_bytes": 718915696
+      },
+      {
+        "shared": true,
+        "seconds": 0.39809122,
+        "allocated_bytes": 180401616
+      },
+      {
+        "shared": true,
+        "seconds": 0.399914911,
+        "allocated_bytes": 180401552
+      },
+      {
+        "shared": false,
+        "seconds": 1.626532282,
+        "allocated_bytes": 718915600
+      },
+      {
+        "shared": false,
+        "seconds": 1.614312877,
+        "allocated_bytes": 718915600
+      },
+      {
+        "shared": true,
+        "seconds": 0.399736722,
+        "allocated_bytes": 180401616
+      }
+    ]
+  },
+  "finite_history_public_table": {
+    "action": {
+      "id": 6,
+      "x": 24,
+      "y": 38
+    },
+    "receipts": 2048,
+    "histories": 205,
+    "single": 230,
+    "double": 68,
+    "status": "missing_tests",
+    "missing_cells": 548
+  },
+  "native_first_180": {
+    "s5i5": {
+      "predictions": 262,
+      "action_receipts_with_prediction": 120,
+      "prediction_lines_sha256": "4a59589dcd976199e0bc60bbe5072ef176661e719bf4f2e6d560cc4b4cdb627e",
+      "groups": [
+        {
+          "group": "bottom_edge",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 140
+        },
+        {
+          "group": "bottom_edge",
+          "status": "refuted",
+          "pixels_checked": true,
+          "n": 100
+        },
+        {
+          "group": "bottom_edge",
+          "status": "unresolved",
+          "pixels_checked": false,
+          "n": 1
+        },
+        {
+          "group": "other_edge",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 10
+        },
+        {
+          "group": "target_growth",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 8
+        },
+        {
+          "group": "target_shrink",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 3
+        }
+      ]
+    },
+    "lp85": {
+      "predictions": 127,
+      "action_receipts_with_prediction": 52,
+      "prediction_lines_sha256": "acd3e3ba73462bce045ff7664136a80e4db20d77da00201556017e2f7fcb9697",
+      "groups": [
+        {
+          "group": "other_edge",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 64
+        },
+        {
+          "group": "other_edge",
+          "status": "refuted",
+          "pixels_checked": true,
+          "n": 14
+        },
+        {
+          "group": "other_edge",
+          "status": "unresolved",
+          "pixels_checked": false,
+          "n": 1
+        },
+        {
+          "group": "slots_20_full",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 4
+        },
+        {
+          "group": "slots_20_full",
+          "status": "unresolved",
+          "pixels_checked": false,
+          "n": 1
+        },
+        {
+          "group": "slots_20_partial",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 6
+        },
+        {
+          "group": "slots_42_full",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 13
+        },
+        {
+          "group": "slots_42_partial",
+          "status": "established",
+          "pixels_checked": true,
+          "n": 24
+        }
+      ]
+    }
+  },
+  "archived_prefix": {
+    "s5i5": {
+      "events": 2048,
+      "forecast_checks": 2965,
+      "established": 2869,
+      "refuted": 90,
+      "unresolved": 6,
+      "new_context_checks": 20,
+      "new_context_supported": 11,
+      "new_context_refuted": 9,
+      "new_context_target_bar_checks": 0
+    },
+    "lp85": {
+      "events": 180,
+      "forecast_checks": 38,
+      "established": 31,
+      "refuted": 4,
+      "unresolved": 3
+    }
+  },
+  "paired_public_prefixes": {
+    "reference": "2c87e7eddc61dc0bfd0d23027e9dbea99c881208",
+    "candidate": "26e1e874de8bd849fc95ba6a0c60c7ac3524b45e",
+    "cases": [
+      {
+        "game": "ar25-e3c63847",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-d6188341fa8eae16-c000000003",
+          "candidate": "e-3a41a5ec455a8153-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-d6188341fa8eae16-c000000004",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 31
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-d6188341fa8eae16-c000000153"
+        },
+        "candidate": {
+          "event": "e-3a41a5ec455a8153-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-3a41a5ec455a8153-c000000137"
+        }
+      },
+      {
+        "game": "bp35-0a0ad940",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-6f50d04446733fa0-c000000003",
+          "candidate": "e-7ae6c649abfb8937-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-6f50d04446733fa0-c000000004",
+          "action": {
+            "id": 6,
+            "x": 42,
+            "y": 5
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-6f50d04446733fa0-c000000066"
+        },
+        "candidate": {
+          "event": "e-7ae6c649abfb8937-c000000004",
+          "action": {
+            "id": 3
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-7ae6c649abfb8937-c000000060"
+        }
+      },
+      {
+        "game": "cd82-fb555c5d",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-d7ed6ea7cf654018-c000000003",
+          "candidate": "e-3b3e4c72e61f5de8-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-d7ed6ea7cf654018-c000000004",
+          "action": {
+            "id": 6,
+            "x": 40,
+            "y": 4
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-d7ed6ea7cf654018-c000000102"
+        },
+        "candidate": {
+          "event": "e-3b3e4c72e61f5de8-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-3b3e4c72e61f5de8-c000000102"
+        }
+      },
+      {
+        "game": "cn04-65d47d14",
+        "matched": {
+          "resets": 1,
+          "actions": 3
+        },
+        "before": {
+          "reference": "e-866971989268e45c-c000000005",
+          "candidate": "e-203fc5c3c94011f8-c000000005",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-866971989268e45c-c000000006",
+          "action": {
+            "id": 6,
+            "x": 43,
+            "y": 42
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-866971989268e45c-c000000152"
+        },
+        "candidate": {
+          "event": "e-203fc5c3c94011f8-c000000006",
+          "action": {
+            "id": 2
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-203fc5c3c94011f8-c000000152"
+        }
+      },
+      {
+        "game": "dc22-4c9bff3e",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-da83cdd5e8f33d94-c000000003",
+          "candidate": "e-8a01fbab4bad6af2-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-da83cdd5e8f33d94-c000000004",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 4
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-da83cdd5e8f33d94-c000000130"
+        },
+        "candidate": {
+          "event": "e-8a01fbab4bad6af2-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-8a01fbab4bad6af2-c000000130"
+        }
+      },
+      {
+        "game": "ft09-0d8bbf25",
+        "matched": {
+          "resets": 1,
+          "actions": 115
+        },
+        "before": {
+          "reference": "e-50b3d11f0e4c94ea-c000000117",
+          "candidate": "e-398b643f4a0fac03-c000000117",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-50b3d11f0e4c94ea-c000000118",
+          "action": {
+            "id": 6,
+            "x": 46,
+            "y": 46
+          },
+          "intent": "distinguish_changed_context",
+          "branch_status": "GAME_OVER",
+          "through": "e-50b3d11f0e4c94ea-c000000592"
+        },
+        "candidate": {
+          "event": "e-398b643f4a0fac03-c000000118",
+          "action": {
+            "id": 6,
+            "x": 38,
+            "y": 38
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-398b643f4a0fac03-c000000143"
+        }
+      },
+      {
+        "game": "g50t-5849a774",
+        "matched": {
+          "resets": 1,
+          "actions": 2
+        },
+        "before": {
+          "reference": "e-fb6e979211033b2d-c000000004",
+          "candidate": "e-c6c59b3c17b0ee84-c000000004",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-fb6e979211033b2d-c000000005",
+          "action": {
+            "id": 1
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-fb6e979211033b2d-c000000132"
+        },
+        "candidate": {
+          "event": "e-c6c59b3c17b0ee84-c000000005",
+          "action": {
+            "id": 2
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-c6c59b3c17b0ee84-c000000132"
+        }
+      },
+      {
+        "game": "ka59-9f096b4a",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-2037fec81b776663-c000000003",
+          "candidate": "e-bd6981ea6c645520-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-2037fec81b776663-c000000004",
+          "action": {
+            "id": 6,
+            "x": 17,
+            "y": 31
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-2037fec81b776663-c000000102"
+        },
+        "candidate": {
+          "event": "e-bd6981ea6c645520-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-bd6981ea6c645520-c000000102"
+        }
+      },
+      {
+        "game": "lf52-271a04aa",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-018955d89923bce8-c000000003",
+          "candidate": "e-ead22bb25a5c0084-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-018955d89923bce8-c000000004",
+          "action": {
+            "id": 6,
+            "x": 30,
+            "y": 28
+          },
+          "intent": null,
+          "branch_status": "advanced",
+          "through": "e-018955d89923bce8-c000000019"
+        },
+        "candidate": {
+          "event": "e-ead22bb25a5c0084-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "advanced",
+          "through": "e-ead22bb25a5c0084-c000000046"
+        }
+      },
+      {
+        "game": "lp85-305b61c3",
+        "matched": {
+          "resets": 1,
+          "actions": 3
+        },
+        "before": {
+          "reference": "e-5dff44f483d9f21a-c000000005",
+          "candidate": "e-79d45a610cb65502-c000000005",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-5dff44f483d9f21a-c000000006",
+          "action": {
+            "id": 6,
+            "x": 32,
+            "y": 6
+          },
+          "intent": "distinguish_changed_context",
+          "branch_status": "advanced",
+          "through": "e-5dff44f483d9f21a-c000000060"
+        },
+        "candidate": {
+          "event": "e-79d45a610cb65502-c000000006",
+          "action": {
+            "id": 6,
+            "x": 4,
+            "y": 32
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "advanced",
+          "through": "e-79d45a610cb65502-c000000063"
+        }
+      },
+      {
+        "game": "ls20-9607627b",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-45bc2fe056dee466-c000000003",
+          "candidate": "e-187c767825d106c7-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-45bc2fe056dee466-c000000004",
+          "action": {
+            "id": 2
+          },
+          "intent": null,
+          "branch_status": "advanced",
+          "through": "e-45bc2fe056dee466-c000000027"
+        },
+        "candidate": {
+          "event": "e-187c767825d106c7-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "advanced",
+          "through": "e-187c767825d106c7-c000000032"
+        }
+      },
+      {
+        "game": "m0r0-dadda488",
+        "matched": {
+          "resets": 1,
+          "actions": 2
+        },
+        "before": {
+          "reference": "e-08b08d9e4e0cd127-c000000004",
+          "candidate": "e-b3412fc75c2283d4-c000000004",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-08b08d9e4e0cd127-c000000005",
+          "action": {
+            "id": 2
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-08b08d9e4e0cd127-c000000153"
+        },
+        "candidate": {
+          "event": "e-b3412fc75c2283d4-c000000005",
+          "action": {
+            "id": 6,
+            "x": 21,
+            "y": 46
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "advanced",
+          "through": "e-b3412fc75c2283d4-c000000130"
+        }
+      },
+      {
+        "game": "r11l-aa269680",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-43f92a207ba5d353-c000000003",
+          "candidate": "e-1607cb14b6d84615-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-43f92a207ba5d353-c000000004",
+          "action": {
+            "id": 6,
+            "x": 51,
+            "y": 55
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-43f92a207ba5d353-c000000062"
+        },
+        "candidate": {
+          "event": "e-1607cb14b6d84615-c000000004",
+          "action": {
+            "id": 6,
+            "x": 26,
+            "y": 4
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-1607cb14b6d84615-c000000062"
+        }
+      },
+      {
+        "game": "re86-4e57566e",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-3bf7a567d6275438-c000000003",
+          "candidate": "e-f0c78b1c71cde64d-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-3bf7a567d6275438-c000000004",
+          "action": {
+            "id": 2
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-3bf7a567d6275438-c000000102"
+        },
+        "candidate": {
+          "event": "e-f0c78b1c71cde64d-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-f0c78b1c71cde64d-c000000102"
+        }
+      },
+      {
+        "game": "s5i5-a48e4b1d",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-82c299296e9bc4e8-c000000003",
+          "candidate": "e-9e3035b7062c92d9-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-82c299296e9bc4e8-c000000004",
+          "action": {
+            "id": 6,
+            "x": 42,
+            "y": 18
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-82c299296e9bc4e8-c000000052"
+        },
+        "candidate": {
+          "event": "e-9e3035b7062c92d9-c000000004",
+          "action": {
+            "id": 6,
+            "x": 21,
+            "y": 41
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-9e3035b7062c92d9-c000000052"
+        }
+      },
+      {
+        "game": "sb26-7fbdac44",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-dd510539074c2da2-c000000003",
+          "candidate": "e-cb6a877ae5c760d5-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-dd510539074c2da2-c000000004",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 58
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-dd510539074c2da2-c000000192"
+        },
+        "candidate": {
+          "event": "e-cb6a877ae5c760d5-c000000004",
+          "action": {
+            "id": 5
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-cb6a877ae5c760d5-c000000187"
+        }
+      },
+      {
+        "game": "sc25-f9b21a2f",
+        "matched": {
+          "resets": 1,
+          "actions": 3
+        },
+        "before": {
+          "reference": "e-f1229788f2d3c797-c000000005",
+          "candidate": "e-ac90b7958b997992-c000000005",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-f1229788f2d3c797-c000000006",
+          "action": {
+            "id": 6,
+            "x": 27,
+            "y": 20
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-f1229788f2d3c797-c000000080"
+        },
+        "candidate": {
+          "event": "e-ac90b7958b997992-c000000006",
+          "action": {
+            "id": 2
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-ac90b7958b997992-c000000067"
+        }
+      },
+      {
+        "game": "sk48-41055498",
+        "matched": {
+          "resets": 1,
+          "actions": 3
+        },
+        "before": {
+          "reference": "e-067c8f786f03e911-c000000005",
+          "candidate": "e-95ddbc6ff46aedb4-c000000005",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-067c8f786f03e911-c000000006",
+          "action": {
+            "id": 6,
+            "x": 13,
+            "y": 38
+          },
+          "intent": "probe_partition_binding",
+          "branch_status": "GAME_OVER",
+          "through": "e-067c8f786f03e911-c000000375"
+        },
+        "candidate": {
+          "event": "e-95ddbc6ff46aedb4-c000000006",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "confirmed_prefix",
+          "through": "e-95ddbc6ff46aedb4-c000000318"
+        }
+      },
+      {
+        "game": "sp80-0ee2d095",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-1fefa8307706326d-c000000003",
+          "candidate": "e-c9f4da579ac2584d-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-1fefa8307706326d-c000000004",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 61
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-1fefa8307706326d-c000000032"
+        },
+        "candidate": {
+          "event": "e-c9f4da579ac2584d-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-c9f4da579ac2584d-c000000032"
+        }
+      },
+      {
+        "game": "su15-4c352900",
+        "matched": {
+          "resets": 1,
+          "actions": 5
+        },
+        "before": {
+          "reference": "e-7ce7df94df7f8f0e-c000000007",
+          "candidate": "e-1cc3c127149dedda-c000000007",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-7ce7df94df7f8f0e-c000000008",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 3
+          },
+          "intent": "distinguish_changed_context",
+          "branch_status": "GAME_OVER",
+          "through": "e-7ce7df94df7f8f0e-c000000112"
+        },
+        "candidate": {
+          "event": "e-1cc3c127149dedda-c000000008",
+          "action": {
+            "id": 6,
+            "x": 46,
+            "y": 15
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-1cc3c127149dedda-c000000057"
+        }
+      },
+      {
+        "game": "tn36-ab4f63cc",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-65ba9f7bf50a0a4d-c000000003",
+          "candidate": "e-4b0a72c0f1e62700-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-65ba9f7bf50a0a4d-c000000004",
+          "action": {
+            "id": 6,
+            "x": 36,
+            "y": 55
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-65ba9f7bf50a0a4d-c000000063"
+        },
+        "candidate": {
+          "event": "e-4b0a72c0f1e62700-c000000004",
+          "action": {
+            "id": 6,
+            "x": 31,
+            "y": 41
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-4b0a72c0f1e62700-c000000063"
+        }
+      },
+      {
+        "game": "tr87-cd924810",
+        "matched": {
+          "resets": 1,
+          "actions": 2
+        },
+        "before": {
+          "reference": "e-80880fad68d15102-c000000004",
+          "candidate": "e-787b4864db9ffa88-c000000004",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-80880fad68d15102-c000000005",
+          "action": {
+            "id": 3
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-80880fad68d15102-c000000130"
+        },
+        "candidate": {
+          "event": "e-787b4864db9ffa88-c000000005",
+          "action": {
+            "id": 2
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-787b4864db9ffa88-c000000130"
+        }
+      },
+      {
+        "game": "tu93-2b534c15",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-c8a42a27742b527c-c000000003",
+          "candidate": "e-7e36fe2a30ef3075-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-c8a42a27742b527c-c000000004",
+          "action": {
+            "id": 2
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-c8a42a27742b527c-c000000052"
+        },
+        "candidate": {
+          "event": "e-7e36fe2a30ef3075-c000000004",
+          "action": {
+            "id": 1
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-7e36fe2a30ef3075-c000000052"
+        }
+      },
+      {
+        "game": "vc33-9851e02b",
+        "matched": {
+          "resets": 1,
+          "actions": 1
+        },
+        "before": {
+          "reference": "e-8af5d408417f580c-c000000003",
+          "candidate": "e-f5d1d48e6dad113b-c000000003",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-8af5d408417f580c-c000000004",
+          "action": {
+            "id": 6,
+            "x": 57,
+            "y": 47
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-8af5d408417f580c-c000000052"
+        },
+        "candidate": {
+          "event": "e-f5d1d48e6dad113b-c000000004",
+          "action": {
+            "id": 6,
+            "x": 47,
+            "y": 14
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-f5d1d48e6dad113b-c000000052"
+        }
+      },
+      {
+        "game": "wa30-ee6fef47",
+        "matched": {
+          "resets": 1,
+          "actions": 2
+        },
+        "before": {
+          "reference": "e-926d3ac43ce5dba1-c000000004",
+          "candidate": "e-38ba49ecc5560a66-c000000004",
+          "level": 0
+        },
+        "reference": {
+          "event": "e-926d3ac43ce5dba1-c000000005",
+          "action": {
+            "id": 3
+          },
+          "intent": null,
+          "branch_status": "GAME_OVER",
+          "through": "e-926d3ac43ce5dba1-c000000202"
+        },
+        "candidate": {
+          "event": "e-38ba49ecc5560a66-c000000005",
+          "action": {
+            "id": 2
+          },
+          "intent": "test_endpoint_transform",
+          "branch_status": "GAME_OVER",
+          "through": "e-38ba49ecc5560a66-c000000202"
+        }
+      }
+    ]
+  }
+}
