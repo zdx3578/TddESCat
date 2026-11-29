@@ -1,0 +1,127 @@
+using TddESCat, Test
+const C = TddESCat
+const A = Dict("id"=>6,"x"=>1,"y"=>1)
+const MOVE = Dict("id"=>2)
+function board(width; switch=0)
+    f = zeros(UInt8,12,16)
+    f[2,2] = f[2,10] = 4
+    f[5,3:2+width] .= 3
+    f[9,14] = switch
+    f
+end
+function receipt(i,frames,action=A; available=[2,6],state="NOT_FINISHED",level=0)
+    obs = C.PublicObservation("test","session",frames,state,level,4,action,available,nothing)
+    (;event=Dict("event_id"=>"e$i","before_ref"=>"e$(i-1)"),observation=obs)
+end
+groups(e) = C.public_components(last(e.observation.frames))
+choose(m,e) = C.next_effect_comparison(m,e.observation,groups(e);context=C.relation_context(e.observation))
+settle(m,a,b,p=nothing;remaining=10) = C.settle_effect_comparison!(m,a,b,p;
+    remaining,context=C.relation_context(a.observation))
+
+@testset "Two receipts before changing a condition or binding" begin
+    m = C.EffectComparisons()
+    a,b,c,d = [receipt(i,[board(i)]) for i in 1:4]
+    @test settle(m,a,b).status == :pending
+    for (n,left,right) in [(1,b,c),(2,c,d)]
+        p = choose(m,left)
+        @test p.stage == :repeat && p.ordinal == n && p.action == A
+        @test choose(m,left).ordinal == n
+        item = (;action=MOVE,reason="program")
+        arbitration = C.task_arbitration(item,nothing,nothing,nothing,nothing;
+            program=true,continuing_contact=false,conditional=false,object_probes=true,comparison=p)
+        @test arbitration.choice.source == :effect_comparison && arbitration.choice.action == A
+        @test arbitration.without_comparison.action == MOVE
+        observed = settle(m,left,right,p)
+        @test observed.verdict == :same_displaced
+        @test observed.status == (n == 1 ? :pending : :completed)
+    end
+    @test isnothing(m.pending) && length(m.completed) == 1
+    @test isnothing(choose(m,d))
+    # Same click and source picture plus one remote visible switch.
+    x = receipt(5,[board(1;switch=7)])
+    p = choose(m,x)
+    @test p.stage == :one_condition && p.condition.pixels == 1 && p.action == A
+    @test C.comparison_record(p,x.observation).reads == ["e1","e2","e3","e4"]
+    for (n,width) in enumerate(2:4)
+        y = receipt(5+n,[board(width;switch=7)])
+        @test settle(m,x,y,p).verdict in (:same_at_origin,:same_displaced)
+        x=y
+        p=choose(m,x)
+    end
+    restored=receipt(9,[board(1;switch=7)])
+    transfer=choose(m,restored)
+    @test transfer.stage == :other_binding && transfer.action == Dict("id"=>6,"x"=>9,"y"=>1)
+    @test "e2" in C.comparison_record(transfer,restored.observation).reads
+    # The original remote target changing under a different click is a fixed
+    # response. Rebinding the affected role would have shifted the change by 8.
+    outcome=settle(m,restored,receipt(10,[board(2;switch=7)],transfer.action),transfer)
+    @test outcome.verdict == :same_fixed_response && outcome.status == :pending
+end
+
+@testset "Changed, reversed, unchanged and truncated trials" begin
+    m=C.EffectComparisons()
+    a,b=receipt(1,[board(1)],MOVE),receipt(2,[board(2),board(1)],MOVE)
+    @test settle(m,a,b).status == :pending
+    c=receipt(3,[board(1)],MOVE)
+    @test settle(m,b,c,choose(m,b)).verdict == :no_change
+    d=receipt(4,[board(2)],MOVE)
+    result=settle(m,c,d,choose(m,c))
+    @test result.status == :completed && result.judgments == [:no_change,:different]
+    @test isnothing(m.pending)
+    @test settle(m,d,receipt(5,[board(2)],MOVE)).status == :no_change
+    @test settle(m,a,b;remaining=0).status == :budget_exhausted && isnothing(m.pending)
+    lost=receipt(2,[board(2)],MOVE;available=[6])
+    @test settle(m,a,lost).status == :action_unavailable && isnothing(m.pending)
+    settle(m,a,b)
+    win=receipt(3,[board(3)],MOVE;state="WIN")
+    @test settle(m,b,win,choose(m,b)).status == :scene_boundary && isnothing(m.pending)
+    @test isempty(m.completed)
+    @test settle(m,a,receipt(2,[board(1)],MOVE;available=[2])).status == :pending
+    @test choose(m,a).action == MOVE
+end
+
+@testset "Only one separate external change qualifies" begin
+    m=C.EffectComparisons()
+    es=[receipt(i,[board(i)]) for i in 1:4]
+    for i in 1:3
+        settle(m,es[i],es[i+1],choose(m,es[i]))
+    end
+    s=only(m.completed)
+    remote=board(1)
+    remote[8:9,9] .= 1
+    old=copy(s.frame)
+    old[8:9,9] .= 5
+    setfield!(s,:frame,old)
+    o=receipt(7,[remote])
+    @test choose(m,o).condition.pixels==2
+    remote[10,14]=2
+    @test isnothing(choose(m,o))
+    remote=copy(old);remote[5,4]=9
+    @test isnothing(choose(m,receipt(8,[remote])))
+end
+
+@testset "A local growth prediction survives unrelated pixel changes in both repeats" begin
+    m=C.EffectComparisons()
+    agenda=C.RelationAgenda()
+    frames=[board(i) for i in 1:4]
+    frames[2][12,3]=7
+    frames[3][11,7]=6
+    frames[4][10,10]=8
+    es=[receipt(i,[f]) for (i,f) in enumerate(frames)]
+    for i in 1:3
+        left,right=es[i],es[i+1]
+        compare=choose(m,left)
+        task=C.bind_transition_trials(agenda,nothing,left.observation,A,groups(left))
+        observed=C.observe_relations!(agenda,left,right,C.observed_effects(left,right),nothing,NamedTuple[],
+            task;groups=groups(left),after_groups=groups(right))
+        checks=C.comparison_local_checks(task,observed)
+        feedback=C.settle_effect_comparison!(m,left,right,compare;context=C.relation_context(left.observation),
+            remaining=9,local_checks=checks)
+        if i==3
+            @test feedback.judgments == [:different,:different]
+            @test !isempty(feedback.twice_supported_local)
+            rules=[agenda.transitions.candidates[k].rule for k in feedback.twice_supported_local]
+            @test any(r->r isa C.EdgeDisplacement && r.color==3 && r.delta==1,rules)
+        end
+    end
+end

@@ -494,7 +494,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         attempt=sample.attempt,prior=sample.preceding == 0 ? nothing : relation_ref(agenda.samples[sample.preceding]),
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
-        public_outcome,fact_flow,transition_observations=transitions.learned)
+        public_outcome,fact_flow,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
 end
 
 function outcome_preparation(agenda,obs,decision,context)
@@ -1245,7 +1245,7 @@ end
 """Compare legal dispatches once. A grounded continuation survives speculative exploration."""
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
-                          continuing_policy=false,policy_yield=false,frontier=nothing)
+                          continuing_policy=false,policy_yield=false,frontier=nothing,comparison=nothing)
     candidates = NamedTuple[]
     add(source,action,reason,priority) = push!(candidates,(;source,action,reason,priority))
     add(program ? :program : :base,item.action,item.reason,program ? 0 : conditional ? 1 : 8)
@@ -1333,7 +1333,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             end
         end
     end
-    return (;choice,baseline,candidates,frontier_task)
+    without_comparison = choice
+    if !isnothing(comparison)
+        mandatory = comparison.stage == :repeat
+        # Keep the two repeat receipts adjacent to their seed. Later contrasts
+        # compete with exploration once a useful task or program can yield.
+        priority = mandatory ? min(-2,choice.priority-1) : 3
+        add(:effect_comparison,comparison.action,string(comparison.stage),priority)
+        if mandatory || choice.priority >= priority
+            choice = last(candidates)
+            frontier_task = nothing
+        end
+    end
+    return (;choice,baseline,candidates,frontier_task,without_comparison)
 end
 
 function changed_context_probe(agenda,obs,scene)

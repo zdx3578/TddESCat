@@ -140,20 +140,20 @@ end
 
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;context=relation_context(prev),after_regions=nothing)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
-    checks,learned = NamedTuple[],NamedTuple[]
+    checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)
     if !continuous_scene(prev,next) || next.state != "NOT_FINISHED" ||
             any(frame->size(frame) != size(left),next.frames)
         for trial in trials
             push!(checks,(;trial.key,trial.version,status=:unresolved,actual=nothing))
         end
-        return (;checks,learned)
+        return (;checks,learned,witnessed)
     end
     changed = left != right
-    isempty(trials) && !changed && all(==(left),next.frames) && return (;checks,learned)
+    isempty(trials) && !changed && all(==(left),next.frames) && return (;checks,learned,witnessed)
     before = EndpointView(left,isnothing(groups) ? public_components(left) : groups)
     binding = transition_binding(next.action,before.groups)
-    isnothing(binding) && return (;checks,learned)
+    isnothing(binding) && return (;checks,learned,witnessed)
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
     stages = Dict{Int,EndpointView}(0=>after)
     function stage_view(i)
@@ -221,17 +221,21 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             end
             key = phase == 0 ? semantic_hash([trigger,example.identity]) :
                 semantic_hash([trigger,example.identity,"returned_at_end",phase])
-            key in measured && continue
+            if key in measured
+                memory.candidates[key].supported && push!(witnessed,key)
+                continue
+            end
             created = !haskey(memory.candidates,key)
             candidate = get!(memory.candidates,key) do
                 push!(get!(Vector{String},memory.triggers,trigger),key)
                 push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
                 TransitionCandidate(example.rule,TransitionCondition(),phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
             end
-            register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
+            fit = register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
                 context,[before_ref,event],learned;created)
-            label!(candidate,true)
+            fit == :compatible && push!(witnessed,key)
+            label!(candidate,fit == :compatible)
         end
     end
-    return (;checks,learned)
+    return (;checks,learned,witnessed)
 end
