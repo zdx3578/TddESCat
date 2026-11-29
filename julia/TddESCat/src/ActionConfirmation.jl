@@ -30,6 +30,7 @@ EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 function effect_confirmation_record(group::EffectConfirmationGroup)
     confirmed = length(group.receipts)
     return (;schema_version=1,group=group.origin,group.origin,group.before_ref,
+        trigger=first(group.observations).changed ? "public_change" : "controlled_absence",
         action=copy(group.action),required_repeats=2,confirmed_repeats=confirmed,
         remaining=2-confirmed,status=string(group.status),group.reason,group.last_event,
         group.blocked_command,receipts=copy(group.receipts),observations=copy(group.observations),
@@ -90,7 +91,7 @@ function repeat_confirmation_candidate!(state,obs,before_ref)
         action=copy(group.action),before_ref,required_repeats=2)
 end
 
-function observe_effect_confirmation!(state,before,after,action;selected=nothing)
+function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false)
     event = after.event["event_id"]
     if haskey(state.seen,event)
         origin = state.seen[event]
@@ -126,7 +127,7 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         return effect_confirmation_record(group)
     end
     isnothing(state.pending) || error("Unrelated action interleaved with effect confirmation")
-    if action["id"] == 0 || !delta.changed
+    if action["id"] == 0 || !(delta.changed || controlled_contrast)
         state.seen[event] = nothing
         return nothing
     end
@@ -150,7 +151,7 @@ end
 function start_effect_confirmations!(store)
     atomic_json(store_path(store,"effect-confirmations","policy.json"),
         (;schema_version=1,required_repeats=2,action_parameters="identical",
-            trigger="any_public_frame_or_condition_change",independent_replication=false))
+            trigger="any_public_frame_or_condition_change",confirm_controlled_absence=true,independent_replication=false))
     return EffectConfirmationState()
 end
 
@@ -160,7 +161,9 @@ end
 
 """Rebuild audit state from validated receipts; never issue or retry a public action."""
 function recover_effect_confirmations!(store,entries)
-    isfile(store_path(store,"effect-confirmations","policy.json")) || return nothing
+    policy_path = store_path(store,"effect-confirmations","policy.json")
+    isfile(policy_path) || return nothing
+    confirm_absence = get(read_json(policy_path),"confirm_controlled_absence",false)
     saved = Dict{String,Any}()
     directory = store_path(store,"effect-confirmations")
     for name in readdir(directory)
@@ -186,7 +189,9 @@ function recover_effect_confirmations!(store,entries)
             pending = state.pending
             repeat_confirmation_candidate!(state,previous.observation,previous.event["event_id"])
             persist_pending_confirmation!(store,state,pending)
-            report = observe_effect_confirmation!(state,previous,entry,action;selected)
+            comparison = get(decision,"effect_comparison",nothing)
+            controlled_contrast = confirm_absence && !isnothing(comparison) && comparison["stage"] == "one_condition"
+            report = observe_effect_confirmation!(state,previous,entry,action;selected,controlled_contrast)
             persist_effect_confirmation!(store,report)
         end
         previous = entry

@@ -53,7 +53,7 @@ def pixel_response(before, after):
 
 def judge(expected, actual):
     if not actual["changed"]:
-        return "no_change"
+        return "no_change" if expected["changed"] else "same_no_change"
     if None in (actual["pattern"], expected["pattern"]):
         return "unresolved"
     if any(expected[k] != actual[k] for k in ("pattern", "gained", "lost")):
@@ -152,6 +152,7 @@ def audit(public):
     responses, sources = {}, {}
     local_matches = set()
     execution = tomllib.loads((public / "agent.toml").read_text())["execution"]
+    frozen = execution.get("frozen_evaluation", False)
     resets = 0
     counters = Counter()
     for path in sorted(
@@ -186,6 +187,14 @@ def audit(public):
         )
         stage = trial["stage"] if trial else "seed"
         counters["actions"] += 1
+        if result is None:
+            require(pending is None and trial is None and
+                    (frozen or decision.get("repeat_confirmation") is not None),
+                    f"Missing response comparison {ref}")
+            counters["without_response_comparison"] += 1
+            processed.add(ref)
+            previous = ref, obs
+            continue
         counters[stage] += 1
         require(
             (stage == "repeat") == (pending is not None),
@@ -243,7 +252,10 @@ def audit(public):
             )
             counters["changed_arbitration"] += trial["baseline"] != trial["action"]
         terminal = (
-            before["guid"] != obs["guid"]
+            before["game_id"] != obs["game_id"]
+            or before["guid"] != obs["guid"]
+            or any((len(frame), len(frame[0])) != (len(before["frame"][-1]), len(before["frame"][-1][0]))
+                   for frame in obs["frame"])
             or before["levels_completed"] != obs["levels_completed"]
             or before["state"] != "NOT_FINISHED"
             or obs["state"] != "NOT_FINISHED"
@@ -258,6 +270,28 @@ def audit(public):
             actual = pixel_response(before, obs)
             responses[ref] = actual
             sources[ref] = action, before["frame"][-1], before["available_actions"]
+            if controlled := decision.get("controlled_response"):
+                prediction = load(public / "predictions" / name)
+                require(
+                    prediction["action"] == event["action"]
+                    and prediction["created_before_command"]
+                    == {
+                        "sequence": event["sequence"],
+                        "command_id": event["command_ref"],
+                    }
+                    and prediction["predicted_values"]["controlled-response"]
+                    == controlled["expected"]
+                    and set(controlled["reads"]) <= processed
+                    and set(controlled["reads"]) <= set(prediction["event_reads"]),
+                    f"Controlled forecast differs {ref}",
+                )
+                check = result["conditional_result"]
+                require(
+                    check["pairs"] == controlled["pairs"]
+                    and check["verdict"] == judge(controlled["expected"], actual),
+                    f"Controlled feedback differs {ref}",
+                )
+                counters["controlled_response/" + check["verdict"]] += 1
             verdict = judge(trial["expected"], actual) if trial else "unjudged"
             require(
                 result["verdict"] == verdict and result.get("actual", actual) == actual,
@@ -275,7 +309,7 @@ def audit(public):
                     result.get("twice_supported_local")
                 )
                 pending = None
-            elif pending or actual["changed"]:
+            elif pending or actual["changed"] or stage == "one_condition":
                 if result["status"] == "budget_exhausted":
                     require(
                         counters["actions"] == execution.get("max_ordinary_actions")

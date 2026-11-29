@@ -75,7 +75,7 @@ def request_action(command):
     return action
 
 
-def audit_rows(rows, commands=(), *, require_complete=False):
+def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=False):
     """Reconstruct confirmation groups from public event/receipt/decision rows."""
     rows = sorted(rows, key=lambda row: row["event"]["sequence"])
     by_event = {row["event"]["event_id"]: row for row in rows}
@@ -145,13 +145,14 @@ def audit_rows(rows, commands=(), *, require_complete=False):
             assert selected is None, "confirmation without an outstanding group"
             if choice is not None:
                 assert choice.get("source") not in ("effect_confirmation", "confirmation", "repeat_confirmation"), "recursive confirmation"
-            if visible_change:
+            controlled_contrast = confirm_absence and (decision.get("effect_comparison") or {}).get("stage") == "one_condition"
+            if visible_change or controlled_contrast:
                 group = {
                     "origin": event_id,
                     "action": action.copy(),
                     "confirmations": [],
                     "before_events": [before_ref],
-                    "changed": [True],
+                    "changed": [visible_change],
                     "status": "pending",
                 }
                 groups.append(group)
@@ -207,7 +208,9 @@ def audit(public, *, require_complete=False):
             "decision": read(decision_path) if decision_path.exists() else {},
         })
     commands = [read(path) for path in (public / "commands").glob("*.json")]
-    return audit_rows(rows, commands, require_complete=require_complete)
+    policy = public / "effect-confirmations/policy.json"
+    confirm_absence = policy.is_file() and read(policy).get("confirm_controlled_absence", False)
+    return audit_rows(rows, commands, require_complete=require_complete, confirm_absence=confirm_absence)
 
 
 # This fixture is private to the environment server.  The production solver only

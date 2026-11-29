@@ -136,3 +136,53 @@ end
         end
     end
 end
+
+@testset "A controlled exception predicts no change until refuted; transfer checks the predicted displacement" begin
+    for permitted in (false,true)
+        memory=C.EffectComparisons()
+        es=[receipt(i,[board(i)]) for i in 1:4]
+        for i in 1:3
+            settle(memory,es[i],es[i+1],choose(memory,es[i]))
+        end
+        left=receipt(5,[board(1;switch=6)])
+        p=choose(memory,left)
+        @test p.stage==:one_condition
+        if !permitted
+            feedback=settle(memory,left,receipt(6,[board(1;switch=6)]),p)
+            @test feedback.verdict==:no_change && !isnothing(memory.pending)
+            @test isnothing(C.controlled_response(memory,left.observation,A))
+            for i in 6:7
+                here=receipt(i,[board(1;switch=6)])
+                again=choose(memory,here)
+                @test again.stage==:repeat && !C.expected_comparison(again).changed
+                @test settle(memory,here,receipt(i+1,[board(1;switch=6)]),again).verdict==:same_no_change
+            end
+            original=C.controlled_response(memory,es[1].observation,A)
+            variant=C.controlled_response(memory,left.observation,A)
+            @test original.expected.changed && !variant.expected.changed && variant.distinct
+            altered=board(1;switch=6);altered[7,7]=3
+            @test isnothing(C.controlled_response(memory,receipt(9,[altered]).observation,A))
+            unexpected=receipt(9,[board(2;switch=6)])
+            rev=C.settle_effect_comparison!(memory,receipt(8,[board(1;switch=6)]),unexpected,nothing;
+                remaining=7,context=C.relation_context(left.observation),conditional=variant)
+            @test rev.conditional_result.verdict==:different
+            @test isnothing(C.controlled_response(memory,left.observation,A))
+            @test isnothing(C.controlled_response(memory,es[1].observation,A))
+            continue
+        end
+        for i in 2:4
+            right=receipt(i+4,[board(i;switch=6)])
+            settle(memory,left,right,p)
+            left=right
+            p=choose(memory,left)
+        end
+        restored=receipt(9,[board(1;switch=6)])
+        transfer=choose(memory,restored)
+        @test transfer.stage==:other_binding
+        actual=board(1;switch=6)
+        actual[5,12]=3   # Original added pixel at (3,4), clicked binding shifted by (8,0).
+        checked=settle(memory,restored,receipt(10,[actual],transfer.action),transfer)
+        @test checked.verdict==:matches_rebound
+        @test choose(memory,receipt(10,[actual],transfer.action)).action==transfer.action
+    end
+end

@@ -62,6 +62,17 @@ class Trace:
 
 
 class ConfirmationAudit(unittest.TestCase):
+    def test_confirming_absence_requires_a_dispatched_contrast_and_its_policy(self):
+        trace = Trace()
+        origin = trace.add(CLICK, observation())
+        trace.rows[-1]["decision"]["effect_comparison"] = {"stage": "one_condition"}
+        self.assertEqual(trace.audit()["groups"], [])
+        for n in (1, 2):
+            trace.add(CLICK, observation(), repeat=(origin, n))
+        result = trace.audit(confirm_absence=True, require_complete=True)
+        self.assertEqual(result["groups"][0]["changed"], [False, False, False])
+        self.assertEqual(result["completed_groups"], 1)
+
     def test_same_coordinates_and_two_unchanged_confirmations(self):
         trace = Trace()
         origin = trace.add(CLICK, observation(1))

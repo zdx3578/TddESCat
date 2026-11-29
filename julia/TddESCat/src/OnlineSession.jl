@@ -1361,19 +1361,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         end
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
-        if !isnothing(comparison_task)
-            reads = unique([rec.before_ref;comparison_task.reads])
-            if isnothing(prediction)
-                prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
-                    "model_version"=>nothing,"binding"=>[],"action"=>item.action,"guard_truth"=>"unknown",
-                    "query_scope"=>String[],"predicted_values"=>Dict{String,Any}(),"event_reads"=>reads,
-                    "enumeration_complete"=>false,"assumptions"=>["test_observed_response"]))
-            else
-                union!(prediction.payload["event_reads"],reads)
-            end
-            prediction.payload["predicted_values"]["repeat-response"] = comparison_task.expected
-            prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
-        end
+        conditional_response = isnothing(effect_comparisons) ? nothing : controlled_response(effect_comparisons,obs,item.action)
+        isnothing(conditional_response) || (prediction = add_response_prediction(rec,item,prediction,"controlled-response",conditional_response))
+        isnothing(comparison_task) || (prediction = add_response_prediction(rec,item,prediction,"repeat-response",comparison_task))
         if !isnothing(spatial_choice)
             reads = unique([rec.before_ref;spatial_choice.reads])
             spatial_version = "spatial-" * content_hash(JSON.json(spatial_choice))
@@ -1422,6 +1412,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         comparisons = [(;row.action,row.role_comparisons) for row in decision.ranked if !isempty(row.role_comparisons)]
         isempty(comparisons) || (decision_record["competing_bindings"] = comparisons)
         selected.source == :repeat_confirmation && (decision_record["repeat_confirmation"] = confirmation)
+        isnothing(conditional_response) || (decision_record["controlled_response"] = conditional_response)
         if !isnothing(comparison_task)
             decision_record["effect_comparison"] = merge(comparison_task,(;baseline=arbitration.without_comparison.action))
         end
@@ -1505,7 +1496,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
         resulting = (; event,observation=rec.observation)
         confirmation_feedback = observe_effect_confirmation!(confirmations,entry,resulting,item.action;
-            selected=selected.source == :repeat_confirmation ? confirmation : nothing)
+            selected=selected.source == :repeat_confirmation ? confirmation : nothing,
+            controlled_contrast=!isnothing(comparison) && comparison.stage == :one_condition)
         persist_effect_confirmation!(rec.store,confirmation_feedback)
         register_evidence_obligation!(rec.store,resulting;frozen)
         if relation_tasks
@@ -1717,7 +1709,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         comparison_feedback = if !isnothing(effect_comparisons) &&
                 !(selected.source == :repeat_confirmation && isnothing(comparison))
             settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining_public_actions(rec),
-                context=comparison_context,local_checks=comparison_local_checks(relation_proposal,relation_feedback))
+                context=comparison_context,conditional=conditional_response,local_checks=comparison_local_checks(relation_proposal,relation_feedback))
         end
         if !isnothing(effect_comparisons) && !isnothing(confirmation_feedback) &&
                 confirmation_feedback.status != "pending" && confirmation_feedback.remaining > 0

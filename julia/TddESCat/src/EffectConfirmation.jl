@@ -12,6 +12,7 @@ mutable struct EffectSeries
     transfer_ready::Bool
     local_candidates::Set{String}
     transfer_candidates::Set{String}
+    contrast::Union{Nothing,NamedTuple}
 end
 
 mutable struct EffectComparisons
@@ -19,8 +20,10 @@ mutable struct EffectComparisons
     completed::Vector{EffectSeries}
     indexed::Set{Tuple}
     tested::Set{Tuple}
+    conditionals::Dict{Tuple,Vector{NamedTuple}}
+    withdrawn::Set{String}
 end
-EffectComparisons() = EffectComparisons(nothing,EffectSeries[],Set{Tuple}(),Set{Tuple}())
+EffectComparisons() = EffectComparisons(nothing,EffectSeries[],Set{Tuple}(),Set{Tuple}(),Dict{Tuple,Vector{NamedTuple}}(),Set{String}())
 
 # The signature retains signed pigment changes and their order across frames.
 # A single origin for the whole trace preserves relative motion between phases.
@@ -59,7 +62,7 @@ function confirmation_response(before,after)
 end
 
 function compare_response(expected,actual)
-    !actual.changed && return :no_change
+    !actual.changed && return expected.changed ? :no_change : :same_no_change
     (isnothing(expected.pattern) || isnothing(actual.pattern)) && return :unresolved
     if expected.pattern != actual.pattern || expected.gained != actual.gained || expected.lost != actual.lost
         return :different
@@ -119,6 +122,7 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
     best = nothing
     frame = last(obs.frames)
     for study in memory.completed
+        study.reads[2] in memory.withdrawn && continue
         id,x,y = study.action
         id in obs.available_actions && issetequal(obs.available_actions,study.available) || continue
         size(frame) == size(study.frame) || continue
@@ -155,7 +159,7 @@ end
 
 function expected_comparison(proposal)
     expected = proposal.series.response
-    if proposal.stage == :other_binding && !isnothing(expected.origin)
+    if proposal.stage == :other_binding && expected.changed && !isnothing(expected.origin)
         displacement = action_key(proposal.action)[2:3] .- proposal.series.action[2:3]
         return merge(expected,(;rebound_origin=expected.origin .+ displacement))
     end
@@ -184,19 +188,71 @@ function comparison_local_checks(proposal,relation)
     return (;witnessed=relation.witnessed_transitions,matched)
 end
 
-function settle_effect_comparison!(memory,before,after,proposal;remaining,context,
+repeated_response(judgments) = length(judgments)==2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
+conditional_scope(action,frame,available) = (action,size(frame),content_hash(vec(frame)),Tuple(sort(available)))
+
+function register_controlled_pair!(memory,variant)
+    original = variant.contrast.original
+    distinct = compare_response(original.response,variant.response) ∉ (:same_at_origin,:same_no_change)
+    reads = unique([variant.ancestors;variant.reads])
+    for (branch,s) in ((:original,original),(:variant,variant))
+        scope = conditional_scope(s.action,s.frame,s.available)
+        model = (;pair=variant.reads[2],branch,condition=variant.contrast.difference,
+            expected=s.response,distinct,reads)
+        push!(get!(Vector{NamedTuple},memory.conditionals,scope),model)
+    end
+end
+
+function controlled_response(memory,obs,action)
+    isempty(memory.conditionals) && return nothing
+    scope = conditional_scope(action_key(action),last(obs.frames),obs.available_actions)
+    models = get(memory.conditionals,scope,nothing)
+    isnothing(models) && return nothing
+    applicable = filter(m->m.pair ∉ memory.withdrawn,models)
+    isempty(applicable) && return nothing
+    model = last(applicable)
+    all(m->m.expected == model.expected,applicable) || return nothing
+    return (;model.branch,model.condition,model.expected,model.distinct,pairs=[m.pair for m in applicable],
+        reads=unique!(reduce(vcat,(m.reads for m in applicable))))
+end
+
+function add_response_prediction(rec,item,prediction,query,test)
+    reads = unique([rec.before_ref;test.reads])
+    if isnothing(prediction)
+        prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
+            "model_version"=>nothing,"binding"=>[],"action"=>item.action,"guard_truth"=>"unknown",
+            "query_scope"=>String[],"predicted_values"=>Dict{String,Any}(),"event_reads"=>reads,
+            "enumeration_complete"=>false,"assumptions"=>["test_observed_response"]))
+    else
+        union!(prediction.payload["event_reads"],reads)
+    end
+    prediction.payload["predicted_values"][query] = test.expected
+    prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
+    return prediction
+end
+
+function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
                                    local_checks=(witnessed=String[],matched=Set{String}()))
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
-    boundary = !continuous_scene(obs,next) || next.state != "NOT_FINISHED"
+    boundary = !continuous_scene(obs,next) || next.state != "NOT_FINISHED" ||
+        any(frame->size(frame) != size(last(obs.frames)),next.frames)
     if boundary
         prior = memory.pending
         empty!(memory.completed); empty!(memory.indexed); empty!(memory.tested)
+        empty!(memory.conditionals); empty!(memory.withdrawn)
         memory.pending = nothing
         return (;status=:scene_boundary,seed=isnothing(prior) ? nothing : prior.reads[2],event=ref)
     end
     actual,footprint = confirmation_response(obs,next)
+    conditional_result = if !isnothing(conditional)
+        check = compare_response(conditional.expected,actual)
+        if check ∉ (:same_at_origin,:same_no_change,:unresolved)
+            union!(memory.withdrawn,conditional.pairs)
+        end
+        (;conditional.pairs,verdict=check)
+    end
     verdict = isnothing(proposal) ? :unjudged : compare_response(proposal.series.response,actual)
     stage = isnothing(proposal) ? :seed : proposal.stage
     if stage == :other_binding && verdict in (:same_at_origin,:same_displaced)
@@ -222,30 +278,35 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
             action_key(proposal.action) == action || error("Contrast action changed")
             push!(memory.tested,(proposal.series.reads[2],stage,action,context))
         end
-        actual.changed || return (;status=:no_change,stage,verdict,event=ref,matched_local=sort!(collect(shared)))
+        if !actual.changed && stage != :one_condition
+            return (;status=:no_change,stage,verdict,event=ref,conditional_result,matched_local=sort!(collect(shared)))
+        end
         reads = [before.event["event_id"],ref]
         # A new binding is comparable only after the controlled condition and
         # both of its subsequent repeats have reproduced the response.
-        ready = stage == :one_condition && verdict in (:same_at_origin,:same_displaced) &&
-            all(in((:same_at_origin,:same_displaced)),proposal.series.judgments)
+        ready = stage == :one_condition && repeated_response(proposal.series.judgments)
         series = EffectSeries(action,last(obs.frames),copy(obs.available_actions),actual,footprint,
             reads,isnothing(proposal) ? String[] : unique([proposal.series.ancestors;proposal.series.reads]),
             Symbol[],stage,ready,Set{String}(local_checks.witnessed),
-            stage == :one_condition ? shared : Set{String}())
+            stage == :one_condition ? shared : Set{String}(),
+            stage == :one_condition ? (;original=proposal.series,difference=proposal.condition) : nothing)
         memory.pending = series
     end
     repeats = length(series.judgments)
     status = if repeats == 2
-        reproduced = all(in((:same_at_origin,:same_displaced)),series.judgments)
+        reproduced = repeated_response(series.judgments)
+        qualified_pair = series.transfer_ready && reproduced
         intersect!(series.transfer_candidates,series.local_candidates)
-        series.transfer_ready = series.transfer_ready && reproduced || !isempty(series.transfer_candidates)
+        series.transfer_ready = qualified_pair || !isempty(series.transfer_candidates)
         if series.stage == :seed || series.transfer_ready
             key = (series.stage,series.action,content_hash(vec(series.frame)),size(series.frame),
                 Tuple(sort(series.available)),series.response,Tuple(series.judgments),Tuple(sort!(collect(series.local_candidates))),
-                Tuple(sort!(collect(series.transfer_candidates))))
+                Tuple(sort!(collect(series.transfer_candidates))),
+                isnothing(series.contrast) ? nothing : series.contrast.original.reads[2])
             if key ∉ memory.indexed
                 push!(memory.indexed,key)
                 push!(memory.completed,series)
+                qualified_pair && register_controlled_pair!(memory,series)
             end
         end
         :completed
@@ -257,7 +318,7 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         :pending
     end
     status == :pending || (memory.pending = nothing)
-    return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,matched_local=sort!(collect(shared)),
+    return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,conditional_result,matched_local=sort!(collect(shared)),
         twice_supported_local=repeats == 2 ? sort!(collect(series.local_candidates)) : String[])
 end
 

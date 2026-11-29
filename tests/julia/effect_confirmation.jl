@@ -269,3 +269,38 @@ end
         @test_throws ErrorException EC.recover_effect_confirmations!(root,[before,after])
     end
 end
+
+@testset "One-condition absence is rechecked and recovered under the original policy" begin
+    for enabled in (false,true)
+        mktempdir() do root
+            state = EC.start_effect_confirmations!(root)
+            if !enabled
+                path = joinpath(root,"effect-confirmations","policy.json")
+                policy = EC.read_json(path)
+                delete!(policy,"confirm_controlled_absence")
+                EC.atomic_json(path,policy)
+            end
+            entries = [entry("a0",nothing;action=Dict("id"=>0))]
+            for n in 1:3
+                before = last(entries)
+                after = entry("a$n","a$(n-1)")
+                token = EC.repeat_confirmation_candidate!(state,before.observation,before.event["event_id"])
+                decision = n == 1 ? Dict("effect_comparison"=>Dict("stage"=>"one_condition")) :
+                    Dict("repeat_confirmation"=>token)
+                EC.atomic_json(joinpath(root,"decisions","c-a$n.json"),decision)
+                record = EC.observe_effect_confirmation!(state,before,after,CLICK;
+                    selected=token,controlled_contrast=enabled && n == 1)
+                EC.persist_effect_confirmation!(root,record)
+                push!(entries,after)
+            end
+            replay = EC.recover_effect_confirmations!(root,entries)
+            @test replay.groups == replay.completed == Int(enabled)
+            if enabled
+                group = EC.read_json(joinpath(root,"effect-confirmations","a1.json"))
+                @test group["trigger"] == "controlled_absence"
+                @test group["receipts"] == ["a2","a3"]
+                @test all(row->!row["changed"],group["observations"])
+            end
+        end
+    end
+end

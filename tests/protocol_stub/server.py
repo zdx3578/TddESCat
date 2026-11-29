@@ -31,13 +31,13 @@ class Probe(ARCBaseGame):
 
 
 class FaultStub:
-    def __init__(self, root: Path, mode: str):
+    def __init__(self, root: Path, mode: str, *, game_source=GAME_SOURCE):
         self.mode = mode
         self.trace = []
         root.mkdir(parents=True)
         game = root / "game"
         game.mkdir()
-        (game / "probe.py").write_text(GAME_SOURCE, encoding="utf-8")
+        (game / "probe.py").write_text(game_source, encoding="utf-8")
         (game / "metadata.json").write_text(
             json.dumps({"game_id": GAME_ID, "class_name": "Probe"}), encoding="utf-8"
         )
