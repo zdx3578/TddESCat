@@ -1,0 +1,113 @@
+{
+  "integration_revision": "246cf2ae78830944b9abd5e7b1f59b115d6bc99b",
+  "sdk_fixture": {
+    "groups": [
+      {
+        "id": 1
+      },
+      {
+        "id": 2
+      },
+      {
+        "id": 3
+      },
+      {
+        "id": 4
+      },
+      {
+        "id": 5
+      },
+      {
+        "id": 6,
+        "x": 3,
+        "y": 2
+      },
+      {
+        "id": 7
+      }
+    ],
+    "response_audit": {
+      "counts": {
+        "actions": 21,
+        "seed": 7,
+        "seed/unjudged": 7,
+        "repeat": 14,
+        "changed_arbitration": 0,
+        "repeat/different": 14,
+        "complete_series": 7,
+        "series_with_twice_supported_local_effect": 0
+      },
+      "open_repeat": null,
+      "through": "e-47c419698ca1c8c2-c000000023"
+    }
+  },
+  "paired_public_prefix": {
+    "limit": 48,
+    "arms": {
+      "baseline": "3682d6a0f5e8cd82610d18662775f1ba0e105dc8",
+      "candidate": "5f6fb67b29014b05674c381618d3eb2ded3d1b4b"
+    },
+    "games": {
+      "lp85-305b61c3": {
+        "starting_public_board_and_domain_sha256": "ab60b078d11310ff2be38b94c602ab1c162704fe0faa16798787622cfd8c1d57",
+        "baseline": {
+          "event": "e-4c81ee3af2127310-c000000050",
+          "peak": 0,
+          "supported_keys": 6,
+          "supported_key_input_pairs": 16,
+          "supported_at_multiple_clicks": 0,
+          "keys_with_support_and_refutation": 2
+        },
+        "candidate": {
+          "event": "e-d67f6eeb05a9f13d-c000000050",
+          "peak": 1,
+          "supported_keys": 12,
+          "supported_key_input_pairs": 89,
+          "supported_at_multiple_clicks": 0,
+          "keys_with_support_and_refutation": 4,
+          "repeat_audit": {
+            "actions": 48,
+            "seed": 19,
+            "seed/unjudged": 19,
+            "repeat": 29,
+            "changed_arbitration": 23,
+            "repeat/different": 28,
+            "complete_series": 14,
+            "series_with_twice_supported_local_effect": 14,
+            "budget_truncations": 1
+          }
+        }
+      },
+      "s5i5-a48e4b1d": {
+        "starting_public_board_and_domain_sha256": "74254ab53a6e0a26e5d4e61cff6b95224d63263fa99345923961d0cd27a270b5",
+        "baseline": {
+          "event": "e-a14bdf41ee12cce5-c000000050",
+          "peak": 0,
+          "supported_keys": 25,
+          "supported_key_input_pairs": 29,
+          "supported_at_multiple_clicks": 0,
+          "keys_with_support_and_refutation": 0
+        },
+        "candidate": {
+          "event": "e-ae4c7e12e007dc44-c000000050",
+          "peak": 0,
+          "supported_keys": 20,
+          "supported_key_input_pairs": 38,
+          "supported_at_multiple_clicks": 0,
+          "keys_with_support_and_refutation": 9,
+          "repeat_audit": {
+            "actions": 48,
+            "seed": 16,
+            "seed/unjudged": 16,
+            "repeat": 32,
+            "changed_arbitration": 16,
+            "repeat/different": 24,
+            "repeat/same_displaced": 8,
+            "complete_series": 16,
+            "series_with_twice_supported_local_effect": 7
+          }
+        }
+      }
+    }
+  }
+}

@@ -186,3 +186,28 @@ end
         @test choose(memory,receipt(10,[actual],transfer.action)).action==transfer.action
     end
 end
+
+@testset "A non-coordinate action predicts opposite edge changes under one visible condition" begin
+    m = C.EffectComparisons()
+    action = Dict("id"=>3)
+    sample(n,width,switch) = receipt(n,[board(width;switch)],action;available=[3,6])
+    grow = [sample(i+1,4+i,0) for i in 0:3]
+    shrink = [sample(i+5,4-i,6) for i in 0:3]
+    for (index,trial) in enumerate((grow,shrink))
+        for i in 1:3
+            proposal = choose(m,trial[i])
+            if index == 2 && i == 1
+                @test proposal.stage == :one_condition && proposal.action == action
+                @test proposal.condition.pixels == 1
+            end
+            settle(m,trial[i],trial[i+1],proposal)
+        end
+    end
+    for (index,trial) in enumerate((grow,shrink))
+        model = C.controlled_response(m,first(trial).observation,action)
+        observed,_ = C.confirmation_response(trial[1].observation,trial[2].observation)
+        @test model.distinct && model.expected == observed
+        @test model.branch == (index == 1 ? :original : :variant)
+        @test C.controlled_response(m,first(trial).observation,Dict("id"=>6,"x"=>1,"y"=>1)) === nothing
+    end
+end
