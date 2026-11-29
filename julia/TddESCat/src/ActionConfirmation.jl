@@ -219,3 +219,4 @@ function recover_effect_confirmations!(store,entries)
     return (;groups=length(state.groups),completed=count(g->g.status == :completed,values(state.groups)),
         unfinished=count(g->g.status != :completed,values(state.groups)),online_resume=false)
 end
+

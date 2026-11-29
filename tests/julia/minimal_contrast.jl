@@ -95,6 +95,9 @@ end
     @test length(agenda.samples) == 4
     @test TC.relation_trial_origin(agenda,2) == "event-1"
     @test TC.relation_trial_origin(agenda,4) == "event-4"
+    delete!(agenda.confirmation_groups,4)
+    @test_throws KeyError TC.relation_trial_origin(agenda,4)
+    agenda.confirmation_groups[4] = "event-4"
     for one_group in (true,false)
         clicks = agenda_fixture()
         for (index,point) in enumerate(((2,2),(12,12)))

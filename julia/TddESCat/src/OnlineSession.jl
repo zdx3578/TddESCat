@@ -1706,10 +1706,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if !isnothing(policy_result) && policy_result.result ∉ (:awaiting_visible_result,:continue)
             pending_policy = nothing
         end
-        comparison_feedback = if !isnothing(effect_comparisons) &&
-                !(selected.source == :repeat_confirmation && isnothing(comparison))
+        comparison_feedback = if !isnothing(effect_comparisons)
             settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining_public_actions(rec),
-                context=comparison_context,conditional=conditional_response,local_checks=comparison_local_checks(relation_proposal,relation_feedback))
+                context=comparison_context,conditional=conditional_response,
+                allow_seed=!(selected.source == :repeat_confirmation && isnothing(comparison)),
+                local_checks=comparison_local_checks(relation_proposal,relation_feedback))
         end
         if !isnothing(effect_comparisons) && !isnothing(confirmation_feedback) &&
                 confirmation_feedback.status != "pending" && confirmation_feedback.remaining > 0
@@ -1973,4 +1974,5 @@ function recover_learning!(store, config, repo_root)
     end
     return (;pending=summarize_learning!(store),programs=pending_program_jobs(store))
 end
+
 

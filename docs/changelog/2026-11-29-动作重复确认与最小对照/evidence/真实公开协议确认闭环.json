@@ -257,5 +257,17 @@
         "unfinished_groups": 1
       }
     }
-  ]
+  ],
+  "validation_source": {
+    "base_commit": "c859d14704cd2b91608122cb37e86556a1a8ab7d",
+    "tested_at_taipei": "2026-11-29T09:48:40+08:00",
+    "git_blob_sha1": {
+      "julia/TddESCat/src/ActionConfirmation.jl": "7187b23a1b47392e5cbed62bc01c7ccb4171705e",
+      "julia/TddESCat/src/PublicAPI.jl": "14b63dfa914030a9e0133aa12481ebcdeedbd88d",
+      "scripts/run.jl": "cb50a706b823724f9c86850aa250216f9c9a87b4",
+      "tests/julia/public_effect_confirmation.jl": "0672f3de1c05c72d1af24129db49e32168332ee8",
+      "tests/bench/run_effect_confirmation_public.py": "a750c0afb75c0990d547c04320bda36ef8f34b5e",
+      "tests/bench/check_effect_confirmation.py": "98344241f7414e069b912113ed862355ea6cd641"
+    }
+  }
 }

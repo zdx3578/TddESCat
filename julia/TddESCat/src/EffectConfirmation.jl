@@ -232,11 +232,11 @@ function add_response_prediction(rec,item,prediction,query,test)
 end
 
 function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
-                                   local_checks=(witnessed=String[],matched=Set{String}()))
+                                   allow_seed=true,local_checks=(witnessed=String[],matched=Set{String}()))
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
-    boundary = !continuous_scene(obs,next) || next.state != "NOT_FINISHED" ||
+    boundary = !continuous_scene(obs,next) || next.state != "NOT_FINISHED" || obs.game_id != next.game_id ||
         any(frame->size(frame) != size(last(obs.frames)),next.frames)
     if boundary
         prior = memory.pending
@@ -252,6 +252,11 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
             union!(memory.withdrawn,conditional.pairs)
         end
         (;conditional.pairs,verdict=check)
+    end
+    if !allow_seed
+        isnothing(proposal) && isnothing(memory.pending) ||
+            error("Confirmation without a response study cannot bypass a pending comparison")
+        return (;status=:confirmation_without_study,event=ref,actual,conditional_result)
     end
     verdict = isnothing(proposal) ? :unjudged : compare_response(proposal.series.response,actual)
     stage = isnothing(proposal) ? :seed : proposal.stage
@@ -321,4 +326,5 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,conditional_result,matched_local=sort!(collect(shared)),
         twice_supported_local=repeats == 2 ? sort!(collect(series.local_candidates)) : String[])
 end
+
 

@@ -16,6 +16,7 @@ from scripts.check_v13_process import (
 from tests.bench.public_coverage import parameter_key
 from tests.bench.replay_competing_pointer import components, translated
 from tests.bench.replay_endpoint_predictions import check_endpoint_pixels
+from tests.bench.check_effect_confirmation import audit as audit_action_confirmations
 
 
 def pixel_response(before, after):
@@ -146,15 +147,84 @@ def verify_operand(trial, source, before):
         raise ValueError(f"Unknown comparison stage {stage}")
 
 
-def audit(public):
+def metadata_confirmation(ref, action, decision, trial, pending, processed, core_groups, responses):
+    confirmation = decision.get("repeat_confirmation")
+    require(confirmation is not None and trial is None and pending is None,
+        f"Unexplained missing response study {ref}")
+    origin = confirmation["origin"]
+    group = core_groups.get(origin)
+    source = responses.get(origin)
+    require(
+        origin in processed and group is not None and source is not None
+        and source["changed"] is False and group["changed"][0] is True
+        and action == parameter_key(group["action"]) and ref in group["confirmations"],
+        f"Missing study is not a confirmed metadata-only experiment {ref}",
+    )
+    return origin
+
+
+def controlled_forecast(public, event, decision, processed, withdrawn_pairs):
+    controlled = decision.get("controlled_response")
+    if controlled is None:
+        return None
+    prediction = load(public / "predictions" / (event["command_ref"] + ".json"))
+    require(
+        prediction["action"] == event["action"]
+        and prediction["created_before_command"]
+        == {"sequence": event["sequence"], "command_id": event["command_ref"]}
+        and prediction["predicted_values"]["controlled-response"] == controlled["expected"]
+        and set(controlled["reads"]) <= processed
+        and set(controlled["reads"]) <= set(prediction["event_reads"])
+        and bool(controlled["pairs"])
+        and set(controlled["pairs"]) <= set(controlled["reads"])
+        and not set(controlled["pairs"]) & withdrawn_pairs,
+        f"Controlled forecast differs {event['event_id']}",
+    )
+    return controlled
+
+
+def check_conditional_result(controlled, result, actual, ref, counters, withdrawn_pairs):
+    conditional = result.get("conditional_result")
+    if controlled is None:
+        require(conditional is None, f"Controlled feedback lacks a prior forecast {ref}")
+        return
+    require(
+        isinstance(conditional, dict)
+        and conditional["pairs"] == controlled["pairs"]
+        and conditional["verdict"] == judge(controlled["expected"], actual),
+        f"Controlled feedback differs {ref}",
+    )
+    counters["controlled_response/" + conditional["verdict"]] += 1
+    if conditional["verdict"] not in ("same_at_origin", "same_no_change", "unresolved"):
+        withdrawn_pairs.update(controlled["pairs"])
+
+
+def audit(public, *, require_complete=False):
+    public = Path(public)
+    # The lifecycle audit independently verifies the actual two-repeat request
+    # sequence before the narrower pixel/available-action study is considered.
+    core = audit_action_confirmations(public, require_complete=require_complete)
+    core_groups = {group["origin"]: group for group in core["groups"]}
     previous = pending = None
     processed = set()
     responses, sources = {}, {}
     local_matches = set()
     execution = tomllib.loads((public / "agent.toml").read_text())["execution"]
-    frozen = execution.get("frozen_evaluation", False)
+    frozen = execution.get("frozen_evaluation", False) is True
+    policy_file = public / "effect-confirmations/policy.json"
+    confirm_absence = policy_file.is_file() and load(policy_file).get("confirm_controlled_absence") is True
     resets = 0
-    counters = Counter()
+    counters = Counter({
+        "confirmations_without_response_study": 0,
+        "metadata_only_confirmation_groups": 0,
+        "unmodeled_changed_confirmations": 0,
+        "without_response_comparison": 0,
+        "frozen_without_response_study": 0,
+        "recorded_confirmations_without_study": 0,
+        "legacy_null_confirmations": 0,
+    })
+    metadata_only_origins = set()
+    withdrawn_pairs = set()
     for path in sorted(
         (public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c", 1)[1])
     ):
@@ -178,6 +248,7 @@ def audit(public):
         decision = load(public / "decisions" / name)
         checks = load(public / "checks" / name)
         trial = decision.get("effect_comparison")
+        require("effect_comparison" in checks, f"Missing comparison feedback field {ref}")
         result = checks["effect_comparison"]
         require(
             checks["event_ref"] == ref
@@ -185,16 +256,50 @@ def audit(public):
             and decision["action"] == checks["action"] == event["action"],
             f"Action mismatch {ref}",
         )
-        stage = trial["stage"] if trial else "seed"
         counters["actions"] += 1
         if result is None:
-            require(pending is None and trial is None and
-                    (frozen or decision.get("repeat_confirmation") is not None),
-                    f"Missing response comparison {ref}")
+            require(trial is None and pending is None and decision.get("controlled_response") is None,
+                f"Unexplained missing response study {ref}")
+            if frozen:
+                counters["without_response_comparison"] += 1
+                counters["frozen_without_response_study"] += 1
+                processed.add(ref)
+                previous = ref, obs
+                continue
+            origin = metadata_confirmation(ref, action, decision, trial, pending,
+                processed, core_groups, responses)
+            # Only this explicitly authorized core confirmation can lack a
+            # response study. Its own later pixel changes do not create seeds.
+            actual = pixel_response(before, obs)
+            counters["confirmations_without_response_study"] += 1
             counters["without_response_comparison"] += 1
+            counters["legacy_null_confirmations"] += 1
+            counters["unmodeled_changed_confirmations"] += actual["changed"]
+            metadata_only_origins.add(origin)
+            counters["metadata_only_confirmation_groups"] = len(metadata_only_origins)
             processed.add(ref)
             previous = ref, obs
             continue
+        require(isinstance(result, dict) and bool(result), f"Invalid comparison feedback {ref}")
+        if result.get("status") == "confirmation_without_study":
+            origin = metadata_confirmation(ref, action, decision, trial, pending,
+                processed, core_groups, responses)
+            actual = pixel_response(before, obs)
+            require(result.get("event") == ref and result.get("actual") == actual,
+                f"Unmodeled confirmation response differs {ref}")
+            controlled = controlled_forecast(public, event, decision, processed, withdrawn_pairs)
+            require("conditional_result" in result, f"Missing unmodeled conditional feedback {ref}")
+            check_conditional_result(controlled, result, actual, ref, counters, withdrawn_pairs)
+            counters["confirmations_without_response_study"] += 1
+            counters["without_response_comparison"] += 1
+            counters["recorded_confirmations_without_study"] += 1
+            counters["unmodeled_changed_confirmations"] += actual["changed"]
+            metadata_only_origins.add(origin)
+            counters["metadata_only_confirmation_groups"] = len(metadata_only_origins)
+            processed.add(ref)
+            previous = ref, obs
+            continue
+        stage = trial["stage"] if trial else "seed"
         counters[stage] += 1
         require(
             (stage == "repeat") == (pending is not None),
@@ -251,47 +356,31 @@ def audit(public):
                 f"Source response differs {ref}",
             )
             counters["changed_arbitration"] += trial["baseline"] != trial["action"]
+        controlled = controlled_forecast(public, event, decision, processed, withdrawn_pairs)
         terminal = (
             before["game_id"] != obs["game_id"]
             or before["guid"] != obs["guid"]
-            or any((len(frame), len(frame[0])) != (len(before["frame"][-1]), len(before["frame"][-1][0]))
-                   for frame in obs["frame"])
             or before["levels_completed"] != obs["levels_completed"]
             or before["state"] != "NOT_FINISHED"
             or obs["state"] != "NOT_FINISHED"
             or obs.get("full_reset") is True
+            or any(
+                (len(frame), len(frame[0]))
+                != (len(before["frame"][-1]), len(before["frame"][-1][0]))
+                for frame in obs["frame"]
+            )
         )
         if terminal:
             require(
                 result["status"] == "scene_boundary", f"Crossed a scene boundary {ref}"
             )
             pending = None
+            withdrawn_pairs.clear()
         else:
             actual = pixel_response(before, obs)
             responses[ref] = actual
             sources[ref] = action, before["frame"][-1], before["available_actions"]
-            if controlled := decision.get("controlled_response"):
-                prediction = load(public / "predictions" / name)
-                require(
-                    prediction["action"] == event["action"]
-                    and prediction["created_before_command"]
-                    == {
-                        "sequence": event["sequence"],
-                        "command_id": event["command_ref"],
-                    }
-                    and prediction["predicted_values"]["controlled-response"]
-                    == controlled["expected"]
-                    and set(controlled["reads"]) <= processed
-                    and set(controlled["reads"]) <= set(prediction["event_reads"]),
-                    f"Controlled forecast differs {ref}",
-                )
-                check = result["conditional_result"]
-                require(
-                    check["pairs"] == controlled["pairs"]
-                    and check["verdict"] == judge(controlled["expected"], actual),
-                    f"Controlled feedback differs {ref}",
-                )
-                counters["controlled_response/" + check["verdict"]] += 1
+            check_conditional_result(controlled, result, actual, ref, counters, withdrawn_pairs)
             verdict = judge(trial["expected"], actual) if trial else "unjudged"
             require(
                 result["verdict"] == verdict and result.get("actual", actual) == actual,
@@ -310,6 +399,9 @@ def audit(public):
                 )
                 pending = None
             elif pending or actual["changed"] or stage == "one_condition":
+                if stage == "one_condition" and not actual["changed"]:
+                    require(confirm_absence and ref in core_groups,
+                        f"Controlled absence lacks a two-repeat policy {ref}")
                 if result["status"] == "budget_exhausted":
                     require(
                         counters["actions"] == execution.get("max_ordinary_actions")
@@ -339,6 +431,7 @@ def audit(public):
         processed.add(ref)
         previous = ref, obs
     return {
+        "action_confirmations": core,
         "counts": dict(counters),
         "open_repeat": pending,
         "through": previous[0] if previous else None,
@@ -348,4 +441,6 @@ def audit(public):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", type=Path)
-    print(json.dumps(audit(parser.parse_args().public), ensure_ascii=False))
+    parser.add_argument("--require-complete", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(audit(args.public, require_complete=args.require_complete), ensure_ascii=False))

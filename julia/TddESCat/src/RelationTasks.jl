@@ -85,7 +85,7 @@ end
 
 relation_ref(row::RelationSample) = row.effects.event_id
 relation_refs(row::RelationSample) = [row.effects.before_id,relation_ref(row)]
-relation_trial_origin(agenda,index) = get(agenda.confirmation_groups,index,relation_ref(agenda.samples[index]))
+relation_trial_origin(agenda,index) = agenda.confirmation_groups[index]
 
 function observed_action_gain(row)
     change = get(row.effects.public_delta,"available_actions",nothing)

@@ -56,6 +56,7 @@ end
     function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,coordinates;kwargs...)
         called(:choose_observed_goal_step)
         push!(goal_inputs,pending)
+        knowledge.controlled_absence && return (;item=nothing,cursor=nothing,note=nothing)
         return (;item=nothing,cursor=(;node=(;dependencies=Dict())),note=Dict("status"=>"ready"))
     end
     function confirm_goal_step(args...)
@@ -64,7 +65,10 @@ end
     end
     function ranked_public_actions(knowledge,obs,args...;kwargs...)
         called(:ranked_public_actions)
-        action = Dict("id"=>length(knowledge.observations) >= 3 ? 2 : 1)
+        observed = length(knowledge.observations)
+        id = knowledge.controlled_absence ? (3 <= observed <= 5 ? 2 : 1) :
+            observed >= knowledge.switch_after ? 2 : 1
+        action = Dict("id"=>id)
         item = (;action,chosen=nothing,reason="test_baseline",rejected=false,follow=nothing,
             experiment=nothing,projection=nothing,projection_contract=nothing,projection_probe=nothing,
             relation_reads=Any[],role_comparisons=Any[],rank=(3,0))
@@ -126,7 +130,8 @@ end
     load_function(joinpath(src,"OnlineSession.jl"),:run_online!)
 end
 
-function online_confirmation_run(;unknown_at=nothing,metadata_seed=false)
+function online_confirmation_run(;unknown_at=nothing,metadata_seed=false,transient_shape=false,
+                                 controlled_absence=false,metadata_refutation=false)
     empty!(TddESCat.helper_calls)
     empty!(TddESCat.goal_inputs)
     store = mktempdir()
@@ -135,15 +140,40 @@ function online_confirmation_run(;unknown_at=nothing,metadata_seed=false)
         "completion"=>"confirmed","action"=>Dict("id"=>0))
     TddESCat.atomic_json(TddESCat.store_path(store,"events","event-0.json"),event)
     function respond(step,action,before)
+        if controlled_absence || metadata_refutation
+            frame = fill(UInt8(0),2,2)
+            if step <= 3
+                pulse = copy(frame)
+                pulse[1,1] = 1
+                return public_observation(action;frames=[pulse,frame])
+            end
+            frame[2,2] = 1
+            frames = if metadata_refutation && step == 11
+                pulse = copy(frame)
+                pulse[1,1] = 1
+                [pulse,frame]
+            else
+                [frame]
+            end
+            observation = public_observation(action;frames)
+            return metadata_refutation && step >= 10 ? merge(observation,(;win_levels=4)) : observation
+        end
+        if transient_shape
+            frames = step == 1 ? [fill(UInt8(0),2,2),fill(UInt8(0),3,3),fill(UInt8(0),2,2)] :
+                [fill(UInt8(0),2,2)]
+            return public_observation(action;frames)
+        end
         value = step <= 2 ? (metadata_seed ? 0 : 1) : 2
         observation = public_observation(action;value)
         return metadata_seed ? merge(observation,(;win_levels=4)) : observation
     end
-    rec = TddESCat.Recorder(store,1,observation,"event-0",false,"card",4,
+    limit = metadata_refutation ? 13 : controlled_absence ? 10 : 4
+    rec = TddESCat.Recorder(store,1,observation,"event-0",false,"card",limit,
         Dict{String,Int}[],Any[(;event,observation)],respond,unknown_at)
     knowledge = (;active=Any[],programs=Any[:present],policies=Any[],receipt=nothing,
         definition_depths=Dict{String,Int}(),observations=Dict{String,Any}(),
-        observed_conditions=Dict(),projections=(;scopes=Dict()))
+        observed_conditions=Dict(),projections=(;scopes=Dict()),switch_after=transient_shape ? 1 : 3,
+        controlled_absence=controlled_absence || metadata_refutation)
     config = (;learning=Dict("sequences"=>false,"background_search"=>false,"batch_confirmed_events"=>1000),
         search=Dict("history_lengths"=>[1,2,4],"max_action_coordinates"=>4096),
         planning=Dict("goal"=>"test_goal","autonomous"=>true,"relation_goals"=>false))
@@ -199,4 +229,84 @@ end
     @test !haskey(decision(rec,3),"effect_comparison")
     @test !haskey(decision(rec,4),"repeat_confirmation")
     @test group(rec)["confirmed_repeats"] == 2
+    second = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(2) * ".json"))
+    third = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(3) * ".json"))
+    @test second["effect_comparison"]["status"] == "confirmation_without_study"
+    @test third["effect_comparison"]["status"] == "confirmation_without_study"
+    @test second["effect_comparison"]["actual"]["changed"] == false
+    @test third["effect_comparison"]["actual"]["changed"] == true
+    @test isnothing(second["effect_comparison"]["conditional_result"])
+    @test isnothing(third["effect_comparison"]["conditional_result"])
+end
+
+@testset "Transient observation-domain change ends both confirmation components" begin
+    # Defensive controller-boundary fixture: public protocol decoding normally
+    # rejects mixed frame shapes before they reach this dispatch layer.
+    rec,result = online_confirmation_run(;transient_shape=true)
+    first_check = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(1) * ".json"))
+    @test first_check["repeat_confirmation"]["status"] == "interrupted"
+    @test first_check["repeat_confirmation"]["reason"] == "observation_domain_changed"
+    @test first_check["repeat_confirmation"]["confirmed_repeats"] == 0
+    @test first_check["effect_comparison"]["status"] == "scene_boundary"
+    @test getindex.(rec.calls,"id") == [1,2,2,2]
+    @test all(!haskey(decision(rec,step),"repeat_confirmation") for step in 2:4)
+    @test all(!haskey(decision(rec,step),"effect_comparison") for step in 2:4)
+    @test all(decision(rec,step)["reason"] == "test_baseline" for step in 2:4)
+    @test result.effect_confirmations.groups == 1
+    @test result.effect_confirmations.completed == 0
+    @test result.effect_confirmations.unfinished == 1
+    @test group(rec)["remaining"] == 2
+end
+
+@testset "A real one-condition no-change trial receives exactly two core confirmations" begin
+    # ACTION1 first produces a reversible pulse at (0,0). After its confirmations,
+    # ACTION2 changes only (1,1), outside that response footprint. The real
+    # comparison component finds the one-condition ACTION1 test, whose response
+    # is now absent; neither the proposal nor the confirmation group is injected.
+    rec,result = online_confirmation_run(;controlled_absence=true)
+    @test getindex.(rec.calls,"id") == [1,1,1,2,2,2,1,1,1,1]
+    @test decision(rec,7)["effect_comparison"]["stage"] == "one_condition"
+    @test decision(rec,7)["effect_comparison"]["condition"]["pixels"] == 1
+    @test !haskey(decision(rec,7),"repeat_confirmation")
+    absence = TddESCat.read_json(TddESCat.store_path(rec.store,"effect-confirmations","event-7.json"))
+    @test absence["trigger"] == "controlled_absence"
+    @test absence["confirmed_repeats"] == 2
+    @test absence["remaining"] == 0
+    @test absence["status"] == "completed"
+    @test all(!observation["changed"] for observation in absence["observations"])
+    @test decision(rec,8)["repeat_confirmation"]["ordinal"] == 1
+    @test decision(rec,9)["repeat_confirmation"]["ordinal"] == 2
+    @test all(decision(rec,step)["reason"] == "confirm_changed_action" for step in 8:9)
+    @test !haskey(decision(rec,10),"repeat_confirmation")
+    last_confirmation = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(9) * ".json"))
+    @test last_confirmation["effect_comparison"]["judgments"] == ["same_no_change","same_no_change"]
+    @test decision(rec,10)["controlled_response"]["expected"]["changed"] == false
+    last_check = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(10) * ".json"))
+    @test last_check["effect_comparison"]["conditional_result"]["verdict"] == "same_no_change"
+    @test result.effect_confirmations.groups == 3
+    @test result.effect_confirmations.completed == 3
+    @test TddESCat.recover_effect_confirmations!(rec.store,rec.entries).completed == 3
+end
+
+@testset "Metadata-only confirmations verify and withdraw an existing controlled prediction" begin
+    rec,result = online_confirmation_run(;metadata_refutation=true)
+    @test getindex.(rec.calls,"id") == [1,1,1,2,2,2,1,1,1,1,1,1,1]
+    @test decision(rec,10)["controlled_response"]["expected"]["changed"] == false
+    @test !haskey(decision(rec,10),"repeat_confirmation")
+    @test decision(rec,11)["repeat_confirmation"]["ordinal"] == 1
+    @test decision(rec,11)["controlled_response"]["expected"]["changed"] == false
+    @test !haskey(decision(rec,11),"effect_comparison")
+    counterexample = TddESCat.read_json(TddESCat.store_path(rec.store,"checks",TddESCat.command_id(11) * ".json"))
+    @test counterexample["effect_comparison"]["status"] == "confirmation_without_study"
+    @test counterexample["effect_comparison"]["actual"]["changed"] == true
+    @test counterexample["effect_comparison"]["conditional_result"]["verdict"] == "different"
+    @test counterexample["effect_comparison"]["conditional_result"]["pairs"] == ["event-7"]
+    @test decision(rec,12)["repeat_confirmation"]["ordinal"] == 2
+    @test !haskey(decision(rec,12),"controlled_response")
+    @test !haskey(decision(rec,12),"effect_comparison")
+    @test !haskey(decision(rec,13),"controlled_response")
+    @test !haskey(decision(rec,13),"repeat_confirmation")
+    @test result.effect_confirmations.groups == 4
+    @test result.effect_confirmations.completed == 4
+    @test result.effect_confirmations.unfinished == 0
 end

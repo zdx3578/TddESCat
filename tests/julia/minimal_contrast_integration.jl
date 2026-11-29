@@ -35,6 +35,11 @@ end
     @test length(agenda.samples) == 4
     @test TC.relation_history_key(agenda,"new-context",3;scope=TC.RelationHistoryScope(3,false)) ==
         (key,key,key)
+    # A damaged receipt-to-group index must fail closed, rather than promote
+    # the missing group to a fresh independent observation.
+    recorded_group = pop!(agenda.confirmation_groups,3)
+    @test_throws KeyError TC.verified_instance(agenda,single,"new-context",key,3,0)
+    agenda.confirmation_groups[3] = recorded_group
 end
 
 @testset "Cross-object transfer also needs distinct confirmation origins" begin

@@ -211,3 +211,4 @@ end
         @test C.controlled_response(m,first(trial).observation,Dict("id"=>6,"x"=>1,"y"=>1)) === nothing
     end
 end
+
