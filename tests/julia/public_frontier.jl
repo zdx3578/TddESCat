@@ -312,7 +312,7 @@ end
     @test isempty(get(agenda.uses.omissions,route.obligation.target,Dict()))
 end
 
-@testset "A reachable older comparison keeps its turn across newly discovered short routes" begin
+@testset "Controlled comparisons use the shortest confirmed route at equal isolation" begin
     agenda,search = TC.RelationAgenda(),TC.PublicFrontier()
     available = collect(1:4)
     function scene(mark)
@@ -347,9 +347,20 @@ end
     dispatch(scene(7),2)
     reopen(scene(0),3)
     node = TC.frontier_state(agenda,TC.relation_context(current.observation),agenda.previous)
-    older = TC.frontier_path(search,agenda,node;seek_omission=true)
-    @test older.route == [5,6] && older.omission.consumer == 2
-    delete!(agenda.uses.omissions[first(older.target)],older.experiment)
     newer = TC.frontier_path(search,agenda,node;seek_omission=true)
     @test newer.route == [7] && newer.omission.consumer == 4
+    pending = agenda.uses.omissions[first(newer.target)]
+    clean = pending[newer.experiment]
+    mixed = merge(clean,(;isolated=false,uncontrolled=merge(clean.uncontrolled,
+        (;pixel_spans=[(0,0,0,0,1)]))))
+    pending[newer.experiment] = mixed
+    controlled = TC.frontier_path(search,agenda,node;seek_omission=true)
+    @test controlled.route == [5,6] && controlled.omission.consumer == 2
+    @test controlled.omission.isolated && !mixed.isolated
+    pending[newer.experiment] = clean
+    @test TC.frontier_path(search,agenda,node;seek_omission=true).route == [7]
+    delete!(pending,newer.experiment)
+    older = TC.frontier_path(search,agenda,node;seek_omission=true)
+    @test older.route == [5,6] && older.omission.consumer == 2
 end
+

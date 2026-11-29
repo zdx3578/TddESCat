@@ -909,6 +909,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     experiments = ExperimentSchedule()
     intervention_memory = InterventionMemory()
     relations = RelationAgenda()
+    confirmations = start_effect_confirmations!(rec.store)
+    effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
     exploration_frontier = isnothing(rec.limit) ? PublicFrontier(history_widths) : nothing
     responses = ResponseLearning()
@@ -947,7 +949,6 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     spatial = !isnothing(config.planning) && get(config.planning,"autonomous",false) ? SpatialLearning() : nothing
     spatial_origin = isnothing(spatial) ? nothing : relation_context(rec.observation)
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
-    effect_comparisons = frozen ? nothing : EffectComparisons()
     relation_tasks = !frozen && !isnothing(visual) && relation_goals
     goal = composing ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
@@ -972,6 +973,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         end
         decision_started = time_ns()
         obs = rec.observation
+        confirmation_origin = confirmations.pending
+        confirmation = repeat_confirmation_candidate!(confirmations,obs,rec.before_ref)
+        persist_pending_confirmation!(rec.store,confirmations,confirmation_origin)
+        if !isnothing(confirmation_origin) && isnothing(confirmation) && !isnothing(effect_comparisons)
+            effect_comparisons.pending = nothing
+        end
         meter_context!(measurement,obs)
         meters = collect(values(measurement.bindings))
         obs.state == "WIN" && break
@@ -980,9 +987,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         failed && isnothing(retry) && break
         exhausted = !isnothing(visual) && !isnothing(visual.resource) &&
             read_meter(last(obs.frames),visual.resource) == 0
-        confirming = !isnothing(effect_comparisons) && !isnothing(effect_comparisons.pending)
-        if failed || (exhausted && !confirming)
+        if failed || (exhausted && isnothing(confirmation))
             failed || may_retry_visual_attempt!(visual,spatial,obs.levels_completed) || break
+            persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,"public_reset"))
             reset = reset!(rec,obs.game_id)
             reset["completion"] == "confirmed" || break
             event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
@@ -1034,7 +1041,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if composing && isnothing(goal)
             goal = bind_observed_goal(last(obs.frames),config.planning["goal"])
         end
-        !isnothing(goal) && goal_truth(goal,last(obs.frames)) == proven && break
+        isnothing(confirmation) && !isnothing(goal) && goal_truth(goal,last(obs.frames)) == proven && break
         programs_pending = !isempty(knowledge.programs)
         object_probes = !isnothing(visual) && !composing && 6 in obs.available_actions
         relation_tasks && knowledge.receipt.event != rec.before_ref &&
@@ -1044,7 +1051,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             backend=role_backend,snapshot=rec.before_ref)
         guard_source = GuardQueryFrame(rec.before_ref,last(obs.frames))
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
-            guard_source,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition)
+            guard_source,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
+            required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         decision = merge(decision,(;condition_view))
@@ -1054,7 +1062,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         item = first(decision.ranked)
         policy_note = nothing
         goal_cursor = nothing
-        if composing
+        if composing && isnothing(confirmation)
             selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;meters)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
@@ -1065,7 +1073,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             goal_cursor = selection.cursor
             policy_note = selection.note
             goal_pending = nothing
-        elseif !isnothing(continuation)
+        elseif isnothing(confirmation) && !isnothing(continuation)
             restored = recheck_condition_plan(knowledge,continuation,decision.ranked)
             policy_note = Dict("operation"=>"revalidate_suffix","status"=>restored.status,
                 "parent_command"=>continuation.command,"action"=>continuation.target.action)
@@ -1077,11 +1085,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         learned_goal = if relation_goals && !isnothing(visual)
             learned_advancement(visual,obs.action["id"],rec.before_ref)
         end
-        selected_policy = isnothing(pending_policy) ? active_policy(knowledge.policies,learned_goal) : nothing
+        selected_policy = isnothing(confirmation) && isnothing(pending_policy) ? active_policy(knowledge.policies,learned_goal) : nothing
         if !isnothing(selected_policy) && selected_policy.policy.definition in blocked_policies
             selected_policy = nothing
         end
-        spatial_choice = if !isnothing(spatial)
+        spatial_choice = if isnothing(confirmation) && !isnothing(spatial)
             planned = autonomous_visual_plan(visual,spatial,obs,decision,rec.before_ref;
                 goal=learned_goal,relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,
                 refuted=policy_counterexample)
@@ -1090,10 +1098,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         spatial_baseline = spatial_choice
         baseline_action = isnothing(spatial_choice) ? item.action : Dict("id"=>spatial_choice.id)
         continuing_contact = false
-        contact_domain = if relation_goals && !isnothing(spatial) && programs_pending
+        contact_domain = if isnothing(confirmation) && relation_goals && !isnothing(spatial) && programs_pending
             contact_goal_domain(visual,spatial,obs)
         end
-        if !isnothing(contact_pending)
+        if isnothing(confirmation) && !isnothing(contact_pending)
             verified_contact = planned_contact_step(contact_domain,contact_pending,obs,rec.before_ref)
             if !isnothing(verified_contact)
                 spatial_choice = verified_contact
@@ -1107,7 +1115,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         program_forecast = nothing
         previous_program = program_cursor
         program_attempt = nothing
-        if programs_pending
+        if programs_pending && isnothing(confirmation)
             constrained = composing || !isnothing(spatial)
             remaining = remaining_public_actions(rec)
             primitive_limit = isnothing(goal_cursor) ? remaining :
@@ -1190,13 +1198,13 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
         tasks_started = time_ns()
-        intervention = if object_probes
+        intervention = if object_probes && isnothing(confirmation)
             choose_intervention(intervention_memory,click_scene,obs,decision.ranked,attempts;
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view)
         end
-        experiment = if !frozen && !composing
+        experiment = if isnothing(confirmation) && !frozen && !composing
             if object_probes
                 mixed_prefix_experiment(experiments,obs.levels_completed,obs.available_actions,history)
             elseif isnothing(program_cursor) && isnothing(spatial_choice)
@@ -1205,18 +1213,18 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
         context = relation_tasks ? relation_context(obs) : nothing
-        relation_choice = if relation_tasks
+        relation_choice = if relation_tasks && isnothing(confirmation)
             proposed = relation_experiment(relations,obs,decision,intervention,context;meters,
                 uncertainty=circuit_experiment_scores(responses,relations),circuit_ref=responses.scope,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed),
                 frontier=exploration_frontier)
             isnothing(proposed) ? partition_experiment(relations,click_scene,obs,context,knowledge.receipt) : proposed
         end
-        relation_policy = if relation_tasks && isnothing(relations.restart)
+        relation_policy = if isnothing(confirmation) && relation_tasks && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_choice)
         end
-        policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
+        policy_gap = if isnothing(confirmation) && !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
             policy_interface_gap(prior,obs,decision,relations)
         end
@@ -1232,16 +1240,16 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             isnothing(relation_policy_cursor)
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
         comparison = isnothing(effect_comparisons) ? nothing :
-            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context)
+            next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
         arbitration = task_arbitration(item,spatial_choice,intervention,relation_choice,experiment;
-            program=!isnothing(program_cursor),continuing_contact,
+            program=isnothing(confirmation) && !isnothing(program_cursor),continuing_contact,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
-            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,comparison)
+            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,comparison)
         prediction_started = time_ns()
         selected = arbitration.choice
-        selected.source == :effect_comparison || (comparison = nothing)
+        selected.source in (:effect_comparison,:repeat_confirmation) || (comparison = nothing)
         comparison_task = isnothing(comparison) ? nothing : comparison_record(comparison,obs)
         program_selected = selected.source == :program
         if program_selected
@@ -1257,7 +1265,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             program_forecast = nothing
         end
         isnothing(arbitration.frontier_task) || (relation_choice = arbitration.frontier_task)
-        if selected.action != item.action || selected.source in (:spatial,:intervention,:relation,:relation_policy,:effect_comparison)
+        if selected.action != item.action || selected.source in (:spatial,:intervention,:relation,:relation_policy,:repeat_confirmation,:effect_comparison)
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
                 decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
@@ -1278,6 +1286,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             goal_cursor = nothing
         end
         selected.source == :experiment || (experiment = nothing)
+        selected.source in (:repeat_confirmation,:effect_comparison) && (intervention = nothing)
         !isnothing(intervention) && selected.action == intervention.action || (intervention = nothing)
         object_probes && (intervention = executed_intervention(intervention,click_scene,item.action))
         intervention_goal = isnothing(intervention) ? nothing : intervention.goal
@@ -1386,7 +1395,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
         id = command_id(rec.next_sequence)
-        plan = composing || program_selected || !isnothing(comparison) || isnothing(config.planning) || isnothing(item.follow) ? nothing :
+        plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || program_selected || isnothing(config.planning) || isnothing(item.follow) ? nothing :
             propose_condition_plan(item,id)
         if !isnothing(plan)
             policy_note = Dict("operation"=>"freeze_projected_policy","status"=>"ready",
@@ -1412,11 +1421,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
         comparisons = [(;row.action,row.role_comparisons) for row in decision.ranked if !isempty(row.role_comparisons)]
         isempty(comparisons) || (decision_record["competing_bindings"] = comparisons)
-        isnothing(policy_note) || (decision_record["policy"] = policy_note)
-        isnothing(task) || (decision_record["relation_task"] = task)
+        selected.source == :repeat_confirmation && (decision_record["repeat_confirmation"] = confirmation)
         if !isnothing(comparison_task)
             decision_record["effect_comparison"] = merge(comparison_task,(;baseline=arbitration.without_comparison.action))
         end
+        isnothing(policy_note) || (decision_record["policy"] = policy_note)
+        isnothing(task) || (decision_record["relation_task"] = task)
         if relation_tasks
             decision_record["grounding_read"] = (event=knowledge.receipt.event,
                 response_blob=entry.event["response_blob"])
@@ -1478,7 +1488,11 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         start = time_ns()
         command = submit_action!(rec,item.action["id"];args...,prediction)
         elapsed = (time_ns() - start)/1e9
-        command["completion"] == "confirmed" || break
+        if command["completion"] != "confirmed"
+            persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,
+                command["completion"];command=command["command_id"],status=:blocked))
+            break
+        end
         program_selected && !isnothing(program_attempt) && push!(program_attempts,program_attempt)
         if !isnothing(relation_policy)
             scope = relation_policy.cursor.policy.body["scope"]
@@ -1490,6 +1504,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         ready_at = time_ns()
         event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
         resulting = (; event,observation=rec.observation)
+        confirmation_feedback = observe_effect_confirmation!(confirmations,entry,resulting,item.action;
+            selected=selected.source == :repeat_confirmation ? confirmation : nothing)
+        persist_effect_confirmation!(rec.store,confirmation_feedback)
         register_evidence_obligation!(rec.store,resulting;frozen)
         if relation_tasks
             record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"])
@@ -1565,7 +1582,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 effects,groups=after_groups)
         relation_feedback = if relation_tasks
             observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
-                relation_proposal;groups=decision.groups,after_groups,after_regions)
+                relation_proposal;groups=decision.groups,after_groups,after_regions,
+                confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
             finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
             if !isnothing(exploration_frontier)
                 refined = frontier_observe!(exploration_frontier,relations)
@@ -1696,9 +1714,15 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if !isnothing(policy_result) && policy_result.result ∉ (:awaiting_visible_result,:continue)
             pending_policy = nothing
         end
-        comparison_feedback = isnothing(effect_comparisons) ? nothing :
+        comparison_feedback = if !isnothing(effect_comparisons) &&
+                !(selected.source == :repeat_confirmation && isnothing(comparison))
             settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining_public_actions(rec),
                 context=comparison_context,local_checks=comparison_local_checks(relation_proposal,relation_feedback))
+        end
+        if !isnothing(effect_comparisons) && !isnothing(confirmation_feedback) &&
+                confirmation_feedback.status != "pending" && confirmation_feedback.remaining > 0
+            effect_comparisons.pending = nothing
+        end
         atomic_json(store_path(rec.store,"checks",id * ".json"),
             Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
                 "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
@@ -1708,7 +1732,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment),
                 "policy"=>policy_note,"program"=>program_note,"projection"=>projection_feedback,
                 "task_feedback"=>advancement_feedback(task,entry,resulting,contact_feedback),
-                "intervention_feedback"=>intervention_feedback,"effect_comparison"=>comparison_feedback,
+                "intervention_feedback"=>intervention_feedback,
+                "repeat_confirmation"=>confirmation_feedback,
+                "effect_comparison"=>comparison_feedback,
                 "public_relation_feedback"=>relation_feedback,
                 "observed_condition_revisions"=>observed_condition_revisions,
                 "relation_policy_feedback"=>relation_policy_feedback,"relation_policy_invalidations"=>policy_conflicts,
@@ -1793,6 +1819,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
     end
+    stop_reason = rec.frozen ? "session_quarantined" : !public_budget_available(rec) ? "public_action_limit" : "online_loop_stopped"
+    persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,stop_reason;status=:blocked))
     if !isnothing(spatial) && !rec.frozen && !isnothing(rec.card_id)
         close_scorecard!(rec)
     end
@@ -1845,7 +1873,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         levels_completed=rec.observation.levels_completed, win_levels=rec.observation.win_levels,
         frozen_before=frozen_version, frozen_after=after_version, consumed_definition_depth=consumed_depth,
         pending_learning_events=final.pending,pending_program_jobs=pending_program_jobs(rec.store),
-        projection_scopes,sequence)
+        projection_scopes,sequence,effect_confirmations=(groups=length(confirmations.groups),
+            completed=Base.count(g->g.status == :completed,values(confirmations.groups)),
+            unfinished=Base.count(g->g.status != :completed,values(confirmations.groups))))
     composing || return outcome
     truth = isnothing(goal) ? unknown_truth : goal_truth(goal,last(rec.observation.frames))
     return merge(outcome,(goal=truth == proven ? "observed" : truth == disproven ? "not_reached" : "unknown",))
@@ -1855,6 +1885,7 @@ function recover_learning!(store, config, repo_root)
     config.learning === nothing && error("The run does not have a learning policy")
     session = read_json(store_path(store,"learning","session.json"))
     sources = recover_run(store)
+    recover_effect_confirmations!(store,sources)
     prior = prior_trials(config)
     knowledge = OnlineKnowledge()
     append!(knowledge.trials,prior.trials)
@@ -1950,3 +1981,4 @@ function recover_learning!(store, config, repo_root)
     end
     return (;pending=summarize_learning!(store),programs=pending_program_jobs(store))
 end
+

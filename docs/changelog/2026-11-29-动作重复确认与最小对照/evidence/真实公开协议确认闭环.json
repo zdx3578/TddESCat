@@ -1,0 +1,261 @@
+{
+  "scope": "local_public_http_dispatch_and_recovery",
+  "no_remote_game_access": true,
+  "production_transport": true,
+  "production_collector": true,
+  "independent_raw_receipt_audit": true,
+  "cases": [
+    {
+      "mode": "click-once",
+      "wire_commands": 7,
+      "actual_actions_executed": 4,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-d4fd13ff092342d0-c000000003",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "confirmations": [
+              "e-d4fd13ff092342d0-c000000004",
+              "e-d4fd13ff092342d0-c000000005"
+            ],
+            "before_events": [
+              "e-d4fd13ff092342d0-c000000002",
+              "e-d4fd13ff092342d0-c000000003",
+              "e-d4fd13ff092342d0-c000000004"
+            ],
+            "changed": [
+              true,
+              false,
+              false
+            ],
+            "status": "completed"
+          },
+          {
+            "origin": "e-d4fd13ff092342d0-c000000006",
+            "action": {
+              "id": 6,
+              "x": 1,
+              "y": 0
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-d4fd13ff092342d0-c000000005"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "interrupted",
+            "reason": "terminal"
+          }
+        ],
+        "ordinary_events": 4,
+        "completed_groups": 1,
+        "unfinished_groups": 0
+      }
+    },
+    {
+      "mode": "click-always",
+      "wire_commands": 7,
+      "actual_actions_executed": 4,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-e3b2998a91f53f16-c000000003",
+            "action": {
+              "id": 6,
+              "x": 0,
+              "y": 0
+            },
+            "confirmations": [
+              "e-e3b2998a91f53f16-c000000004",
+              "e-e3b2998a91f53f16-c000000005"
+            ],
+            "before_events": [
+              "e-e3b2998a91f53f16-c000000002",
+              "e-e3b2998a91f53f16-c000000003",
+              "e-e3b2998a91f53f16-c000000004"
+            ],
+            "changed": [
+              true,
+              true,
+              true
+            ],
+            "status": "completed"
+          },
+          {
+            "origin": "e-e3b2998a91f53f16-c000000006",
+            "action": {
+              "id": 6,
+              "x": 1,
+              "y": 0
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-e3b2998a91f53f16-c000000005"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "interrupted",
+            "reason": "terminal"
+          }
+        ],
+        "ordinary_events": 4,
+        "completed_groups": 1,
+        "unfinished_groups": 0
+      }
+    },
+    {
+      "mode": "transient",
+      "wire_commands": 7,
+      "actual_actions_executed": 4,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-801e28737ef109b6-c000000003",
+            "action": {
+              "id": 1
+            },
+            "confirmations": [
+              "e-801e28737ef109b6-c000000004",
+              "e-801e28737ef109b6-c000000005"
+            ],
+            "before_events": [
+              "e-801e28737ef109b6-c000000002",
+              "e-801e28737ef109b6-c000000003",
+              "e-801e28737ef109b6-c000000004"
+            ],
+            "changed": [
+              true,
+              false,
+              false
+            ],
+            "status": "completed"
+          },
+          {
+            "origin": "e-801e28737ef109b6-c000000006",
+            "action": {
+              "id": 2
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-801e28737ef109b6-c000000005"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "interrupted",
+            "reason": "terminal"
+          }
+        ],
+        "ordinary_events": 4,
+        "completed_groups": 1,
+        "unfinished_groups": 0
+      }
+    },
+    {
+      "mode": "terminal",
+      "wire_commands": 5,
+      "actual_actions_executed": 2,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-9382a1929f2c1b58-c000000003",
+            "action": {
+              "id": 1
+            },
+            "confirmations": [
+              "e-9382a1929f2c1b58-c000000004"
+            ],
+            "before_events": [
+              "e-9382a1929f2c1b58-c000000002",
+              "e-9382a1929f2c1b58-c000000003"
+            ],
+            "changed": [
+              true,
+              true
+            ],
+            "status": "interrupted",
+            "reason": "terminal"
+          }
+        ],
+        "ordinary_events": 2,
+        "completed_groups": 0,
+        "unfinished_groups": 0
+      }
+    },
+    {
+      "mode": "unavailable",
+      "wire_commands": 5,
+      "actual_actions_executed": 2,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-257dc7c5224782dd-c000000003",
+            "action": {
+              "id": 1
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-257dc7c5224782dd-c000000002"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "interrupted",
+            "reason": "action_unavailable"
+          },
+          {
+            "origin": "e-257dc7c5224782dd-c000000004",
+            "action": {
+              "id": 2
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-257dc7c5224782dd-c000000003"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "interrupted",
+            "reason": "terminal"
+          }
+        ],
+        "ordinary_events": 2,
+        "completed_groups": 0,
+        "unfinished_groups": 0
+      }
+    },
+    {
+      "mode": "unknown-response",
+      "wire_commands": 4,
+      "actual_actions_executed": 2,
+      "audit": {
+        "groups": [
+          {
+            "origin": "e-2b8189e1eecbbc19-c000000003",
+            "action": {
+              "id": 1
+            },
+            "confirmations": [],
+            "before_events": [
+              "e-2b8189e1eecbbc19-c000000002"
+            ],
+            "changed": [
+              true
+            ],
+            "status": "outcome_unknown",
+            "unknown_command": "c000000004"
+          }
+        ],
+        "ordinary_events": 1,
+        "completed_groups": 0,
+        "unfinished_groups": 1
+      }
+    }
+  ]
+}

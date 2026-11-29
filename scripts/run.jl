@@ -68,9 +68,10 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             rec.frozen || isnothing(rec.card_id) || close_scorecard!(rec)
         end
         events = recover_run(store)
+        confirmation_audit = TddESCat.recover_effect_confirmations!(store,events)
         sequence = isnothing(learned) ? nothing : learned.sequence
         output = (recorded=length(events), requested_game_id=game_id, quarantined=rec.frozen, learned,
-            prior_publication=prepared, sequence)
+            prior_publication=prepared, sequence,effect_confirmation_audit=confirmation_audit)
         TddESCat.atomic_json(TddESCat.store_path(store, "public-run.json"), output)
         return output
     end
@@ -79,24 +80,56 @@ end
 function explore!(rec)
     attempts = zeros(Int, 7)
     click_cursor = 0
+    confirmations = TddESCat.start_effect_confirmations!(rec.store)
+    entry = (event=TddESCat.read_json(TddESCat.store_path(rec.store,"events",rec.before_ref * ".json")),
+        observation=rec.observation)
     while TddESCat.public_budget_available(rec) && !rec.frozen
         obs = rec.observation
+        origin = confirmations.pending
+        confirmation = TddESCat.repeat_confirmation_candidate!(confirmations,obs,rec.before_ref)
+        TddESCat.persist_pending_confirmation!(rec.store,confirmations,origin)
         available = obs.available_actions
         if isempty(available) || obs.state in ("WIN", "GAME_OVER")
             break
         end
-        id = first(sort(available; by=candidate -> (attempts[candidate], candidate)))
-        xy = id == 6 ? (x=mod(click_cursor, 64), y=mod(div(click_cursor, 64), 64)) : (;)
+        action = if isnothing(confirmation)
+            selected = first(sort(available; by=candidate -> (attempts[candidate], candidate)))
+            selected == 6 ? Dict("id"=>6,"x"=>mod(click_cursor,64),"y"=>mod(div(click_cursor,64),64)) :
+                Dict("id"=>selected)
+        else
+            copy(confirmation.action)
+        end
+        id = action["id"]
+        xy = id == 6 ? (x=action["x"],y=action["y"]) : (;)
         command = TddESCat.command_id(rec.next_sequence)
         decision = Dict("schema_version" => 1, "command_id" => command,
-            "before_ref" => rec.before_ref, "reason" => "least_attempted_public_action",
-            "available_actions" => available, "action" => merge((id=id,), xy))
+            "before_ref" => rec.before_ref,
+            "reason" => isnothing(confirmation) ? "least_attempted_public_action" : "confirm_changed_action",
+            "available_actions" => available, "action" => copy(action))
+        isnothing(confirmation) || (decision["repeat_confirmation"] = confirmation)
         TddESCat.atomic_json(TddESCat.store_path(rec.store, "decisions", command * ".json"), decision)
         result = submit_action!(rec, id; xy...)
-        result["completion"] == "confirmed" || break
+        if result["completion"] != "confirmed"
+            TddESCat.persist_effect_confirmation!(rec.store,
+                TddESCat.interrupt_effect_confirmation!(confirmations,result["completion"];
+                    command=result["command_id"],status=:blocked))
+            break
+        end
+        after = (event=TddESCat.read_json(TddESCat.store_path(rec.store,"events",rec.before_ref * ".json")),
+            observation=rec.observation)
+        feedback = TddESCat.observe_effect_confirmation!(confirmations,entry,after,action;selected=confirmation)
+        TddESCat.persist_effect_confirmation!(rec.store,feedback)
+        TddESCat.atomic_json(TddESCat.store_path(rec.store,"checks",command * ".json"),
+            (;event_ref=rec.before_ref,action=copy(action),repeat_confirmation=feedback))
         attempts[id] += 1
-        id == 6 && (click_cursor += 1)
+        # Repeating the same click does not visit the next untested coordinate.
+        id == 6 && isnothing(confirmation) && (click_cursor += 1)
+        entry = after
     end
+    reason = rec.frozen ? "session_quarantined" :
+        !TddESCat.public_budget_available(rec) ? "public_action_limit" : "collection_loop_stopped"
+    TddESCat.persist_effect_confirmation!(rec.store,
+        TddESCat.interrupt_effect_confirmation!(confirmations,reason;status=:blocked))
 end
 
 function main(args)
@@ -159,3 +192,4 @@ end
 if abspath(PROGRAM_FILE) == (@__FILE__)
     exit(main(ARGS))
 end
+

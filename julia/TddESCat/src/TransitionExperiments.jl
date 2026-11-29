@@ -239,3 +239,4 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     return (;checks,learned,witnessed)
 end
+

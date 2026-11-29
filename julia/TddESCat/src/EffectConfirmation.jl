@@ -103,11 +103,19 @@ function comparison_proposal(series,stage,key;condition=nothing)
     return (;series,action=concrete_action(key),stage,ordinal,condition)
 end
 
-function next_effect_comparison(memory,obs,groups;context)
+function next_effect_comparison(memory,obs,groups;context,confirmation)
     series = memory.pending
     if !isnothing(series)
+        # The lifecycle owner alone authorizes another public repeat. This
+        # component retains response judgments and proposes later contrasts.
+        isnothing(confirmation) && return nothing
+        confirmation.origin == series.reads[2] &&
+            action_key(confirmation.action) == series.action &&
+            confirmation.ordinal == length(series.judgments)+1 ||
+            error("Response comparison does not match its authorized confirmation")
         return comparison_proposal(series,:repeat,series.action)
     end
+    isnothing(confirmation) || return nothing
     best = nothing
     frame = last(obs.frames)
     for study in memory.completed
@@ -252,3 +260,4 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,matched_local=sort!(collect(shared)),
         twice_supported_local=repeats == 2 ? sort!(collect(series.local_candidates)) : String[])
 end
+

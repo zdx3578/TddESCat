@@ -313,6 +313,16 @@ function omission_evidence_refs(agenda,obligation)
     return unique([ref for i in unique(sources) for ref in relation_refs(agenda.samples[i])])
 end
 
+"""Rank observed contrasts; fewer changed pixels do not prove causal isolation."""
+function omission_priority(trial)
+    uncontrolled = trial.uncontrolled
+    action_changes = length(uncontrolled.available_added) + length(uncontrolled.available_removed)
+    pixel_changes = sum(span[3]-span[2]+1 for span in uncontrolled.pixel_spans;init=0)
+    return (!trial.isolated,action_changes,pixel_changes,length(trial.candidates))
+end
+
+omission_order(action,trial) = (omission_priority(trial),trial.consumer,trial.writer,trial.output_port,action)
+
 # Exact source supports are lookup keys; a protected pixel is never considered an
 # external change. Keep the original public frame only once per source record.
 function index_rebound_omission!(agenda,trial,reference,action,groups)
@@ -370,9 +380,11 @@ function rebound_omission_experiment(agenda,obs,decision,context)
     isnothing(groups) && (groups=public_components(last(obs.frames)))
     matched=[record for shape in groups for record in get(by_role,shape,())]
     isempty(matched) && return nothing
-    sort!(matched;by=r->(r.trial.consumer,r.trial.writer,r.action))
+    sort!(matched;by=r->omission_order(r.action,r.trial))
     seen_groups=Set(groups)
     frame=last(obs.frames)
+    best=nothing
+    best_order=nothing
     for record in matched
         trial=record.trial
         # An exact trial remains available through the original scheduler.
@@ -414,16 +426,20 @@ function rebound_omission_experiment(agenda,obs,decision,context)
             before=current,history_width=scope.width,history_receipts=scope.receipts))
         indices=[sources;latest]
         reads=unique([omission_evidence_refs(agenda,trial);relation_ref.(agenda.samples[indices]);current])
-        return (;action=concrete_action(record.action),intent=:test_rebound_omission,tests=NamedTuple[],reads,obligation,
-            rebound_check=check)
+        order=omission_order(record.action,obligation)
+        if isnothing(best_order) || order < best_order
+            best=(;action=concrete_action(record.action),intent=:test_rebound_omission,tests=NamedTuple[],reads,obligation,
+                rebound_check=check)
+            best_order=order
+        end
     end
-    return nothing
+    return best
 end
 
 function omitted_preparation_experiment(agenda,obs,decision,context)
     pending = get(agenda.uses.omissions,context,nothing)
     isnothing(pending) && return nothing
-    for (action,obligation) in sort!(collect(pending);by=item->last(item).consumer)
+    for (action,obligation) in sort!(collect(pending);by=item->omission_order(first(item),last(item)))
         compatible_omission_history(agenda,context,agenda.previous,obligation) || continue
         source = agenda.samples[obligation.consumer]
         action[1] in obs.available_actions || continue
@@ -554,3 +570,4 @@ function record_relation_use!(agenda,index,before,after,proposal,contract,feedba
         unresolved_conditions,ambiguous_omission,proposed_omissions=omissions.proposed,
         confounded_omissions=omissions.confounded)
 end
+

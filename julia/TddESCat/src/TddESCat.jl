@@ -14,6 +14,7 @@ include("ComputeBridge.jl")
 include("FactorRankAdapter.jl")
 include("ConstraintAdapter.jl")
 include("Evidence.jl")
+include("ActionConfirmation.jl")
 include("Contexts.jl")
 include("Grounding.jl")
 include("PhaseCheck.jl")
@@ -92,3 +93,4 @@ export historical_program, render_term, schema_context
 export LibrarySnapshot, freeze_stitch_job, read_stitch_rounds, publish_library
 
 end
+

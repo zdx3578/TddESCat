@@ -1,317 +1,283 @@
-"""Replay confirmed public commands and independently check change-triggered experiments."""
+"""Audit fixed two-repeat confirmation from public requests and raw receipts.
+
+The audit is independent of the solver's group counters.  It reconstructs groups
+from confirmed events, compares actual requests, and treats an unfinished capture
+as pending rather than as a passed confirmation.  The module uses the standard
+library so a captured run can be checked without Julia or the game toolkit.
+"""
 
 import argparse
-from collections import Counter
-from hashlib import sha256
 import json
-import tomllib
+from hashlib import sha256
 from pathlib import Path
 
-from scripts.check_v13_process import (
-    check_command_binding,
-    load,
-    public_response,
-    require,
-)
-from tests.bench.public_coverage import parameter_key
-from tests.bench.replay_competing_pointer import components, translated
-from tests.bench.replay_endpoint_predictions import check_endpoint_pixels
+
+TERMINAL = {"WIN", "GAME_OVER"}
 
 
-def pixel_response(before, after):
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def changed(before, after):
+    """Include transient frames, not just the final image."""
     previous = before["frame"][-1]
-    added = sorted(set(after["available_actions"]) - set(before["available_actions"]))
-    removed = sorted(set(before["available_actions"]) - set(after["available_actions"]))
-    stream = bytearray()
-    origin = None
     for frame in after["frame"]:
-        if (len(frame), len(frame[0])) != (len(previous), len(previous[0])):
-            return dict(
-                changed=True, pattern=None, origin=None, gained=added, lost=removed
-            )
-        phase = bytearray()
-        for x in range(len(frame[0])):
-            for y in range(len(frame)):
-                left, right = previous[y][x], frame[y][x]
-                if left == right:
-                    continue
-                if origin is None:
-                    origin = [x, y]
-                phase.extend((x - origin[0] + 64, y - origin[1] + 64, left, right))
-        if phase:
-            stream.append(0)
-            stream.extend(phase)
+        if frame != previous:
+            return True
         previous = frame
-    return dict(
-        changed=bool(stream or added or removed),
-        pattern=sha256(stream).hexdigest(),
-        origin=origin or [0, 0],
-        gained=added,
-        lost=removed,
-    )
-
-
-def judge(expected, actual):
-    if not actual["changed"]:
-        return "no_change"
-    if None in (actual["pattern"], expected["pattern"]):
-        return "unresolved"
-    if any(expected[k] != actual[k] for k in ("pattern", "gained", "lost")):
-        return "different"
-    if "rebound_origin" in expected:
-        if expected["rebound_origin"] == actual["origin"]:
-            return "matches_rebound"
-        return (
-            "same_fixed_response"
-            if expected["origin"] == actual["origin"]
-            else "other_displacement"
-        )
     return (
-        "same_at_origin" if expected["origin"] == actual["origin"] else "same_displaced"
+        any(before[key] != after[key] for key in ("state", "levels_completed", "win_levels"))
+        or set(before["available_actions"]) != set(after["available_actions"])
     )
 
 
-def verify_operand(trial, source, before):
-    prior_action, origin_frame, available = source
-    frame = before["frame"][-1]
-    stage = trial["stage"]
-    key = parameter_key(trial["action"])
-    require(
-        parameter_key(trial["source_action"]) == prior_action, "Wrong source binding"
-    )
-    if stage == "repeat":
-        require(key == prior_action, "Repeat changed action or coordinates")
-        return
-    require(
-        set(available) == set(before["available_actions"]),
-        "Action domain changed in controlled probe",
-    )
-    if stage == "one_condition":
-        require(
-            key == prior_action
-            and len(frame) == len(origin_frame)
-            and len(frame[0]) == len(origin_frame[0]),
-            "Condition probe changed binding or domain",
-        )
-        changed = {
-            (x, y)
-            for y, row in enumerate(frame)
-            for x, v in enumerate(row)
-            if v != origin_frame[y][x]
-        }
-        condition = trial["condition"]
-        point = tuple(condition["point"])
-        require(
-            point in changed and len(changed) == condition["pixels"],
-            "Wrong size of external change",
-        )
-        require(
-            all(
-                [origin_frame[y][x], frame[y][x]] == condition["pigments"]
-                for x, y in changed
-            ),
-            "External change has multiple pigment pairs",
-        )
-        if len(changed) > 1:
-            require(
-                all(
-                    any(cells == changed for _, cells in components(f))
-                    for f in (frame, origin_frame)
-                ),
-                "Multiple changed regions",
-            )
-        if key[0] == 6:
-            bound = [
-                next((c for c in components(f) if key[1:] in c[1]), None)
-                for f in (origin_frame, frame)
-            ]
-            require(
-                bound[0] is not None and bound[0] == bound[1], "Clicked role changed"
-            )
-    elif stage == "other_binding":
-        require(
-            key[0] == prior_action[0] == 6
-            and key != prior_action
-            and frame == origin_frame,
-            "Transfer changed both scene and binding",
-        )
-        groups = components(frame)
-        color, cells = next(g for g in groups if prior_action[1:] in g[1])
-        delta = key[1] - prior_action[1], key[2] - prior_action[2]
-        require(
-            (color, translated(cells, delta)) in groups,
-            "Transfer used a different relative click or appearance",
-        )
-    else:
-        raise ValueError(f"Unknown comparison stage {stage}")
+def boundary(before, after):
+    if after["state"] in TERMINAL:
+        return "terminal"
+    if before["guid"] != after["guid"]:
+        return "guid_changed"
+    if before["game_id"] != after["game_id"]:
+        return "game_changed"
+    if before["levels_completed"] != after["levels_completed"]:
+        return "level_changed"
+    if after.get("full_reset", False):
+        return "full_reset"
+    shape = lambda frame: (len(frame), len(frame[0]))
+    if any(shape(frame) != shape(before["frame"][-1]) for frame in after["frame"]):
+        return "frame_shape_changed"
+    return None
 
 
-def audit(public):
-    previous = pending = None
-    processed = set()
-    responses, sources = {}, {}
-    local_matches = set()
-    execution = tomllib.loads((public / "agent.toml").read_text())["execution"]
-    resets = 0
-    counters = Counter()
-    for path in sorted(
-        (public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c", 1)[1])
-    ):
-        event = load(path)
-        ref = event["event_id"]
-        action = parameter_key(event["action"])
-        obs = public_response(public, event)
-        check_command_binding(public, event, obs["game_id"])
-        require(
-            event["before_ref"] == (previous[0] if previous else None),
-            f"Broken history {ref}",
-        )
-        if action == (0,):
-            resets += 1
-            require(pending is None, f"Unexpected RESET during repeats {ref}")
-            processed.add(ref)
-            previous = ref, obs
-            continue
-        name = event["command_ref"] + ".json"
-        before = previous[1]
-        decision = load(public / "decisions" / name)
-        checks = load(public / "checks" / name)
-        trial = decision.get("effect_comparison")
-        result = checks["effect_comparison"]
-        require(
-            checks["event_ref"] == ref
-            and decision["before_ref"] == previous[0]
-            and decision["action"] == checks["action"] == event["action"],
-            f"Action mismatch {ref}",
-        )
-        stage = trial["stage"] if trial else "seed"
-        counters["actions"] += 1
-        counters[stage] += 1
-        require(
-            (stage == "repeat") == (pending is not None),
-            f"Unexpected/missing repeat {ref}",
-        )
-        if pending is not None:
-            seed, key, ordinal = pending
-            require(
-                (trial["seed"], action, trial["ordinal"]) == (seed, key, ordinal),
-                f"Wrong repeat {ref}",
-            )
-        if trial:
-            verify_operand(trial, sources[trial["seed"]], before)
-            require(
-                trial["seed"] in processed and set(trial["reads"]) <= processed,
-                f"Future read {ref}",
-            )
-            prediction = load(public / "predictions" / name)
-            require(
-                prediction["created_before_command"]
-                == {"sequence": event["sequence"], "command_id": event["command_ref"]}
-                and prediction["action"] == event["action"]
-                and set(trial["reads"]) <= set(prediction["event_reads"])
-                and prediction["predicted_values"]["repeat-response"]
-                == trial["expected"],
-                f"Unbound forecast {ref}",
-            )
-            if stage == "repeat":
-                relation = (checks.get("public_relation_feedback") or {}).get(
-                    "feedback"
-                ) or {}
-                supported = set()
-                for test in relation.get("transition_checks", []):
-                    if (
-                        test["key"] not in trial["local_candidates"]
-                        or test["status"] != "established"
-                    ):
-                        continue
-                    claim = prediction["predicted_values"].get(
-                        "endpoint-" + test["key"]
-                    )
-                    if (
-                        claim
-                        and claim["known"] == claim["total"]
-                        and check_endpoint_pixels(
-                            before["frame"][-1], obs["frame"], claim, test
-                        )
-                    ):
-                        supported.add(test["key"])
-                local_matches = supported if ordinal == 1 else local_matches & supported
-            source = responses[trial["seed"]]
-            require(
-                all(source[k] == trial["expected"][k] for k in source),
-                f"Source response differs {ref}",
-            )
-            counters["changed_arbitration"] += trial["baseline"] != trial["action"]
-        terminal = (
-            before["guid"] != obs["guid"]
-            or before["levels_completed"] != obs["levels_completed"]
-            or before["state"] != "NOT_FINISHED"
-            or obs["state"] != "NOT_FINISHED"
-            or obs.get("full_reset") is True
-        )
-        if terminal:
-            require(
-                result["status"] == "scene_boundary", f"Crossed a scene boundary {ref}"
-            )
-            pending = None
-        else:
-            actual = pixel_response(before, obs)
-            responses[ref] = actual
-            sources[ref] = action, before["frame"][-1], before["available_actions"]
-            verdict = judge(trial["expected"], actual) if trial else "unjudged"
-            require(
-                result["verdict"] == verdict and result.get("actual", actual) == actual,
-                f"Effect mismatch {ref}",
-            )
-            counters[f"{stage}/{verdict}"] += 1
-            if pending and ordinal == 2:
-                require(result["status"] == "completed", f"Incomplete series {ref}")
-                require(
-                    set(result["twice_supported_local"]) == local_matches,
-                    f"Local confirmations differ {ref}",
-                )
-                counters["complete_series"] += 1
-                counters["series_with_twice_supported_local_effect"] += bool(
-                    result.get("twice_supported_local")
-                )
+def legal(action, observation):
+    if action["id"] not in observation["available_actions"]:
+        return False
+    if action["id"] != 6:
+        return True
+    return (
+        type(action.get("x")) is int
+        and type(action.get("y")) is int
+        and 0 <= action["y"] < 64
+        and 0 <= action["x"] < 64
+    )
+
+
+def request_action(command):
+    route = command["path"].rsplit("/", 1)[-1]
+    if route == "RESET":
+        return {"id": 0}
+    if not route.startswith("ACTION"):
+        return None
+    action = {"id": int(route.removeprefix("ACTION"))}
+    if action["id"] == 6:
+        body = json.loads(command["request_body"])
+        action.update(x=body["x"], y=body["y"])
+    return action
+
+
+def audit_rows(rows, commands=(), *, require_complete=False):
+    """Reconstruct confirmation groups from public event/receipt/decision rows."""
+    rows = sorted(rows, key=lambda row: row["event"]["sequence"])
+    by_event = {row["event"]["event_id"]: row for row in rows}
+    if len(by_event) != len(rows):
+        raise AssertionError("duplicate public event")
+    command_by_id = {command["command_id"]: command for command in commands}
+    groups = []
+    pending = None
+    last_event = None
+    for row in rows:
+        event, after = row["event"], row["response"]
+        event_id = event["event_id"]
+        action = event["action"]
+        assert event["completion"] == "confirmed", event_id
+        command = command_by_id.get(event["command_ref"])
+        if command is not None:
+            assert command["completion"] == "confirmed", event_id
+            assert request_action(command) == action, "request/event action mismatch"
+        if action["id"] == 0:
+            if pending is not None:
+                pending["status"] = "interrupted"
+                pending["reason"] = "reset"
                 pending = None
-            elif pending or actual["changed"]:
-                if result["status"] == "budget_exhausted":
-                    require(
-                        counters["actions"] == execution.get("max_ordinary_actions")
-                        or counters["actions"] + resets
-                        == execution["max_public_commands"],
-                        f"Premature cutoff {ref}",
-                    )
-                    counters["budget_truncations"] += 1
-                    pending = None
-                elif action[0] not in obs["available_actions"]:
-                    require(
-                        result["status"] == "action_unavailable",
-                        f"Unavailable repeat {ref}",
-                    )
-                    pending = None
+            last_event = event_id
+            continue
+        before_ref = event["before_ref"]
+        assert before_ref in by_event, "missing action-before receipt"
+        assert before_ref == last_event, "non-consecutive public event chain"
+        before = by_event[before_ref]["response"]
+        assert before["state"] not in TERMINAL, "ordinary action after terminal receipt"
+        assert legal(action, before), "illegal action or coordinate dispatched"
+        decision = row.get("decision", {})
+        assert decision, "missing pre-action decision"
+        assert decision.get("command_id") == event["command_ref"], "wrong pre-action command identity"
+        assert decision.get("before_ref") == before_ref, "stale pre-action decision"
+        assert decision.get("action") == action, "pre-action decision/request mismatch"
+        choice = decision.get("task_arbitration", {}).get("choice")
+        if choice is not None:
+            assert choice["action"] == action, "decision/request action mismatch"
+        selected = decision.get("repeat_confirmation")
+        stop = boundary(before, after)
+        visible_change = changed(before, after)
+        if pending is not None:
+            # The group may have become inapplicable at its previous receipt.
+            assert legal(pending["action"], before), "unclosed illegal confirmation"
+            assert action == pending["action"], "interleaved action during confirmation"
+            ordinal = len(pending["confirmations"]) + 1
+            assert selected is not None, "confirmation missing its recorded obligation"
+            assert selected["origin"] == pending["origin"], "recursive group origin"
+            assert selected["group"] == pending["origin"], "different confirmation group"
+            assert selected["ordinal"] == ordinal, "wrong confirmation ordinal"
+            assert selected["action"] == action, "changed confirmation parameters"
+            assert selected["before_ref"] == before_ref, "stale confirmation observation"
+            assert selected["required_repeats"] == 2, "confirmation is not fixed at two"
+            pending["confirmations"].append(event_id)
+            pending["changed"].append(visible_change)
+            pending["before_events"].append(before_ref)
+            # Even an unchanged first confirmation consumes exactly one receipt.
+            if len(pending["confirmations"]) == 2:
+                pending["status"] = "completed"
+                pending = None
+            elif stop is not None or not legal(action, after):
+                pending["status"] = "interrupted"
+                pending["reason"] = stop or "action_unavailable"
+                pending = None
+        else:
+            assert selected is None, "confirmation without an outstanding group"
+            if choice is not None:
+                assert choice.get("source") not in ("effect_confirmation", "confirmation", "repeat_confirmation"), "recursive confirmation"
+            if visible_change:
+                group = {
+                    "origin": event_id,
+                    "action": action.copy(),
+                    "confirmations": [],
+                    "before_events": [before_ref],
+                    "changed": [True],
+                    "status": "pending",
+                }
+                groups.append(group)
+                if stop is not None or not legal(action, after):
+                    group["status"] = "interrupted"
+                    group["reason"] = stop or "action_unavailable"
                 else:
-                    require(
-                        result["status"] == "pending",
-                        f"Changed effect was discarded {ref}",
-                    )
-                    pending = (seed, key, 2) if pending else (ref, action, 1)
-            else:
-                require(
-                    result["status"] == "no_change",
-                    f"Unchanged seed started repeats {ref}",
-                )
-        processed.add(ref)
-        previous = ref, obs
+                    pending = group
+        last_event = event_id
+
+    unknown = sorted(
+        (command for command in commands if command["completion"] == "outcome_unknown"),
+        key=lambda command: command["sequence"],
+    )
+    for command in unknown:
+        later = [
+            other
+            for other in commands
+            if other["sequence"] > command["sequence"]
+            and other["kind"] in ("action", "reset")
+        ]
+        assert all(
+            other["completion"] == "explicit_rejection"
+            and other.get("reason") == "session_quarantined"
+            for other in later
+        ), "action resubmitted after unknown outcome"
+        if pending is not None and command.get("before_ref") == last_event:
+            assert request_action(command) == pending["action"], "wrong unknown confirmation"
+            pending["status"] = "outcome_unknown"
+            pending["unknown_command"] = command["command_id"]
+            pending = None
+    if require_complete:
+        assert not any(group["status"] in ("pending", "outcome_unknown") for group in groups), "capture ends before confirmation completes"
     return {
-        "counts": dict(counters),
-        "open_repeat": pending,
-        "through": previous[0] if previous else None,
+        "groups": groups,
+        "ordinary_events": sum(row["event"]["action"]["id"] != 0 for row in rows),
+        "completed_groups": sum(group["status"] == "completed" for group in groups),
+        "unfinished_groups": sum(group["status"] in ("pending", "outcome_unknown") for group in groups),
     }
 
 
-if __name__ == "__main__":
+def audit(public, *, require_complete=False):
+    public = Path(public)
+    rows = []
+    for path in (public / "events").glob("*.json"):
+        event = read(path)
+        raw = (public / "blobs" / event["response_blob"]).read_bytes()
+        assert sha256(raw).hexdigest() == event["response_blob"], "receipt hash mismatch"
+        decision_path = public / "decisions" / (event["command_ref"] + ".json")
+        rows.append({
+            "event": event,
+            "response": json.loads(raw),
+            "decision": read(decision_path) if decision_path.exists() else {},
+        })
+    commands = [read(path) for path in (public / "commands").glob("*.json")]
+    return audit_rows(rows, commands, require_complete=require_complete)
+
+
+# This fixture is private to the environment server.  The production solver only
+# receives the official public HTTP responses generated from it.
+FIXTURE = '''
+import numpy as np
+from arcengine import ARCBaseGame, Camera, Level, Sprite
+
+class Fixture(ARCBaseGame):
+    def __init__(self, seed=0):
+        frame = np.zeros((64, 64), dtype=np.int8)
+        frame[10:13, 8:11] = 4
+        frame[40:43, 44:47] = 2
+        self.count = 0
+        super().__init__(GAME, [Level(sprites=[Sprite(frame, name="board")])],
+            camera=Camera(width=64, height=64), available_actions=[6], seed=seed)
+
+    def step(self):
+        if self.action.id.value == 0:
+            self.complete_action()
+            return
+        self.count += 1
+        pixels = self.current_level.get_sprites_by_name("board")[0].pixels
+        if self.count == 1 or MODE == "confirmation-always":
+            pixels[40:43, 44:47] = 2 + self.count
+        if MODE == "confirmation-terminal" or self.count == 4:
+            self.next_level()
+        self.complete_action()
+'''
+
+
+def capture_fixture(root, runtime, environment_config, run, mode):
+    from tests.bench.check_unified_relations import capture, observed_steps
+
+    public = capture(
+        root, runtime, environment_config, run, mode, 901,
+        fixture=FIXTURE, budget="unlimited", background_search=False,
+    )
+    # observed_steps verifies the solver's public grounding and actual arbitration.
+    list(observed_steps(public))
+    result = audit(public, require_complete=True)
+    if mode == "confirmation-terminal":
+        assert result["ordinary_events"] == 1
+        assert result["groups"][0]["reason"] == "terminal"
+    else:
+        assert result["ordinary_events"] == 4
+        assert result["completed_groups"] == 1
+        group = result["groups"][0]
+        assert len(group["confirmations"]) == 2
+        assert group["changed"] == ([True] * 3 if mode == "confirmation-always" else [True, False, False])
+    return result
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", type=Path)
-    print(json.dumps(audit(parser.parse_args().public), ensure_ascii=False))
+    parser.add_argument("--require-complete", action="store_true")
+    parser.add_argument("--fixture", choices=("confirmation-once", "confirmation-always", "confirmation-terminal"))
+    parser.add_argument("--environment-config", type=Path, default=Path("config/bench_server.toml"))
+    args = parser.parse_args()
+    if args.fixture is None:
+        result = audit(args.public, require_complete=args.require_complete)
+    else:
+        from tddesc_tools.run import runtime_paths
+
+        root = Path.cwd()
+        result = capture_fixture(root, runtime_paths(root), args.environment_config,
+            args.public.resolve(), args.fixture)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

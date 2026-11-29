@@ -219,7 +219,7 @@ end
 function frontier_omission_at(agenda,context,previous,available)
     pending = get(agenda.uses.omissions,context,nothing)
     isnothing(pending) && return nothing
-    for (key,obligation) in sort!(collect(pending);by=p->(last(p).consumer,first(p)))
+    for (key,obligation) in sort!(collect(pending);by=p->omission_order(first(p),last(p)))
         first(key) in available || continue
         compatible_omission_history(agenda,context,previous,obligation) || continue
         observed_failure(agenda,context,key,previous) && continue
@@ -244,8 +244,8 @@ end
 
 function frontier_path(search,agenda,start;include_configurations=false,seek_omission=false)
     haskey(search.outcomes,start) || return nothing
-    oldest = seek_omission ? minimum((trial.consumer for pending in values(agenda.uses.omissions)
-        for trial in values(pending));init=typemax(Int)) : 0
+    least_changed = seek_omission ? minimum((omission_priority(trial) for pending in values(agenda.uses.omissions)
+        for trial in values(pending));init=(true,typemax(Int),typemax(Int),typemax(Int))) : nothing
     queue = FrontierState[start]
     parents = Dict{FrontierState,Union{Nothing,Tuple{FrontierState,Int}}}(start=>nothing)
     best = nothing
@@ -253,11 +253,12 @@ function frontier_path(search,agenda,start;include_configurations=false,seek_omi
         if node != start
             _, incoming = parents[node]
             target = frontier_experiment(search,agenda,node,incoming;include_configurations,seek_omission)
-            if !isnothing(target) && (isnothing(best) || target.omission.consumer < best.omission.consumer)
+            if !isnothing(target) && (isnothing(best) || !seek_omission ||
+                    omission_priority(target.omission) < omission_priority(best.omission))
                 best = (;target=node,target.experiment,target.omission)
-                # Coverage takes the nearest opportunity. For pending diagnoses
-                # retain the oldest reachable obligation, with shortest path on ties.
-                (!seek_omission || target.omission.consumer == oldest) && break
+                # Breadth-first traversal preserves the shortest confirmed route
+                # between equally controlled contrasts. Other ties retain visit order.
+                (!seek_omission || omission_priority(target.omission) == least_changed) && break
             end
         end
         outcomes = get(search.outcomes,node,nothing)
@@ -408,3 +409,4 @@ function frontier_choice(search,agenda,obs,decision,intervention,preferred;allow
     route = FrontierRoute(found.route,1,found.target,found.experiment)
     return frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
 end
+

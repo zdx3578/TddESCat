@@ -42,6 +42,7 @@ OutcomeRelationWitness(steps,comparison,outcome) = OutcomeRelationWitness(steps,
 mutable struct RelationAgenda
     transitions::TransitionMemory
     samples::Vector{RelationSample}
+    confirmation_groups::Dict{Int,String}
     producers::Dict{String,RelationProducer}
     by_action::Dict{String,Vector{String}}
     by_relation::Dict{String,Vector{String}}
@@ -71,7 +72,7 @@ mutable struct RelationAgenda
     preparing::Union{Nothing,NamedTuple}
 end
 
-RelationAgenda() = RelationAgenda(TransitionMemory(),RelationSample[],Dict(),Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Set(),Set(),Dict(),Set(),
+RelationAgenda() = RelationAgenda(TransitionMemory(),RelationSample[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Set(),Set(),Dict(),Set(),
     Dict(),Dict(),Dict(),Dict(),Dict(),NamedTuple[],OutcomeRelationWitness[],RelationUseIndex(),Dict(),Set(),1,1,0,nothing,nothing)
 
 relation_context(obs) = semantic_hash([obs.levels_completed,size(last(obs.frames)),
@@ -84,6 +85,7 @@ end
 
 relation_ref(row::RelationSample) = row.effects.event_id
 relation_refs(row::RelationSample) = [row.effects.before_id,relation_ref(row)]
+relation_trial_origin(agenda,index) = get(agenda.confirmation_groups,index,relation_ref(agenda.samples[index]))
 
 function observed_action_gain(row)
     change = get(row.effects.public_delta,"available_actions",nothing)
@@ -340,7 +342,8 @@ function preceding_click_role(agenda,previous,part)
 end
 
 function observe_relations!(agenda,before,after,effects,contact,site_changes,proposal;
-                            groups=nothing,after_groups=nothing,after_regions=nothing)
+                            groups=nothing,after_groups=nothing,after_regions=nothing,
+                            confirmation_group::Union{Nothing,String}=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
     nothing_visible = same_intervention_context(prev,next) && all(==(last(prev.frames)),next.frames)
@@ -366,6 +369,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         binding,dependency,contact,site_changes)
     push!(agenda.samples,sample)
     index = length(agenda.samples)
+    agenda.confirmation_groups[index] = isnothing(confirmation_group) ? effects.event_id : confirmation_group
     action = action_key(effects.action)
     previous = previous_key(agenda,sample.preceding)
     push!(get!(Vector{Int},agenda.visits,(sample.context,action)),index)
@@ -491,6 +495,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     isempty(effects.residual) || push!(unresolved,"unexplained_pixel_changes")
     nothing_visible && push!(unresolved,"possible_delayed_effect")
     return (;event=effects.event_id,before=effects.before_id,context=sample.context,after=sample.next_context,
+        confirmation_group=agenda.confirmation_groups[index],
         attempt=sample.attempt,prior=sample.preceding == 0 ? nothing : relation_ref(agenda.samples[sample.preceding]),
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
@@ -759,20 +764,24 @@ function verified_instance(agenda,producer,context,action,previous,level;conditi
         !scene_translation_unresolved(row.effects) &&
             (isnothing(condition) || relation_ref(row) in condition.support)
     end
-    witnesses = [row.binding for index in support for row in (agenda.samples[index],)
+    witnesses = [index for index in support for row in (agenda.samples[index],)
         if row.level == level && row.state == "NOT_FINISHED" && !isnothing(row.binding)]
     contradicted = any(producer.refuted) do index
         row = agenda.samples[index]
         row.level == level && (isnothing(condition) || relation_ref(row) ∉ condition.excluded)
     end
     if action[1] != 6
-        contexts = Set(row.context for index in support for row in (agenda.samples[index],)
+        comparable = [index for index in support for row in (agenda.samples[index],)
             if row.level == level && row.state == "NOT_FINISHED" &&
-                first(previous_key(agenda,row.preceding)) == first(previous_key(agenda,previous)))
-        return length(contexts) >= 2 && !contradicted ? :replicated : :unverified
+                first(previous_key(agenda,row.preceding)) == first(previous_key(agenda,previous))]
+        contexts = Set(agenda.samples[index].context for index in comparable)
+        origins = Set(relation_trial_origin(agenda,index) for index in comparable)
+        return length(contexts) >= 2 && length(origins) >= 2 && !contradicted ? :replicated : :unverified
     end
-    return length(unique(row.point for row in witnesses)) >= 2 &&
-        length(unique(row.lineage for row in witnesses)) >= 2 && !contradicted ? :replicated : :unverified
+    return length(Set(agenda.samples[index].binding.point for index in witnesses)) >= 2 &&
+        length(Set(agenda.samples[index].binding.lineage for index in witnesses)) >= 2 &&
+        length(Set(relation_trial_origin(agenda,index) for index in witnesses)) >= 2 &&
+        !contradicted ? :replicated : :unverified
 end
 
 function compare_pointer_roles(agenda,producer,trials,previous,part,level,context)
@@ -1245,7 +1254,7 @@ end
 """Compare legal dispatches once. A grounded continuation survives speculative exploration."""
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
-                          continuing_policy=false,policy_yield=false,frontier=nothing,comparison=nothing)
+                          continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,comparison=nothing)
     candidates = NamedTuple[]
     add(source,action,reason,priority) = push!(candidates,(;source,action,reason,priority))
     add(program ? :program : :base,item.action,item.reason,program ? 0 : conditional ? 1 : 8)
@@ -1304,6 +1313,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         priority = continuing_policy ? 0 : policy_yield ? baseline.priority+1 : directed ? 2 : 4
         add(:relation_policy,policy.action,"execute_relation_policy",priority)
     end
+    if !isnothing(confirmation)
+        add(:repeat_confirmation,confirmation.action,"confirm_changed_action",-2)
+    end
     choice = argmin(row->row.priority,candidates)
     frontier_task = nothing
     if !isnothing(frontier)
@@ -1334,13 +1346,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     without_comparison = choice
-    if !isnothing(comparison)
-        mandatory = comparison.stage == :repeat
-        # Keep the two repeat receipts adjacent to their seed. Later contrasts
-        # compete with exploration once a useful task or program can yield.
-        priority = mandatory ? min(-2,choice.priority-1) : 3
-        add(:effect_comparison,comparison.action,string(comparison.stage),priority)
-        if mandatory || choice.priority >= priority
+    if !isnothing(comparison) && comparison.stage != :repeat
+        add(:effect_comparison,comparison.action,string(comparison.stage),3)
+        if isnothing(confirmation) && choice.priority >= 3
             choice = last(candidates)
             frontier_task = nothing
         end
@@ -1396,11 +1404,13 @@ function object_effect_followup(agenda::RelationAgenda,obs,context,candidates;
         end
         for key in agenda.by_action[profile]
             producer = agenda.producers[key]
-            witnesses = [agenda.samples[index] for index in producer.support if agenda.samples[index].level == level]
+            support = [index for index in producer.support if agenda.samples[index].level == level]
+            witnesses = agenda.samples[support]
             isempty(witnesses) && continue
             x,y = action_key(last(witnesses).effects.action)[2:3]
             distance = sum(abs,candidate.point .- (x,y))
-            push!(options,(;candidate,distance,witnesses=length(witnesses)))
+            independent = length(Set(relation_trial_origin(agenda,index) for index in support))
+            push!(options,(;candidate,distance,witnesses=independent))
         end
     end
     isempty(options) && return nothing
@@ -1628,3 +1638,4 @@ function finish_relation_dispatch!(agenda,proposal;feedback=nothing)
         push!(agenda.relation_replays,proposal.obligation.route)
     end
 end
+

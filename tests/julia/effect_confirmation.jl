@@ -1,127 +1,271 @@
-using TddESCat, Test
-const C = TddESCat
-const A = Dict("id"=>6,"x"=>1,"y"=>1)
-const MOVE = Dict("id"=>2)
-function board(width; switch=0)
-    f = zeros(UInt8,12,16)
-    f[2,2] = f[2,10] = 4
-    f[5,3:2+width] .= 3
-    f[9,14] = switch
-    f
-end
-function receipt(i,frames,action=A; available=[2,6],state="NOT_FINISHED",level=0)
-    obs = C.PublicObservation("test","session",frames,state,level,4,action,available,nothing)
-    (;event=Dict("event_id"=>"e$i","before_ref"=>"e$(i-1)"),observation=obs)
-end
-groups(e) = C.public_components(last(e.observation.frames))
-choose(m,e) = C.next_effect_comparison(m,e.observation,groups(e);context=C.relation_context(e.observation))
-settle(m,a,b,p=nothing;remaining=10) = C.settle_effect_comparison!(m,a,b,p;
-    remaining,context=C.relation_context(a.observation))
+using Test
 
-@testset "Two receipts before changing a condition or binding" begin
-    m = C.EffectComparisons()
-    a,b,c,d = [receipt(i,[board(i)]) for i in 1:4]
-    @test settle(m,a,b).status == :pending
-    for (n,left,right) in [(1,b,c),(2,c,d)]
-        p = choose(m,left)
-        @test p.stage == :repeat && p.ordinal == n && p.action == A
-        @test choose(m,left).ordinal == n
-        item = (;action=MOVE,reason="program")
-        arbitration = C.task_arbitration(item,nothing,nothing,nothing,nothing;
-            program=true,continuing_contact=false,conditional=false,object_probes=true,comparison=p)
-        @test arbitration.choice.source == :effect_comparison && arbitration.choice.action == A
-        @test arbitration.without_comparison.action == MOVE
-        observed = settle(m,left,right,p)
-        @test observed.verdict == :same_displaced
-        @test observed.status == (n == 1 ? :pending : :completed)
+# Load the production algorithm directly.  This test needs only Julia's standard
+# library; it does not replace PublicObservation or the recorder in production.
+module ConfirmationCore
+include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
+include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
+
+# A test adapter for the storage ports used by the real offline audit algorithm.
+# It intentionally performs no transport and is not an online-resume test.
+const TEST_RECORDS = Dict{String,Any}()
+store_path(root::String,parts...) = joinpath(root,parts...)
+test_json(value) = value
+test_json(value::NamedTuple) = Dict(string(key)=>test_json(part) for (key,part) in pairs(value))
+test_json(value::AbstractDict) = Dict(string(key)=>test_json(part) for (key,part) in pairs(value))
+test_json(value::AbstractVector) = [test_json(part) for part in value]
+function atomic_json(path::String,value)
+    mkpath(dirname(path))
+    touch(path)
+    TEST_RECORDS[path] = test_json(value)
+    return path
+end
+read_json(path::String) = deepcopy(TEST_RECORDS[path])
+# records() is the actual RunStore implementation, including its command/event
+# filename identity checks.  Only serialization is replaced by this adapter.
+end
+
+const EC = ConfirmationCore
+const CLICK = Dict("id"=>6, "x"=>1, "y"=>2)
+
+function observation(;color=0,frames=[fill(color,4,4)],action=copy(CLICK),
+        state="NOT_FINISHED",levels_completed=0,win_levels=1,
+        available_actions=[1,6],game_id="fixture",guid="session",full_reset=false)
+    return (;frames,action,state,levels_completed,win_levels,available_actions,
+        game_id,guid,full_reset)
+end
+
+function entry(id,before;kwargs...)
+    return (;event=Dict("event_id"=>id,"before_ref"=>before,"command_ref"=>"c-"*id),
+        observation=observation(;kwargs...))
+end
+
+function seed(;kwargs...)
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    after = entry("e1","e0";color=1,kwargs...)
+    report = EC.observe_effect_confirmation!(state,before,after,after.observation.action)
+    return (;state,before,after,report)
+end
+
+@testset "One changed public action requires exactly two identical confirmations" begin
+    item = seed()
+    state = item.state
+    @test item.report.status == "pending"
+    @test item.report.confirmed_repeats == 0 && item.report.remaining == 2
+    @test item.report.evidence_unit == "one_sequential_confirmation_group"
+    @test item.report.effect_stability == "not_inferred"
+    @test state.pending == "e1" && length(state.groups) == 1
+    first = EC.repeat_confirmation_candidate!(state,item.after.observation,"e1")
+    @test first.action == CLICK && first.ordinal == 1 && first.required_repeats == 2
+    @test first.origin == "e1" && first.before_ref == "e1"
+    # Candidate inspection does not consume a confirmation or change coordinates.
+    @test EC.repeat_confirmation_candidate!(state,item.after.observation,"e1") == first
+    second = entry("e2","e1";color=1)
+    report = EC.observe_effect_confirmation!(state,item.after,second,CLICK;selected=first)
+    @test report.status == "pending" && report.confirmed_repeats == 1
+    @test !last(report.observations).changed
+    next = EC.repeat_confirmation_candidate!(state,second.observation,"e2")
+    @test next.action == CLICK && next.ordinal == 2
+    third = entry("e3","e2";color=1)
+    report = EC.observe_effect_confirmation!(state,second,third,CLICK;selected=next)
+    @test report.status == "completed" && report.remaining == 0
+    @test report.receipts == ["e2","e3"]
+    @test [row.before_ref for row in report.observations] == ["e0","e1","e2"]
+    @test [row.changed for row in report.observations] == [true,false,false]
+    @test isnothing(state.pending)
+    @test isnothing(EC.repeat_confirmation_candidate!(state,third.observation,"e3"))
+end
+
+@testset "Confirmation changes are not recursively confirmed" begin
+    item = seed()
+    previous = item.after
+    for ordinal in 1:2
+        selected = EC.repeat_confirmation_candidate!(item.state,previous.observation,previous.event["event_id"])
+        following = entry("e$(ordinal+1)",previous.event["event_id"];color=ordinal+1)
+        report = EC.observe_effect_confirmation!(item.state,previous,following,CLICK;selected)
+        @test last(report.observations).changed
+        previous = following
     end
-    @test isnothing(m.pending) && length(m.completed) == 1
-    @test isnothing(choose(m,d))
-    # Same click and source picture plus one remote visible switch.
-    x = receipt(5,[board(1;switch=7)])
-    p = choose(m,x)
-    @test p.stage == :one_condition && p.condition.pixels == 1 && p.action == A
-    @test C.comparison_record(p,x.observation).reads == ["e1","e2","e3","e4"]
-    for (n,width) in enumerate(2:4)
-        y = receipt(5+n,[board(width;switch=7)])
-        @test settle(m,x,y,p).verdict in (:same_at_origin,:same_displaced)
-        x=y
-        p=choose(m,x)
+    @test length(item.state.groups) == 1
+    @test isnothing(item.state.pending)
+    @test isnothing(EC.repeat_confirmation_candidate!(item.state,previous.observation,"e3"))
+end
+
+@testset "No-change and RESET receipts do not trigger confirmation" begin
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    after = entry("e1","e0")
+    @test isnothing(EC.observe_effect_confirmation!(state,before,after,CLICK))
+    reset = entry("e2","e1";color=3,action=Dict("id"=>0),full_reset=true)
+    @test isnothing(EC.observe_effect_confirmation!(state,after,reset,Dict("id"=>0)))
+    @test isempty(state.groups) && isnothing(state.pending)
+end
+
+@testset "Transient animation remains a visible effect after its last frame restores" begin
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    after = entry("e1","e0";frames=[fill(0,4,4),fill(7,4,4),fill(0,4,4)])
+    report = EC.observe_effect_confirmation!(state,before,after,CLICK)
+    @test report.status == "pending"
+    @test only(report.observations).changed_frames == [1]
+    @test only(report.observations).changed_pixels == [0,16,0]
+    @test EC.repeat_confirmation_candidate!(state,after.observation,"e1").action == CLICK
+end
+
+@testset "An intermediate frame domain change interrupts even when the final size restores" begin
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    after = entry("e1","e0";frames=[fill(0,4,4),fill(7,2,2),fill(0,4,4)])
+    report = EC.observe_effect_confirmation!(state,before,after,CLICK)
+    @test report.status == "interrupted"
+    @test report.reason == "observation_domain_changed"
+    @test report.confirmed_repeats == 0
+    @test isnothing(EC.repeat_confirmation_candidate!(state,after.observation,"e1"))
+end
+
+@testset "A single receipt with several changed objects starts one group" begin
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    frame = fill(0,4,4)
+    frame[1,1],frame[4,4] = 2,3
+    after = entry("e1","e0";frames=[frame])
+    report = EC.observe_effect_confirmation!(state,before,after,CLICK)
+    @test length(state.groups) == 1 && report.origin == "e1"
+    @test only(report.observations).changed_pixels == [2]
+    @test EC.repeat_confirmation_candidate!(state,after.observation,"e1").ordinal == 1
+end
+
+@testset "Public condition changes retain their actual context" begin
+    state = EC.EffectConfirmationState()
+    before = entry("e0",nothing;action=Dict("id"=>0))
+    after = entry("e1","e0";available_actions=[6])
+    report = EC.observe_effect_confirmation!(state,before,after,CLICK)
+    @test only(report.observations).changed_public_conditions == ["available_actions"]
+    selected = EC.repeat_confirmation_candidate!(state,after.observation,"e1")
+    second = entry("e2","e1";available_actions=[1,6],color=2)
+    report = EC.observe_effect_confirmation!(state,after,second,CLICK;selected)
+    recorded = last(report.observations)
+    @test recorded.before_available == [6] && recorded.after_available == [1,6]
+    @test recorded.before_ref == "e1"
+    @test report.effect_stability == "not_inferred"
+    # Ordering alone does not make an action-domain change.
+    @test !EC.confirmation_delta(observation(),observation(available_actions=[6,1])).changed
+end
+
+@testset "Terminals, reset, domains, and availability stop an incomplete group" begin
+    variants = (
+        (state="WIN",), (state="GAME_OVER",), (levels_completed=1,),
+        (guid="new-session",), (game_id="new-game",), (full_reset=true,),
+        (frames=[fill(1,2,2)],), (available_actions=[1],),
+    )
+    for changes in variants
+        item = seed(;changes...)
+        @test item.report.status == "interrupted"
+        @test !isnothing(item.report.reason)
+        @test item.report.confirmed_repeats == 0 && item.report.remaining == 2
+        @test isnothing(item.state.pending)
+        @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1"))
     end
-    restored=receipt(9,[board(1;switch=7)])
-    transfer=choose(m,restored)
-    @test transfer.stage == :other_binding && transfer.action == Dict("id"=>6,"x"=>9,"y"=>1)
-    @test "e2" in C.comparison_record(transfer,restored.observation).reads
-    # The original remote target changing under a different click is a fixed
-    # response. Rebinding the affected role would have shifted the change by 8.
-    outcome=settle(m,restored,receipt(10,[board(2;switch=7)],transfer.action),transfer)
-    @test outcome.verdict == :same_fixed_response && outcome.status == :pending
+    item = seed()
+    selected = EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1")
+    terminal = entry("e2","e1";color=2,state="WIN")
+    report = EC.observe_effect_confirmation!(item.state,item.after,terminal,CLICK;selected)
+    @test report.status == "interrupted" && report.confirmed_repeats == 1
+    @test isnothing(item.state.pending)
 end
 
-@testset "Changed, reversed, unchanged and truncated trials" begin
-    m=C.EffectComparisons()
-    a,b=receipt(1,[board(1)],MOVE),receipt(2,[board(2),board(1)],MOVE)
-    @test settle(m,a,b).status == :pending
-    c=receipt(3,[board(1)],MOVE)
-    @test settle(m,b,c,choose(m,b)).verdict == :no_change
-    d=receipt(4,[board(2)],MOVE)
-    result=settle(m,c,d,choose(m,c))
-    @test result.status == :completed && result.judgments == [:no_change,:different]
-    @test isnothing(m.pending)
-    @test settle(m,d,receipt(5,[board(2)],MOVE)).status == :no_change
-    @test settle(m,a,b;remaining=0).status == :budget_exhausted && isnothing(m.pending)
-    lost=receipt(2,[board(2)],MOVE;available=[6])
-    @test settle(m,a,lost).status == :action_unavailable && isnothing(m.pending)
-    settle(m,a,b)
-    win=receipt(3,[board(3)],MOVE;state="WIN")
-    @test settle(m,b,win,choose(m,b)).status == :scene_boundary && isnothing(m.pending)
-    @test isempty(m.completed)
-    @test settle(m,a,receipt(2,[board(1)],MOVE;available=[2])).status == :pending
-    @test choose(m,a).action == MOVE
+@testset "Exact requests are protected against mutation and interleaving" begin
+    item = seed()
+    selected = EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1")
+    selected.action["x"] = 3
+    @test item.state.groups["e1"].action == CLICK
+    following = entry("e2","e1";color=2)
+    @test_throws ErrorException EC.observe_effect_confirmation!(item.state,item.after,following,CLICK;selected)
+    @test isempty(item.state.groups["e1"].receipts)
+    @test_throws ErrorException EC.observe_effect_confirmation!(item.state,item.after,following,CLICK)
+    @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"unexpected-event"))
+    @test item.state.groups["e1"].status == :interrupted
 end
 
-@testset "Only one separate external change qualifies" begin
-    m=C.EffectComparisons()
-    es=[receipt(i,[board(i)]) for i in 1:4]
-    for i in 1:3
-        settle(m,es[i],es[i+1],choose(m,es[i]))
-    end
-    s=only(m.completed)
-    remote=board(1)
-    remote[8:9,9] .= 1
-    old=copy(s.frame)
-    old[8:9,9] .= 5
-    setfield!(s,:frame,old)
-    o=receipt(7,[remote])
-    @test choose(m,o).condition.pixels==2
-    remote[10,14]=2
-    @test isnothing(choose(m,o))
-    remote=copy(old);remote[5,4]=9
-    @test isnothing(choose(m,receipt(8,[remote])))
+@testset "An unknown dispatched outcome blocks rather than retries" begin
+    item = seed()
+    selected = EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1")
+    @test selected.ordinal == 1
+    report = EC.interrupt_effect_confirmation!(item.state,"outcome_unknown";command="c2",status=:blocked)
+    @test report.status == "blocked" && report.blocked_command == "c2"
+    @test report.confirmed_repeats == 0 && report.remaining == 2
+    @test isnothing(item.state.pending)
+    @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1"))
 end
 
-@testset "A local growth prediction survives unrelated pixel changes in both repeats" begin
-    m=C.EffectComparisons()
-    agenda=C.RelationAgenda()
-    frames=[board(i) for i in 1:4]
-    frames[2][12,3]=7
-    frames[3][11,7]=6
-    frames[4][10,10]=8
-    es=[receipt(i,[f]) for (i,f) in enumerate(frames)]
-    for i in 1:3
-        left,right=es[i],es[i+1]
-        compare=choose(m,left)
-        task=C.bind_transition_trials(agenda,nothing,left.observation,A,groups(left))
-        observed=C.observe_relations!(agenda,left,right,C.observed_effects(left,right),nothing,NamedTuple[],
-            task;groups=groups(left),after_groups=groups(right))
-        checks=C.comparison_local_checks(task,observed)
-        feedback=C.settle_effect_comparison!(m,left,right,compare;context=C.relation_context(left.observation),
-            remaining=9,local_checks=checks)
-        if i==3
-            @test feedback.judgments == [:different,:different]
-            @test !isempty(feedback.twice_supported_local)
-            rules=[agenda.transitions.candidates[k].rule for k in feedback.twice_supported_local]
-            @test any(r->r isa C.EdgeDisplacement && r.color==3 && r.delta==1,rules)
+@testset "Repeated observation callbacks are idempotent within one audit state" begin
+    item = seed()
+    repeated = EC.observe_effect_confirmation!(item.state,item.before,item.after,CLICK)
+    @test repeated.confirmed_repeats == 0 && length(item.state.groups) == 1
+    selected = EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1")
+    second = entry("e2","e1";color=2)
+    EC.observe_effect_confirmation!(item.state,item.after,second,CLICK;selected)
+    repeated = EC.observe_effect_confirmation!(item.state,item.after,second,CLICK;selected)
+    @test repeated.confirmed_repeats == 1 && repeated.receipts == ["e2"]
+    @test length(repeated.observations) == 2
+    @test EC.repeat_confirmation_candidate!(item.state,second.observation,"e2").ordinal == 2
+end
+
+@testset "Offline audit after one repeat preserves unknown or deliberate interruption" begin
+    for reason in ("outcome_unknown","public_reset")
+        mktempdir() do root
+            state = EC.start_effect_confirmations!(root)
+            before = entry("r0",nothing;action=Dict("id"=>0))
+            origin = entry("r1","r0";color=1)
+            report = EC.observe_effect_confirmation!(state,before,origin,CLICK)
+            EC.persist_effect_confirmation!(root,report)
+            selected = EC.repeat_confirmation_candidate!(state,origin.observation,"r1")
+            first_repeat = entry("r2","r1";color=2)
+            report = EC.observe_effect_confirmation!(state,origin,first_repeat,CLICK;selected)
+            @test report.confirmed_repeats == 1
+            EC.persist_effect_confirmation!(root,report)
+            EC.atomic_json(joinpath(root,"decisions","c-r1.json"),Dict())
+            EC.atomic_json(joinpath(root,"decisions","c-r2.json"),Dict("repeat_confirmation"=>selected))
+            if reason == "outcome_unknown"
+                EC.atomic_json(joinpath(root,"commands","c-r3.json"),
+                    Dict("command_id"=>"c-r3","sequence"=>3,"completion"=>"outcome_unknown"))
+            end
+            report = EC.interrupt_effect_confirmation!(state,reason;
+                command=reason == "outcome_unknown" ? "c-r3" : nothing,
+                status=reason == "outcome_unknown" ? :blocked : :interrupted)
+            EC.persist_effect_confirmation!(root,report)
+            entries = [before,origin,first_repeat]
+            for replay in 1:2
+                result = EC.recover_effect_confirmations!(root,entries)
+                @test result.groups == 1 && result.completed == 0 && result.unfinished == 1
+                @test result.online_resume === false
+                saved = EC.read_json(joinpath(root,"effect-confirmations","r1.json"))
+                @test saved["confirmed_repeats"] == 1 && saved["remaining"] == 1
+                @test saved["receipts"] == ["r2"]
+                @test saved["reason"] == reason
+                @test saved["blocked_command"] == (reason == "outcome_unknown" ? "c-r3" : nothing)
+            end
         end
+    end
+end
+
+@testset "Recovery uses confirmation identities instead of command identities" begin
+    mktempdir() do root
+        state = EC.start_effect_confirmations!(root)
+        # This must fail under RunStore's real contract: policy/group records are
+        # not command records.  recover_effect_confirmations! must not call it.
+        @test_throws ErrorException EC.records(root,"effect-confirmations")
+        before = entry("i0",nothing;action=Dict("id"=>0))
+        after = entry("i1","i0";color=1)
+        report = EC.observe_effect_confirmation!(state,before,after,CLICK)
+        EC.persist_effect_confirmation!(root,report)
+        EC.atomic_json(joinpath(root,"decisions","c-i1.json"),Dict())
+        result = EC.recover_effect_confirmations!(root,[before,after])
+        @test result.groups == 1 && result.online_resume === false
+        stored = EC.read_json(joinpath(root,"effect-confirmations","i1.json"))
+        stored["origin"] = "different-origin"
+        EC.atomic_json(joinpath(root,"effect-confirmations","i1.json"),stored)
+        @test_throws ErrorException EC.recover_effect_confirmations!(root,[before,after])
     end
 end
