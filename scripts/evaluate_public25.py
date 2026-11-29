@@ -174,6 +174,15 @@ def prepare_online_runtime(runtime):
     return {**metadata, "prepare_seconds": monotonic() - started}
 
 
+def charged_ordinary_actions(public):
+    count = 0
+    for path in (public / "commands").glob("*.json"):
+        command = json.loads(path.read_bytes())
+        if command["kind"] == "action" and command["completion"] in ("sent", "outcome_unknown", "confirmed"):
+            count += 1
+    return count
+
+
 def evaluate_game(case, game, runtime, *, native_docker=False, cpu=None):
     options = {"native_docker": True, "cpu": cpu} if native_docker else {}
     result = evaluate_isolated(case, game, runtime, **options)
@@ -184,11 +193,22 @@ def evaluate_game(case, game, runtime, *, native_docker=False, cpu=None):
     first["compute_receipts"] = backend_receipts(case / "public")
     # The previous GUID stays quarantined. Start a cold case and retain both
     # sets of public transactions independently.
+    settings = (case / "agent.toml").read_text(encoding="utf-8")
+    limit = tomllib.loads(settings)["execution"].get("max_ordinary_actions")
+    if limit is not None:
+        remaining = limit - charged_ordinary_actions(case / "public")
+        if remaining <= 0:
+            return first
+        settings, changed = re.subn(
+            r"(?m)^max_ordinary_actions\s*=.*$", f"max_ordinary_actions = {remaining}", settings
+        )
+        if changed != 1:
+            raise ValueError("Cannot set the remaining ordinary action budget")
     retry = case / "transport-retry"
     for directory in ("public", "grade"):
         (retry / directory).mkdir(parents=True)
-    for name in ("agent.toml", "task.toml"):
-        shutil.copyfile(case / name, retry / name)
+    (retry / "agent.toml").write_text(settings, encoding="utf-8")
+    shutil.copyfile(case / "task.toml", retry / "task.toml")
     result = evaluate_isolated(retry, game, runtime, **options)
     return {
         **result,
@@ -243,6 +263,7 @@ def campaign(args):
             "catalog_sha256": sha256_file(catalog),
             "game_ids": games,
             "command_budget": "unlimited",
+            "ordinary_action_budget": tomllib.loads(template.read_text())["execution"]["max_ordinary_actions"],
             "workers": args.workers,
             **({"execution_mode": "native_docker", "cpu_assignment": cpu_assignment} if native_docker else {}),
         },

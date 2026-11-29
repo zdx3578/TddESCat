@@ -52,6 +52,7 @@ def main():
             "game_ids": GAMES,
             "cpu_assignment": cpus,
             "command_budget": "unlimited",
+            "ordinary_action_budget": ref.get("ordinary_action_budget"),
             "paired_candidate": str(candidate),
             "worktree_sha256": api.worktree_digest(root),
             "online_runtime": api.prepare_online_runtime(runtime),

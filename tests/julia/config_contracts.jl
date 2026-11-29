@@ -15,6 +15,8 @@ root = normpath(joinpath(@__DIR__, "../.."))
                 ("post_retry = false", "post_retry = true"),
                 ("redirect = false", "redirect = 0"),
                 ("max_public_commands = 2", "max_public_commands = true"),
+                ("max_public_commands = 2", "max_public_commands = 2\nmax_ordinary_actions = false"),
+                ("max_public_commands = 2", "max_public_commands = 2\nmax_ordinary_actions = 0"),
                 ("game_selection = \"public_list\"", "game_selection = \"explicit\""))
             write(path, replace(base, before => after))
             @test_throws ArgumentError load_run_config(path)

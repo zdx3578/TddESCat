@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import tomllib
 
-from scripts.evaluate_public25 import ROOT
+from scripts.evaluate_public25 import ROOT, charged_ordinary_actions
 from tddesc_tools.run import read_task
 from tests.bench.check_real_public import public_scorecard_win
 from tests.bench.public_coverage import PublicCoverage, parameter_key
@@ -174,11 +174,12 @@ def audit_case(public, game, report):
     }
 
 
-def check_profile(path, game):
+def check_profile(path, game, ordinary_limit=None):
     profile = tomllib.loads(path.read_text(encoding="utf-8"))
     require(
         profile["environment"]["game_id"] == game
         and profile["execution"]["max_public_commands"] == "unlimited"
+        and profile["execution"].get("max_ordinary_actions") == ordinary_limit
         and not profile["execution"].get("frozen_evaluation", False)
         and profile["planning"]["autonomous"] is True
         and "goal" not in profile["planning"]
@@ -200,29 +201,41 @@ def audit_campaign(directory, expected_revision):
         [row["game_id"] for row in report["games"]] == catalog,
         "Public25 report game IDs differ from its manifest",
     )
+    campaign_limit = manifest.get("ordinary_action_budget")
+    if campaign_limit is not None:
+        public25 = tomllib.loads((ROOT / "config/v13_public25.toml").read_text())
+        require(type(campaign_limit) is int and campaign_limit == public25["execution"]["max_ordinary_actions"],
+                "Public25 ordinary action budget differs from the suite")
     results = []
     verified_attempts = []
     for game, verdict in zip(catalog, report["games"], strict=True):
         case = directory / game
         attempt = verdict.get("selected_attempt")
         require(attempt in (None, "transport-retry"), f"Unsupported attempt for {game}")
+        ordinary_limit = campaign_limit
         discarded = []
         if attempt:
-            check_profile(case / "agent.toml", game)
+            check_profile(case / "agent.toml", game, ordinary_limit)
             original_profile = case / "public/agent.toml"
             if original_profile.is_file():
-                check_profile(original_profile, game)
+                check_profile(original_profile, game, ordinary_limit)
             original = verdict.get("discarded_transport_attempt")
             require(
                 isinstance(original, dict),
                 f"Missing original attempt verdict for {game}",
             )
             discarded.append(audit_case(case / "public", game, original))
+            if ordinary_limit is not None:
+                ordinary_limit -= charged_ordinary_actions(case / "public")
+                require(ordinary_limit > 0, f"No remaining budget for retry of {game}")
             case = case / attempt
-        check_profile(case / "agent.toml", game)
+        check_profile(case / "agent.toml", game, ordinary_limit)
         actual_profile = case / "public/agent.toml"
         if actual_profile.is_file() or verdict.get("verdict") == "WIN":
-            check_profile(actual_profile, game)
+            check_profile(actual_profile, game, ordinary_limit)
+        if ordinary_limit is not None:
+            require(charged_ordinary_actions(case / "public") <= ordinary_limit,
+                    f"Ordinary action budget exceeded for {game}")
         selected = audit_case(case / "public", game, verdict)
         if discarded:
             selected["discarded_attempts"] = discarded

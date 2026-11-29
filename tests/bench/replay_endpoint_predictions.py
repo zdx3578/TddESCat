@@ -39,6 +39,32 @@ def edge_matches(before, after, claim):
     return all(smaller[y][x] != color for x, y in a ^ b)
 
 
+def check_endpoint_pixels(before, frames, claim, check):
+    """Return whether the dispatched query could be independently judged from pixels."""
+    if check["status"] == "unresolved":
+        return False
+    index = claim.get("frame_index")
+    phase = check.get("phase", 0)
+    require(0 <= phase < len(frames) and index == (phase - 1 if phase else None), "Frame stage differs")
+    after = frames[-1] if index is None else frames[index]
+    if claim["kind"] == "edge_displacement":
+        supported = edge_matches(before, after, claim)
+        if index is not None:
+            supported &= exact_rectangle(frames[-1], claim["source"], claim["color"])
+    elif claim["kind"] == "slot_transfer":
+        boxes, colors = claim["boxes"], claim["colors"]
+        require(len(boxes) == len(colors) == claim["known"] <= claim["total"], "Slot domain differs")
+        if index is not None and len(boxes) != claim["total"]:
+            return False  # Unforecast slots can affect the restoration check.
+        supported = all(exact_rectangle(after, box, color) for box, color in zip(boxes, colors, strict=True))
+        if index is not None:
+            supported &= all(exact_rectangle(frames[-1], b, before[b[1]][b[0]]) for b in boxes)
+    else:
+        raise ValueError(f"Unknown endpoint query: {claim['kind']}")
+    require(supported == (check["query_status"] == "established"), "Independent pixel evaluation differs")
+    return True
+
+
 def replay(public, limit):
     previous = None
     seen = set()
@@ -67,30 +93,7 @@ def replay(public, limit):
                     if not claim:
                         continue  # The prospective binding had no concrete value to test.
                     status = trial["status"]
-                    phase = trial.get("phase", 0)
-                    verified = False
-                    if status != "unresolved":
-                        require(claim.get("frame_index") == (phase - 1 if phase else None), f"Phase differs at {ref}")
-                        frames = response["frame"]
-                        before = previous[1]["frame"][-1]
-                        after = frames[phase - 1] if phase else frames[-1]
-                        if claim["kind"] == "edge_displacement":
-                            holds = edge_matches(before, after, claim)
-                            if phase:
-                                holds &= exact_rectangle(frames[-1], claim["source"], claim["color"])
-                        elif claim["kind"] == "slot_transfer":
-                            holds = all(exact_rectangle(after,b,c) for b,c in zip(claim["boxes"],claim["colors"],strict=True))
-                            if phase:
-                                # Other unpredicted slots can affect restoration. Publish verification
-                                # only for complete restoration claims, which include the whole input.
-                                if len(claim["boxes"]) != claim["total"]:
-                                    yield dict(event=ref,action=event["action"],claim=claim,status=status,pixels_checked=False)
-                                    continue
-                                holds &= all(exact_rectangle(frames[-1],box,before[box[1]][box[0]]) for box in claim["boxes"])
-                        else:
-                            raise ValueError(f"Unknown endpoint query at {ref}")
-                        require(holds == (trial["query_status"] == "established"), f"Pixel verdict differs at {ref}")
-                        verified = True
+                    verified = check_endpoint_pixels(previous[1]["frame"][-1], response["frame"], claim, trial)
                     yield dict(event=ref,action=event["action"],claim=claim,status=status,pixels_checked=verified)
         seen.add(ref)
         previous = event, response

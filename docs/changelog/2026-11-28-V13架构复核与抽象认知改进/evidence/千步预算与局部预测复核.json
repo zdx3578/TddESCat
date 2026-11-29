@@ -1,0 +1,451 @@
+{
+  "capture_revision": "26e1e874de8bd849fc95ba6a0c60c7ac3524b45e",
+  "campaign_on_82": "/home/zdx/github/VSAHDC/TddESCat/.runtime/public25-native/runs/public25-native-26e1e874",
+  "prefix_games": [
+    {
+      "game": "ar25-e3c63847",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-3a41a5ec455a8153-c000001008",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "bp35-0a0ad940",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-7ae6c649abfb8937-c000001017",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "cd82-fb555c5d",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-3b3e4c72e61f5de8-c000001011",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "cn04-65d47d14",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-203fc5c3c94011f8-c000001008",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "dc22-4c9bff3e",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-8a01fbab4bad6af2-c000001009",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "ft09-0d8bbf25",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-398b643f4a0fac03-c000001004",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "g50t-5849a774",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-c6c59b3c17b0ee84-c000001009",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "ka59-9f096b4a",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-bd6981ea6c645520-c000001011",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "lf52-271a04aa",
+      "actions": 1000,
+      "peak": 1,
+      "event": "e-ead22bb25a5c0084-c000001004",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "lp85-305b61c3",
+      "actions": 1000,
+      "peak": 1,
+      "event": "e-79d45a610cb65502-c000001009",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "ls20-9607627b",
+      "actions": 475,
+      "peak": 3,
+      "event": "e-187c767825d106c7-c000000487",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "m0r0-dadda488",
+      "actions": 1000,
+      "peak": 1,
+      "event": "e-b3412fc75c2283d4-c000001007",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "r11l-aa269680",
+      "actions": 635,
+      "peak": 0,
+      "event": "e-1607cb14b6d84615-c000000647",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "re86-4e57566e",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-f0c78b1c71cde64d-c000001011",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "s5i5-a48e4b1d",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-9e3035b7062c92d9-c000001021",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "sb26-7fbdac44",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-cb6a877ae5c760d5-c000001006",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "sc25-f9b21a2f",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-ac90b7958b997992-c000001019",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "sk48-41055498",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-95ddbc6ff46aedb4-c000001004",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "sp80-0ee2d095",
+      "actions": 1000,
+      "peak": 1,
+      "event": "e-c9f4da579ac2584d-c000001041",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "su15-4c352900",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-1cc3c127149dedda-c000001016",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "tn36-ab4f63cc",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-4b0a72c0f1e62700-c000001018",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "tr87-cd924810",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-787b4864db9ffa88-c000001009",
+      "state": "NOT_FINISHED"
+    },
+    {
+      "game": "tu93-2b534c15",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-7e36fe2a30ef3075-c000001021",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "vc33-9851e02b",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-f5d1d48e6dad113b-c000001021",
+      "state": "GAME_OVER"
+    },
+    {
+      "game": "wa30-ee6fef47",
+      "actions": 1000,
+      "peak": 0,
+      "event": "e-38ba49ecc5560a66-c000001006",
+      "state": "GAME_OVER"
+    }
+  ],
+  "shape_anchors": {
+    "s5i5-a48e4b1d": [
+      [
+        9,
+        28
+      ],
+      [
+        28,
+        9
+      ]
+    ]
+  },
+  "effect_windows": [
+    {
+      "cumulative": {
+        "1000": {
+          "actions": 1000,
+          "discovered_keys": 32,
+          "distinct_color_edge_deltas": {
+            "other_edge": 6
+          },
+          "distinct_supported_keys_by_group": {
+            "other_edge": 22,
+            "slots_20_full": 1,
+            "slots_20_partial": 2,
+            "slots_42_full": 5,
+            "slots_42_partial": 6
+          },
+          "distinct_supported_keys_by_scope": {
+            "hypothesis": 22,
+            "observed_input": 12
+          },
+          "event": "e-79d45a610cb65502-c000001009",
+          "keys_with_support_and_refutation": 14,
+          "peak": 1,
+          "supported_at_multiple_clicks": 0,
+          "supported_key_input_pairs": 316,
+          "supported_keys": 30
+        },
+        "42566": {
+          "actions": 42566,
+          "discovered_keys": 95,
+          "distinct_color_edge_deltas": {
+            "other_edge": 6
+          },
+          "distinct_supported_keys_by_group": {
+            "other_edge": 68,
+            "slots_20_full": 1,
+            "slots_20_partial": 2,
+            "slots_42_full": 12,
+            "slots_42_partial": 23
+          },
+          "distinct_supported_keys_by_scope": {
+            "hypothesis": 71,
+            "inferred_context": 10,
+            "observed_input": 34
+          },
+          "event": "e-79d45a610cb65502-c000042874",
+          "keys_with_support_and_refutation": 38,
+          "peak": 1,
+          "supported_at_multiple_clicks": 0,
+          "supported_key_input_pairs": 2679,
+          "supported_keys": 93
+        }
+      },
+      "game": "lp85-305b61c3",
+      "limit": 42566,
+      "split": 1000,
+      "windows": {
+        "early": {
+          "action/6": 1000,
+          "actions_with_endpoint_forecasts": 450,
+          "first_supported_input_signature": 316,
+          "first_supported_key": 30,
+          "intent/apply_endpoint_transform": 78,
+          "intent/distinguish_changed_context": 309,
+          "intent/probe_partition_binding": 1,
+          "intent/revise_failed_trace": 7,
+          "intent/test_delayed_effect": 540,
+          "intent/test_endpoint_transform": 42,
+          "judgments/other_edge/established": 757,
+          "judgments/other_edge/refuted": 16,
+          "judgments/other_edge/unresolved": 1,
+          "judgments/slots_20_full/established": 4,
+          "judgments/slots_20_full/unresolved": 1,
+          "judgments/slots_20_partial/established": 6,
+          "judgments/slots_42_full/established": 404,
+          "judgments/slots_42_full/unresolved": 7,
+          "judgments/slots_42_partial/established": 24,
+          "ordinary": 1000,
+          "outcome/advancement/condition_unknown": 1,
+          "scope/hypothesis/established": 532,
+          "scope/hypothesis/refuted": 16,
+          "scope/hypothesis/unresolved": 9,
+          "scope/observed_input/established": 663
+        },
+        "last_equal_window": {
+          "action/6": 1000,
+          "actions_with_endpoint_forecasts": 301,
+          "first_supported_input_signature": 25,
+          "intent/apply_endpoint_transform": 53,
+          "intent/distinguish_changed_context": 214,
+          "intent/distinguish_public_frontier": 15,
+          "intent/explore_observed_frontier_path": 2,
+          "intent/revise_failed_trace": 5,
+          "intent/test_delayed_effect": 697,
+          "judgments/other_edge/established": 587,
+          "judgments/slots_42_full/established": 296,
+          "judgments/slots_42_full/unresolved": 5,
+          "ordinary": 1000,
+          "scope/hypothesis/established": 296,
+          "scope/hypothesis/unresolved": 5,
+          "scope/observed_input/established": 587
+        },
+        "later": {
+          "action/6": 41566,
+          "actions_with_endpoint_forecasts": 17906,
+          "condition_supported/other_edge": 28,
+          "first_supported_input_signature": 2363,
+          "first_supported_key": 63,
+          "intent/apply_endpoint_transform": 5748,
+          "intent/distinguish_changed_context": 9726,
+          "intent/distinguish_public_frontier": 691,
+          "intent/explore_observed_frontier_path": 67,
+          "intent/revise_failed_trace": 299,
+          "intent/test_delayed_effect": 23563,
+          "intent/test_endpoint_transform": 130,
+          "judgments/other_edge/established": 34711,
+          "judgments/other_edge/refuted": 24,
+          "judgments/slots_42_full/established": 17493,
+          "judgments/slots_42_full/unresolved": 299,
+          "judgments/slots_42_partial/established": 106,
+          "ordinary": 41566,
+          "scope/hypothesis/established": 17933,
+          "scope/hypothesis/refuted": 24,
+          "scope/hypothesis/unresolved": 299,
+          "scope/inferred_context/established": 28,
+          "scope/observed_input/established": 34349
+        }
+      }
+    },
+    {
+      "cumulative": {
+        "1000": {
+          "actions": 1000,
+          "discovered_keys": 497,
+          "distinct_color_edge_deltas": {
+            "anchored_growth": 2,
+            "anchored_shrink": 2,
+            "bottom_edge": 4
+          },
+          "distinct_supported_keys_by_group": {
+            "anchored_growth": 6,
+            "anchored_shrink": 8,
+            "bottom_edge": 400
+          },
+          "distinct_supported_keys_by_scope": {
+            "hypothesis": 241,
+            "inferred_context": 2,
+            "observed_input": 232
+          },
+          "event": "e-9e3035b7062c92d9-c000001021",
+          "keys_with_support_and_refutation": 234,
+          "peak": 0,
+          "supported_at_multiple_clicks": 0,
+          "supported_key_input_pairs": 668,
+          "supported_keys": 414
+        },
+        "4480": {
+          "actions": 4480,
+          "discovered_keys": 1909,
+          "distinct_color_edge_deltas": {
+            "anchored_growth": 2,
+            "anchored_shrink": 2,
+            "bottom_edge": 4
+          },
+          "distinct_supported_keys_by_group": {
+            "anchored_growth": 14,
+            "anchored_shrink": 11,
+            "bottom_edge": 1732
+          },
+          "distinct_supported_keys_by_scope": {
+            "hypothesis": 943,
+            "inferred_context": 2,
+            "observed_input": 1081
+          },
+          "event": "e-9e3035b7062c92d9-c000004571",
+          "keys_with_support_and_refutation": 1085,
+          "peak": 0,
+          "supported_at_multiple_clicks": 0,
+          "supported_key_input_pairs": 2755,
+          "supported_keys": 1757
+        }
+      },
+      "game": "s5i5-a48e4b1d",
+      "limit": 4480,
+      "split": 1000,
+      "windows": {
+        "early": {
+          "action/6": 1000,
+          "actions_with_endpoint_forecasts": 696,
+          "condition_supported/bottom_edge": 2,
+          "first_supported_input_signature": 668,
+          "first_supported_key": 414,
+          "intent/apply_endpoint_transform": 320,
+          "intent/distinguish_public_frontier": 7,
+          "intent/revise_failed_trace": 19,
+          "intent/test_endpoint_transform": 369,
+          "judgments/anchored_growth/established": 24,
+          "judgments/anchored_shrink/established": 30,
+          "judgments/anchored_shrink/unresolved": 1,
+          "judgments/bottom_edge/established": 1073,
+          "judgments/bottom_edge/refuted": 318,
+          "judgments/bottom_edge/unresolved": 2,
+          "ordinary": 1000,
+          "scope/hypothesis/established": 302,
+          "scope/hypothesis/refuted": 316,
+          "scope/hypothesis/unresolved": 3,
+          "scope/inferred_context/established": 2,
+          "scope/inferred_context/refuted": 2,
+          "scope/observed_input/established": 823
+        },
+        "last_equal_window": {
+          "action/6": 1000,
+          "actions_with_endpoint_forecasts": 782,
+          "first_supported_input_signature": 645,
+          "first_supported_key": 422,
+          "intent/apply_endpoint_transform": 377,
+          "intent/distinguish_public_frontier": 84,
+          "intent/revise_failed_trace": 20,
+          "intent/test_endpoint_transform": 354,
+          "judgments/anchored_growth/established": 82,
+          "judgments/anchored_growth/unresolved": 3,
+          "judgments/anchored_shrink/established": 90,
+          "judgments/anchored_shrink/unresolved": 3,
+          "judgments/bottom_edge/established": 1299,
+          "judgments/bottom_edge/refuted": 264,
+          "judgments/bottom_edge/unresolved": 1,
+          "ordinary": 1000,
+          "scope/hypothesis/established": 398,
+          "scope/hypothesis/refuted": 264,
+          "scope/hypothesis/unresolved": 7,
+          "scope/observed_input/established": 1073
+        },
+        "later": {
+          "action/6": 3480,
+          "actions_with_endpoint_forecasts": 2658,
+          "first_supported_input_signature": 2087,
+          "first_supported_key": 1343,
+          "intent/apply_endpoint_transform": 1404,
+          "intent/distinguish_public_frontier": 182,
+          "intent/restore_failure_experiment_context": 5,
+          "intent/revise_failed_trace": 70,
+          "intent/test_endpoint_transform": 1154,
+          "judgments/anchored_growth/established": 255,
+          "judgments/anchored_growth/unresolved": 10,
+          "judgments/anchored_shrink/established": 267,
+          "judgments/anchored_shrink/unresolved": 8,
+          "judgments/bottom_edge/established": 4329,
+          "judgments/bottom_edge/refuted": 912,
+          "judgments/bottom_edge/unresolved": 1,
+          "ordinary": 3480,
+          "scope/hypothesis/established": 1263,
+          "scope/hypothesis/refuted": 912,
+          "scope/hypothesis/unresolved": 19,
+          "scope/observed_input/established": 3588
+        }
+      }
+    }
+  ]
+}

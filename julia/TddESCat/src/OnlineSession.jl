@@ -1106,7 +1106,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         program_attempt = nothing
         if programs_pending
             constrained = composing || !isnothing(spatial)
-            remaining = isnothing(rec.limit) ? typemax(Int) : rec.limit - rec.sent_count
+            remaining = remaining_public_actions(rec)
             primitive_limit = isnothing(goal_cursor) ? remaining :
                 length(projected_trace(goal_cursor))
             contact_limit = if isnothing(contact_domain) || isnothing(spatial_choice) ||

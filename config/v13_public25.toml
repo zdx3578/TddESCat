@@ -12,6 +12,7 @@ request_timeout_seconds = 60
 
 [execution]
 max_public_commands = "unlimited"
+max_ordinary_actions = 1000
 one_inflight_per_guid = true
 post_retry = false
 redirect = false

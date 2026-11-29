@@ -4,6 +4,8 @@ mutable struct Recorder
     next_sequence::Int
     sent_count::Int
     limit::Union{Nothing,Int}
+    ordinary_sent::Int
+    ordinary_limit::Union{Nothing,Int}
     card_id::Union{Nothing,String}
     observation::Union{Nothing,PublicObservation}
     before_ref::Union{Nothing,String}
@@ -17,11 +19,17 @@ function Recorder(store::RunStore, config::RunConfig)
     isempty(records(store, "commands")) || throw(ArgumentError("Existing run requires offline recovery"))
     budget = config.execution["max_public_commands"]
     limit = budget == "unlimited" ? nothing : Int(budget)
-    return Recorder(store, open_client(config), 1, 0, limit,
+    return Recorder(store, open_client(config), 1, 0, limit, 0, get(config.execution, "max_ordinary_actions", nothing),
         nothing, nothing, nothing, false, ReentrantLock(), Dict{String,Int}(), String[])
 end
 
-public_budget_available(rec::Recorder) = isnothing(rec.limit) || rec.sent_count < rec.limit
+function remaining_public_actions(rec::Recorder)
+    commands = isnothing(rec.limit) ? typemax(Int) : rec.limit - rec.sent_count
+    actions = isnothing(rec.ordinary_limit) ? typemax(Int) : rec.ordinary_limit - rec.ordinary_sent
+    return min(commands, actions)
+end
+
+public_budget_available(rec::Recorder) = remaining_public_actions(rec) > 0
 
 function before_session!(rec, confirmed)
     rec.next_sequence == 1 && isempty(rec.sequence_by_event) || error("Earlier evidence must precede this session")
@@ -175,6 +183,7 @@ function transact!(rec::Recorder, command; rejection=nothing, hook=(_...) -> not
     command["completion"] = "sent"
     save_command(store, command)
     is_action_command(command) && (rec.sent_count += 1)
+    command["kind"] == "action" && (rec.ordinary_sent += 1)
     hook(:sent, command)
     stage = "request"
     try

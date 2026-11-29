@@ -1,5 +1,6 @@
 from collections import Counter
 import json
+import tomllib
 from hashlib import sha256
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -12,6 +13,32 @@ from tests.bench.public_coverage import PublicCoverage
 
 
 class PublicCoverageTest(TestCase):
+    def test_transport_retry_shares_the_per_game_ordinary_budget(self):
+        for limit, expected_calls in ((2, 1), (3, 2)):
+            with self.subTest(limit=limit), TemporaryDirectory() as directory:
+                case = Path(directory)
+                commands = case / "public/commands"
+                commands.mkdir(parents=True)
+                for i, (kind, completion) in enumerate((
+                    ("reset", "confirmed"), ("action", "explicit_rejection"),
+                    ("action", "confirmed"), ("action", "outcome_unknown"),
+                )):
+                    (commands / f"c{i}.json").write_text(json.dumps(dict(kind=kind, completion=completion)))
+                (case / "agent.toml").write_text(f"[execution]\nmax_ordinary_actions = {limit}\n")
+                (case / "task.toml").write_text("")
+                with patch.object(evaluate_public25, "unconfirmed_transport", return_value={"stage": "request"}), patch.object(
+                    evaluate_public25, "evaluate_isolated", side_effect=[{"started": True}, {"verified": True}]
+                ) as evaluate:
+                    result = evaluate_public25.evaluate_game(case, "test-game", {})
+                self.assertEqual(evaluate.call_count, expected_calls)
+                retry = case / "transport-retry"
+                if expected_calls == 1:
+                    self.assertFalse(retry.exists())
+                    self.assertEqual(result["verdict"], "UNVERIFIED")
+                else:
+                    self.assertEqual(result["selected_attempt"], retry.name)
+                    self.assertEqual(tomllib.loads((retry / "agent.toml").read_text())["execution"]["max_ordinary_actions"], 1)
+
     def test_multiple_live_reads_are_counted_once_per_confirmed_task(self):
         coverage, counts = PublicCoverage(), Counter()
         coverage.followup_events.add("clicked-writer")

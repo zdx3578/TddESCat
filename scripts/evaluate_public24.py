@@ -91,6 +91,7 @@ def evaluate_one(task_dir, *, native_docker=False):
         "started": confirmed_actions > 0,
         "confirmed_actions": confirmed_actions,
         "budget_commands": config["execution"]["max_public_commands"],
+        "budget_ordinary_actions": config["execution"].get("max_ordinary_actions"),
         "capture_seconds": round(agent_seconds, 3),
     }
     if not trace:
