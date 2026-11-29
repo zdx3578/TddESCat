@@ -10,8 +10,10 @@ mutable struct EffectSeries
     judgments::Vector{Symbol}
     stage::Symbol
     transfer_ready::Bool
-    local_candidates::Set{String}
-    transfer_candidates::Set{String}
+    contrast_strength::Int
+    local_candidates::Set{String}  # witnessed at the seed, held fixed for both repeats
+    local_checks::Vector{Dict{Tuple{String,String},Symbol}}
+    transfer_candidates::Set{Tuple{String,String}}
     contrast::Union{Nothing,NamedTuple}
 end
 
@@ -101,6 +103,62 @@ function single_visible_condition(series,frame,groups)
     return (;point,pigments,pixels=count)
 end
 
+# Evidence within one sequential intervention. Missing tests do not count as
+# counterexamples. A changed model version starts a separate contract history.
+function repeat_support(outcomes)
+    matches = count(==(:supported),outcomes)
+    refutations = count(==(:refuted),outcomes)
+    grade = if refutations > 0
+        matches > 0 ? :mixed : :refuted
+    elseif matches == 2
+        :supported_twice
+    elseif matches == 1
+        :supported_once
+    elseif isempty(outcomes)
+        :seed_only
+    else
+        :unresolved
+    end
+    return (;grade,matches,refutations,unresolved=length(outcomes)-matches-refutations)
+end
+
+response_support(verdict) = verdict in (:same_at_origin,:same_displaced,:same_no_change) ?
+    :supported : verdict == :unresolved ? :unresolved : :refuted
+
+function repeat_confidence(series)
+    response = repeat_support(response_support.(series.judgments))
+    contracts = NamedTuple[]
+    identifiers = Set{Tuple{String,String}}()
+    for checks in series.local_checks
+        union!(identifiers,keys(checks))
+    end
+    for (key,version) in sort!(collect(identifiers))
+        support = repeat_support([get(checks,(key,version),:unresolved) for checks in series.local_checks])
+        push!(contracts,(;key,version,support...))
+    end
+    return (;origin=series.reads[2],repeat_events=series.reads[3:end],
+        scope=:sequential_same_action,response,contracts)
+end
+
+function supported_versions(series)
+    isempty(series.local_checks) && return Set{Tuple{String,String}}()
+    return Set(id for (id,status) in first(series.local_checks) if status == :supported &&
+        all(checks->get(checks,id,:unresolved) == :supported,series.local_checks))
+end
+
+supported_keys(series) = isempty(series.local_checks) ? copy(series.local_candidates) :
+    Set{String}(first(id) for id in supported_versions(series))
+
+# Prefer a reproducible source effect when several experiments change equally
+# little. A contradicted source remains available for a distinguishing test.
+function comparison_strength(confidence)
+    grades = [confidence.response.grade; [claim.grade for claim in confidence.contracts]]
+    :supported_twice in grades && return 3
+    :supported_once in grades && return 2
+    :unresolved in grades && return 1
+    return 0
+end
+
 function comparison_proposal(series,stage,key;condition=nothing)
     ordinal = stage == :repeat ? length(series.judgments)+1 : 0
     return (;series,action=concrete_action(key),stage,ordinal,condition)
@@ -120,6 +178,7 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
     end
     isnothing(confirmation) || return nothing
     best = nothing
+    best_strength = -1
     frame = last(obs.frames)
     for study in memory.completed
         study.reads[2] in memory.withdrawn && continue
@@ -148,9 +207,12 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
                 now = point_component(groups,(x,y))
                 (isnothing(old) || isnothing(now) || old != now) && continue
             end
-            if isnothing(best) || best.stage != :one_condition || condition.pixels < best.condition.pixels
+            strength = study.contrast_strength
+            if isnothing(best) || best.stage != :one_condition ||
+                    (condition.pixels,-strength) < (best.condition.pixels,-best_strength)
                 best = comparison_proposal(study,:one_condition,study.action;condition)
-                condition.pixels == 1 && break
+                best_strength = strength
+                condition.pixels == 1 && strength == 3 && break
             end
         end
     end
@@ -173,19 +235,33 @@ function comparison_record(proposal,obs)
     return (;stage=proposal.stage,ordinal=proposal.ordinal,seed=s.reads[2],action=proposal.action,
         source_action=concrete_action(s.action),reads=unique([s.ancestors;s.reads]),expected=expected_comparison(proposal),
         visible_pixels_different=drift,available_actions_different=!issetequal(s.available,obs.available_actions),
-        condition=proposal.condition,local_candidates=sort!(collect(s.local_candidates)))
+        condition=proposal.condition,local_candidates=sort!(collect(supported_keys(s))),
+        source_confidence=repeat_confidence(s))
 end
 
 # Reuse the prospective endpoint contracts and the ordinary mechanism learner's
 # pixel judgments. A partial slot forecast cannot confirm the entire transform.
 function comparison_local_checks(proposal,relation)
-    isnothing(relation) && return (;witnessed=String[],matched=Set{String}())
+    outcomes = Dict{Tuple{String,String},Symbol}()
+    isnothing(relation) && return (;witnessed=String[],matched=Set{String}(),outcomes)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
-    complete = Set(t.key for t in trials if t.expected.known == t.expected.total && t.expected.known > 0)
+    complete = Set((t.key,t.version) for t in trials if t.expected.known == t.expected.total && t.expected.known > 0)
     feedback = relation.feedback
     checks = isnothing(feedback) ? () : get(feedback,:transition_checks,())
-    matched = Set{String}(t.key for t in checks if t.status == :established && t.key in complete)
-    return (;witnessed=relation.witnessed_transitions,matched)
+    matched = Set{String}()
+    for check in checks
+        id = (check.key,check.version)
+        id in complete || continue
+        if check.status == :established
+            outcomes[id] = :supported
+            push!(matched,check.key)
+        elseif check.status == :refuted && check.query_status == :refuted
+            outcomes[id] = :refuted
+        else
+            outcomes[id] = :unresolved
+        end
+    end
+    return (;witnessed=relation.witnessed_transitions,matched,outcomes)
 end
 
 repeated_response(judgments) = length(judgments)==2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
@@ -232,7 +308,7 @@ function add_response_prediction(rec,item,prediction,query,test)
 end
 
 function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
-                                   allow_seed=true,local_checks=(witnessed=String[],matched=Set{String}()))
+                                   allow_seed=true,local_checks=comparison_local_checks(nothing,nothing))
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
@@ -264,19 +340,21 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         verdict = actual.origin == expected_comparison(proposal).rebound_origin ? :matches_rebound :
             verdict == :same_at_origin ? :same_fixed_response : :other_displacement
     end
-    shared = if isnothing(proposal)
-        Set{String}()
-    else
-        candidates = stage == :other_binding ? proposal.series.transfer_candidates : proposal.series.local_candidates
-        intersect(candidates,local_checks.matched)
+    transferable = Set{Tuple{String,String}}()
+    if stage in (:one_condition,:other_binding)
+        source_versions = stage == :one_condition ? supported_versions(proposal.series) : proposal.series.transfer_candidates
+        union!(transferable,(id for id in source_versions if get(local_checks.outcomes,id,:unresolved) == :supported))
     end
+    shared = stage == :repeat ? intersect(supported_keys(proposal.series),local_checks.matched) :
+        Set{String}(first(id) for id in transferable)
     series = memory.pending
     if stage == :repeat
         series === proposal.series && series.action == action && proposal.ordinal == length(series.judgments)+1 ||
             error("Confirmation receipt does not match its pending intervention")
         push!(series.reads,ref)
         push!(series.judgments,verdict)
-        intersect!(series.local_candidates,local_checks.matched)
+        push!(series.local_checks,Dict(id=>status for (id,status) in local_checks.outcomes
+            if first(id) in series.local_candidates))
     else
         isnothing(series) || error("A pending confirmation was bypassed")
         if !isnothing(proposal)
@@ -292,20 +370,23 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         ready = stage == :one_condition && repeated_response(proposal.series.judgments)
         series = EffectSeries(action,last(obs.frames),copy(obs.available_actions),actual,footprint,
             reads,isnothing(proposal) ? String[] : unique([proposal.series.ancestors;proposal.series.reads]),
-            Symbol[],stage,ready,Set{String}(local_checks.witnessed),
-            stage == :one_condition ? shared : Set{String}(),
+            Symbol[],stage,ready,0,Set{String}(local_checks.witnessed),Dict{Tuple{String,String},Symbol}[],
+            stage == :one_condition ? transferable : Set{Tuple{String,String}}(),
             stage == :one_condition ? (;original=proposal.series,difference=proposal.condition) : nothing)
         memory.pending = series
     end
     repeats = length(series.judgments)
+    confidence = repeat_confidence(series)
     status = if repeats == 2
+        series.contrast_strength = comparison_strength(confidence)
         reproduced = repeated_response(series.judgments)
         qualified_pair = series.transfer_ready && reproduced
-        intersect!(series.transfer_candidates,series.local_candidates)
+        intersect!(series.transfer_candidates,supported_versions(series))
         series.transfer_ready = qualified_pair || !isempty(series.transfer_candidates)
         if series.stage == :seed || series.transfer_ready
             key = (series.stage,series.action,content_hash(vec(series.frame)),size(series.frame),
-                Tuple(sort(series.available)),series.response,Tuple(series.judgments),Tuple(sort!(collect(series.local_candidates))),
+                Tuple(sort(series.available)),series.response,Tuple(series.judgments),
+                Tuple(Tuple(sort!(collect(checks))) for checks in series.local_checks),
                 Tuple(sort!(collect(series.transfer_candidates))),
                 isnothing(series.contrast) ? nothing : series.contrast.original.reads[2])
             if key ∉ memory.indexed
@@ -324,7 +405,7 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     end
     status == :pending || (memory.pending = nothing)
     return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,conditional_result,matched_local=sort!(collect(shared)),
-        twice_supported_local=repeats == 2 ? sort!(collect(series.local_candidates)) : String[])
+        confidence,twice_supported_local=repeats == 2 ? sort!(collect(supported_keys(series))) : String[])
 end
 
 

@@ -151,7 +151,7 @@ end
 function start_effect_confirmations!(store)
     atomic_json(store_path(store,"effect-confirmations","policy.json"),
         (;schema_version=1,required_repeats=2,action_parameters="identical",
-            trigger="any_public_frame_or_condition_change",confirm_controlled_absence=true,independent_replication=false))
+            trigger="any_public_frame_or_condition_change",confirm_controlled_absence=true,repeat_confidence_version=1,independent_replication=false))
     return EffectConfirmationState()
 end
 

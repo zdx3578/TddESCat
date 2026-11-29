@@ -72,6 +72,51 @@ def judge(expected, actual):
     )
 
 
+def repeat_support(outcomes):
+    matches, misses = outcomes.count("supported"), outcomes.count("refuted")
+    if misses:
+        grade = "mixed" if matches else "refuted"
+    elif matches:
+        grade = "supported_twice" if matches == 2 else "supported_once"
+    else:
+        grade = "unresolved" if outcomes else "seed_only"
+    return dict(grade=grade, matches=matches, refutations=misses,
+                unresolved=len(outcomes) - matches - misses)
+
+
+def confidence_record(origin, events, patterns, contracts):
+    keys = sorted(set().union(*(row.keys() for row in contracts)))
+    return dict(origin=origin, repeat_events=list(events), scope="sequential_same_action",
+                response=repeat_support(patterns), contracts=[
+                    dict(key=key, version=version, **repeat_support([
+                        row.get((key, version), "unresolved") for row in contracts
+                    ])) for key, version in keys
+                ])
+
+
+def checked_local_contracts(seed_keys, decision, prediction, checks, before, frames):
+    frozen = {t["key"]: t for t in (decision.get("public_relation_task") or {}).get("transitions", [])}
+    outcomes = {}
+    for check in checks:
+        key, version = check["key"], check["version"]
+        if key not in seed_keys:
+            continue
+        trial = frozen.get(key)
+        claim = prediction["predicted_values"].get("endpoint-" + key)
+        if not claim or not claim["known"] or claim["known"] != claim["total"]:
+            continue
+        require(trial and trial["version"] == version and trial["expected"] == claim,
+                f"Local confidence lacks its prospective rule version {key}")
+        outcome = "unresolved"
+        if check_endpoint_pixels(before, frames, claim, check):
+            if check["status"] == "established" and check["query_status"] == "established":
+                outcome = "supported"
+            elif check["status"] == "refuted" and check["query_status"] == "refuted":
+                outcome = "refuted"
+        outcomes[key, version] = outcome
+    return outcomes
+
+
 def verify_operand(trial, source, before):
     prior_action, origin_frame, available = source
     frame = before["frame"][-1]
@@ -199,7 +244,7 @@ def check_conditional_result(controlled, result, actual, ref, counters, withdraw
         withdrawn_pairs.update(controlled["pairs"])
 
 
-def audit(public, *, require_complete=False):
+def audit(public, *, require_complete=False, reconstruct_confidence=False):
     public = Path(public)
     # The lifecycle audit independently verifies the actual two-repeat request
     # sequence before the narrower pixel/available-action study is considered.
@@ -209,10 +254,16 @@ def audit(public, *, require_complete=False):
     processed = set()
     responses, sources = {}, {}
     local_matches = set()
+    snapshots = {}
+    seed_keys = set()
+    events, patterns, contracts = [], [], []
     execution = tomllib.loads((public / "agent.toml").read_text())["execution"]
     frozen = execution.get("frozen_evaluation", False) is True
     policy_file = public / "effect-confirmations/policy.json"
-    confirm_absence = policy_file.is_file() and load(policy_file).get("confirm_controlled_absence") is True
+    policy = load(policy_file) if policy_file.is_file() else {}
+    confirm_absence = policy.get("confirm_controlled_absence") is True
+    confidence_required = policy.get("repeat_confidence_version") == 1
+    compute_confidence = confidence_required or reconstruct_confidence
     resets = 0
     counters = Counter({
         "confirmations_without_response_study": 0,
@@ -312,6 +363,9 @@ def audit(public, *, require_complete=False):
                 f"Wrong repeat {ref}",
             )
         if trial:
+            if confidence_required:
+                require(trial.get("source_confidence") == snapshots[trial["seed"]],
+                        f"Confidence used before dispatch differs {ref}")
             verify_operand(trial, sources[trial["seed"]], before)
             require(
                 trial["seed"] in processed and set(trial["reads"]) <= processed,
@@ -331,6 +385,9 @@ def audit(public, *, require_complete=False):
                 relation = (checks.get("public_relation_feedback") or {}).get(
                     "feedback"
                 ) or {}
+                if compute_confidence:
+                    local = checked_local_contracts(seed_keys, decision, prediction,
+                        relation.get("transition_checks", []), before["frame"][-1], obs["frame"])
                 supported = set()
                 for test in relation.get("transition_checks", []):
                     if (
@@ -387,6 +444,27 @@ def audit(public, *, require_complete=False):
                 f"Effect mismatch {ref}",
             )
             counters[f"{stage}/{verdict}"] += 1
+            if compute_confidence and (stage == "repeat" or actual["changed"] or stage == "one_condition"):
+                if stage == "repeat":
+                    events.append(ref)
+                    patterns.append("supported" if verdict in ("same_at_origin", "same_displaced", "same_no_change")
+                                    else "unresolved" if verdict == "unresolved" else "refuted")
+                    contracts.append(local)
+                else:
+                    seed = ref
+                    events, patterns, contracts = [], [], []
+                    seed_keys = set((checks.get("public_relation_feedback") or {}).get("witnessed_transitions", []))
+                snapshot = confidence_record(seed, events, patterns, contracts)
+                if confidence_required:
+                    require(result.get("confidence") == snapshot, f"Receipt confidence differs {ref}")
+                snapshots[seed] = snapshot
+                if len(events) == 2:
+                    twice = {c["key"] for c in snapshot["contracts"] if c["grade"] == "supported_twice"}
+                    if confidence_required:
+                        local_matches = twice
+                    counters["groups_with_version_matched_local_support"] += bool(twice)
+                    counters["groups_with_local_counterexample"] += any(c["refutations"] for c in snapshot["contracts"])
+                    counters["response_confidence/" + snapshot["response"]["grade"]] += 1
             if pending and ordinal == 2:
                 require(result["status"] == "completed", f"Incomplete series {ref}")
                 require(
@@ -442,5 +520,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("public", type=Path)
     parser.add_argument("--require-complete", action="store_true")
+    parser.add_argument("--reconstruct-confidence", action="store_true", help="recompute scoped evidence for older public ledgers")
     args = parser.parse_args()
-    print(json.dumps(audit(args.public, require_complete=args.require_complete), ensure_ascii=False))
+    print(json.dumps(audit(args.public, require_complete=args.require_complete, reconstruct_confidence=args.reconstruct_confidence), ensure_ascii=False))

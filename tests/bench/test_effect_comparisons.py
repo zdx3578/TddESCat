@@ -236,6 +236,51 @@ def record_unmodeled_feedback(ledger, origin, commands, *, predict_second=False)
 
 
 class ComparisonAuditBoundary(unittest.TestCase):
+    def test_confidence_is_replayed_and_future_support_cannot_enter_dispatch(self):
+        with TemporaryDirectory() as directory:
+            ledger = Ledger(directory)
+            origin, commands = ordinary_study(ledger)
+            (ledger.root / "effect-confirmations").mkdir()
+            ledger.write("effect-confirmations", "policy", {"repeat_confidence_version": 1})
+            events, patterns = [], []
+            for n, command in enumerate(commands):
+                prior = SUBJECT.confidence_record(origin, events, patterns, [{}] * len(events))
+                if n:
+                    ledger.change("decisions", command,
+                        lambda d: d["effect_comparison"].update(source_confidence=prior))
+                    events.append("e-fixture-" + command)
+                    patterns.append("supported")
+                after = SUBJECT.confidence_record(origin, events, patterns, [{}] * n)
+                ledger.change("checks", command, lambda c: c["effect_comparison"].update(confidence=after))
+            self.assertEqual(SUBJECT.audit(ledger.root)["counts"]["response_confidence/supported_twice"], 1)
+            ledger.change("decisions", commands[1],
+                lambda d: d["effect_comparison"]["source_confidence"]["response"].update(matches=2))
+            with self.assertRaisesRegex(ValueError, "before dispatch"):
+                SUBJECT.audit(ledger.root)
+
+
+    def test_only_a_bound_version_and_matching_pixels_raise_local_support(self):
+        before = [[0, 0, 0, 0], [0, 3, 0, 0], [0, 0, 0, 0]]
+        after = deepcopy(before)
+        after[1][2] = 3
+        claim = dict(kind="edge_displacement", known=1, total=1,
+                     source=[1, 1, 1, 1], box=[1, 1, 2, 1], color=3)
+        bound = dict(key="edge", version="v1", expected=claim)
+        decision = {"public_relation_task": {"transitions": [bound]}}
+        prediction = {"predicted_values": {"endpoint-edge": claim}}
+        check = dict(key="edge", version="v1", status="established", query_status="established")
+        def replay(check, frame):
+            return SUBJECT.checked_local_contracts({"edge"}, decision, prediction, [check], before, [frame])
+        self.assertEqual(replay(check, after), {("edge","v1"): "supported"})
+        with self.assertRaisesRegex(ValueError, "prospective rule version"):
+            replay(dict(check, version="v2"), after)
+        with self.assertRaisesRegex(ValueError, "pixel evaluation"):
+            replay(check, before)
+        self.assertEqual(replay(dict(check, status="refuted", query_status="refuted"), before),
+                         {("edge","v1"): "refuted"})
+        self.assertEqual(replay(dict(check, status="unresolved"), before), {("edge","v1"): "unresolved"})
+
+
     def test_frozen_mode_explicitly_disables_response_studies_but_keeps_core_confirmations(self):
         with TemporaryDirectory() as directory:
             ledger = Ledger(directory)

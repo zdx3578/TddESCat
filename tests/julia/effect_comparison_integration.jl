@@ -212,3 +212,78 @@ end
     end
 end
 
+
+@testset "Equally small contrasts use the reliability of the actual source effect" begin
+    memory = C.EffectComparisons()
+    run(n,width,id;switch=0) = receipt(n,[board(width;switch)],Dict("id"=>id);available=[1,2])
+    for (start,id,widths) in [(1,1,[1,2,2,1]),(5,2,[1,2,3,4])]
+        events = [run(start+i-1,width,id) for (i,width) in enumerate(widths)]
+        for i in 1:3
+            proposal = i == 1 ? nothing : choose(memory,events[i])
+            feedback = settle(memory,events[i],events[i+1],proposal)
+            if i == 1
+                @test feedback.confidence.response.grade == :seed_only
+                @test isempty(feedback.confidence.repeat_events)
+            else
+                @test feedback.confidence.repeat_events == ["e$(start+j)" for j in 2:i]
+                @test feedback.confidence.origin == events[2].event["event_id"]
+                if id == 2
+                    @test feedback.confidence.response.grade == (i == 2 ? :supported_once : :supported_twice)
+                else
+                    @test feedback.confidence.response.grade == :refuted
+                end
+            end
+        end
+    end
+    left = run(9,1,1;switch=6)
+    proposed = choose(memory,left)
+    @test proposed.stage == :one_condition && proposed.condition.pixels == 1
+    @test proposed.action == Dict("id"=>2)
+    @test C.comparison_record(proposed,left.observation).source_confidence.response.grade == :supported_twice
+end
+
+@testset "Local repetition evidence preserves versions, missing predictions, and refutations" begin
+    for (v2,status,expected) in (("v1",:supported,:supported_twice),("v1",:refuted,:mixed),
+                                 ("v1",:unresolved,:supported_once),("v2",:supported,:supported_once))
+        memory = C.EffectComparisons()
+        samples = [receipt(i,[board(i)]) for i in 1:4]
+        for i in 1:3
+            p = choose(memory,samples[i])
+            version = i == 3 ? v2 : "v1"
+            outcome = i == 3 ? status : :supported
+            checks = (;witnessed=["edge"],matched=outcome==:supported ? Set(["edge"]) : Set{String}(),
+                outcomes=Dict(("edge",version)=>outcome))
+            before = isnothing(p) ? nothing : C.comparison_record(p,samples[i].observation)
+            result = C.settle_effect_comparison!(memory,samples[i],samples[i+1],p;remaining=10,context="ctx",local_checks=checks)
+            if i == 3
+                @test only(before.source_confidence.contracts).grade == :supported_once
+                @test before.source_confidence.repeat_events == ["e3"]
+                original = only(filter(r->r.version=="v1",result.confidence.contracts))
+                @test original.grade == expected
+                @test ("edge" in result.twice_supported_local) == (expected == :supported_twice)
+                @test length(result.confidence.contracts) == (v2=="v2" ? 2 : 1)
+            end
+        end
+    end
+end
+
+@testset "A local effect only licenses a transfer experiment under its tested version" begin
+    for variant_version in ("old","new")
+        m = C.EffectComparisons()
+        for (start,sw,version) in [(1,0,"old"),(5,6,variant_version)]
+            steps = [board(i;switch=sw) for i in 1:4]
+            for i in 2:4
+                steps[i][10,i+1]=UInt8(i)
+            end
+            for i in 1:3
+                here,after = receipt(start+i-1,[steps[i]]),receipt(start+i,[steps[i+1]])
+                p = choose(m,here)
+                checks = (;witnessed=["edge"],matched=Set(["edge"]),outcomes=Dict(("edge",version)=>:supported))
+                C.settle_effect_comparison!(m,here,after,p;remaining=7,
+                    context=C.relation_context(here.observation),local_checks=checks)
+            end
+        end
+        p = choose(m,receipt(9,[board(1;switch=6)]))
+        @test (!isnothing(p) && p.stage == :other_binding) == (variant_version == "old")
+    end
+end
