@@ -322,7 +322,7 @@ def run_task(root, config_path, task, run_dir, runtime):
         with subprocess.Popen(
             command,
             cwd=root,
-            env=clean_environment(),
+            env={**clean_environment(), "PYTHONPATH": str(root / "python/src")},
             stdout=log,
             stderr=log,
             start_new_session=True,

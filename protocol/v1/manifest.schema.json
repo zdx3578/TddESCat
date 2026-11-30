@@ -89,6 +89,7 @@
           "enum": [
             "tests.bench.check_public25",
             "tests.bench.v14_public_acceptance",
+            "tests.bench.check_v14_process",
             "tests.bench.check_real_public"
           ]
         }

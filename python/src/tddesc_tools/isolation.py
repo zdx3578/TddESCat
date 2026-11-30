@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from hashlib import sha256
+from http.client import HTTPConnection
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
@@ -43,6 +44,12 @@ def absolute(path):
 
 def host_policy(runtime):
     settings = runtime.get("host_access")
+    if settings is None or settings == {"mode": "current_user"}:
+        user = pwd.getpwuid(os.geteuid())
+        account = {"name": user.pw_name, "uid": os.geteuid(), "gid": os.getegid(),
+                   "groups": sorted(os.getgroups()), "home": user.pw_dir}
+        return {"mode": "current_user", "solver": account, "service": account,
+                "public_root": None, "private_paths": []}
     if not isinstance(settings, dict) or not all(settings.get(key) for key in
             ("solver_user", "service_user", "public_root", "private_paths")):
         raise NativeAccessUnavailable("Configure host_access.solver_user, service_user, public_root and private_paths")
@@ -73,7 +80,7 @@ def host_policy(runtime):
 def host_public(runtime, path):
     policy = host_policy(runtime)
     path = absolute(path)
-    if not path.is_relative_to(policy["public_root"]):
+    if policy["public_root"] is not None and not path.is_relative_to(policy["public_root"]):
         raise NativeAccessViolation(f"Run directory is outside host_access.public_root: {path}")
     return path
 
@@ -92,7 +99,10 @@ def role_environment(runtime, role):
 
 
 def credential_options(runtime, role):
-    account = host_policy(runtime)[role]
+    policy = host_policy(runtime)
+    if policy.get("mode") == "current_user":
+        return {}
+    account = policy[role]
     if os.geteuid() == 0:
         return {"user": account["uid"], "group": account["gid"], "extra_groups": account["groups"]}
     if (os.getresuid() != (account["uid"],) * 3 or os.getresgid() != (account["gid"],) * 3
@@ -110,7 +120,14 @@ def role_command(runtime, role, operation, args):
 
 
 def native_process(runtime, role, command, *, memory=None, cgroup_command=None, **options):
-    args = role_command(runtime, role, "exec", ["none" if memory is None else memory, *command])
+    if host_policy(runtime).get("mode") == "current_user":
+        args = list(command)
+        if memory is not None:
+            if type(memory) is not int or memory <= 0:
+                raise ValueError("Invalid per-process address-space limit")
+            args = ["/usr/bin/prlimit", f"--as={memory}:{memory}", "--", *args]
+    else:
+        args = role_command(runtime, role, "exec", ["none" if memory is None else memory, *command])
     if cgroup_command:
         args = [*cgroup_command, *args]
     return subprocess.Popen(args, env=role_environment(runtime, role), **credential_options(runtime, role),
@@ -161,6 +178,13 @@ def prepare_native_case(root, runtime, case):
     policy = host_policy(runtime)
     case = host_public(runtime, case)
     case.mkdir(mode=0o755, parents=True, exist_ok=True)
+    if policy.get("mode") == "current_user":
+        for name in ("public", "private", "grade"):
+            directory = case / name
+            if directory.is_symlink():
+                raise NativeAccessViolation(f"Unexpected symlink in native run: {directory}")
+            directory.mkdir(mode=0o700, exist_ok=True)
+        return case
     # Test the coordinator-owned case path before opening anything under it.
     private = _checked_paths(policy["private_paths"])
     request = {"private": private, "public": None, "trusted": [str(case)],
@@ -228,6 +252,27 @@ def _checked_paths(paths):
 
 def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, trusted_paths=(), readable=()):
     policy = host_policy(runtime)
+    if policy.get("mode") == "current_user":
+        missing = [str(p) for p in (*trusted_paths, *readable) if not os.access(p, os.R_OK)]
+        if missing:
+            raise NativeAccessUnavailable(f"Missing native run inputs: {missing}")
+        writable = public is not None and os.access(public, os.R_OK | os.W_OK | os.X_OK)
+        if public is not None and not writable:
+            raise NativeAccessUnavailable(f"Run directory is not writable: {public}")
+        identity = {"uids": list(os.getresuid()), "gids": list(os.getresgid()),
+                    "groups": sorted(os.getgroups())}
+        statuses = {}
+        if url is not None:
+            endpoint = urlsplit(url)
+            connection = HTTPConnection(endpoint.hostname, endpoint.port, timeout=10)
+            try:
+                connection.request("GET", "/api/games")
+                with connection.getresponse() as response:
+                    statuses["/api/games"] = response.status
+            finally:
+                connection.close()
+        return {"identity": identity, "writable_public": writable, "private": {}, "http_status": statuses,
+                "access_profile": "current_user", "filesystem_separation_verified": False}
     private = _checked_paths([*policy["private_paths"], *private_paths])
     if public is not None:
         public = host_public(runtime, public)
@@ -294,11 +339,13 @@ def _service_record(root, runtime, url, pid):
         listeners = (proc / "net/tcp").read_text().splitlines()[1:]
     except (OSError, ValueError) as exc:
         raise NativeAccessUnavailable("The coordinator cannot verify the real service process and socket") from exc
-    service = host_policy(runtime)["service"]
+    policy = host_policy(runtime)
+    service = policy["service"]
     uids, gids = ([int(item) for item in fields[key].split()] for key in ("Uid", "Gid"))
     if (uids != [service["uid"]] * 4 or gids != [service["gid"]] * 4 or
-            sorted(map(int, fields["Groups"].split())) != service["groups"] or int(fields["NoNewPrivs"]) != 1
-            or any(int(fields[name], 16) for name in ("CapEff", "CapPrm"))):
+            sorted(map(int, fields["Groups"].split())) != service["groups"] or
+            (policy.get("mode") != "current_user" and
+             (int(fields["NoNewPrivs"]) != 1 or any(int(fields[name], 16) for name in ("CapEff", "CapPrm"))))):
         raise NativeAccessViolation("Official service process credentials differ from the configured host identity")
     script = absolute(root) / "python/src/tddesc_env/serve.py"
     if (len(argv) != 12 or argv[1:4] != ["-I", "-B", "-X"] or argv[5] != str(script)
@@ -396,6 +443,8 @@ def native_access_evidence(root, runtime, url, public, *, private_paths=(), serv
     measured = _inspect(root, runtime, public, required, pid=service_pid, url=url.rstrip("/") if check_http else None)
     record = {"schema_version": 1, "execution_mode": "native_host", "public": str(public),
               "policy": host_policy(runtime), "service": service, "solver": measured}
+    if record["policy"].get("mode") == "current_user":
+        record.update(schema_version=2, access_profile="current_user", filesystem_separation_verified=False)
     if check_http:
         _validate_record(record)
         persist_private(private / "native-access.json", record)
@@ -405,6 +454,22 @@ def native_access_evidence(root, runtime, url, public, *, private_paths=(), serv
 def _validate_record(record):
     try:
         policy, service, measured = record["policy"], record["service"], record["solver"]
+        if record.get("access_profile") == "current_user":
+            owner = policy["solver"]
+            expected = {"uids": [owner["uid"]] * 3, "gids": [owner["gid"]] * 3, "groups": owner["groups"]}
+            valid = (
+                record["schema_version"] == 2 and record["execution_mode"] == "native_host"
+                and policy.get("mode") == measured.get("access_profile") == "current_user"
+                and policy["service"] == owner and service["uid"] == owner["uid"] and service["gid"] == owner["gid"]
+                and measured["identity"] == expected and measured["writable_public"]
+                and measured["http_status"] == {"/api/games": 200}
+                and service["pid"] > 1 and service["start_ticks"] > 0
+                and record.get("filesystem_separation_verified") is False
+                and measured.get("filesystem_separation_verified") is False
+            )
+            if not valid:
+                raise NativeAccessViolation("Invalid native current-user service or launcher identity")
+            return
         account = policy["solver"]
         identity = measured["identity"]
         paths = measured["private"]

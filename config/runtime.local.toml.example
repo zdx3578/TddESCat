@@ -27,9 +27,6 @@ version = "0.10.9"
 depot = "/var/cache/tddescat/julia"
 read_depots = []
 
-# The host administrator provisions these accounts and filesystem permissions.
+# 默认使用启动命令的本机用户，服务、学习器及后台计算直接运行。
 [host_access]
-solver_user = "tddesc-solver"
-service_user = "tddesc-service"
-public_root = "/var/lib/tddescat/public"
-private_paths = ["/var/lib/tddescat/private"]
+mode = "current_user"
