@@ -20,6 +20,8 @@ from .contracts import Contracts, schema_id
 KIND_IDS = {
     "real_public": ("public_learning_loop",),
     "arc_offline": ("public_learning_loop","P01"),
+    "v14_public_process": ("public_learning_loop","P01","P02","P08","I11.constraint_protocol",
+        "frozen_interventions","public_effect_discrimination","restored_scientific_state"),
     "autonomous_offline": ("autonomous_public_win",),
     "v14_public_replay": ("P43",),
     "v14_public_win": ("P44", "P45", "P46"),
@@ -27,6 +29,7 @@ KIND_IDS = {
 MODULES = {
     "real_public": "tests.bench.check_real_public",
     "arc_offline": "tests.bench.check_real_public",
+    "v14_public_process": "tests.bench.check_v14_process",
     "autonomous_offline": "tests.bench.check_real_public",
     "arc_public25": "tests.bench.check_public25",
     "v14_public_replay": "tests.bench.v14_public_acceptance",
@@ -74,11 +77,11 @@ def read_task(path):
     if kind not in MODULES:
         raise ValueError(f"Task has no native checker for original public evidence: {kind}")
     required = common.copy()
-    if kind in ("real_public", "arc_offline", "autonomous_offline"):
+    if kind in ("real_public", "arc_offline", "v14_public_process", "autonomous_offline"):
         required.add("agent_config")
-    if kind in ("arc_offline", "autonomous_offline"):
+    if kind in ("arc_offline", "v14_public_process", "autonomous_offline"):
         required.add("environment_config")
-    if kind in ("arc_offline", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
+    if kind in ("arc_offline", "v14_public_process", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
         required.add("offline_bundle")
     if kind in ("v14_public_replay", "v14_public_win"):
         field = "actions_per_game" if kind == "v14_public_replay" else "workers"
@@ -107,7 +110,7 @@ def read_task(path):
         data[field] = (path.parent / value).resolve()
         if not data[field].is_file():
             raise ValueError(f"Missing {field}: {data[field]}")
-    if kind in ("arc_offline", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
+    if kind in ("arc_offline", "v14_public_process", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
         if not isinstance(data["offline_bundle"], str) or not data["offline_bundle"]:
             raise ValueError("Invalid offline_bundle")
         setting = Path(data["offline_bundle"])
@@ -182,17 +185,29 @@ def write_json(path, value):
     )
 
 
+STATUS_EXIT = {"PASS": 0, "FAIL": 1, "BLOCKED": 3, "UNCOVERED": 4, "NOT_RUN": 5}
+
+
+def aggregate_status(statuses):
+    statuses = set(statuses)
+    if not statuses or statuses - STATUS_EXIT.keys():
+        return "FAIL"
+    return next((s for s in ("FAIL","BLOCKED","UNCOVERED","NOT_RUN") if s in statuses), "PASS")
+
+
+def append_status(run_dir, identifier, status, evidence, reason=None):
+    if status not in STATUS_EXIT or status != "PASS" and not reason:
+        raise ValueError(f"Invalid assertion status or missing reason for {identifier}")
+    record = {"id":identifier,"status":status,"evidence":evidence,"reason":reason}
+    with (run_dir / "grade/assertions.jsonl").open("a", encoding="utf-8") as output:
+        output.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def append_assertion(run_dir, identifier, passed, evidence, reason=None, *, uncovered=False):
     if uncovered and (passed is not None or not reason):
         raise ValueError("An uncovered obligation needs its actual observation gap")
-    record = {
-        "id": identifier,
-        "status": "UNCOVERED" if uncovered else "BLOCKED" if passed is None else "PASS" if passed else "FAIL",
-        "evidence": evidence,
-        "reason": reason,
-    }
-    with (run_dir / "grade/assertions.jsonl").open("a", encoding="utf-8") as output:
-        output.write(json.dumps(record, ensure_ascii=False) + "\n")
+    status = "UNCOVERED" if uncovered else "BLOCKED" if passed is None else "PASS" if passed else "FAIL"
+    append_status(run_dir,identifier,status,evidence,reason or (None if passed else "worker_assertion"))
 
 
 def worktree_files(root, *, sources_only=False):
@@ -373,27 +388,14 @@ def run_task(root, config_path, task, run_dir, runtime):
     if not frozen_valid or build != learning_build_identity(root, runtime):
         for verdict in verdicts:
             verdict.update(status="FAIL", reason="build_or_public_manifest_changed_during_run")
-    passed = (
-        exit_code == 0
-        and set(measurements) == set(expected)
-        and all(v["status"] == "PASS" for v in verdicts)
-    )
-    blocked = (
-        exit_code == 3
-        and set(measurements) == set(expected)
-        and any(member["status"] == "BLOCKED" for member in verdicts)
-        and all(member["status"] in ("PASS","BLOCKED","UNCOVERED") for member in verdicts)
-    )
-    uncovered = (
-        exit_code == 4 and set(measurements) == set(expected)
-        and any(v["status"] == "UNCOVERED" for v in verdicts)
-        and all(v["status"] in ("PASS", "UNCOVERED") for v in verdicts)
-    )
+    status = aggregate_status(v["status"] for v in verdicts)
+    if set(measurements) != set(expected) or exit_code != STATUS_EXIT[status]:
+        status = "FAIL"
     acceptance = {
         "schema_version": 1,
         "run_id": run_dir.name,
         "suite_id": task["output_name"],
-        "status": "PASS" if passed else "BLOCKED" if blocked else "UNCOVERED" if uncovered else "FAIL",
+        "status": status,
         "evidence_scope": "environment",
         "tasks": verdicts,
     }
@@ -412,7 +414,7 @@ def run_task(root, config_path, task, run_dir, runtime):
     )
     write_artifact_index(run_dir)
     print(f"{acceptance['status']} {run_dir}", flush=True)
-    return 0 if passed else 3 if blocked else 4 if uncovered else 1
+    return STATUS_EXIT[status]
 
 
 def main():

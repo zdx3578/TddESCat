@@ -29,47 +29,67 @@ EffectComparisons() = EffectComparisons(nothing,EffectSeries[],Set{Tuple}(),Set{
 
 # The signature retains signed pigment changes and their order across frames.
 # A single origin for the whole trace preserves relative motion between phases.
-function confirmation_response(before,after)
-    initial = last(before.frames)
-    footprint = falses(size(initial))
-    gained = sort(setdiff(after.available_actions,before.available_actions))
-    lost = sort(setdiff(before.available_actions,after.available_actions))
-    if any(f->size(f)!=size(initial),after.frames)
-        return (;changed=true,pattern=nothing,origin=nothing,gained,lost),footprint
-    end
-    prior = initial
-    phases = Vector{Vector{NTuple{4,Int}}}()
-    for frame in after.frames
-        cells = NTuple{4,Int}[]
-        for i in CartesianIndices(frame)
-            old,new = prior[i],frame[i]
-            old == new && continue
-            footprint[i] = true
-            push!(cells,(i[2]-1,i[1]-1,Int(old),Int(new)))
-        end
-        isempty(cells) || push!(phases,cells)
-        prior = frame
-    end
-    changed = !isempty(phases) || !isempty(gained) || !isempty(lost)
-    origin = isempty(phases) ? (0,0) : first(first(phases))[1:2]
-    # Coordinates fit -63:63. Zero marks a new phase at a cell boundary.
-    bytes = UInt8[]
+function response_fingerprint(phases;indexed=false)
+    first_change=findfirst(!isempty,phases)
+    origin=isnothing(first_change) ? (0,0) : first(phases[first_change])[1:2]
+    bytes=UInt8[]
     for cells in phases
+        isempty(cells) && !indexed && continue
         push!(bytes,0)
         for (x,y,old,new) in cells
             append!(bytes,(x-origin[1]+64,y-origin[2]+64,old,new))
         end
     end
-    return (;changed,pattern=content_hash(bytes),origin,gained,lost),footprint
+    return (;pattern=content_hash(bytes),origin,changed=!isnothing(first_change))
 end
 
-function compare_response(expected,actual)
-    !actual.changed && return expected.changed ? :no_change : :same_no_change
-    (isnothing(expected.pattern) || isnothing(actual.pattern)) && return :unresolved
-    if expected.pattern != actual.pattern || expected.gained != actual.gained || expected.lost != actual.lost
-        return :different
+function confirmation_response(before,after)
+    initial=last(before.frames)
+    footprint=falses(size(initial))
+    gained=sort(setdiff(after.available_actions,before.available_actions))
+    lost=sort(setdiff(before.available_actions,after.available_actions))
+    boundary=receipt_query_boundary(before,after)
+    function differences(a,b)
+        return [(i[2]-1,i[1]-1,Int(a[i]),Int(b[i])) for i in CartesianIndices(a) if a[i]!=b[i]]
     end
-    return actual.origin == expected.origin ? :same_at_origin : :same_displaced
+    unavailable=(pattern=nothing,origin=nothing,changed=nothing)
+    final=if query_window(boundary,:final,-1;global_extent=true).readable
+        response_fingerprint([differences(initial,last(after.frames))])
+    else
+        unavailable
+    end
+    phases=Vector{NTuple{4,Int}}[]
+    ordered=indexed=unavailable
+    if boundary.reason==:continuous && all(==(size(initial)),boundary.sizes)
+        prior=initial
+        for frame in after.frames
+            cells=differences(prior,frame)
+            for (x,y,_,_) in cells
+                footprint[y+1,x+1]=true
+            end
+            push!(phases,cells); prior=frame
+        end
+        ordered=response_fingerprint(phases)
+        indexed=response_fingerprint(phases;indexed=true)
+    end
+    changed=any(!isempty,phases) || !isempty(gained) || !isempty(lost) || boundary.advanced ||
+        boundary.terminal || isnothing(ordered.pattern)
+    return (;changed,ordered.pattern,ordered.origin,gained,lost,final,ordered,indexed,
+        public_result=(advanced=boundary.advanced,state=boundary.state)),footprint
+end
+
+function compare_response(expected,actual;window=get(expected,:window,:ordered))
+    if window==:public_result
+        return expected.public_result==actual.public_result ? :same_at_origin : :different
+    end
+    lhs=hasproperty(expected,window) ? getproperty(expected,window) : expected
+    rhs=hasproperty(actual,window) ? getproperty(actual,window) : actual
+    (isnothing(lhs.pattern) || isnothing(rhs.pattern)) && return :unresolved
+    if lhs.pattern!=rhs.pattern || expected.gained!=actual.gained || expected.lost!=actual.lost
+        return get(rhs,:changed,actual.changed)===false && get(lhs,:changed,expected.changed)===true ? :no_change : :different
+    end
+    get(rhs,:changed,actual.changed)===false && isempty(actual.gained) && isempty(actual.lost) && return :same_no_change
+    return lhs.origin==rhs.origin ? :same_at_origin : :same_displaced
 end
 
 # Match one changed cell first, then a recoloring of one intact connected region.
@@ -243,13 +263,25 @@ end
 # pixel judgments. A partial slot forecast cannot confirm the entire transform.
 function comparison_local_checks(proposal,relation)
     outcomes = Dict{Tuple{String,String},Symbol}()
-    isnothing(relation) && return (;witnessed=String[],matched=Set{String}(),outcomes)
+    matched=Set{String}()
+    isnothing(relation) && return (;witnessed=String[],matched,outcomes)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     complete = Set((t.key,t.version) for t in trials if t.expected.known == t.expected.total && t.expected.known > 0)
     feedback = relation.feedback
     checks = isnothing(feedback) ? () : get(feedback,:transition_checks,())
-    matched = Set{String}()
+    observed_ports=Set{String}()
     for check in checks
+        for q in get(check,:queries,())
+            q.independent || continue
+            # The issue persists across receipts; each query_ref still names just
+            # this frozen intervention, phase, binding and definition version.
+            port=semantic_hash(["endpoint-port",check.key,string(q.window),q.phase,q.operand,q.expected])
+            grade=q.agreement==:established ? :supported : q.agreement==:refuted ? :refuted : :unresolved
+            outcomes[(port,check.version)]=grade
+            if grade==:supported
+                push!(matched,port); push!(observed_ports,port)
+            end
+        end
         id = (check.key,check.version)
         id in complete || continue
         if check.status == :established
@@ -261,7 +293,7 @@ function comparison_local_checks(proposal,relation)
             outcomes[id] = :unresolved
         end
     end
-    return (;witnessed=relation.witnessed_transitions,matched,outcomes)
+    return (;witnessed=union(relation.witnessed_transitions,observed_ports),matched,outcomes)
 end
 
 repeated_response(judgments) = length(judgments)>=2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
@@ -312,16 +344,16 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
-    boundary = !continuous_scene(obs,next) || next.state != "NOT_FINISHED" || obs.game_id != next.game_id ||
-        any(frame->size(frame) != size(last(obs.frames)),next.frames)
-    if boundary
+    boundary = receipt_query_boundary(obs,next)
+    actual,footprint = confirmation_response(obs,next)
+    if boundary.reason!=:continuous
         prior = memory.pending
         empty!(memory.completed); empty!(memory.indexed); empty!(memory.tested)
         empty!(memory.conditionals); empty!(memory.withdrawn)
         memory.pending = nothing
-        return (;status=:scene_boundary,seed=isnothing(prior) ? nothing : prior.reads[2],event=ref)
+        return (;status=:scene_boundary,reason=boundary.reason,seed=isnothing(prior) ? nothing : prior.reads[2],
+            event=ref,actual,local_checks)
     end
-    actual,footprint = confirmation_response(obs,next)
     conditional_result = if !isnothing(conditional)
         check = compare_response(conditional.expected,actual)
         if check ∉ (:same_at_origin,:same_no_change,:unresolved)
@@ -361,6 +393,9 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
             action_key(proposal.action) == action || error("Contrast action changed")
             push!(memory.tested,(proposal.series.reads[2],stage,action,context))
         end
+        if boundary.terminal
+            return (;status=:terminal_observation,stage,verdict,event=ref,actual,conditional_result,matched_local=sort!(collect(shared)))
+        end
         if !actual.changed && stage != :one_condition
             return (;status=:no_change,stage,verdict,event=ref,conditional_result,matched_local=sort!(collect(shared)))
         end
@@ -396,6 +431,8 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
             end
         end
         :completed
+    elseif boundary.terminal
+        :terminal_observation
     elseif remaining == 0
         :budget_exhausted
     elseif action[1] ∉ next.available_actions

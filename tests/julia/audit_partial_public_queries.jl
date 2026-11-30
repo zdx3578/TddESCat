@@ -75,7 +75,7 @@ function local_pixel_answer(part, model, before, after, actual)
     elseif part.family == :count
         # A displayed run can coincide with the counted prototype. These runs are
         # outside the definition of its discrete-object count in both frames.
-        boxes = [b.face.box for b in model.count_domain.exclusions]
+        boxes = model.count_domain.include_displays ? () : [b.face.box for b in model.count_domain.exclusions]
         function matches(shape)
             length(shape) == length(model.template) || return false
             x0, y0 = minimum(first,shape), minimum(c->c[2],shape)
@@ -121,7 +121,7 @@ function forecast!(entry, active_conditions, limits, frame, groups, enclosure, a
     selected.truth == T.unknown_truth || error("Partially bound mechanism received joint control qualification")
     role_checks!(counts,active,selected,frame,history,source)
     claims = T.frozen_effect_queries(active,selected,frame,history,source.event,Dict();
-        source,transients=nothing,components=T.color_components(frame),origin=entry.receipt,source_frame=entry.frame)
+        source,transients=nothing,components=T.color_components(frame),origin=entry.receipt,source_frame=entry.frame,action)
     for q in claims
         if isnothing(selected.fragments[q.port])
             isnothing(q.holds) || error("Unbound port declared an outcome")
@@ -133,7 +133,11 @@ function forecast!(entry, active_conditions, limits, frame, groups, enclosure, a
             if q.semantics==:sufficient
                 isnothing(q.holds) || error("An inapplicable sufficient rule declared an outcome")
             elseif q.semantics==:total
-                q.holds===false || error("A total rule with a false guard must predict absence within its query")
+                if isnothing(q.value) || isnothing(q.source_slice) || isnothing(q.binding)
+                    isnothing(q.holds) || error("An unidentified local effect declared a negative forecast")
+                else
+                    q.holds===false || error("A total rule with a false guard must predict absence within its query")
+                end
             end
         end
     end
@@ -148,7 +152,8 @@ function audit(public, limit)
         allow_full_frame=search["allow_full_frame_context"],association=get(profile["learning"],"association",false),
         guard_work=get(search,"guard_work_per_receipt",nothing))
     counts = Dict(key=>0 for key in ("confirmed_records","partial_bindings","guard_on_missing_port",
-        "implicit_mover_missing_with_another_visible","supported","refuted","inapplicable","unknown","pixel_checks"))
+        "implicit_mover_missing_with_another_visible","supported","refuted","inapplicable","unknown","pixel_checks",
+        "raw_during_inapplicable","supported_absence","raw_negative","raw_with_unknown_agreement"))
     pixel_events, positive, negative = Set{String}(), Set{String}(), Set{String}()
     witnesses = Dict[]
     active_conditions, models, trials = Dict{String,Any}(), NamedTuple[], T.PublicTrial[]
@@ -185,10 +190,22 @@ function audit(public, limit)
             measured = T.measure_joint(choice,after;effects=output,groups=after_groups)
             missing = findall(isnothing,choice.fragments)
             all(in(measured.unresolved_ports),missing) || error("Missing port was measured as resolved")
-            checks = T.settle_effect_queries!(nothing,[(;choice,prediction.claims)],after,output,after_groups;learn=false)
+            checks = T.settle_effect_queries!(nothing,[(;choice,prediction.claims)],after,output,after_groups;learn=false,boundary=T.receipt_query_boundary(previous.observation,obs))
             pixel_answers = Dict{Int,Union{Bool,Nothing}}()
             for (q,result) in zip(prediction.claims,checks)
                 counts[string(result.status)] += 1
+                @assert result.query_ref==q.query_ref && result.definition_version==q.definition_version
+                @assert result.observable==!isnothing(result.raw_value)
+                if !isnothing(result.raw_effect)
+                    @assert result.raw_effect==(result.raw_value==q.value)
+                end
+                result.raw_effect===false && (counts["raw_negative"]+=1)
+                result.observable && result.status==:inapplicable && (counts["raw_during_inapplicable"]+=1)
+                result.observable && result.status==:unknown && (counts["raw_with_unknown_agreement"]+=1)
+                if q.holds===false && result.status==:supported
+                    @assert result.raw_effect===false && q.semantics==:total
+                    counts["supported_absence"]+=1
+                end
                 result.status in (:refuted,:supported) || continue
                 push!(result.status==:refuted ? negative : positive,ref)
                 if !haskey(pixel_answers,q.port)
@@ -232,4 +249,4 @@ function main(args)
     covered || exit(2)
 end
 
-main(ARGS)
+abspath(PROGRAM_FILE)==abspath(@__FILE__) && main(ARGS)

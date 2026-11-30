@@ -1,0 +1,16 @@
+# Gaussian prior on unbounded logits relative to the final category of each row.
+prior = "reference-logit-normal"
+prior_scale = 1.0
+mass = 1.0
+seed = 0
+chains = 4
+warmup = 32
+transitions_per_slice = 48
+leapfrog_steps = 4
+step_size = 0.10
+target_acceptance = 0.8
+max_energy_error = 100.0
+min_draws = 16
+max_rhat = 1.05
+min_ess = 24.0
+max_probability_mcse = 0.05

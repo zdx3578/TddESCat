@@ -15,10 +15,10 @@ from scripts.v14_public_prefix import choose_prefix, freeze_prefix
 from tests.bench.check_real_public import public_scorecard_win
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.suite import learning_build_identity
-from tddesc_tools.isolation import validate_public_access
+from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
 from scripts.v14_public_validation import audit, audit_game, same_public_projection
 from scripts.check_v13_process import audit_case
-from tddesc_tools.run import append_assertion, julia_command, julia_environment, read_task, runtime_paths, write_json
+from tddesc_tools.run import append_assertion, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
 
 
 def matching_campaign(root, template, build, official, external=None):
@@ -201,10 +201,12 @@ def run_wins(root, task, run, bundle):
                                             "scope":"per-game replayed transactions and scorecards"})
     evidence = ["grade/P44.json", "public/campaign.json"]
     audited = json.loads(report.read_bytes())
-    for identifier in ("P45","P46"):
-        passed = audited[identifier] == "PASS"
-        append_assertion(run, identifier, passed, evidence, None if passed else "required_public_process_evidence_unverified")
-    return result == 0, evidence
+    reasons = {"P44":"required_25_verified_public_wins","P45":"source_outside_revision_and_adopted_port",
+               "P46":"complete_ledgers_and_real_online_resumption"}
+    for identifier, reason in reasons.items():
+        status = audited[identifier]
+        append_status(run,identifier,status,evidence,None if status=="PASS" else reason)
+    return result
 
 
 def main(config, run, *, solver_root=None, campaign=None):
@@ -216,11 +218,18 @@ def main(config, run, *, solver_root=None, campaign=None):
         task["agent_config"]=installed
     suite = read_task(root / "config/acceptance/arc_public25.toml")
     declared = task["offline_bundle"]
-    bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
     win = task["kind"] == "v14_public_win"
     identifier = "P44" if win else "P43"
     try:
-        success, evidence = run_wins(root,task,run,bundle) if win else run_replay(root,task,run,bundle,campaign=campaign)
+        bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
+        if win:
+            return run_wins(root,task,run,bundle)
+        success, evidence = run_replay(root,task,run,bundle,campaign=campaign)
+    except NativeAccessUnavailable as exc:
+        write_json(run / "grade/verification-error.json", {"type":type(exc).__name__, "message":str(exc)})
+        for member in (("P44","P45","P46") if win else ("P43",)):
+            append_status(run,member,"BLOCKED",["grade/verification-error.json"],str(exc))
+        return 3
     except (AssertionError, OSError, KeyError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         path = run / "grade/verification-error.json"
         write_json(path, {"type":type(exc).__name__, "message":str(exc)})

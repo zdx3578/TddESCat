@@ -14,6 +14,12 @@ function effect_role(part)
         return (;binding=MotionBinding(part.basis,anchor(part.basis)),
             delta=part.family == :translation ? part.expected : (0,0))
     end
+    if !isnothing(part) && part.family in (:count,:measurement) && hasproperty(part,:operand)
+        operand = part.operand
+        cells = reduce(vcat,operand.members;init=ColorCell[])
+        binding = isempty(cells) ? nothing : MotionBinding(sort!(cells),anchor(cells))
+        return (;binding,delta=(0,0),operand)
+    end
     return (;binding=nothing,delta=(0,0))
 end
 
@@ -88,7 +94,7 @@ function partial_effect_witness(part,model,frame,slice)
         read_meter(frame,part.binding)==part.basis || return nothing
         return semantic_hash([part.instance,part.basis])
     elseif part.family == :count
-        part.expected>=0 && visible_support(frame,part.visibility) || return nothing
+        (isnothing(part.expected) || part.expected>=0) && visible_support(frame,part.visibility) || return nothing
         return semantic_hash([part.instance,part.basis,part.token_support,part.visibility])
     end
     return nothing
@@ -97,7 +103,10 @@ end
 """Require an independently observable receipt for a partially bound joint query."""
 function partial_receipt_observes(model,part,output,groups)
     isnothing(output) && return false
-    haskey(output.public_delta,"levels_completed") && return false
+    (haskey(output.public_delta,"object_boundary") || haskey(output.public_delta,"levels_completed")) && return false
+    # The all-visible query measures the component segmentation itself. Unexplained
+    # changes elsewhere do not remove these pixels; model_count still checks visibility.
+    part.family==:count && model.count_domain.include_displays && return true
     observed = filter(output.effects) do effect
         effect.family==part.family || return false
         part.family==:measurement && return effect.context.instance==part.instance
@@ -187,7 +196,7 @@ function effect_condition_truth(atoms,fragments,frame,history;transients=nothing
 end
 
 function effect_predicate_pool(rule,rows,chosen,support,limits)
-    slots = findall(e->e.family in (:translation,:selection,:pigment),rule.effects)
+    slots = findall(e->e.family in (:translation,:selection,:pigment,:count,:measurement),rule.effects)
     # Frame and history predicates still apply if all ports are numeric.
     isempty(slots) && push!(slots,1)
     default = findfirst(e->e.family == :translation,rule.effects)

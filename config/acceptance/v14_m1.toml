@@ -2,19 +2,25 @@ schema_version = 1
 suite_id = "v14_m1"
 artifact_root = "../../runs"
 uncovered = [
-  "P02", "P03", "P04", "P05", "P06", "P07",
-  "P08", "P09", "P10", "P11", "P12", "P13", "P14",
+  "P03", "P04", "P05", "P06", "P07",
+  "P09", "P10", "P11", "P12", "P13", "P14",
   "P15", "P16", "P17", "P18", "P19", "P20", "P21",
   "P22", "P23", "P24", "I01", "I02", "I03", "I04",
-  "I05", "I06", "I07", "I15", "competing_mechanisms", "frozen_interventions", "public_effect_discrimination",
-  "restored_scientific_state", "program_query_feedback", "inherited_exact_computation", "association_kernel",
+  "I05", "I06", "I07", "I15", "competing_mechanisms",
+  "program_query_feedback", "inherited_exact_computation", "association_kernel",
 ]
 
 [observation_tasks]
 P01 = "official_public_learning"
+P02 = "official_public_learning"
+P08 = "official_public_learning"
+"I11.constraint_protocol" = "official_public_learning"
+frozen_interventions = "official_public_learning"
+public_effect_discrimination = "official_public_learning"
+restored_scientific_state = "official_public_learning"
 
 [[tasks]]
 id = "official_public_learning"
-config = "arc_public_stage1.toml"
+config = "v14_public_process.toml"
 required = true
 depends_on = []

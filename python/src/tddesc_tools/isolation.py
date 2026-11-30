@@ -238,6 +238,7 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
     root = absolute(root)
     trusted = [root, root / "scripts/run.jl", root / "python/src/tddesc_env/serve.py",
                root / "config/runtime.local.toml", root / "config/toolchains.toml", root / "config/official-public25-sources.json",
+               root / "config/circuit-posterior.toml",
                absolute(runtime["python"]["executable"]), Path(__file__).resolve(), Path(__file__).with_name("native_child.py").resolve()]
     for raw in trusted_paths:
         path = Path(raw)

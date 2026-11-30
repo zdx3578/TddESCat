@@ -37,7 +37,8 @@ function evaluate_constraint(expr,variables)
 end
 
 function checked_constraint_query!(worker,snapshot,variables,assertions)
-    result = compute_request!(worker,snapshot,"solve",(;variables,assertions))
+    input = (;variables,assertions)
+    result = merge(compute_request!(worker,snapshot,"solve",input),(;input))
     compute_has_value(result) || return result
     status = result.value["status"]
     if status == "sat"

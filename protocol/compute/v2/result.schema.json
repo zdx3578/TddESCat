@@ -246,6 +246,7 @@
             "solve",
             "synthesize_guard",
             "train_circuit",
+            "sample_circuit",
             "query_circuit",
             "learn_history"
           ]

@@ -191,7 +191,7 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
     if not all(isinstance(q, str) and len(q) == 64 and all(c in "0123456789abcdef" for c in q)
                for q in offered_questions):
         return None
-    eligible = [p for p in candidates if p["question"] in ready]
+    eligible = [p for p in candidates if p["question"] in ready and p.get("ready",True)]
     ids = {p["question"] for p in eligible if p["action"] == action}
     if not (choice["question"] in served <= ids and descriptor["completion"] == "confirmed"
             and action["id"] in before["available_actions"] and action == check["action"]):
@@ -208,9 +208,22 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
         key = (offered["id"], offered.get("x", -1), offered.get("y", -1))
         by_action.setdefault(key, []).append(p)
 
+    index = arbitration.get("service_index")
+    if index is not None:
+        scopes = sorted({p["comparison_scope"] for p in eligible})
+        scope = scopes[index % len(scopes)]
+        if choice["comparison_scope"] != scope:
+            return None
+
     def rank(group):
-        return (max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False), p.get("information", 0.0)) for p in group),
-                len({p["question"] for p in group}))
+        if index is not None:
+            merit = max((p["information"] if p["unit"] == "nats" else
+                         p["separation"] if p["unit"] == "excluded_models" else 0 for p in group
+                         if p["comparison_scope"] == scope), default=float("-inf"))
+        else:
+            merit = max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False),
+                         p.get("information", 0.0)) for p in group)
+        return merit, len({p["question"] for p in group})
 
     key = (action["id"], action.get("x", -1), action.get("y", -1))
     if key != max(sorted(by_action), key=lambda k: rank(by_action[k])):
@@ -719,7 +732,7 @@ def main(config, run):
     task = read_task(config)
     public = run / "public"
     autonomous = task["kind"] == "autonomous_offline"
-    offline = task["kind"] == "arc_offline" or autonomous
+    offline = task["kind"] in ("arc_offline","v14_public_process") or autonomous
     expected = expected_assertions(task)
     if not offline:
         reason = "remote_service_source_and_access_boundary_not_observed"

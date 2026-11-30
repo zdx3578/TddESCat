@@ -23,11 +23,17 @@ function check_measurements(public)
             rule.action_id == trial.action["id"] || continue
             selected = TC.evaluate_joint_rule(rule, sample.before, groups, TC.enclosure_pairs(groups), trial.action; meters)
             questions = TC.measurement_trials(rule, selected.fragments)
-            expected = filter(p -> !isnothing(p) && p.family == :measurement && !isempty(p.images), selected.fragments)
+            expected = filter(p -> !isnothing(p) && p.family in (:count,:measurement) && (!isempty(p.images) || !isempty(p.numeric_obligations.missing) || !isempty(p.numeric_obligations.indistinguishable)), selected.fragments)
             @assert length(questions) == length(expected)
             for (question, part) in zip(questions, expected)
-                @assert question.instance == TC.meter_identity(part.binding)
-                @assert question.input == TC.read_meter(sample.before, part.binding)
+                if part.family==:measurement
+                    @assert question.instance == TC.meter_identity(part.binding)
+                    @assert question.input == TC.read_meter(sample.before,part.binding)
+                else
+                    @assert question.instance == part.operand.instance
+                    @assert question.input == length(part.operand.members)
+                    @assert all(member->member in groups,part.operand.members)
+                end
                 @assert Set(a.value for a in question.alternatives) == Set(a.value for a in part.images)
                 measured += 1
                 ambiguous += length(unique(a.value for a in part.images)) > 1
@@ -58,7 +64,7 @@ function check_measurements(public)
             any(isnothing, selected.fragments) || continue
             partial += 1
             questions = TC.measurement_trials(rule, selected.fragments)
-            expected = filter(p -> !isnothing(p) && p.family == :measurement && !isempty(p.images), selected.fragments)
+            expected = filter(p -> !isnothing(p) && p.family in (:count,:measurement) && (!isempty(p.images) || !isempty(p.numeric_obligations.missing) || !isempty(p.numeric_obligations.indistinguishable)), selected.fragments)
             @assert getproperty.(questions, :instance) == getproperty.(expected, :instance)
         end
     end

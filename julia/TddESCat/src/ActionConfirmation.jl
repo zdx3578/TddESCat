@@ -55,11 +55,12 @@ function confirmation_delta(before,after)
     frame = last(before.frames)
     changed_frames = Int[]
     changed_pixels = Union{Nothing,Int}[]
+    boundary=receipt_query_boundary(before,after)
     for (index,response) in enumerate(after.frames)
-        same_shape = size(frame) == size(response)
-        count = same_shape ? sum(frame .!= response) : nothing
+        access=query_window(boundary,:indexed,index-1;global_extent=true)
+        count = access.readable ? sum(frame .!= response) : nothing
         push!(changed_pixels,count)
-        (!same_shape || count > 0) && push!(changed_frames,index-1)
+        !isnothing(count) && count>0 && push!(changed_frames,index-1)
     end
     conditions = String[]
     before.state == after.state || push!(conditions,"state")
@@ -67,6 +68,7 @@ function confirmation_delta(before,after)
     before.win_levels == after.win_levels || push!(conditions,"win_levels")
     Set(before.available_actions) == Set(after.available_actions) || push!(conditions,"available_actions")
     return (;changed=!isempty(changed_frames) || !isempty(conditions),changed_frames,changed_pixels,
+        object_continuity=boundary.reason,
         changed_public_conditions=conditions)
 end
 
@@ -124,7 +126,7 @@ function repeat_confirmation_candidate!(state,obs,before_ref;history_cell=nothin
             test.definition == history_cell.definition || continue
             cell = content_hash(JSON.json(history_cell.value))
             haskey(test.outcomes,cell) && !haskey(test.heldout,cell) || continue
-            (;definition=test.definition,cell,expected=test.outcomes[cell],reads=history_cell.reads)
+            (;definition=test.definition,window=get(test,:window,:ordered),cell,expected=test.outcomes[cell],reads=history_cell.reads)
         end
         return (;group=group.origin,origin=group.origin,ordinal=length(group.followups)+1,
             action=copy(group.action),before_ref,question=group.revisit,mode=:revisit,forecast)
@@ -132,17 +134,33 @@ function repeat_confirmation_candidate!(state,obs,before_ref;history_cell=nothin
     return nothing
 end
 
-function bind_confirmation_history!(state,definition,samples)
+function confirmation_projection(row,window)
+    window in (:final,:ordered,:indexed,:public_result) || error("Unknown confirmation response projection")
+    p=get(row,:response_projections,nothing)
+    if isnothing(p)
+        window==:ordered || return nothing
+        return row.response
+    end
+    window==:public_result && return p.public_result
+    outcome=getproperty(p,window)
+    isnothing(outcome.pattern) && return nothing
+    return (outcome.pattern,row.response[2],row.response[3],row.response[4])
+end
+
+function bind_confirmation_history!(state,definition,samples;window=nothing)
     changed = NamedTuple[]
     for group in values(state.groups)
         group.revisit in (:distinguish_history_response,:test_refined_history) || continue
         observations = Dict(o.event=>o for o in [group.observations;group.followups])
         all(s->haskey(observations,s.event),samples) || continue
-        outcomes = Dict(s.cell=>content_hash(JSON.json(observations[s.event].response)) for s in samples)
+        projection=something(window,get(first(group.observations),:response_window,:ordered))
+        values_by_event=Dict(s.event=>confirmation_projection(observations[s.event],projection) for s in samples)
+        any(isnothing,values(values_by_event)) && continue
+        outcomes = Dict(s.cell=>content_hash(JSON.json(values_by_event[s.event])) for s in samples)
         length(outcomes)==length(samples) && length(Set(values(outcomes)))>1 || continue
-        group.history_test = (;definition,outcomes,heldout=Dict{String,String}(),sources=[s.event for s in samples])
+        group.history_test = (;definition,window=projection,outcomes,heldout=Dict{String,String}(),sources=[s.event for s in samples])
         group.revisit = :test_refined_history
-        push!(changed,(;origin=group.origin,definition,samples))
+        push!(changed,(;origin=group.origin,definition,window=projection,samples))
     end
     return changed
 end
@@ -162,7 +180,9 @@ function settle_revisits!(state,before,action,observation;selected=nothing,store
             forecast = selected.forecast
             forecast.definition==test.definition && get(test.outcomes,forecast.cell,nothing)==forecast.expected ||
                 error("Stale confirmation history forecast")
-            if content_hash(JSON.json(observation.response))==forecast.expected
+            observed=confirmation_projection(observation,get(test,:window,:ordered))
+            isnothing(observed) && continue
+            if content_hash(JSON.json(observed))==forecast.expected
                 test.heldout[forecast.cell] = observation.event
                 keys(test.heldout)==keys(test.outcomes) && (group.revisit=nothing)
             else
@@ -174,7 +194,19 @@ function settle_revisits!(state,before,action,observation;selected=nothing,store
     end
 end
 
-function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false,
+# Use frame indices only for a dispatched experiment that explicitly queries an indexed endpoint.
+# Incidental endpoint forecasts attached to an unrelated action do not change response equivalence.
+function confirmation_window(task)
+    isnothing(task) && return :ordered
+    field(r,k,default)=r isa AbstractDict ? get(r,string(k),default) : get(r,k,default)
+    Symbol(field(task,:intent,:none))==:test_endpoint_transform || return :ordered
+    trials=filter(t->field(t,:contrast,false),field(task,:transitions,()))
+    windows=Set(Symbol(field(q,:window,:final)) for t in trials for q in field(t,:query_refs,())
+        if Symbol(field(q,:window,:final))!=:recovery)
+    return length(windows)==1 ? only(windows) : :ordered
+end
+
+function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false,response_window=:ordered,
                                       history=[before.observation.action["id"]],store=nothing)
     event = after.event["event_id"]
     if haskey(state.seen,event)
@@ -186,9 +218,13 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
     after.observation.action == action || error("Confirmation action differs from its public receipt")
     delta = confirmation_delta(before.observation,after.observation)
     response,_ = confirmation_response(before.observation,after.observation)
+    if !isnothing(selected)
+        response_window=get(first(state.groups[selected.group].observations),:response_window,:ordered)
+    end
     before_digest = confirmation_input(before.observation)
     observation = (;event,before_ref=prior,action=copy(action),before_digest,history=Tuple(history),
-        response=(response.pattern,response.gained,response.lost,after.observation.state),delta...,
+        response=(getproperty(response,response_window).pattern,response.gained,response.lost,after.observation.state),response_window,
+        response_projections=(;response.final,response.ordered,response.indexed,response.public_result),delta...,
         before_state=before.observation.state,after_state=after.observation.state,
         before_level=before.observation.levels_completed,after_level=after.observation.levels_completed,
         before_available=copy(before.observation.available_actions),
@@ -291,7 +327,7 @@ function recover_effect_confirmations!(store,entries)
             stored = get(decision,"repeat_confirmation",nothing)
             raw_forecast = isnothing(stored) ? nothing : get(stored,"forecast",nothing)
             forecast = isnothing(raw_forecast) ? nothing : (;definition=raw_forecast["definition"],
-                cell=raw_forecast["cell"],expected=raw_forecast["expected"],reads=raw_forecast["reads"])
+                window=Symbol(get(raw_forecast,"window","ordered")),cell=raw_forecast["cell"],expected=raw_forecast["expected"],reads=raw_forecast["reads"])
             selected = isnothing(stored) ? nothing : (;
                 group=stored["group"],origin=stored["origin"],ordinal=stored["ordinal"],
                 before_ref=stored["before_ref"],action=Dict{String,Int}(stored["action"]),
@@ -304,14 +340,15 @@ function recover_effect_confirmations!(store,entries)
             if isnothing(selected) && !isnothing(state.pending)
                 persist_effect_confirmation!(store,interrupt_effect_confirmation!(state,"intervening_public_event"))
             end
-            report = observe_effect_confirmation!(state,previous,entry,action;selected,controlled_contrast,history)
+            response_window=confirmation_window(get(decision,"public_relation_task",nothing))
+            report = observe_effect_confirmation!(state,previous,entry,action;selected,controlled_contrast,history,response_window)
             persist_effect_confirmation!(store,report)
             checks = store_path(store,"checks",id*".json")
             if isfile(checks)
                 relation = get(read_json(checks),"public_relation_feedback",nothing)
                 for proof in something(get(something(relation,Dict()),"confirmation_history",nothing),[])
                     samples = [(;event=s["event"],cell=s["cell"]) for s in proof["samples"]]
-                    bind_confirmation_history!(state,proof["definition"],samples)
+                    bind_confirmation_history!(state,proof["definition"],samples;window=Symbol(get(proof,"window","ordered")))
                 end
             end
         end

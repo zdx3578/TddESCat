@@ -4,31 +4,7 @@ struct ScalarEffect
     offset::Int
 end
 
-scalar_value(e::ScalarEffect,x) = e.coefficient*x + e.offset
-
-# Invert each input occurrence in this grammar layer before testing the source.
-function inverse_scalar_effects(x,y)
-    return [ScalarEffect(a,y-a*x) for a in (1,0,-1)]
-end
-
-function scalar_images(rows,input,capacity)
-    isempty(rows) && return NamedTuple[]
-    source = first(rows)
-    candidates = inverse_scalar_effects(source.before,source.after)
-    # Saturated readings constrain the intercept by an inequality. The finite
-    # input/output domain bounds every observationally distinct clipped shift.
-    for coefficient in (-1,1)
-        lo,hi = -capacity,2capacity
-        for row in rows
-            offset = row.after-coefficient*row.before
-            row.after > 0 && (lo=max(lo,offset))
-            row.after < capacity && (hi=min(hi,offset))
-        end
-        append!(candidates,(ScalarEffect(coefficient,b) for b in lo:hi))
-    end
-    return [(;expression=e,value=clamp(scalar_value(e,input),0,capacity))
-        for e in unique(candidates) if all(r->clamp(scalar_value(e,r.before),0,capacity)==r.after,rows)]
-end
+scalar_value(e::ScalarEffect,x) = big(e.coefficient)*x + e.offset
 
 """Natural-number coding of typed integer expressions, enumerated by finite bit length.
 Tags encode the input, signed constants, unary absolute value/negation and binary
@@ -36,22 +12,39 @@ Tags encode the input, signed constants, unary absolute value/negation and binar
 """
 struct ScalarProgram
     code::BigInt
+    # The ith occurrence of the input reads this named, same-unit operand.
+    # Empty names refer to the primary input. Missing bindings stay unknown.
+    ports::Tuple{Vararg{String}}
+end
+ScalarProgram(code::Integer) = ScalarProgram(big(code),())
+Base.:(==)(a::ScalarProgram,b::ScalarProgram) = a.code == b.code && a.ports == b.ports
+Base.isequal(a::ScalarProgram,b::ScalarProgram) = a == b
+Base.hash(p::ScalarProgram,h::UInt) = hash((p.code,p.ports),h)
+
+function scalar_children(payload)
+    diagonal = (isqrt(8payload+1)-1)÷2
+    second = payload - diagonal*(diagonal+1)÷2
+    return diagonal-second,second
 end
 
-Base.:(==)(a::ScalarProgram,b::ScalarProgram) = a.code == b.code
-Base.hash(p::ScalarProgram,h::UInt) = hash(p.code,h)
-
-function scalar_value(program::ScalarProgram,x)
+function scalar_value(program::ScalarProgram,x,slots=())
+    port = 0
     function run(code)
-        iszero(code) && return big(x)
-        n = code-1
-        payload,tag = divrem(n,8)
+        if iszero(code)
+            port += 1
+            name = port <= length(program.ports) ? program.ports[port] : ""
+            value = isempty(name) ? x : get(slots,name,nothing)
+            return isnothing(value) ? nothing : big(value)
+        end
+        payload,tag = divrem(code-1,8)
         tag == 0 && return iseven(payload) ? payload÷2 : -(payload÷2+1)
-        tag == 1 && return -run(payload)
-        tag == 2 && return abs(run(payload))
-        diagonal = (isqrt(8payload+1)-1)÷2
-        second = payload - (diagonal*(diagonal+1))÷2
-        a,b = run(diagonal-second),run(second)
+        if tag <= 2
+            v = run(payload)
+            return isnothing(v) ? nothing : tag == 1 ? -v : abs(v)
+        end
+        left,right = scalar_children(payload)
+        a,b = run(left),run(right)
+        (isnothing(a) || isnothing(b)) && return nothing
         tag == 3 && return a+b
         tag == 4 && return a-b
         tag == 5 && return a*b
@@ -60,57 +53,271 @@ function scalar_value(program::ScalarProgram,x)
     return run(program.code)
 end
 
+scalar_constant(n) = 1+8*(n >= 0 ? 2big(n) : -2big(n)-1)
+scalar_binary(tag,a,b) = 1+tag+8*((a+b)*(a+b+1)÷2+b)
+function inverted_programs(x,y,capacity)
+    delta = big(y)-x
+    xcode = big(0)
+    codes = BigInt[delta==0 ? xcode : scalar_binary(3,xcode,scalar_constant(delta)),
+        scalar_constant(y),scalar_binary(4,scalar_constant(big(y)+x),xcode)]
+    # Saturation is itself a program in the same grammar. Only a bound
+    # carried by the reading definition licenses a clipped expression.
+    if !isnothing(capacity) && (y==0 || y==capacity)
+        for code in copy(codes)
+            push!(codes,scalar_binary(6,scalar_constant(capacity),
+                scalar_binary(7,scalar_constant(0),code)))
+        end
+    end
+    return ScalarProgram.(unique(codes))
+end
+
+const NumericAtom = Tuple{String,Int}
+numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))
+
+# Source identity and the output are never available in this dictionary.
+function scalar_guard(guard,state)
+    uncertain = false
+    for (name,expected) in guard
+        value = get(state.features,name,nothing)
+        isnothing(value) ? (uncertain=true) : value != expected && return disproven
+    end
+    return uncertain ? unknown_truth : proven
+end
+
 mutable struct ScalarFrontier
     next_code::BigInt
     observations::Dict{String,Tuple{Int,Int}}
     compatible::Set{BigInt}
     excluded::Dict{BigInt,String}
+    rows::Dict{String,NamedTuple}
+    order::Vector{String}
+    terms::Vector{ScalarProgram}
+    literals::Vector{NumericAtom}
+    slots::Vector{String}
+    claims::Dict{Tuple,NamedTuple}
+    work::Vector{Tuple}
+    cursor::BigInt
+    grammar_cursor::BigInt
+    grammar_revision::Int
 end
+ScalarFrontier(next,observations,compatible,excluded) = ScalarFrontier(next,observations,compatible,excluded,
+    Dict(),String[],ScalarProgram[],NumericAtom[],String[],Dict(),Tuple[],0,0,1)
 ScalarFrontier() = ScalarFrontier(0,Dict(),Set(),Dict())
 
-function observe_scalar!(frontier,event,x,y)
-    old = get(frontier.observations,event,nothing)
-    old == (x,y) && return
-    frontier.observations[event] = (x,y)
-    for code in copy(frontier.compatible)
-        if scalar_value(ScalarProgram(code),x) != y
-            delete!(frontier.compatible,code)
-            frontier.excluded[code] = event
+function numeric_verdict(term,guard,row)
+    g = scalar_guard(guard,row.state)
+    g == disproven && return :outside
+    (g == unknown_truth || isnothing(row.before) || isnothing(row.after)) && return :unresolved
+    v = scalar_value(term,row.before,row.state.slots)
+    return isnothing(v) ? :unresolved : v==row.after ? :positive : :counterexample
+end
+
+function assess_numeric_row!(claim,term,guard,event,row)
+    answer = numeric_verdict(term,guard,row)
+    claim.answers[event] = answer
+end
+
+function schedule_numeric!(frontier,term,guard;immediate=false)
+    key = (term,guard)
+    if !haskey(frontier.claims,key)
+        frontier.claims[key] = (answers=Dict{String,Symbol}(),)
+        push!(frontier.work,key)
+    end
+    claim = frontier.claims[key]
+    if immediate
+        for event in frontier.order
+            haskey(claim.answers,event) || assess_numeric_row!(claim,term,guard,event,frontier.rows[event])
         end
     end
-    if !isnothing(old)
-        for (code,witness) in collect(frontier.excluded)
-            witness == event && check_scalar!(frontier,code)
+    return key
+end
+
+function remember_term!(f,term;immediate=false)
+    term in f.terms || push!(f.terms,term)
+    return schedule_numeric!(f,term,();immediate)
+end
+
+# An unconditional counterexample may define a narrower scope of the same
+# expression. Each positive row can seed its own sufficient condition.
+function seed_numeric_guards!(f,term)
+    claim = f.claims[(term,())]
+    any(==(:counterexample),values(claim.answers)) || return
+    positives = [f.rows[e] for (e,v) in claim.answers if v==:positive]
+    negatives = [f.rows[e] for (e,v) in claim.answers if v==:counterexample]
+    for row in positives
+        for literal in sort!(collect(row.state.features);by=first)
+            atom = (first(literal),last(literal))
+            all(r->get(r.state.features,atom[1],nothing) !== nothing &&
+                r.state.features[atom[1]] != atom[2],negatives) || continue
+            schedule_numeric!(f,term,(atom,);immediate=true)
         end
     end
 end
 
-function check_scalar!(frontier,code)
-    for (event,(x,y)) in frontier.observations
-        if scalar_value(ScalarProgram(code),x) != y
-            frontier.excluded[code] = event
-            delete!(frontier.compatible,code)
-            return false
+"""Append one real, domain-aligned measurement. Missing readings remain explicit."""
+function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event],phase=:final)
+    row = (;before=x,after=y,state,capacity,phase,reads=unique!(collect(String,reads)))
+    old = get(f.rows,event,nothing)
+    isequal(old,row) && return false
+    isnothing(old) && push!(f.order,event)
+    f.rows[event] = row
+    old_sizes = (length(f.slots),length(f.literals))
+    for name in sort!(collect(keys(state.slots)))
+        name in f.slots || push!(f.slots,name)
+    end
+    for (k,v) in sort!(collect(state.features);by=first)
+        (k,v) in f.literals || push!(f.literals,(k,v))
+    end
+    if old_sizes != (length(f.slots),length(f.literals))
+        f.grammar_revision += 1
+    end
+    for ((term,guard),claim) in f.claims
+        assess_numeric_row!(claim,term,guard,event,row)
+    end
+    if !isnothing(x) && !isnothing(y)
+        for term in inverted_programs(x,y,capacity)
+            remember_term!(f,term;immediate=true)
         end
     end
-    delete!(frontier.excluded,code)
-    push!(frontier.compatible,code)
+    for term in f.terms
+        seed_numeric_guards!(f,term)
+    end
     return true
 end
 
-function advance_scalar!(frontier,work)
-    work >= 0 || throw(ArgumentError("Invalid synthesis budget"))
-    accepted = ScalarProgram[]
-    for _ in 1:work
-        code = frontier.next_code
-        frontier.next_code += 1
-        check_scalar!(frontier,code) && push!(accepted,ScalarProgram(code))
+function input_occurrences(code)
+    iszero(code) && return 1
+    payload,tag = divrem(code-1,8)
+    tag == 0 && return 0
+    tag <= 2 && return input_occurrences(payload)
+    a,b = scalar_children(payload)
+    return input_occurrences(a)+input_occurrences(b)
+end
+
+# Use a prefix-free finite list of operands. The radix is independent of the
+# current vocabulary, so appending a new reading can never rename an old term.
+function numeric_ports(index,count,slots)
+    ports = String[]
+    for i in 1:count
+        iszero(index) && break
+        rest,position = scalar_children(index-1)
+        position > length(slots) && return nothing
+        push!(ports,iszero(position) ? "" : slots[Int(position)])
+        index = rest
     end
-    return accepted
+    iszero(index) || return nothing
+    while !isempty(ports) && isempty(last(ports))
+        pop!(ports)
+    end
+    return Tuple(ports)
+end
+
+function advance_numeric!(f,work)
+    work >= 0 || throw(ArgumentError("Invalid numeric construction work"))
+    for _ in 1:work
+        # Enumerate terms, guard conjunctions and original row checks in
+        # parallel lanes. The diagonal revisits every finite tuple indefinitely,
+        # including slots and literals first discovered after a previous visit.
+        f.cursor += 1
+        _,unit = scalar_children(f.cursor-1)
+        syntax,bindings = scalar_children(unit)
+        ports = numeric_ports(bindings,input_occurrences(syntax),f.slots)
+        isnothing(ports) || remember_term!(f,ScalarProgram(syntax,ports))
+        # A separate monotonically increasing lane reaches every unbound term.
+        remember_term!(f,ScalarProgram(f.grammar_cursor))
+        f.grammar_cursor += 1
+        term_index,mask = scalar_children(unit)
+        if term_index < length(f.terms) && ndigits(mask,base=2) <= length(f.literals)
+            guard = Tuple(f.literals[i] for i in 1:ndigits(mask,base=2) if isodd(mask>>(i-1)))
+            schedule_numeric!(f,f.terms[Int(term_index)+1],guard)
+        end
+        isempty(f.work) && continue
+        key = popfirst!(f.work)
+        claim = f.claims[key]
+        position = findfirst(e->!haskey(claim.answers,e),f.order)
+        isnothing(position) && continue
+        event = f.order[position]
+        assess_numeric_row!(claim,key...,event,f.rows[event])
+        length(claim.answers) < length(f.order) && push!(f.work,key)
+        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1])
+    end
+    return f
+end
+
+function numeric_claims(f)
+    return ((key,c) for (key,c) in f.claims if length(c.answers)==length(f.order) &&
+        any(==(:positive),values(c.answers)) && !any(==(:counterexample),values(c.answers)))
+end
+
+function numeric_meaning(f)
+    return sort!([(code=string(term.code),ports=term.ports,guard) for ((term,guard),_) in numeric_claims(f)];
+        by=x->(length(x.code),x.code,x.ports,x.guard))
+end
+
+function numeric_images(f,state,input;lower=0,upper=nothing)
+    images = NamedTuple[]
+    for ((term,guard),c) in numeric_claims(f)
+        applicability = scalar_guard(guard,state)
+        applicability == disproven && continue
+        value = scalar_value(term,input,state.slots)
+        legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
+        syntax = (;code=string(term.code),ports=term.ports,guard)
+        refs = unique!(String[r for e in f.order if c.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
+        push!(images,(;expression=syntax,value=legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing,
+            applicable=applicability,reads=refs))
+    end
+    return sort!(images;by=i->(length(i.expression.guard),length(i.expression.code),i.expression.code,repr(i.expression)))
+end
+
+function scalar_images(rows,input,capacity)
+    f = ScalarFrontier()
+    for r in rows
+        observe_numeric!(f,r.event,r.before,r.after,numeric_state(r.before);capacity)
+    end
+    return numeric_images(f,numeric_state(input),input;upper=capacity)
+end
+
+# The scalar-only API exposes the unconditional slice of the shared frontier.
+# A mismatch here leaves every conditioned interpretation independently live.
+function check_scalar!(f,code)
+    term=ScalarProgram(code)
+    key=remember_term!(f,term;immediate=true)
+    answers=f.claims[key].answers
+    counter=findfirst(e->get(answers,e,:unresolved)==:counterexample,f.order)
+    if isnothing(counter)
+        push!(f.compatible,code)
+        delete!(f.excluded,code)
+        return true
+    end
+    f.excluded[code]=f.order[counter]
+    delete!(f.compatible,code)
+    return false
+end
+
+function observe_scalar!(f,event,x,y)
+    f.observations[event]=(x,y)
+    observe_numeric!(f,event,x,y,numeric_state(x)) || return
+    for code in 0:f.next_code-1
+        check_scalar!(f,code)
+    end
+    return nothing
+end
+
+function advance_scalar!(f,work)
+    advance_numeric!(f,work)
+    terms=ScalarProgram[]
+    for _ in 1:work
+        code=f.next_code
+        f.next_code+=1
+        check_scalar!(f,code) && push!(terms,ScalarProgram(code))
+    end
+    return terms
 end
 
 function scalar_checkpoint(f)
-    return (;next_code=string(f.next_code),observations=copy(f.observations),
+    scoped = isempty(f.rows) && iszero(f.cursor) ? nothing : pack_cognition((;schema=1,
+        f.rows,f.order,f.terms,f.literals,f.slots,f.claims,f.work,f.cursor,f.grammar_cursor,f.grammar_revision))
+    return (;scoped,scoped_digest=isnothing(scoped) ? nothing : semantic_hash(scoped),next_code=string(f.next_code),observations=copy(f.observations),
         compatible=string.(sort!(collect(f.compatible))),excluded=Dict(string(k)=>v for (k,v) in f.excluded))
 end
 
@@ -133,6 +340,21 @@ function restore_scalar(checkpoint)
     end
     all(code->all(xy->scalar_value(ScalarProgram(code),first(xy))==last(xy),values(f.observations)),
         f.compatible) || error("Invalid retained scalar program")
+    saved=get(checkpoint,"scoped",nothing)
+    if !isnothing(saved)
+        semantic_hash(saved)==checkpoint["scoped_digest"] || error("Numeric frontier digest differs")
+        restored=unpack_cognition(saved)
+        restored.schema==1 && Set(restored.order)==Set(keys(restored.rows)) && allunique(restored.order) ||
+            error("Invalid numeric evidence ordering")
+        for name in (:rows,:order,:terms,:literals,:slots,:claims,:work,:cursor,:grammar_cursor,:grammar_revision)
+            setproperty!(f,name,getproperty(restored,name))
+        end
+        for ((term,guard),c) in f.claims
+            term in f.terms && all(a->a in f.literals,guard) || error("Unknown numeric definition")
+            all(numeric_verdict(term,guard,f.rows[e])==v for (e,v) in c.answers) ||
+                error("Numeric witness differs from source")
+        end
+    end
     return f
 end
 
@@ -316,6 +538,63 @@ function meter_readings!(context,before,frames,groups,before_ref,event)
     return (;readings,unresolved,live)
 end
 
+# A finite interpretation of currently readable operands. Geometry is relative
+# to the named port. Discrete membership is kept as separate components.
+function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing)
+    state = numeric_state(n)
+    features,slots = state.features,state.slots
+    features["command"] = action["id"]
+    if !isnothing(history) && !isempty(history)
+        features["previous-public-action"] = last(history)
+    end
+    counts = Dict{UInt8,Int}()
+    for shape in groups
+        color = first(shape)[3]
+        counts[color] = get(counts,color,0)+1
+    end
+    for (color,count) in counts
+        k = "component-count/color/$(Int(color))"
+        features[k] = count
+        family==:count && (slots[k]=count)
+    end
+    for m in meters
+        v = read_meter(frame,m)
+        isnothing(v) && continue
+        name = "display/$(meter_identity(m))"
+        features[name] = v
+        family==:measurement && (slots[name]=v)
+    end
+    features["role-members"] = length(members)
+    if action["id"]==6 && haskey(action,"x") && haskey(action,"y")
+        point = (action["x"],action["y"])
+        features["selected-member"] = Int(any(s->any(c->(c[1],c[2])==point,s),members))
+    end
+    return state
+end
+
+function numeric_obligations(f)
+    outcomes=Dict{String,Dict{Int,Vector{String}}}()
+    missing=String[]
+    for event in f.order
+        row=f.rows[event]
+        if isnothing(row.before) || isnothing(row.after)
+            push!(missing,event)
+            continue
+        end
+        key=semantic_hash([row.before,row.state])
+        push!(get!(Vector{String},get!(Dict{Int,Vector{String}},outcomes,key),row.after),event)
+    end
+    indistinguishable=sort!([sort!(vcat(values(xs)...)) for xs in values(outcomes) if length(xs)>1];by=first)
+    return (;indistinguishable,missing)
+end
+
+function numeric_consensus(images)
+    isempty(images) && return nothing
+    all(i->i.applicable==proven && !isnothing(i.value),images) || return nothing
+    v=first(images).value
+    return all(i->i.value==v,images) ? v : nothing
+end
+
 """Freeze the alternative successor values of one named public measurement.
 The experiment shares the same qualified reading and arithmetic expressions
 as the joint-effect decoder and the resource program.
@@ -323,25 +602,27 @@ as the joint-effect decoder and the resource program.
 function measurement_trials(rule,fragments)
     trials = NamedTuple[]
     for part in fragments
-        !isnothing(part) && part.family==:measurement && hasproperty(part,:images) || continue
-        alternatives = [(definition=semantic_hash([part.instance,x.expression.coefficient,x.expression.offset]),
-            value=x.value) for x in part.images]
-        isempty(alternatives) && continue
-        id = semantic_hash([rule.id,part.instance,part.basis,alternatives])
-        push!(trials,(;id,instance=part.instance,input=part.basis,alternatives,
+        !isnothing(part) && part.family in (:count,:measurement) && hasproperty(part,:images) || continue
+        alternatives = [(definition=semantic_hash([part.instance,x.expression]),
+            value=x.value,applicable=x.applicable) for x in part.images]
+        obligations = get(part,:numeric_obligations,(indistinguishable=[],missing=[]))
+        isempty(alternatives) && isempty(obligations.indistinguishable) && isempty(obligations.missing) && continue
+        id = semantic_hash([rule.id,part.instance,part.basis,[(a.definition,a.value,string(a.applicable)) for a in alternatives]])
+        push!(trials,(;id,instance=part.instance,input=part.basis,alternatives,obligations,
             reads=unique([rule.training_event;part.reads])))
     end
     return trials
 end
 
 function measurement_separation(trials)
-    scopes = Dict{Tuple{String,Int},Dict{String,Int}}()
+    scopes = Dict{Tuple{String,Int},Dict{String,BigInt}}()
     for trial in trials
-        group = get!(Dict{String,Int},scopes,(trial.instance,trial.input))
+        group = get!(Dict{String,BigInt},scopes,(trial.instance,trial.input))
         for option in trial.alternatives
+            (isnothing(option.value) || get(option,:applicable,proven)!=proven) && continue
             group[option.definition] = option.value
         end
     end
     return maximum((length(g)-maximum(v->count(==(v),values(g)),unique(values(g)))
-        for g in values(scopes));init=0)
+        for g in values(scopes) if !isempty(g));init=0)
 end

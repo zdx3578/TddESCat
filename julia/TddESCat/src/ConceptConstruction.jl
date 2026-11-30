@@ -65,6 +65,7 @@ end
 
 predicate_record(p::RelationPredicate) = Dict("kind"=>"relation_predicate","definition_ids"=>p.candidates,
     "view"=>"color-support","certificate_sha256"=>p.certificate_sha,"search_macros"=>p.macro_refs)
+predicate_meaning(p::RelationPredicate) = (;kind="relation_predicate",definitions=sort(p.candidates),view="color-support")
 
 """Receipt-local grounding shared by all consumers of a bound relation guard."""
 struct GuardQueryFrame

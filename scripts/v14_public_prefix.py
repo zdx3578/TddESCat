@@ -153,7 +153,8 @@ def freeze_prefix(public, destination, selected):
 
 
 def frozen_replay_tree(root, out, verifier=None):
-    paths = [Path("config/runtime.local.toml"), Path("config/toolchains.toml"), Path("julia/TddESCat/Project.toml"), Path("julia/TddESCat/Manifest.toml"),
+    paths = [Path("config/runtime.local.toml"), Path("config/toolchains.toml"), Path("config/circuit-posterior.toml"),
+             Path("julia/TddESCat/Project.toml"), Path("julia/TddESCat/Manifest.toml"),
              Path("tests/julia/v14_public_replay.jl")]
     for folder in ("julia/TddESCat/src", "third_party/symbolic-planners"):
         paths.extend(p.relative_to(root) for p in (root / folder).rglob("*") if p.is_file() and ".git" not in p.parts)

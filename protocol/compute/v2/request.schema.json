@@ -581,7 +581,8 @@
         "synthesize_guard",
         "train_circuit",
         "query_circuit",
-        "learn_history"
+        "learn_history",
+        "sample_circuit"
       ]
     },
     "backend_pin": {
@@ -1497,6 +1498,20 @@
                     ]
                   }
                 }
+              },
+              "posterior": {
+                "type": "object"
+              },
+              "random_evidence": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "uniqueItems": true
+                }
               }
             },
             "required": [
@@ -1567,10 +1582,180 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "counterexamples": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "uniqueItems": true
               }
             },
             "required": [
               "episodes"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "sample_circuit"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "artifact": {
+                "type": "object"
+              },
+              "samples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "event": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "event",
+                    "values"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "uniqueItems": true,
+                "minItems": 1
+              },
+              "schema_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "threads": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "policy": {
+                "type": "object",
+                "properties": {
+                  "prior_scale": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "mass": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "step_size": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max_energy_error": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max_rhat": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "min_ess": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "max_probability_mcse": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "warmup": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "transitions_per_slice": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "leapfrog_steps": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "prior": {
+                    "const": "reference-logit-normal"
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "chains": {
+                    "type": "integer",
+                    "minimum": 2
+                  },
+                  "min_draws": {
+                    "type": "integer",
+                    "minimum": 4
+                  },
+                  "target_acceptance": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  }
+                },
+                "required": [
+                  "prior_scale",
+                  "mass",
+                  "step_size",
+                  "max_energy_error",
+                  "max_rhat",
+                  "min_ess",
+                  "max_probability_mcse",
+                  "warmup",
+                  "transitions_per_slice",
+                  "leapfrog_steps",
+                  "prior",
+                  "seed",
+                  "chains",
+                  "min_draws",
+                  "target_acceptance"
+                ],
+                "additionalProperties": false
+              },
+              "resume": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "artifact",
+              "samples",
+              "targets",
+              "schema_sha256",
+              "threads",
+              "policy"
             ],
             "additionalProperties": false
           }

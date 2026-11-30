@@ -8,6 +8,18 @@ struct EffectModel
     measurement::Union{Nothing,MeterBinding}
     count_domain::CountDomain
     readings::Vector{NamedTuple{(:before,:after,:event),Tuple{Int,Int,String}}}
+    numeric::Union{Nothing,ScalarFrontier}
+end
+
+function EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,readings)
+    f = family in (:count,:measurement) ? ScalarFrontier() : nothing
+    if !isnothing(f)
+        capacity = isnothing(measurement) ? nothing : meter_length(measurement.face.box)
+        for row in readings
+            observe_numeric!(f,row.event,row.before,row.after,numeric_state(row.before);capacity)
+        end
+    end
+    return EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,readings,f)
 end
 
 EffectModel(family,template,position,values,visibility,enclosed,measurement=nothing,domain=CountDomain()) =
@@ -132,16 +144,17 @@ function joint_model(compiled, program, original, definitions, calls, occurrence
     references = sort!(unique(String[call["definition_ref"] for call in calls]))
     id = "joint-" * content_hash(JSON.json([compiled.output.event_id, references, compiled.roles]))
     joint = observed_joint_model(compiled.output,before,after;id,references)
+    worlds=[joint;competing_count_domains(joint,compiled.output,before,after)]
     moved = findall(effect->effect.family == :translation,joint.effects)
-    (isempty(moved) || length(moved) == length(joint.effects)) && return [joint]
+    (isempty(moved) || length(moved) == length(joint.effects)) && return worlds
     projected = projection_references(moved,original,calls,occurrences)
-    isempty(projected) && return [joint]
+    isempty(projected) && return worlds
     subid = "joint-" * content_hash(JSON.json([id,moved,projected]))
     click = joint.click
     if relative_effect_roles(click)
         click = ClickBinding(click.support,click.point,false,click.offsets[moved])
     end
-    return [joint,JointMechanism(subid,joint.action_id,joint.effects[moved],projected,joint.training_event,
+    return [worlds;JointMechanism(subid,joint.action_id,joint.effects[moved],projected,joint.training_event,
         joint.anchors,joint.spacing,joint.entry_colors,id,nothing,click)]
 end
 
@@ -164,10 +177,22 @@ function observed_joint_model(output,before,after;id="observed-" * output.event_
             isnothing(meter) ? shape_template(before_role) : MotionShape()
         position = effect.family == :pigment ? anchor(before_role) : nothing
         visibility = effect.family == :count ? effect.context.visibility : ColorCell[]
-        readings = isnothing(meter) ? [] : [(before=effect.context.before_value,
-            after=effect.context.after_value,event=output.event_id)]
-        push!(models, EffectModel(effect.family, prototype, position, copy(effect.values), visibility,
-            effect.family == :translation && before_role in enclosed_targets,meter,get(effect.context,:domain,CountDomain()),readings))
+        domain = get(effect.context,:domain,CountDomain())
+        model = EffectModel(effect.family,prototype,position,copy(effect.values),visibility,
+            effect.family==:translation && before_role in enclosed_targets,meter,domain)
+        if !isnothing(model.numeric)
+            data = effect.context
+            x,y = effect.family==:count ? (data.before_count,data.after_count) : (data.before_value,data.after_value)
+            local_output_observed(output,effect) || (y=nothing)
+            meters = trial_meters(output)
+            operand = numeric_operand(model,before,before_groups,meters)
+            state = isnothing(operand) ? numeric_state(nothing) :
+                bound_numeric_state(x,effect.family,before,before_groups,operand.members,output.action;meters)
+            observe_numeric!(model.numeric,output.event_id,x,y,state;reads=[output.before_id,output.event_id],
+                capacity=isnothing(meter) ? nothing : meter_length(meter.face.box))
+            isnothing(y) || push!(model.readings,(before=x,after=y,event=output.event_id))
+        end
+        push!(models,model)
     end
     anchors = anchor.(moving)
     spacing = isempty(anchors) ? Pixel[] : [a .- first(anchors) for a in anchors]
@@ -197,6 +222,41 @@ function observed_joint_model(output,before,after;id="observed-" * output.event_
     return JointMechanism(id,action,models,references,event,anchors,spacing,entry_colors,nothing,patch,click)
 end
 
+"""Competing object-count interpretations of the same confirmed display pixels."""
+function competing_count_domains(rule,output,before,after;groups=nothing)
+    displays=[e for e in output.effects if e.family==:measurement && local_output_observed(output,e)]
+    isempty(displays) && return JointMechanism[]
+    isnothing(groups) && (groups=public_components(before))
+    post=public_components(after)
+    domain=CountDomain(MeterBinding[],true)
+    worlds=JointMechanism[]
+    seen=Set{String}()
+    for e in displays
+        binding=e.context.binding
+        members=[s for s in Iterators.flatten((groups,post)) if in_display(s,binding)]
+        for s in members
+            template=shape_template(s)
+            definition=count_domain_ref(domain,template)
+            definition in seen && continue
+            push!(seen,definition)
+            old=discrete_members(domain,template,before,groups,())
+            new=discrete_members(domain,template,after,post,())
+            x,y=length(old),length(new)
+            # Keep the unchanged interpretation too. Its claim about cardinality
+            # can disagree with a changing continuous read of the same pixels.
+            model=EffectModel(:count,template,nothing,[y-x],ColorCell[],false,nothing,domain)
+            state=bound_numeric_state(x,:count,before,groups,old,output.action;meters=trial_meters(output))
+            observe_numeric!(model.numeric,output.event_id,x,y,state;reads=[output.before_id,output.event_id])
+            push!(model.readings,(before=x,after=y,event=output.event_id))
+            id="observed-domain-"*semantic_hash([rule.id,definition])
+            click=isnothing(rule.click) ? nothing : ClickBinding(rule.click.support,rule.click.point,false,[nothing])
+            push!(worlds,JointMechanism(id,rule.action_id,[model],copy(rule.references),rule.training_event,
+                Pixel[],Pixel[],UInt8[],rule.id,nothing,click))
+        end
+    end
+    return worlds
+end
+
 # The action may leave a calibrated display unchanged. Such an endpoint is
 # evidence only when the same binding is readable over the recorded receipt.
 function observed_meter_transition(trial, instance)
@@ -217,29 +277,111 @@ function observed_meter_transition(trial, instance)
     isnothing(before) || before != after ? nothing : (;before, after, event=trial.sample.event_id)
 end
 
-function refine_measurement_scope(rule,trials)
-    any(e->!isempty(e.readings),rule.effects) || return rule
-    source = findfirst(t -> t.sample.event_id == rule.training_event, trials)
-    (isnothing(source) || isnothing(trials[source].effects)) && return rule
-    action = trials[source].action
-    refined = map(rule.effects) do model
-        isempty(model.readings) && return model
-        instance = meter_identity(model.measurement)
-        rows = copy(model.readings)
-        seen = Set(r.event for r in rows)
-        for trial in trials
-            trial.action == action && trial.sample.event_id ∉ seen || continue
-            row = observed_meter_transition(trial, instance)
-            isnothing(row) && continue
-            push!(rows, row)
-            push!(seen, row.event)
+function numeric_operand(model,frame,groups,meters;visibility=model.visibility)
+    if model.family==:count
+        visible_support(frame,visibility) || return nothing
+        members = discrete_members(model.count_domain,model.template,frame,groups,meters)
+        isnothing(members) && return nothing
+        return (;kind=:count,instance=count_domain_ref(model.count_domain,model.template),
+            unit="discrete-component",members,value=length(members),capacity=nothing,visibility)
+    end
+    isnothing(model.measurement) && return nothing
+    binding = match_meter(model.measurement,meters)
+    isnothing(binding) && return nothing
+    value = read_meter(frame,binding)
+    isnothing(value) && return nothing
+    box=binding.face.box
+    support=ColorCell[(x,y,frame[y+1,x+1]) for x in box.x:box.x+box.width-1 for y in box.y:box.y+box.height-1]
+    return (;kind=:measurement,unit=METER_UNIT,method=METER_METHOD,instance=meter_identity(binding),
+        members=[support],binding,value,capacity=meter_length(box))
+end
+
+function numeric_training_row(model,trial)
+    output = trial.effects
+    isnothing(output) && return nothing
+    sample=trial.sample
+    meters = trial_meters(output)
+    groups = public_components(sample.before)
+    operand = numeric_operand(model,sample.before,groups,meters)
+    isnothing(operand) && return (;before=nothing,after=nothing,state=numeric_state(nothing))
+    x = operand.value
+    state = bound_numeric_state(x,model.family,sample.before,groups,operand.members,trial.action;
+        meters,history=sample.previous_actions)
+    if haskey(output.public_delta,"levels_completed") || haskey(output.public_delta,"object_boundary")
+        return (;before=x,after=nothing,state)
+    end
+    y = if model.family==:measurement
+        # A geometrically similar but newly calibrated meter is another domain.
+        row = meter_identity(model.measurement)==operand.instance ? observed_meter_transition(trial,operand.instance) : nothing
+        isnothing(row) || row.before!=x ? nothing : row.after
+    else
+        changed = filter(output.effects) do e
+            e.family==:count && count_domain_ref(e.context.domain,e.context.prototype)==operand.instance
         end
-        length(rows) == length(model.readings) && return model
+        if length(changed)==1 && local_output_observed(output,only(changed))
+            c = only(changed).context
+            c.before_count==x ? c.after_count : nothing
+        elseif model.count_domain.include_displays || isempty(changed) && isempty(output.residual) && isempty(output.alternatives) && output.complete
+            post = numeric_operand(model,sample.after,public_components(sample.after),meters)
+            isnothing(post) ? nothing : post.value
+        end
+    end
+    return (;before=x,after=y,state)
+end
+
+function refine_measurement_scope(rule,trials;work=1)
+    any(e->!isnothing(e.numeric),rule.effects) || return rule
+    source = findfirst(t->t.sample.event_id==rule.training_event,trials)
+    isnothing(source) && return rule
+    action=trials[source].action
+    refined=map(rule.effects) do model
+        isnothing(model.numeric) && return model
+        pending=filter(trials) do trial
+            trial.action["id"]==action["id"] || return false
+            if rule.action_id==6 && trial.action!=action
+                isnothing(rule.click) && return false
+                binding=transition_binding(trial.action,public_components(trial.sample.before))
+                (isnothing(binding) || binding.profile!=click_profile(rule.click.support,rule.click.point)) && return false
+            end
+            event=trial.sample.event_id
+            prior=get(model.numeric.rows,event,nothing)
+            return isnothing(prior) || event==rule.training_event && !haskey(prior.state.features,"previous-public-action") &&
+                !isempty(trial.sample.previous_actions)
+        end
+        isempty(pending) && return model
+        f=deepcopy(model.numeric)
+        readings=copy(model.readings)
+        capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
+        for trial in pending
+            row=numeric_training_row(model,trial)
+            isnothing(row) && continue
+            event=trial.sample.event_id
+            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads=[trial.sample.before_id,event])
+            idx=findfirst(r->r.event==event,readings)
+            if !isnothing(row.before) && !isnothing(row.after)
+                measured=(before=row.before,after=row.after,event)
+                isnothing(idx) ? push!(readings,measured) : (readings[idx]=measured)
+            elseif !isnothing(idx)
+                deleteat!(readings,idx)
+            end
+            advance_numeric!(f,work)
+        end
         return EffectModel(model.family,model.template,model.position,model.values,model.visibility,
-            model.enclosed,model.measurement,model.count_domain,rows)
+            model.enclosed,model.measurement,model.count_domain,readings,f)
     end
     all(x->first(x)===last(x),zip(rule.effects,refined)) && return rule
     return JointMechanism(rule.id,rule.action_id,refined,rule.references,rule.training_event,rule.anchors,
+        rule.spacing,rule.entry_colors,rule.parent,rule.patch,rule.click)
+end
+
+function advance_numeric_port(rule,slot,work)
+    models=copy(rule.effects)
+    m=models[slot]
+    f=deepcopy(m.numeric)
+    advance_numeric!(f,work)
+    models[slot]=EffectModel(m.family,m.template,m.position,m.values,m.visibility,m.enclosed,m.measurement,
+        m.count_domain,m.readings,f)
+    return JointMechanism(rule.id,rule.action_id,models,rule.references,rule.training_event,rule.anchors,
         rule.spacing,rule.entry_colors,rule.parent,rule.patch,rule.click)
 end
 
@@ -410,35 +552,28 @@ function model_count(model, frame, groups; visibility=model.visibility,meters=()
 end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
-                      position=nothing,shift=nothing,role_index=nothing)
+                      position=nothing,shift=nothing,role_index=nothing,history=nothing)
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
         return motion_fragment(model,bound,role_index,!isnothing(position))
-    elseif model.family == :count
+    elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
-        visible_support(before,visibility) || return nothing
-        matches = discrete_members(model.count_domain,model.template,before,groups,meters)
-        isnothing(matches) && return nothing
-        n = length(matches)
-        support = sort!(reduce(vcat,matches;init=ColorCell[]))
-        return (family=:count,basis=n,expected=n+only(model.values),value=n,token_support=support,
-            instance=count_domain_ref(model.count_domain,model.template),visibility,meters=collect(meters))
-    elseif model.family == :measurement
-        binding = match_meter(model.measurement,meters)
-        isnothing(binding) && return nothing
-        n = read_meter(before,binding)
-        isnothing(n) && return nothing
-        images = if isempty(model.readings)
-            [(expression=ScalarEffect(1,only(model.values)),value=n+only(model.values))]
-        else
-            scalar_images(model.readings,n,meter_length(binding.face.box))
+        operand = numeric_operand(model,before,groups,meters;visibility)
+        isnothing(operand) && return nothing
+        n = operand.value
+        state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history)
+        images = numeric_images(model.numeric,state,n;upper=operand.capacity)
+        expected = numeric_consensus(images)
+        reads = sort!(unique!([r for image in images for r in image.reads]))
+        common = (;family=model.family,basis=n,expected,value=n,operand,images,reads,operand.instance,
+            numeric_obligations=numeric_obligations(model.numeric))
+        if model.family==:count
+            support = sort!(reduce(vcat,operand.members;init=ColorCell[]))
+            return merge(common,(;token_support=support,visibility,meters=collect(meters)))
         end
-        values = unique(image.value for image in images)
-        expected = length(values) == 1 ? only(values) : nothing
-        return (family=:measurement,basis=n,expected,value=n,binding,images,
-            reads=[r.event for r in model.readings],instance=meter_identity(binding))
+        return merge(common,(;operand.binding))
     elseif model.family == :pigment
         position = isnothing(clicked) ? something(position,model.position) : anchor(clicked)
         x,y = position
@@ -482,7 +617,7 @@ end
 click_role_signature(binding,point) = merge(binding,(;click=relative_click(point,binding.origin,binding.unit)))
 
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
-                             observed_click=nothing, trained_click=nothing,role_index=nothing,binding_guard=nothing,role_condition=nothing)
+                             observed_click=nothing, trained_click=nothing,role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing)
     clicked = nothing
     support = nothing
     relative = false
@@ -511,7 +646,7 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     end
     positions = relative ? [isnothing(offset) ? nothing : anchor(support) .+ offset for offset in rule.click.offsets] :
         fill(nothing,length(rule.effects))
-    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index)
+    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history)
         for (effect,position) in zip(rule.effects,positions)]
     if !isnothing(role_condition)
         model = only(rule.effects)
@@ -536,10 +671,10 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     any(isnothing,fragments) && return (truth=unknown_truth, fragments, reason="incomplete_effect_binding")
     relative && (fragments = [merge(part,(click_origin=anchor(support),)) for part in fragments])
     for (effect,fragment) in zip(rule.effects, fragments)
-        if effect.family == :count && fragment.expected < 0
-            return (truth=disproven, fragments, reason="resource_precondition")
-        elseif effect.family == :measurement && isnothing(fragment.expected)
+        if effect.family in (:count,:measurement) && isnothing(fragment.expected)
             return (truth=unknown_truth,fragments,reason="competing_measurement_successors")
+        elseif effect.family == :count && fragment.expected < 0
+            return (truth=disproven, fragments, reason="resource_precondition")
         elseif effect.family == :measurement && !(0 <= fragment.expected <= meter_length(fragment.binding.face.box))
             return (truth=disproven,fragments,reason="resource_precondition")
         elseif effect.family == :pigment && fragment.value != first(effect.values)
@@ -593,7 +728,7 @@ function plan_channels(fragments)
 end
 
 function judge_joint(models, denied, before, action)
-    groups = filter(s -> length(s) <= 96, color_components(before).groups)
+    groups = public_components(before)
     enclosure = enclosure_pairs(groups)
     choices = []
     reasons = String[]
@@ -619,23 +754,35 @@ function joint_query_truth(assessments)
     return !isempty(checks) && all(==("supported"),checks) ? proven : unknown_truth
 end
 
-function measure_joint(choice, after;effects=nothing,groups=nothing)
+function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1)
     isnothing(groups) && (groups = public_components(after))
     enclosure = enclosure_pairs(groups)
     actual = Dict{String,Any}()
     assessments = Dict{String,String}()
     remaining = Set(groups)
     unresolved = Int[]
+    reasons = Dict{String,Symbol}()
     partial = any(isnothing,choice.fragments)
     length(choice.model.effects)==length(choice.fragments) || error("Effect binding does not match the declaration")
     for (slot,(model,part)) in enumerate(zip(choice.model.effects,choice.fragments))
         if isnothing(part)
             push!(unresolved,slot)
-            assessments[string("unbound:",choice.model.id,":",slot)] = "unknown"
+            key=string("unbound:",choice.model.id,":",slot)
+            assessments[key] = "unknown"
+            reasons[key] = :unbound_role
             continue
         end
         name = scope_key(part)
-        if partial && !partial_receipt_observes(model,part,effects,groups)
+        covered = if !isnothing(boundary)
+            query_window(boundary,window,phase;global_extent=part.family in (:count,:selection,:translation))
+        elseif !isnothing(effects) && (haskey(effects.public_delta,"object_boundary") || haskey(effects.public_delta,"levels_completed"))
+            (;readable=false,reason=:scene_boundary)
+        else
+            (;readable=true,reason=:observed)
+        end
+        local_check = partial || !isnothing(effects) && (!effects.complete || !isempty(effects.residual))
+        if !covered.readable || local_check && !partial_receipt_observes(model,part,effects,groups)
+            reasons[name] = covered.readable ? :local_receipt_incomplete : covered.reason
             actual[name]=nothing
             assessments[name]="unknown"
             push!(unresolved,slot)
@@ -682,6 +829,7 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
             error("No public feedback semantics for " * string(part.family))
         end
         actual[name] = value
+        reasons[name] = isnothing(value) ? :unobserved_role : :observed
         assessments[name] = isnothing(value) || isnothing(part.expected) ? "unknown" :
             value == part.expected ? "supported" : "refuted"
     end
@@ -693,8 +841,9 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
             name = scope_key(part)
             displacement = Tuple(only(changes).values)
             actual[name] = displacement
+            reasons[name] = :observed
             assessments[name] = displacement == part.expected ? "supported" : "refuted"
         end
     end
-    return (;actual,assessments,unresolved_ports=unresolved)
+    return (;actual,assessments,reasons,unresolved_ports=unresolved)
 end

@@ -11,11 +11,13 @@ end
 mutable struct MeterDynamics
     local_rows::Vector{MeterTransition}
     gain_rows::Vector{MeterTransition}
+    frontiers::Dict{Int,ScalarFrontier}
 end
 
-MeterDynamics() = MeterDynamics(MeterTransition[],MeterTransition[])
+MeterDynamics() = MeterDynamics(MeterTransition[],MeterTransition[],Dict())
 
-function record_meter_transition!(memory,action,patch,used,moved,before,after,event)
+function record_meter_transition!(memory,action,patch,used,moved,before,after,event;
+        state=resource_numeric_state(before,action,()),capacity=nothing,reads=[event])
     row = MeterTransition(action,patch,used,moved,before,after,event)
     prior = findfirst(r->r.event == event,memory.local_rows)
     if !isnothing(prior)
@@ -26,47 +28,42 @@ function record_meter_transition!(memory,action,patch,used,moved,before,after,ev
     end
     push!(memory.local_rows,row)
     moved && after > before && push!(memory.gain_rows,row)
+    frontier=get!(ScalarFrontier,memory.frontiers,action)
+    observe_numeric!(frontier,event,before,after,state;capacity,reads)
+    advance_numeric!(frontier,1)
     return row
 end
 
 function fit_meter_dynamics(memory)
-    gains = Set(row.patch for row in memory.gain_rows)
-    at_site = Dict{Tuple{Tuple,Bool},Vector{MeterTransition}}()
-    ordinary = Dict{Tuple{Int,Bool},Vector{MeterTransition}}()
-    for row in memory.local_rows
-        if row.patch in gains && row.moved
-            push!(get!(Vector{MeterTransition},at_site,(row.patch,row.used)),row)
-        end
-    end
-    for row in memory.local_rows
-        row.after <= row.before && row.patch ∉ gains || continue
-        push!(get!(Vector{MeterTransition},ordinary,(row.action,row.moved)),row)
-    end
-    return (;gains,at_site,ordinary)
+    # Actual acquisitions may propose a target. Neither acquisition nor the
+    # post-action movement label selects which events train a numeric program.
+    return (;gains=Set(row.patch for row in memory.gain_rows),frontiers=memory.frontiers)
 end
 
-function meter_result(rows,before,capacity)
-    isempty(rows) && return nothing
-    images = scalar_images(rows,before,capacity)
-    isempty(images) && return nothing
-    values = unique(image.value for image in images)
-    length(values) == 1 || return nothing
-    return (value=only(values),reads=unique([row.event for row in rows]))
+function resource_numeric_state(value,action,charge)
+    state=numeric_state(value)
+    state.features["command"]=action
+    state.features["role-members"]=1
+    for (id,possible) in charge
+        length(possible)==1 || continue
+        key="display/$id"
+        state.features[key]=only(possible)
+        state.slots[key]=only(possible)
+    end
+    return state
+end
+
+function meter_result(frontier::ScalarFrontier,state,before,capacity)
+    images=numeric_images(frontier,state,before;upper=capacity)
+    value=numeric_consensus(images)
+    isnothing(value) && return nothing
+    return (;value,reads=unique!(String[r for image in images for r in image.reads]))
 end
 
 function meter_transition(model,action,patch,before,capacity;used=false,moved=true)
-    if moved && patch in model.gains
-        rows = get(model.at_site,(patch,used),MeterTransition[])
-        directed = [row for row in rows if row.action == action]
-        candidate = meter_result(isempty(directed) ? rows : directed,before,capacity)
-        if !used || !isempty(rows)
-            return candidate
-        end
-        # A repeat without evidence cannot count on another acquisition.
-        # Its conservative execution cost still uses witnessed ordinary moves.
-    end
-    rows = get(model.ordinary,(action,moved),MeterTransition[])
-    return meter_result(rows,before,capacity)
+    f=get(model.frontiers,action,nothing)
+    isnothing(f) && return nothing
+    return meter_result(f,resource_numeric_state(before,action,()),before,capacity)
 end
 
 mutable struct VisualMeterUse
@@ -147,33 +144,41 @@ function resource_blocks(scope,action,origin,patch,values,all_readings)
     end
 end
 
-function visual_meter_prediction(control, model, action, patch, charge, used; moved=true,origin=nothing)
+function visual_meter_prediction(control, model, action, patch, charge, used; moved=true,origin=nothing,frame=nothing,previous_action=nothing)
     output = Tuple{String,Tuple}[]
     refs = String[]
+    definitions=String[]
     for (scope,(id,inputs)) in zip(model.scopes,charge)
         id == scope.id || return nothing
         if moved && resource_blocks(scope,action,origin,patch,inputs,charge) && patch ∉ scope.model.gains
             return nothing
         end
-        rows = if moved && patch in scope.model.gains
-            selected = get(scope.model.at_site,(patch,used),MeterTransition[])
-            directed = filter(r->r.action == action,selected)
-            isempty(directed) ? selected : directed
-        else
-            get(scope.model.ordinary,(action,moved),MeterTransition[])
-        end
-        isempty(rows) && return nothing
-        values = Int[]
+        frontier=get(scope.model.frontiers,action,nothing)
+        isnothing(frontier) && return nothing
+        values=Int[]
         for x in inputs
-            images = scalar_images(rows,x,scope.capacity)
+            state=if isnothing(frame)
+                resource_numeric_state(x,action,charge)
+            else
+                read_meter(frame,scope.binding)==x || return nothing
+                meter_operand=scope.binding
+                box=meter_operand.face.box
+                cells=ColorCell[(u,v,frame[v+1,u+1]) for u in box.x:box.x+box.width-1 for v in box.y:box.y+box.height-1]
+                meters=isnothing(control) ? [s.binding for s in model.scopes] : [use.binding for use in Base.values(control.meters)]
+                bound_numeric_state(x,:measurement,frame,public_components(frame),[cells],Dict("id"=>action);
+                    meters,history=isnothing(previous_action) ? nothing : [previous_action])
+            end
+            images=numeric_images(frontier,state,x;upper=scope.capacity)
             isempty(images) && return nothing
-            append!(values,(image.value for image in images))
+            any(i->i.applicable==proven,images) && all(i->!isnothing(i.value),images) || return nothing
+            append!(values,(i.value for i in images))
+            append!(definitions,(semantic_hash([id,i.expression]) for i in images))
+            append!(refs,(r for i in images for r in i.reads))
         end
         push!(output,(id,Tuple(sort!(unique!(values)))))
         append!(refs,scope.reads)
-        append!(refs,(r.event for r in rows))
     end
-    return (value=Tuple(output),reads=unique!(refs))
+    return (value=Tuple(output),reads=unique!(refs),definitions=unique!(definitions))
 end
 
 function visual_exhaustion_proven(control,obs)

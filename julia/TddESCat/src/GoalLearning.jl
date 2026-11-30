@@ -171,6 +171,8 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
     fact = if c.kind == :observed_context
         current = relation_context((levels_completed=goal.level,frames=[frame],available_actions=goal.actions))
         current == c.context ? proven : disproven
+    elseif c.kind == :interface_query
+        program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history)))
     elseif c.kind == :template_membership
         template_holds(c,program_shape_facts(frame)) ? proven : disproven
     elseif c.kind == :role_output
@@ -188,6 +190,42 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
         unknown_truth
     end
     return (preparation=fact,)
+end
+
+# A component claim reads its support and adjacent pixels in the *same*
+# successor. Unknown cells in the cached rendering cannot prove an absence.
+function projected_preparation(goal::PublicPreparation,item,history)
+    projection=get(item,:projection_contract,nothing)
+    isnothing(projection) && return nothing
+    frame=projection.frame
+    full=projection_allowed(projection)
+    c=goal.condition
+    facts=if full
+        goal_truth(goal,frame,[history;item.action["id"]])
+    elseif c.kind==:role_output || c.kind==:solid_rectangle ||
+            c.kind==:template_membership && c.present
+        groups=public_components(frame)
+        candidates=if c.kind==:role_output
+            filter(==(c.role),groups)
+        elseif c.kind==:solid_rectangle
+            x,y,u,v=c.box
+            filter(g->length(g)==(u-x+1)*(v-y+1) &&
+                all(t->x<=t[1]<=u && y<=t[2]<=v && t[3]==c.color,g),groups)
+        else
+            filter(g->semantic_hash(shape_template(g))==c.template,groups)
+        end
+        witnessed=any(candidates) do g
+            required=Set((x+dx,y+dy) for (x,y,_) in g for (dx,dy) in ((0,0),(1,0),(0,1),(-1,0),(0,-1))
+                if checkbounds(Bool,frame,y+dy+1,x+dx+1))
+            projection_allowed(projection;pixels=required)
+        end
+        witnessed ? proven : unknown_truth
+    else
+        unknown_truth
+    end
+    facts==proven || return nothing
+    return (projection=projection.version,query=c,full_frame=full,
+        next_action_known=projection.coverage.action_complete,reads=unique([projection.training;projection.reads;projection.coverage.reads]))
 end
 
 function endpoint_preparation_offers(goal,agenda,obs,decision,history)
@@ -213,7 +251,7 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
         any(establishes,relevant) || continue
         # Distinguishing an unverified or disagreeing producer remains an
         # experiment. A comparison can serve that same public action.
-        ready = all(t->establishes(t) && agenda.transitions.candidates[t.key].supported,relevant)
+        ready = all(t->establishes(t) && t.supported_here,relevant)
         reads = unique([goal.reads;[ref for t in relevant for ref in t.reads]])
         note = Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
             "goal"=>goal_query_record(goal),"event_reads"=>reads,
@@ -235,7 +273,10 @@ function settle_public_goal!(note,action,previous,next,event)
         advanced ? :public_goal_observed : :no_immediate_advancement
     elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal")
         frame = last(next.frames)
-        if query.kind == :template_membership
+        if query.kind == :interface_query
+            answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"]))
+            answer==proven ? :preparation_observed : answer==disproven ? :preparation_absent : :preparation_unknown
+        elseif query.kind == :template_membership
             template_holds(query,program_shape_facts(frame)) ? :preparation_observed : :preparation_absent
         elseif query.kind == :solid_rectangle
             matching = get(EndpointView(frame,public_components(frame)).rectangles,query.box,nothing) == query.color

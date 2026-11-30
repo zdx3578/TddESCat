@@ -36,6 +36,23 @@ struct FrameRegions
     exterior::Vector{Int}
 end
 
+"""Hash the actual component membership and reconstructed color of every public pixel."""
+function region_membership_digest(regions::FrameRegions)
+    height,width = size(regions.owner)
+    bytes = Vector{UInt8}(undef,3*height*width)
+    for (number,group) in enumerate(regions.groups)
+        root = minimum(y*width+x for (x,y,_) in group)
+        for (x,y,color) in group
+            regions.owner[y+1,x+1]==number || error("Region owner and member disagree")
+            i = 3*(y*width+x)
+            bytes[i+1] = UInt8(root >> 8)
+            bytes[i+2] = UInt8(root & 255)
+            bytes[i+3] = color
+        end
+    end
+    return content_hash(bytes)
+end
+
 function frame_regions(frame)
     parts = color_components(frame)
     borders = Dict{Tuple{Int,Int},Int}()
@@ -109,6 +126,30 @@ function continuous_scene(before::PublicObservation, after::PublicObservation)
         before.levels_completed == after.levels_completed
 end
 
+"""Public boundary of one intervention. Frame ordinals are zero based."""
+function receipt_query_boundary(before,after)
+    reason = before.game_id!=after.game_id ? :different_game :
+        before.guid!=after.guid ? :different_session :
+        after.action["id"]==0 || getproperty(after,:full_reset)===true ? :reset :
+        before.levels_completed!=after.levels_completed ? :level_boundary :
+        before.state!="NOT_FINISHED" ? :inactive_predecessor : :continuous
+    return (;reason,before_size=size(last(before.frames)),sizes=size.(after.frames),
+        levels_before=before.levels_completed,levels_after=after.levels_completed,
+        advanced=after.levels_completed>before.levels_completed,state=after.state,
+        terminal=after.state in ("GAME_OVER","WIN"))
+end
+
+function query_window(boundary,window,phase;public_result=false,global_extent=false)
+    index = window in (:final,:recovery) ? length(boundary.sizes)-1 : phase
+    public_result && return (;readable=true,reason=:public_receipt,index)
+    0<=index<length(boundary.sizes) || return (;readable=false,reason=:missing_phase,index)
+    boundary.reason==:continuous || return (;readable=false,
+        reason=window==:indexed ? :unknown_scene_at_phase : boundary.reason,index)
+    global_extent && boundary.sizes[index+1]!=boundary.before_size &&
+        return (;readable=false,reason=:changed_global_extent,index)
+    return (;readable=true,reason=:observed,index)
+end
+
 function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     entry.event["completion"] == "confirmed" || error("Only confirmed receipts can publish regions")
     frames = entry.observation.frames
@@ -145,10 +186,11 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     return ReceiptRegions(entry.event["event_id"],regions,differences,topology,transients)
 end
 
-function support_candidates(frame; max_support_pixels=96)
-    positive_integer(max_support_pixels) || throw(ArgumentError("Invalid support limit"))
+function support_candidates(frame; max_support_pixels=nothing)
+    (isnothing(max_support_pixels) || positive_integer(max_support_pixels)) || throw(ArgumentError("Invalid support limit"))
     parts = color_components(frame)
-    candidates = filter(group -> length(group) <= max_support_pixels, parts.groups)
+    capacity=isnothing(max_support_pixels) ? length(frame) : max_support_pixels
+    candidates = filter(group -> length(group) <= capacity, parts.groups)
     adjacent = Set{Tuple{Int,Int}}()
     for y in axes(frame, 1), x in axes(frame, 2)
         a = parts.owner[y, x]
@@ -156,7 +198,7 @@ function support_candidates(frame; max_support_pixels=96)
             u, v = x + dx, y + dy
             if checkbounds(Bool, frame, v, u)
                 b = parts.owner[v, u]
-                if a != b && length(parts.groups[a]) + length(parts.groups[b]) <= max_support_pixels
+                if a != b && length(parts.groups[a]) + length(parts.groups[b]) <= capacity
                     push!(adjacent, minmax(a, b))
                 end
             end
@@ -182,7 +224,7 @@ function witnesses(cells, ref)
 end
 
 function correspondence_candidates(before, after, source_before, source_after;
-        max_support_pixels=96, max_work=250_000, max_witnesses=10_000)
+        max_support_pixels=nothing, max_work=250_000, max_witnesses=10_000)
     size(before) == size(after) || return (candidates=SupportCorrespondence[],
         complete=false, reason="frame_shape_changed", work=0)
     all(positive_integer, (max_work, max_witnesses)) || throw(ArgumentError("Invalid grounding budget"))

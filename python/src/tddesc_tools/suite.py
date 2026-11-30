@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .contracts import Contracts, schema_id
 from .isolation import NativeAccessUnavailable, NativeAccessViolation, check_build_access
-from .run import read_task, run_task, worktree_digest, worktree_files, write_json
+from .run import STATUS_EXIT, aggregate_status, read_task, run_task, worktree_digest, worktree_files, write_json
 from .stitch import LEARNING_PROTOCOL, build_identity
 from .toolchain import native_python, native_python_path
 
@@ -62,6 +62,7 @@ def learning_build_identity(root, runtime, *, compute_paths=None):
         "factor_kernel": sha256((root / "target/release/factor-kernel").read_bytes()).hexdigest()
         if (root / "target/release/factor-kernel").is_file() else None,
         "policy_sha256": sha256((root / "config/stitch.toml").read_bytes()).hexdigest(),
+        "circuit_posterior_sha256": sha256((root / "config/circuit-posterior.toml").read_bytes()).hexdigest(),
         "protocol_version": LEARNING_PROTOCOL,
         "toolchains": {
             name: runtime[name]["version"]
@@ -316,7 +317,8 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
             report = json.loads(child.read_bytes())
             item = next((row for row in report["tasks"] if row["id"] == identifier), None)
         if item is None:
-            status = "BLOCKED" if ledger[owner]["status"]=="BLOCKED" else "UNCOVERED"
+            owner_status = ledger[owner]["status"]
+            status = owner_status if owner_status in ("BLOCKED","NOT_RUN","FAIL") else "UNCOVERED"
             obligation = {"id":identifier,"status":status,"assertion_refs":[],
                           "reason":"official_checker_has_no_evidence_for_obligation"}
         else:
@@ -328,7 +330,7 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
         graded.append({"id":"prerequisite." + required_previous, "status":"BLOCKED",
                        "assertion_refs":[],"reason":"requires_pass_with_matching_build:" + required_previous})
         mandatory.add("BLOCKED")
-    status = next((s for s in ("FAIL", "BLOCKED", "UNCOVERED", "NOT_RUN") if s in mandatory), "PASS")
+    status = aggregate_status(mandatory) if mandatory else "PASS"
     if active_build is not None:
         try:
             if learning_build_identity(root, runtime) != active_build:
@@ -349,4 +351,4 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
     write_json(run / "public/provenance.json", origin)
     write_json(run / "public/acceptance.json", report)
     print(f"{status} {run}", flush=True)
-    return {"PASS": 0, "BLOCKED": 3, "UNCOVERED": 4}.get(status, 1)
+    return STATUS_EXIT[status]

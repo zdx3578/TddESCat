@@ -311,6 +311,11 @@ function unresolved_sequence_reads(origins,effects,command)
     return sort!(collect(refs))
 end
 
+function program_source_operands(effect)
+    effect["family"]=="selection" && return collect(relative_click(effect["values"],effect["after"]).offset)
+    return Int.(effect["values"])
+end
+
 function sequence_effect_record(effect)
     prototype = effect.family == :measurement ? meter_pattern(effect.context.binding) :
         effect.family == :count ? effect.context.prototype : shape_template(effect.before)
@@ -342,15 +347,67 @@ end
 
 template_holds(c,facts) = (c.template in facts) == c.present
 
+# Exact public feature values used by the shared interface guard search. A
+# missing learned-history definition is an unknown observation, not a negative.
+function program_interface_snapshot(frame;regions=frame_regions(frame),previous_action=nothing,state_history=nothing)
+    names=[semantic_hash(shape_template(g)) for g in regions.groups]
+    counts=Dict{String,Int}()
+    for key in names
+        counts[key]=get(counts,key,0)+1
+    end
+    pairs=Set{Tuple{String,String}}(minmax(names[a],names[b]) for (a,b) in keys(regions.boundaries))
+    value=isnothing(state_history) ? nothing : Dict("definition"=>state_history.definition,
+        "value"=>content_hash(JSON.json(state_history.value)),"reads"=>collect(state_history.reads))
+    return Dict{String,Any}("counts"=>counts,"adjacent"=>sort!(collect(pairs)),
+        "previous_action"=>previous_action,"history"=>value)
+end
+
+function program_query_truth(snapshot,q)
+    if q["kind"]=="component_count"
+        return get(snapshot["counts"],q["template"],0)==q["count"] ? proven : disproven
+    elseif q["kind"]=="template_membership"
+        return haskey(snapshot["counts"],q["template"]) ? proven : disproven
+    elseif q["kind"]=="adjacent_4"
+        return any(p->Tuple(p)==(q["left"],q["right"]),snapshot["adjacent"]) ? proven : disproven
+    elseif q["kind"]=="history_cell"
+        h=snapshot["history"]
+        (isnothing(h) || h["definition"]!=q["definition"]) && return unknown_truth
+        return h["value"]==q["value"] ? proven : disproven
+    elseif q["kind"]=="previous_public_action"
+        action=snapshot["previous_action"]
+        isnothing(action) && return unknown_truth
+        return action==q["action"] ? proven : disproven
+    end
+    return unknown_truth
+end
+
+function program_conditions(snapshot)
+    queries=Dict{String,Any}[]
+    for (key,n) in snapshot["counts"]
+        push!(queries,Dict("kind"=>"template_membership","template"=>key))
+        push!(queries,Dict("kind"=>"component_count","domain"=>"all-visible-components","template"=>key,"count"=>n))
+    end
+    append!(queries,[Dict("kind"=>"adjacent_4","left"=>a,"right"=>b) for (a,b) in snapshot["adjacent"]])
+    a=snapshot["previous_action"]
+    isnothing(a) || push!(queries,Dict("kind"=>"previous_public_action","action"=>a))
+    h=snapshot["history"]
+    isnothing(h) || push!(queries,Dict("kind"=>"history_cell","definition"=>h["definition"],"value"=>h["value"]))
+    return queries
+end
+
 function sequence_evidence(before,after,result)
     frame = last(before.observation.frames)
-    groups = public_components(frame)
+    regions=frame_regions(frame)
+    groups=regions.groups
+    history=get(after,:pre_history,nothing)
     row = Dict{String,Any}("before_ref"=>before.event["event_id"],"event_ref"=>after.event["event_id"],
         "response_blob"=>after.event["response_blob"],"action"=>after.observation.action,
         "frame_count"=>length(after.observation.frames),"read_cutoff"=>after.event["sequence"],
         "before_frame"=>result.frame_before,"after_frame"=>result.frame_after,
         "level"=>before.observation.levels_completed,"action_domain"=>before.observation.available_actions,
         "interface_inputs"=>program_shape_facts(frame;groups),
+        "interface_observation"=>program_interface_snapshot(frame;regions,previous_action=before.observation.action["id"],state_history=history),
+        "interface_reads"=>unique([before.event["event_id"];isnothing(history) ? String[] : history.reads]),
         "effects"=>sequence_effect_record.(result.effects),"unexplained"=>result.residual,
         "public_changes"=>result.public_delta,"alternatives"=>result.alternatives)
     if result.action["id"] == 6

@@ -72,8 +72,9 @@ PAYLOAD_FIELDS = {
     "capabilities": (set(), set()),
     "solve": ({"variables", "assertions"}, set()),
     "synthesize_guard": ({"features", "samples"}, set()),
-    "learn_history": ({"episodes"}, set()),
-    "query_circuit": ({"artifact", "target", "evidence"}, set()),
+    "learn_history": ({"episodes"}, {"counterexamples"}),
+    "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence"}),
+    "sample_circuit": ({"artifact", "samples", "targets", "schema_sha256", "policy", "threads"}, {"resume"}),
     "train_circuit": ({"dimensions", "units", "steps", "samples"}, {"seed", "resume", "structure", "policy", "schema_sha256"}),
 }
 
@@ -97,7 +98,7 @@ def capabilities():
     except PackageNotFoundError:
         pass
     else:
-        supported["operations"].extend(("train_circuit", "query_circuit"))
+        supported["operations"].extend(("train_circuit", "query_circuit", "sample_circuit"))
     try:
         supported["aalpy"] = {
             "version": version("aalpy"),
@@ -120,6 +121,9 @@ def dispatch(operation, payload):
         return solver_adapter.solve(payload)
     if operation == "synthesize_guard":
         return solver_adapter.synthesize_guard(payload)
+    if operation == "sample_circuit" or (operation == "query_circuit" and "posterior" in payload):
+        from . import posterior
+        return posterior.sample(payload) if operation == "sample_circuit" else posterior.query(payload)
     if operation in ("train_circuit", "query_circuit"):
         from . import circuit_adapter
 
@@ -144,6 +148,7 @@ RESULT_KINDS = {
     "solve": "Boolean",
     "synthesize_guard": "Candidate",
     "train_circuit": "Artifact",
+    "sample_circuit": "Artifact",
     "query_circuit": "Probability",
     "learn_history": "Candidate",
 }
@@ -155,7 +160,7 @@ def semantic_status(operation, value):
         return status
     if operation == "solve":
         return {"sat": "true", "unsat": "false"}[status]
-    if operation in ("train_circuit", "query_circuit"):
+    if operation in ("train_circuit", "query_circuit", "sample_circuit"):
         return "model_result"
     return "available"
 

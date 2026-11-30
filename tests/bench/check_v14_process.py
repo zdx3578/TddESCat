@@ -1,160 +1,199 @@
-"""Reconstruct V14 decisions from the isolated public HTTP exchange."""
+"""Grade V14 process obligations from the original native public capture."""
+from collections import Counter
+import hashlib
+import itertools
 import json
-import sys
 from pathlib import Path
+import re
+import sys
 
-from tddesc_tools.run import append_assertion, julia_command, julia_environment, read_task, runtime_paths, write_json
-import subprocess
-from tests.bench.check_unified_relations import capture, observed_steps
+from scripts.check_v13_process import public_response
+from scripts.v14_public_validation import audit_game
+from tddesc_tools.run import STATUS_EXIT, aggregate_status, append_status, write_json
 
-FIXTURE = """
-import numpy as np
-from arcengine import ARCBaseGame, Camera, Level, Sprite
-
-class Fixture(ARCBaseGame):
-    def __init__(self, seed=0):
-        rng = np.random.default_rng(seed + 71)
-        self.x = int(rng.integers(6, 20))
-        self.y = int(rng.integers(7, 26))
-        self.color = int(rng.integers(2, 9))
-        self.width = 3
-        self.interventions = 0
-        frame = np.zeros((64, 64), dtype=np.int8)
-        frame[self.y:self.y+3, self.x:self.x+self.width] = self.color
-        super().__init__(GAME, [Level(sprites=[Sprite(frame, name="board")])],
-            camera=Camera(width=64,height=64), available_actions=[1], seed=seed)
-
-    def step(self):
-        if self.action.id.value:
-            self.interventions += 1
-        if self.interventions == 2:
-            self._available_actions = [1, 2]
-        if self.action.id.value == 1:
-            board = self.current_level.get_sprites_by_name("board")[0].pixels
-            self.width = min(self.width+2, 25)
-            board[self.y:self.y+3, self.x:self.x+self.width] = self.color
-        self.complete_action()
-"""
+PROCESS_IDS = ("P02", "P08", "I11.constraint_protocol", "frozen_interventions", "public_effect_discrimination",
+               "restored_scientific_state")
 
 
 def load(path):
     return json.loads(path.read_bytes())
 
 
-def color_box(frame, color):
-    points = [(x, y) for y, row in enumerate(frame) for x, v in enumerate(row) if v == color]
-    if not points:
-        return None
-    xs, ys = zip(*points)
-    box = [min(xs), min(ys), max(xs), max(ys)]
-    assert len(points) == (box[2]-box[0]+1)*(box[3]-box[1]+1)
-    return box
+def partition(frame):
+    width = len(frame[0])
+    colors = bytes(x for row in frame for x in row)
+    labels = bytearray(3*len(colors))
+    seen = set()
+    sizes = []
+    for root, color in enumerate(colors):
+        if root in seen:
+            continue
+        stack = [root]
+        seen.add(root)
+        size = 0
+        while stack:
+            pos = stack.pop()
+            size += 1
+            labels[3*pos:3*pos+3] = root.to_bytes(2,"big") + bytes((color,))
+            for q in (pos-width, pos+width, pos-1 if pos%width else -1, pos+1 if pos%width<width-1 else -1):
+                if 0 <= q < len(colors) and q not in seen and colors[q] == color:
+                    seen.add(q)
+                    stack.append(q)
+        sizes.append(size)
+    return hashlib.sha256(labels).hexdigest(), sizes
 
 
-def endpoint_counterfactual(rule, box):
-    edge = rule["edge"] - 1
-    if any(value != box[i] for i,value in enumerate(rule["fixed"]) if i != edge):
+def constraint_value(node, assignment):
+    if "var" in node:
+        return assignment[node["var"]]
+    if "value" in node:
+        return node["value"]
+    op = node["op"]
+    args = [constraint_value(a,assignment) for a in node["args"]]
+    if op=="and":
+        return all(args)
+    if op=="or":
+        return any(args)
+    if op=="not":
+        return not args[0]
+    if op=="eq":
+        return args[0]==args[1]
+    if op=="le":
+        return args[0]<=args[1]
+    if op=="ge":
+        return args[0]>=args[1]
+    if op=="add":
+        return sum(args)
+    raise ValueError("Unsupported resource constraint operation")
+
+
+def check_resource(result, event):
+    if not result or "input" not in result:
         return None
-    if "delta" in rule:
-        value = box[edge] + rule["delta"]
+    scope, query = result["requested_scope"], result["input"]
+    if scope["protocol"]!="compute/v2" or scope["operation"]!="solve" or scope["evidence_cutoff"]!=event["before_ref"]:
+        raise ValueError("Constraint result belongs to another public prefix")
+    if result["execution_status"]!="completed" or result["semantic_status"]=="unknown":
+        if result.get("value") and result["value"].get("status") in ("sat","unsat"):
+            raise ValueError("Unqualified compute result claims a definite answer")
+        return "unknown"
+    types, assertions = query["variables"], query["assertions"]
+    constants = {}
+    def bound(node):
+        if node.get("op")=="and":
+            for a in node["args"]:
+                bound(a)
+        if node.get("op")=="eq":
+            a,b=node["args"]
+            if "var" in a and b.get("sort")=="Int":
+                constants[a["var"]]=b["value"]
+    for clause in assertions:
+        bound(clause)
+    if not types or set(types)!=set(constants) or any(t!="Int" for t in types.values()):
+        return None
+    sat = all(constraint_value(clause,constants) for clause in assertions)
+    answer = result["value"]["status"]
+    if answer!=("sat" if sat else "unsat") or result["covered_scope"]!=scope:
+        raise ValueError("Resource proof contradicts its actual bound integer assignment")
+    if sat and {n:int(v) for n,v in result["value"]["model"].items()}!=constants:
+        raise ValueError("Returned resource witness differs from the public action input")
+    return answer
+
+
+def observe(public, log=None):
+    source = load(public/"arc-source.json")
+    if source["environment"]!="official_offline_http":
+        raise ValueError("Expected original SDK receipts")
+    game = source["game_id"]
+    report = audit_game(public,game)
+    events = sorted((load(p) for p in (public/"events").glob("*.json")), key=lambda r:r["sequence"])
+    commands = sorted((load(p) for p in (public/"commands").glob("*.json")), key=lambda r:r["sequence"])
+    palette, sizes, totals, missing_regions = set(), set(), Counter(), []
+    solver_results, contrasts = [], []
+    for event in events:
+        response = public_response(public,event)
+        file = public/"grounding"/(event["event_id"]+".json")
+        grounding = load(file) if file.is_file() else {}
+        frames = grounding.get("frames",[])
+        if len(frames)!=len(response["frame"]) or any("members_sha256" not in r for r in frames):
+            missing_regions.append(event["event_id"])
+        else:
+            if grounding["response_blob"]!=event["response_blob"]:
+                raise ValueError("Partition was computed for a different receipt")
+            for i,(frame,stored) in enumerate(zip(response["frame"],frames,strict=True)):
+                observed, components = partition(frame)
+                if (stored["frame"]!=i or stored["shape"]!=[len(frame),len(frame[0])] or
+                        stored["members_sha256"]!=observed or stored["regions"]!=len(components)):
+                    raise ValueError("Published membership differs from independent pixel flood fill")
+                palette.update(itertools.chain.from_iterable(frame))
+                sizes.add((len(frame),len(frame[0])))
+                totals.update(frames=1,components=len(components),single_pixels=components.count(1))
+        if not event["action"]["id"]:
+            continue
+        decision=load(public/"decisions"/(event["command_ref"]+".json"))
+        proof=decision.get("resource_constraint_proof") or {}
+        stages=[check_resource(proof.get(k),event) for k in ("feasible","counterexample")]
+        if any(stages):
+            outcome = proof["status"]
+            if (outcome=="proven" and stages!=["sat","unsat"] or outcome=="refuted" and stages!=["sat","sat"]
+                    or outcome=="empty_premise" and stages[0]!="unsat"):
+                raise ValueError("Control feasibility differs from the individual solver results")
+            solver_results.append({"event":event["event_id"],"stages":stages,"outcome":outcome})
+        check=load(public/"checks"/(event["command_ref"]+".json"))
+        for q in (check.get("question_settlement") or {}).get("questions",[]):
+            if q["reason"]=="distinguished_predictions":
+                contrasts.append((event["event_id"],q["queries"]))
+    routes = Counter()
+    audit_log = log and log.is_file()
+    if audit_log:
+        for verb,path in re.findall(r'"(GET|POST) ([^ ]+) HTTP/',log.read_text(errors="replace")):
+            if verb=="POST":
+                if not re.fullmatch(r"/api/(scorecard/(open|close)|cmd/(RESET|ACTION[1-7]))",path):
+                    raise ValueError("Undeclared public POST route")
+                routes[path]+=1
+    transmitted=Counter(r["path"] for r in commands if r["completion"] in ("confirmed","outcome_unknown","sent"))
+    terminal=[r["completion"] for r in commands]
+    unknown=[r for r in commands if r["completion"] in ("sent","outcome_unknown")]
+    if unknown and any(r["sequence"]>unknown[0]["sequence"] and r["kind"] in ("action","reset")
+                       and r["completion"]!="explicit_rejection" for r in commands):
+        raise ValueError("A command was sent after an unknown intervention outcome")
+    if audit_log and any(count>transmitted[path] for path,count in routes.items()):
+        raise ValueError("Service received more HTTP requests than the sender recorded")
+    reads = {r["event"]:r for r in report["obligation_ledger"]}
+    exact_revisions=[r for r in report["P45_confirmed_revisions"] if r["counterexample"] in dict(contrasts)
+                     and r["new_action"]!=reads[r["counterexample"]]["action"]]
+    return {
+        "P02":(bool(audit_log and routes==transmitted and unknown and "explicit_rejection" in terminal),
+               {"confirmed":report["ordinary_actions"],"lifecycle":dict(Counter(terminal)),"transport_counts":dict(routes)}),
+        "P08":(bool(totals["frames"] and totals["single_pixels"] and not missing_regions),
+               {"coverage":dict(totals),"shapes":sorted(sizes),"colors":sorted(palette),"missing":missing_regions}),
+        "I11.constraint_protocol":({"proven","refuted","unknown","empty_premise"}<={r["outcome"] for r in solver_results},
+                                   {"resource_proofs":solver_results}),
+        "frozen_interventions":(bool(report["P46_current_ledger"] and report["assessed_queries"]),
+                                {"events":report["event_ids"],"assessed":report["assessed_queries"]}),
+        "public_effect_discrimination":(bool(exact_revisions),{"contrasts":contrasts,"revision_and_next_use":exact_revisions}),
+        "restored_scientific_state":(bool(report["resumed_ledgers"]),{"confirmed_resumptions":report["resumed_ledgers"]}),
+    }
+
+
+def main(config,run):
+    from tests.bench.check_real_public import main as capture
+    code = capture(config,run)
+    measured=lambda: {r["id"]:r["status"] for r in map(json.loads,(run/"grade/assertions.jsonl").read_text().splitlines())}
+    if code in (0,4):
+        evidence=observe(run/"public",run/"grade/environment.log")
+        for key,(passed,witnesses) in evidence.items():
+            path="grade/"+key+".json"
+            write_json(run/path,witnesses)
+            append_status(run,key,"PASS" if passed else "UNCOVERED",[path,"public/arc-source.json","public/native-access.json"],
+                          None if passed else "missing_required_original_public_observations")
     else:
-        expression = rule.get("expression", {})
-        if "coefficient" not in expression:
-            return None
-        value = expression["coefficient"] * box[edge] + expression["offset"]
-    result = tuple(value if i == edge else x for i,x in enumerate(box))
-    return result if min(result)>=0 and max(result)<64 and result[0]<=result[2] and result[1]<=result[3] else None
+        existing=measured()
+        for key in PROCESS_IDS:
+            if key not in existing:
+                append_status(run,key,"NOT_RUN",[],"public_capture_did_not_complete")
+    return STATUS_EXIT[aggregate_status(measured().values())]
 
 
-def audit_discrimination(public):
-    rows = list(observed_steps(public))
-    for i, (event, parent, reply, task, feedback) in enumerate(rows[:-1]):
-        if not task or not task.get("transitions"):
-            continue
-        command = event["command_ref"] + ".json"
-        prediction = load(public / "predictions" / command)
-        decision = load(public / "decisions" / command)
-        checks = {c["key"]: c for c in feedback["feedback"]["transition_checks"]}
-        claims = []
-        for test in task["transitions"]:
-            claim = prediction["predicted_values"].get("endpoint-" + test["key"])
-            if not claim or "box" not in claim or "frame_index" in claim:
-                continue
-            assert color_box(parent["frame"][-1], claim["color"]) == claim["source"]
-            measured = color_box(reply["frame"][-1], claim["color"])
-            verdict = "established" if measured == claim["box"] else "refuted"
-            assert checks[test["key"]]["status"] == verdict
-            claims.append((test["key"], verdict, claim["box"]))
-        if {v for _, v, _ in claims} != {"established", "refuted"}:
-            continue
-        sources = {c["key"]: c for _, _, _, _, prior in rows[:i]
-                   for c in prior["transition_observations"]}
-        if not {key for key, _, _ in claims} <= sources.keys():
-            continue
-        assert decision["task_arbitration"]["choice"]["action"] == event["action"]
-        following = rows[i+1][0]
-        assert following["before_ref"] == event["event_id"]
-        next_decision = load(public / "decisions" / (following["command_ref"] + ".json"))
-        if following["action"] == event["action"]:
-            continue
-        actual = next_decision["task_arbitration"]
-        offers = actual["candidates"]
-        assert any(p["action"] == following["action"] for p in offers)
-        if actual["round"] <= decision["task_arbitration"]["round"]:
-            continue
-        # Freeze the successor observation, all other offers and the new
-        # service round. Evaluate the old rules independently on this input.
-        # A strictly larger worst-case elimination forces the earlier action
-        # even if every secondary score ties against it.
-        stale = []
-        for key,_,_ in claims:
-            rule = sources[key]["rule"]
-            current_box = color_box(reply["frame"][-1], rule["color"])
-            if current_box is not None:
-                value = endpoint_counterfactual(rule,current_box)
-                if value is not None:
-                    stale.append(value)
-        separating = len(stale) - max((stale.count(x) for x in set(stale)),default=0)
-        strongest = max(p["separation"] for p in offers if p["question"] in actual["ready"])
-        if event["action"]["id"] not in reply["available_actions"] or separating <= strongest:
-            continue
-        return dict(source=[p[0]["event_id"] for p in rows[:i]], experiment=event["event_id"],
-                    predictions=claims, successor=following["event_id"], action=event["action"],
-                    next_action=following["action"], competition=decision["task_arbitration"],
-                    following=next_decision["task_arbitration"],counterfactual_boxes=stale,
-                    unrevised_separation=separating,actual_best_separation=strongest)
-    raise AssertionError("No frozen competing predictions followed by independent revision and a changed dispatch")
-
-
-def main(config, run):
-    root = Path.cwd()
-    task = read_task(config)
-    if task["kind"] == "v14_program_process":
-        from tests.bench.v14_program_audit import exercise_program_control
-        public, result = exercise_program_control(root, runtime_paths(root), task["environment_config"], run/"case")
-        output = run/"public/v14-program.json"
-        write_json(output, result)
-        append_assertion(run, "public_program_revision", True, [str(output.relative_to(run))])
-        return 0
-    public = capture(root, runtime_paths(root), task["environment_config"], run/"case",
-                     "causal-boundary", 944, fixture=FIXTURE, budget=11)
-    witness = audit_discrimination(public)
-    save = run/"public/v14-discrimination.json"
-    write_json(save, witness)
-    append_assertion(run, "public_effect_discrimination", True,
-                     [save.relative_to(run).as_posix(), "case/public/public-run.json"])
-    runtime = runtime_paths(root)
-    recovery = run/"public/v14-recovery.json"
-    log = run/"grade/v14-recovery.log"
-    cmd = julia_command(root, runtime, root/"tests/julia/v14_recovery.jl", str(public),
-                        str(run/"private/recovery"), str(recovery))
-    (run/"private").mkdir(exist_ok=True)
-    with log.open("wb") as stream:
-        result = subprocess.run(cmd, env=julia_environment(runtime), stdout=stream, stderr=subprocess.STDOUT)
-    append_assertion(run, "restored_scientific_state", result.returncode == 0,
-                     ["grade/v14-recovery.log", *(["public/v14-recovery.json"] if recovery.exists() else [])])
-    return int(result.returncode != 0)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(*(Path(arg).resolve() for arg in sys.argv[1:])))
+if __name__=="__main__":
+    raise SystemExit(main(*(Path(s).resolve() for s in sys.argv[1:])))

@@ -57,20 +57,57 @@ end
 edge_expression(rule::EdgeDisplacement) = ScalarEffect(1,rule.delta)
 edge_expression(rule::EdgeExpression) = rule.expression
 
+edge_slots(box,edge) = Dict("along-axis-span"=>box_size(box)[isodd(edge) ? 1 : 2],
+    "across-axis-span"=>box_size(box)[isodd(edge) ? 2 : 1])
+
+function edge_numeric_state(input,edge,observation)
+    state = numeric_state(isnothing(input) ? nothing : input[edge])
+    isnothing(input) && return state
+    merge!(state.slots,edge_slots(input,edge))
+    merge!(state.features,state.slots)
+    isnothing(observation) && return state
+    for (_,color) in observation.facts
+        name="rectangles/color/$(Int(color))"
+        state.features[name]=get(state.features,name,0)+1
+    end
+    return state
+end
+
+function edge_value(rule,input)
+    expr=edge_expression(rule)
+    return expr isa ScalarProgram ? scalar_value(expr,input[rule.edge],edge_slots(input,rule.edge)) :
+        scalar_value(expr,input[rule.edge])
+end
+
 function endpoint_expectation(rule::EdgeTransform,input,view,origin)
-    v = scalar_value(edge_expression(rule),input[rule.edge])
-    typemin(Int) <= v <= typemax(Int) || return nothing
+    v = edge_value(rule,input)
+    !isnothing(v) && typemin(Int) <= v <= typemax(Int) || return nothing
     expected = Base.setindex(input,Int(v),rule.edge)
     absolute = offset_box(expected,origin)
     box_in_frame(absolute,view.frame) || return nothing
     return (;kind=:edge_displacement,known=1,total=1,source=offset_box(input,origin),box=absolute,color=Int(rule.color))
 end
 
+function endpoint_read(operand,expected,value;known=!isnothing(expected),negative=false,independent=true,
+                       observed=!isnothing(value),reason=:observed)
+    effect = known && observed ? (negative ? value!=expected : value==expected) : nothing
+    status = isnothing(effect) ? :unresolved : effect ? :established : :refuted
+    return (;operand,expected,raw_value=value,raw_effect=effect,observable=observed,
+        observation_reason=observed ? :observed : reason,independent,agreement=status,status)
+end
+
+function endpoint_status(rows)
+    any(r->r.status==:refuted,rows) && return :refuted
+    return !isempty(rows) && all(r->r.status==:established,rows) ? :established : :unresolved
+end
+
 function endpoint_agreement(rule::EdgeTransform,claim,before,after)
-    matched = get(after.rectangles,claim.box,nothing)==claim.color &&
-        single_boundary_change(before,after,claim.source,claim.box,claim.color)
-    return (;status=matched ? :established : :refuted,
-        actual=(;color=get(after.rectangles,claim.box,nothing),single_boundary=matched))
+    covered = all(b->box_in_frame(b,before.frame) && box_in_frame(b,after.frame),(claim.source,claim.box))
+    color = covered ? get(after.rectangles,claim.box,nothing) : nothing
+    matches = covered && color==claim.color && single_boundary_change(before,after,claim.source,claim.box,claim.color)
+    row=endpoint_read(("edge",claim.source,claim.box,claim.color),true,covered ? matches : nothing;
+        reason=:incomplete_rectangle)
+    return (;status=row.status,actual=(;color,single_boundary=matches),queries=[row])
 end
 
 # A nested rectangle might have swallowed another component of the same color, or
@@ -81,6 +118,7 @@ function single_boundary_change(before,after,old,new,color)
     else
         new,old,before.frame
     end
+    box_in_frame(outer,smaller_frame) || return false
     return all(inside_box(inner,x,y) || smaller_frame[y+1,x+1]!=color
         for y in outer[2]:outer[4] for x in outer[1]:outer[3])
 end
@@ -102,11 +140,10 @@ function edge_examples(before,after,origin)
             single_boundary_change(before,after,old,new,color) || continue
             left,right = offset_box(old,.-origin),offset_box(new,.-origin)
             fixed = mask_edge(left,edge)
-            for expr in inverse_scalar_effects(left[edge],right[edge])
-                rule = expr.coefficient == 1 ? EdgeDisplacement(color,edge,fixed,expr.offset) :
-                    EdgeExpression(color,edge,fixed,expr)
+            for expr in inverted_programs(left[edge],right[edge],nothing)
+                rule = EdgeExpression(color,edge,fixed,expr)
                 push!(examples,(;rule,input=left,output=right,
-                    identity=("edge",color,edge,fixed,expr.coefficient,expr.offset)))
+                    identity=("edge-program",color,edge,fixed,string(expr.code),expr.ports)))
             end
         end
     end
@@ -121,18 +158,13 @@ struct SlotTransfer <: EndpointTransform
 end
 
 function endpoint_input(rule::SlotTransfer,view,origin)
-    colors = UInt8[]
-    for relative in rule.boxes
-        color = get(view.rectangles,offset_box(relative,origin),nothing)
-        isnothing(color) && return nothing
-        push!(colors,color)
-    end
-    return colors
+    return [get(view.rectangles,offset_box(relative,origin),nothing) for relative in rule.boxes]
 end
 
 # Intersect source/destination color histories. A bijection exists exactly when
 # every class has equal multiplicity on the two sides. No assignment is guessed.
 function refine_endpoint(rule::SlotTransfer,input,output)
+    (any(isnothing,input) || any(isnothing,output)) && return rule
     labels = Dict{Tuple{Int,UInt8},Int}()
     classify(classes,colors) = [get!(() -> length(labels)+1,labels,(k,c)) for (k,c) in zip(classes,colors)]
     source = classify(rule.source,input)
@@ -143,20 +175,24 @@ function refine_endpoint(rule::SlotTransfer,input,output)
 end
 
 function endpoint_expectation(rule::SlotTransfer,input,view,origin)
-    first_color = Dict{Int,UInt8}()
-    ambiguous = BitSet()
-    for (label,color) in zip(rule.source,input)
-        get!(first_color,label,color)==color || push!(ambiguous,label)
+    ports = map(eachindex(rule.boxes)) do i
+        sources = findall(==(rule.target[i]),rule.source)
+        choices = unique(input[sources])
+        value = length(choices)==1 ? only(choices) : nothing
+        (;box=offset_box(rule.boxes[i],origin),sources,expected=isnothing(value) ? nothing : Int(value))
     end
-    known = findall(label->label ∉ ambiguous,rule.target)
-    return (;kind=:slot_transfer,known=length(known),boxes=[offset_box(rule.boxes[i],origin) for i in known],
-        colors=[Int(first_color[rule.target[i]]) for i in known],total=length(input))
+    ready = filter(p->!isnothing(p.expected),ports)
+    return (;kind=:slot_transfer,known=length(ready),boxes=[p.box for p in ready],
+        colors=[p.expected for p in ready],ports,total=length(ports))
 end
 
 function endpoint_agreement(::SlotTransfer,claim,before,after)
-    isempty(claim.boxes) && return (;status=:unresolved,actual=nothing)
-    actual = [get(after.rectangles,box,nothing) for box in claim.boxes]
-    return (;status=actual==claim.colors ? :established : :refuted,actual)
+    rows = map(enumerate(claim.ports)) do (i,p)
+        present = get(after.rectangles,p.box,nothing)
+        endpoint_read(("slot",i,p.box,Tuple(p.sources)),p.expected,isnothing(present) ? nothing : Int(present);
+            independent=length(p.sources)==1,reason=:slot_not_identified)
+    end
+    return (;status=endpoint_status(rows),actual=[r.raw_value for r in rows],queries=rows)
 end
 
 function slot_examples(before,after,origin)
@@ -180,7 +216,9 @@ function slot_examples(before,after,origin)
 end
 
 function refine_endpoint(rule::EdgeTransform,input,output)
-    predicted = Base.setindex(input,scalar_value(edge_expression(rule),input[rule.edge]),rule.edge)
+    v=edge_value(rule,input)
+    isnothing(v) && return nothing
+    predicted = Base.setindex(input,v,rule.edge)
     return predicted == output ? rule : nothing
 end
 endpoint_version(rule::SlotTransfer,key) = semantic_hash([key,rule.source,rule.target])
@@ -257,15 +295,14 @@ function endpoint_input(rule::SupportTransform,view,origin)
     !rule.total && isempty(selected) && return nothing
     cohort = rule.total ? [(x,y) for g in groups for (x,y,_) in g] : collect(selected)
     isempty(cohort) && return nothing
-    rows = NTuple{4,Int}[]
+    rows = Tuple{Int,Int,Int,Union{Int,Nothing}}[]
     operation,dx,dy = rule.operation
     for (x,y) in sort!(cohort)
         included = (x,y) in selected
-        if included && operation=="copy"
-            checkbounds(Bool,view.frame,y+dy+1,x+dx+1) || return nothing
-            value = Int(view.frame[y+dy+1,x+dx+1])
+        value = if included && operation=="copy"
+            checkbounds(Bool,view.frame,y+dy+1,x+dx+1) ? Int(view.frame[y+dy+1,x+dx+1]) : nothing
         else
-            value = rule.query_color
+            rule.query_color
         end
         push!(rows,(x-origin[1],y-origin[2],Int(included),value))
     end
@@ -273,36 +310,39 @@ function endpoint_input(rule::SupportTransform,view,origin)
 end
 
 function endpoint_expectation(rule::SupportTransform,input,view,origin)
-    # Included cells predict a concrete value. Outside cells in the declared
-    # total scope only exclude E; every other color remains possible.
-    cells = [(x+origin[1],y+origin[2],positive,value) for (x,y,positive,value) in input]
-    return (;kind=:support_transform,cells,query_color=rule.query_color,source_color=rule.input_color,
-        known=length(cells),total=length(cells))
+    cells = NTuple{4,Int}[]
+    missing = Pixel[]
+    for (x,y,positive,value) in something(input,())
+        pos=(x+origin[1],y+origin[2])
+        isnothing(value) ? push!(missing,pos) : push!(cells,(pos...,positive,value))
+    end
+    return (;kind=:support_transform,cells,missing,unbound=isnothing(input),query_color=rule.query_color,
+        source_color=rule.input_color,known=length(cells),total=length(cells)+length(missing)+Int(isnothing(input)))
 end
 
 function endpoint_agreement(rule::SupportTransform,claim,before,after)
-    changed = false
-    active = Set{Pixel}()
+    rows = NamedTuple[]; active=Set{Pixel}(); changed=false
+    operand(x,y,positive)=("pixel",x,y,positive,rule.query_color)
     for (x,y,positive,color) in claim.cells
-        checkbounds(Bool,after.frame,y+1,x+1) || return (;status=:unresolved,actual=nothing)
-        value = Int(after.frame[y+1,x+1])
-        holds = positive==1 ? value==color : value!=color
-        holds || return (;status=:refuted,actual=(;x,y,value))
-        if positive==1
-            changed |= before.frame[y+1,x+1]!=value
+        value=checkbounds(Bool,after.frame,y+1,x+1) ? Int(after.frame[y+1,x+1]) : nothing
+        row=endpoint_read(operand(x,y,positive),color,value;negative=positive==0,reason=:pixel_outside_response)
+        push!(rows,row)
+        if positive==1 && row.observable
             push!(active,(x,y))
+            changed |= before.frame[y+1,x+1]!=value
         end
     end
+    for (x,y) in claim.missing
+        value=checkbounds(Bool,after.frame,y+1,x+1) ? Int(after.frame[y+1,x+1]) : nothing
+        push!(rows,endpoint_read(operand(x,y,1),nothing,value;independent=false,reason=:pixel_outside_response))
+    end
+    claim.unbound && push!(rows,endpoint_read(("role",rule.input_color),nothing,nothing;independent=false,reason=:unbound_role))
     function incidence(groups)
-        owners = Dict{Pixel,Int}()
-        for (i,g) in pairs(groups),(x,y,_) in g
-            (x,y) in active && (owners[(x,y)]=i)
-        end
-        return owners
+        return Dict((x,y)=>i for (i,g) in pairs(groups) for (x,y,_) in g if (x,y) in active)
     end
     left,right = incidence(before.groups),incidence(after.groups)
     ports = sort!(unique([(left[p],right[p]) for p in active]))
-    return (;status=:established,actual=(;changed,ports))
+    return (;status=endpoint_status(rows),actual=(;changed,ports),queries=rows)
 end
 
 mutable struct SupportFrontier
@@ -326,6 +366,7 @@ end
 function support_frontiers(before,after,trigger,phase,origin,event,previous,context)
     changes = Dict{Tuple{Int,Int},Vector{Pixel}}()
     for j in CartesianIndices(before.frame)
+        checkbounds(Bool,after.frame,j) || continue
         l,r = Int(before.frame[j]),Int(after.frame[j])
         l==r && continue
         push!(get!(Vector{Pixel},changes,(l,r)),(j[2]-1,j[1]-1))
@@ -433,28 +474,119 @@ end
 
 function endpoint_input(rule::JointSupportTransform,view,origin)
     inputs = [endpoint_input(p,view,origin) for p in rule.parts]
-    return any(isnothing,inputs) ? nothing : inputs
+    return inputs
 end
 
 function endpoint_expectation(rule::JointSupportTransform,inputs,view,origin)
     claims = [endpoint_expectation(p,x,view,origin) for (p,x) in zip(rule.parts,inputs)]
-    # All writes within this one world share the same physical output pixel.
-    domains = Dict{Pixel,UInt16}()
-    for claim in claims,(x,y,positive,v) in claim.cells
-        allowed = UInt16(1)<<v
-        positive==0 && (allowed=~allowed)
-        p=(x,y)
-        domains[p] = get(domains,p,typemax(UInt16)) & allowed
-        iszero(domains[p]) && return nothing
+    writers=Dict{Pixel,Vector{Tuple{Int,UInt16}}}()
+    readers=Dict{Pixel,Vector{Int}}()
+    roles=NamedTuple[]
+    pending=Int[]
+    for (i,(part,claim)) in enumerate(zip(rule.parts,claims))
+        selected,groups=support_selection(part,view,origin)
+        # Source memberships constitute the shared assignment. A union of
+        # two components is still two public members, even if colors match.
+        members=sort!([anchor(g) for g in groups if any(c->(c[1],c[2]) in selected,g)])
+        push!(roles,(;definition=semantic_hash([part.input_color,part.selectors]),members))
+        claim.unbound && push!(pending,i)
+        operation,dx,dy=part.operation
+        for (x,y,positive,v) in claim.cells
+            mask=UInt16(1)<<v
+            push!(get!(Vector{Tuple{Int,UInt16}},writers,(x,y)),(i,positive==0 ? ~mask : mask))
+            push!(get!(Vector{Int},readers,(x,y)),i)
+            operation=="copy" && positive==1 && push!(get!(Vector{Int},readers,(x+dx,y+dy)),i)
+        end
+        for p in claim.missing
+            push!(get!(Vector{Tuple{Int,UInt16}},writers,p),(i,typemax(UInt16)))
+            push!(pending,i)
+        end
     end
-    return (;kind=:joint_support,claims,known=length(domains),total=length(domains))
+    conflicts=NamedTuple[]
+    overlap=Pixel[]
+    known=0
+    for (point,rows) in sort!(collect(writers);by=first)
+        allowed=reduce(&,(last(r) for r in rows);init=typemax(UInt16))
+        iszero(allowed) && push!(conflicts,(;point,parts=first.(rows),masks=Int.(last.(rows))))
+        length(rows)>1 && push!(overlap,point)
+        any(r->last(r)!=typemax(UInt16),rows) && (known+=1)
+    end
+    return (;kind=:joint_support,claims,roles,known,total=length(writers)+count(c->c.unbound,claims),
+        conflict=!isempty(conflicts),conflicts,overlap,pending=sort!(unique!(pending)),
+        read_set=sort!(collect(keys(readers))),write_set=sort!(collect(keys(writers))))
+end
+
+function joint_support_rows(rule,claim,outputs)
+    rows=NamedTuple[]
+    indices=Dict{Tuple,Int}()
+    for (i,(part,output)) in enumerate(zip(rule.parts,outputs)),r in output
+        pixel=first(r.operand)=="pixel"
+        point=pixel ? (r.operand[2],r.operand[3]) : nothing
+        missing_overlap=pixel && any(j->j!=i && claim.claims[j].unbound &&
+            rule.parts[j].input_color==part.input_color,eachindex(rule.parts))
+        independent=r.independent && !missing_overlap && (!pixel || point ∉ claim.overlap)
+        # Identical constraints have one physical observation. Keep each
+        # contributing part as an alias, including under a failed joint rule.
+        identity=pixel ? (r.operand,r.expected) : (i,r.operand,r.expected)
+        if haskey(indices,identity)
+            push!(rows[indices[identity]].aliases,i)
+        else
+            push!(rows,merge(r,(;operand=("part",i,r.operand),aliases=[i],independent)))
+            indices[identity]=length(rows)
+        end
+    end
+    return rows
 end
 
 function endpoint_agreement(rule::JointSupportTransform,claim,before,after)
     outcomes=[endpoint_agreement(p,c,before,after) for (p,c) in zip(rule.parts,claim.claims)]
-    status = any(r->r.status==:refuted,outcomes) ? :refuted :
-        all(r->r.status==:established,outcomes) ? :established : :unresolved
-    return (;status,actual=(changed=any(r->hasproperty(r.actual,:changed) && r.actual.changed,outcomes),parts=outcomes))
+    rows=joint_support_rows(rule,claim,[r.queries for r in outcomes])
+    status=claim.conflict ? :inconsistent : endpoint_status(rows)
+    return (;status,actual=(changed=any(r->r.actual.changed,outcomes),parts=[r.actual for r in outcomes],
+        conflicts=claim.conflicts,pending=claim.pending),queries=rows)
 end
 
 support_syntax(rule::JointSupportTransform) = ("joint",support_syntax.(rule.parts))
+
+# Pure descriptions shared by the action ticket and its later public receipt.
+endpoint_port(operand,expected;independent=true) = (;operand,expected,independent)
+endpoint_ports(::EdgeTransform,c) =
+    [endpoint_port(("edge",c.source,c.box,c.color),true)]
+endpoint_ports(::SlotTransfer,c) =
+    [endpoint_port(("slot",i,p.box,Tuple(p.sources)),p.expected;independent=length(p.sources)==1) for (i,p) in enumerate(c.ports)]
+function endpoint_ports(rule::SupportTransform,c)
+    ports=NamedTuple[endpoint_port(("pixel",x,y,pos,rule.query_color),v) for (x,y,pos,v) in c.cells]
+    append!(ports,[endpoint_port(("pixel",x,y,1,rule.query_color),nothing;independent=false) for (x,y) in c.missing])
+    c.unbound && push!(ports,endpoint_port(("role",rule.input_color),nothing;independent=false))
+    return ports
+end
+function endpoint_ports(rule::JointSupportTransform,c)
+    return joint_support_rows(rule,c,[endpoint_ports(p,k) for (p,k) in zip(rule.parts,c.claims)])
+end
+
+function recovery_ports(rule::EdgeTransform,input,claim,before)
+    return [endpoint_port(("rectangle",claim.source),claim.color)]
+end
+function recovery_ports(::SlotTransfer,input,claim,before)
+    return [endpoint_port(("rectangle",p.box),isnothing(v) ? nothing : Int(v)) for (p,v) in zip(claim.ports,input)]
+end
+function recovery_ports(rule::SupportTransform,input,claim,before)
+    return [p.operand[1]=="pixel" ? endpoint_port(("color",p.operand[2],p.operand[3]),
+        Int(before.frame[p.operand[3]+1,p.operand[2]+1]);independent=p.independent) :
+        endpoint_port(p.operand,nothing;independent=false) for p in endpoint_ports(rule,claim)]
+end
+function recovery_ports(rule::JointSupportTransform,inputs,claim,before)
+    return [merge(p,(;operand=("part",i,p.operand),independent=p.independent &&
+                !any(c->c.unbound,claim.claims) && (p.operand[1]!="color" || (p.operand[2],p.operand[3]) ∉ claim.overlap)))
+        for (i,(r,input,c)) in enumerate(zip(rule.parts,inputs,claim.claims)) for p in recovery_ports(r,input,c,before)]
+end
+
+function read_recovery_port(port,after)
+    op=port.operand[1]=="part" ? port.operand[3] : port.operand
+    value = if op[1]=="rectangle"
+        get(after.rectangles,op[2],nothing)
+    elseif op[1]=="color" && checkbounds(Bool,after.frame,op[3]+1,op[2]+1)
+        Int(after.frame[op[3]+1,op[2]+1])
+    end
+    return endpoint_read(port.operand,port.expected,value;independent=port.independent,reason=:unreadable_recovery)
+end

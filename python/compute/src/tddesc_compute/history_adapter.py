@@ -34,7 +34,7 @@ def learn_history(payload):
                     "read_events": [examples[key][1], event],
                 }
             examples[key] = (output, event)
-    spectral = spectral_history(episodes)
+    spectral = spectral_history(episodes,payload.get("counterexamples",()))
     if conflict is not None:
         return {**conflict, "spectral_research": spectral}
     if len(episodes) < 2 or len({value for value, _ in examples.values()}) < 2:
@@ -76,5 +76,7 @@ def learn_history(payload):
         "initial": initial,
         "edges": edges,
         "alphabet": sorted({action for prefix in examples for action in prefix}),
+        "observed_prefixes": [{"inputs": list(prefix), "output": value, "event": event}
+                              for prefix, (value, event) in sorted(examples.items())],
         "read_events": sorted(events),
     }

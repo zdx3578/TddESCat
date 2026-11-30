@@ -50,7 +50,8 @@ function shape_template(shape)
 end
 
 function bind_motion(frame, template)
-    supports = support_candidates(frame)
+    isempty(template) && return nothing
+    supports = support_candidates(frame;max_support_pixels=length(template))
     matched = [shape for shape in supports if length(shape) == length(template) && shape_template(shape) == template]
     length(matched) == 1 || return nothing
     shape = only(matched)

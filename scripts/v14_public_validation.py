@@ -17,7 +17,7 @@ from tddesc_tools.isolation import validate_public_access
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
 from tests.bench.measurement_audit import receipts
-from tddesc_tools.run import read_task, runtime_paths, worktree_digest, write_json
+from tddesc_tools.run import STATUS_EXIT, aggregate_status, read_task, runtime_paths, worktree_digest, write_json
 
 
 def diagnostic(root, args):
@@ -78,6 +78,181 @@ def selected_public_supports(frame, point, previous):
     return selected,co_visible
 
 
+def semantic_digest(value):
+    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def has_public_component(frame, cells):
+    """Check the entire bound monochrome component against public pixels."""
+    if not cells:
+        return False
+    x, y, color = next(iter(cells))
+    if not (0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color):
+        return False
+    todo, found = [(x, y)], {(x, y, color)}
+    while todo:
+        x, y = todo.pop()
+        for a, b in ((x+1,y), (x-1,y), (x,y+1), (x,y-1)):
+            cell = (a,b,color)
+            if 0 <= b < len(frame) and 0 <= a < len(frame[b]) and frame[b][a] == color and cell not in found:
+                if cell not in cells:
+                    return False
+                found.add(cell)
+                todo.append((a,b))
+    return found == cells
+
+
+def independently_read_port(q, row, before, after):
+    actual = row.get("raw_value")
+    if row.get("observable") is not True or actual is None or q["holds"] is None:
+        return None
+    family = q["channel"].split("-", 1)[0]
+    if family not in ("translation", "pigment") or not isinstance(q["operand"], list):
+        return None
+    old = {tuple(c) for c in q["operand"]}
+    if not old or not has_public_component(before, old):
+        return None
+    if family == "translation":
+        dx, dy = actual
+        new = {(x+dx, y+dy, c) for x,y,c in old}
+    else:
+        new = {(x,y,actual) for x,y,c in old}
+    if not has_public_component(after, new) or (new != old and
+            (has_public_component(before, new) or has_public_component(after, old))):
+        return None
+    expected = "supported" if ((actual == q["value"]) == q["holds"]) else "refuted"
+    if row["status"] in ("supported", "refuted") and row["status"] != expected:
+        raise ValueError("Scoped model agreement contradicts the public pixels")
+    x0, y0 = min(p[0] for p in old), min(p[1] for p in old)
+    return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
+
+
+def checked_query_contracts(decision, check, prediction, event, prior, response, earlier):
+    if "adopted_proofs" not in decision:
+        return [], []
+    choice = (decision.get("task_arbitration") or {}).get("choice", {})
+    frozen = prediction.get("predicted_values", {})
+    queries = {q["query_ref"]: q for q in decision.get("effect_declarations", [])}
+    endpoint = {q["query_ref"]: q for t in (decision.get("public_relation_task") or {}).get("transitions", [])
+                for q in t.get("query_refs", [])}
+    adopted = set()
+    for proof in decision["adopted_proofs"]:
+        ref = proof["query_ref"]
+        q = endpoint[ref] if proof["kind"] == "endpoint" else queries[ref]
+        if (proof != frozen.get("control-proof-"+ref) or proof["before_ref"] != event["before_ref"] or
+                proof["action"] != event["action"] or proof["question"] != choice.get("question") or
+                proof["consumer"] != choice.get("source") or choice.get("control") is not True or
+                any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window"))):
+            raise ValueError("Control proof differs from the winning proposal or its frozen prediction")
+        adopted.add(ref)
+    if any(frozen.get("question-"+c["question"])!=c for c in decision.get("question_contracts",())):
+        raise ValueError("Served question differs from its pre-command contract")
+    facts = []
+    for row in check.get("effect_query_checks", []):
+        q = queries[row["query_ref"]]
+        ref = semantic_digest(dict(definition_version=q["definition_version"], obligation={"definition":q["definition"],"port":q["port"]},
+            binding=q["operand"],before_ref=event["before_ref"],action=event["action"],context=q["context"],window=q["window"],phase=q["phase"]))
+        pre = frozen.get("claim-"+ref, {})
+        if (ref != q["query_ref"] or q["action"] != event["action"] or q["before_ref"] != event["before_ref"] or
+                q["definition_version"] != row["definition_version"] or q["semantic_digest"] != row["semantic_digest"] or
+                any(pre.get(k) != q[k] for k in ("value","holds","channel","definition_version","before_ref","phase","window"))):
+            raise ValueError("Query changed between forecast and receipt")
+        if row["status"] not in ("supported","refuted") or q["guard"] != "proven" or q["window"] != "final":
+            continue
+        role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
+        if role and q["reads"] and set(q["reads"]) <= earlier:
+            facts.append(dict(role,ref=ref,version=q["definition_version"],semantics=q["semantic_digest"],
+                              port=q["port"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
+    return facts, sorted(adopted)
+
+
+def revision_witnesses(events):
+    sources, revisions, witnesses = {}, {}, []
+    for event in events:
+        for row in event["verified_ports"]:
+            key = (row["version"], row["semantics"], row["port"])
+            if row["adopted"] and row["status"]=="supported":
+                for source, contradiction, change in revisions.get(key, []):
+                    witnesses.append({"prior":source["event"],"counterexample":contradiction,
+                        "old_definition":change["withdrawn"],"new_definition":row["version"],
+                        "adopted_query":row["ref"],"new_action":event["action"],"confirmed_successor":event["event"]})
+            if row["status"] == "supported":
+                sources.setdefault(key, []).append({**row,"event":event["event"],"level":event["level"]})
+                continue
+            for change in event["revisions"]:
+                if row["ref"] not in change.get("refuted_queries", ()) or not change.get("domain_continuous"):
+                    continue
+                if (change["event_ref"] != event["event"] or change["withdrawn"] != row["version"] or
+                        change["parent_semantics"] != row["semantics"] or any(
+                            semantic_digest(change[meaning]) != change[digest] for meaning,digest in
+                            (("parent_meaning","parent_semantics"),("replacement_meaning","replacement_semantics")))):
+                    raise ValueError("Invalid definition revision lineage")
+                if change["parent_semantics"] == change["replacement_semantics"]:
+                    continue
+                for source in sources.get(key, []):
+                    if source["template"] != row["template"] or source["event"] == event["event"]:
+                        continue
+                    cross_level = source["level"] < event["level"]
+                    co_visible = source["support"] != row["support"] and has_public_component(
+                        event["prefix_frame"], {tuple(p) for p in source["support"]})
+                    if cross_level or co_visible:
+                        new = (change["replacement"],change["replacement_semantics"],row["port"])
+                        revisions.setdefault(new, []).append((source,event["event"],change))
+    return witnesses
+
+
+def check_ledger(decision, check, event, prior, response, preceding_pending):
+    settled = check.get("question_settlement")
+    if settled is None or "question_contracts" not in decision:
+        return None
+    data = check["coverage"]
+    domain = data["domain"]
+    ready = decision["task_arbitration"]
+    frozen = {c["question"]:c for c in decision["question_contracts"]}
+    outcomes = {r["question"]:r for r in settled["questions"]}
+    pending = set(settled["before"])
+    if (decision["pending_before"] != settled["before"] or preceding_pending is not None and pending != preceding_pending
+            or settled["event"] != event["event_id"] or data["intervention"] != event["event_id"]
+            or data["action"] != event["action"] or data["before"] != event["before_ref"]
+            or sorted(domain["available"]) != sorted(prior["available_actions"]) or domain["level"] != prior["levels_completed"]
+            or domain["parameter_count"] != sum(4096 if a==6 else 1 for a in prior["available_actions"])
+            or set(frozen) != set(ready["served"]) or set(outcomes) != set(frozen)
+            or len(outcomes)!=len(settled["questions"]) or len(frozen)!=len(decision["question_contracts"])
+            or ready["choice"]["question"] not in frozen):
+        raise ValueError("Public action domain or question settlement is inconsistent")
+    frames = [{"ordinal":i,"blob":event["response_blob"],"shape":[len(f),len(f[0])]} for i,f in enumerate(response["frame"])]
+    evidence = check["evidence"]
+    if (data["ordered_frames"] != frames or data["unexplained_pixels"] != len(evidence["residual"])
+            or data["role_alternatives"] != evidence["alternatives"]):
+        raise ValueError("Coverage ledger changed the public trajectory or unresolved evidence")
+    outputs = {r["query_ref"]:r for r in check["effect_query_checks"]}
+    declarations = {q["query_ref"]:q for q in decision.get("effect_declarations", ())}
+    if set(declarations) != set(outputs) or {r["query_ref"] for r in data["queries"]} != set(outputs):
+        raise ValueError("Coverage ledger omitted a frozen effect query")
+    for unit in data["queries"]:
+        ref = unit["query_ref"]
+        q = declarations[ref]
+        if (unit["role"] != q["operand"] or unit["pre_action_references"] != q["reads"] or
+                unit["expected"] != q["value"] or unit["asserted"] != q["holds"] or unit["verdict"] != outputs[ref]["status"]):
+            raise ValueError("Role, context or verdict differs from its frozen query")
+    for key, contract in frozen.items():
+        row = outcomes[key]
+        if (row["attempted"] is not True or row["event"] != event["event_id"] or
+                any(contract[k] != row[k] for k in ("source","before_ref","action","queries")) or
+                contract["action"] != event["action"] or contract["before_ref"] != event["before_ref"]):
+            raise ValueError("Question outcome was assigned to a different intervention")
+        if row["status"] == "pending":
+            pending.add(key)
+        elif row["status"] == "resolved":
+            pending.discard(key)
+        else:
+            raise ValueError("Unknown question settlement status")
+    if pending != set(settled["after"]):
+        raise ValueError("Unanswered scientific question lost across confirmed receipt")
+    return pending
+
+
 def audit_game(public, game):
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
@@ -99,6 +274,8 @@ def audit_game(public, game):
     startup = {}
     prior_published = None
     obligations = []
+    preceding_pending = None
+    ledger_events = {}
     expected_sources = {}
     for path in paths:
         raw = path.read_bytes()
@@ -178,15 +355,20 @@ def audit_game(public, game):
                         "reads": declared_by_id[q["definition"]]["reads"]} for q in future]
             arbitration = decision.get("task_arbitration") or {}
             control = (arbitration.get("choice") or {}).get("control") is True
-            uses = set(decision.get("definition_refs", ()))
-            if decision.get("mechanism_version"):
-                uses.add(decision["mechanism_version"])
+            prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
+            if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
+                raise ValueError("Forecast belongs to a different command")
+            facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier)
+            preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
+            if preceding_pending is not None:
+                ledger_events[ref] = sorted(preceding_pending)
             if control and not frozen_public_experiment(decision,event,prior,check,exploration_only=False):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
             effects = evidence.get("effects", ())
-            obligations.append({"queries": queries, "action_consumer": sorted(uses) if control else [],
+            obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
+                "prefix_frame":prior["frame"][-1] if facts and check.get("revisions") else [],
                 "selected_support":support,"co_visible_earlier_supports":co_visible,
-                "before_history_event": event["before_ref"], "confirmation_comparability": check.get("repeat_confirmation"),
+                "command":command,"before_history_event": event["before_ref"], "confirmation_comparability": check.get("repeat_confirmation"),
                 "effect_families": dict(Counter(str(ef.get("family",ef.get("kind","unresolved"))) for ef in effects)),
                 "remaining_questions": arbitration.get("ready"),"blocked_questions": arbitration.get("blocked"),
                 "served_questions":arbitration.get("served"),"selected_question":(arbitration.get("choice") or {}).get("question"), "event": ref, "before": event["before_ref"], "action": action, "available": prior["available_actions"],
@@ -207,36 +389,24 @@ def audit_game(public, game):
     final = previous[1]
     win, scorecard_sha = public_scorecard_win(public, game, final)
     catalog_size = sum(sum(4096 if a == 6 else 1 for a in ctx[2]) for ctx in available)
-    p45 = []
-    supported, counterexamples = {}, {}
-    for event in obligations:
-        for claim in event["queries"]:
-            identity, channel, status = claim["definition"], claim["channel"], claim["status"]
-            if status == "supported":
-                for rejected in counterexamples.get(channel, []):
-                    old = supported[rejected["definition"]]
-                    new_level=old["level"]<event["level"]
-                    distinct_instance=(old["support"] is not None and event["selected_support"] is not None
-                        and old["support"] != event["selected_support"] and old["support"] in event["co_visible_earlier_supports"])
-                    if (identity != rejected["definition"] and rejected["event"] in claim["reads"] and
-                            identity in event["action_consumer"] and claim["guard"] == "proven" and (new_level or distinct_instance)):
-                        p45.append({"prior": old["event"], "old_definition": rejected["definition"],
-                                    "counterexample": rejected["event"], "new_definition": identity,
-                                    "new_action": event["action"], "confirmed_successor": event["event"],
-                                    "transfer": "cross_level" if new_level else "distinct_co_visible_public_instances"})
-                supported.setdefault(identity, {"event":event["event"],"level":event["level"],"support":event["selected_support"]})
-            elif status == "refuted" and identity in supported:
-                counterexamples.setdefault(channel, []).append({"event": event["event"], "definition": identity})
-    p46 = bool(obligations) and all(
-        row["declared_obligations"] is not None and row["evidence_complete"] is not None and row["group"] is not None
-        and row["remaining_questions"] is not None and row["blocked_questions"] is not None
-        and row["selected_question"] in (row["served_questions"] or ()) and row["candidate_roles"] is not None
-        and row["frames"] > 0 and row["before_history_event"] is not None for row in obligations)
+    p45 = revision_witnesses(obligations)
+    for row in obligations:
+        row.pop("prefix_frame")
+    p46 = bool(obligations) and len(ledger_events) == len(obligations)
+    resumed = []
+    for marker in sorted((public / "learning/online-resumes").glob("*.json")):
+        receipt = json.loads(marker.read_bytes())
+        watermark = receipt["watermark"]
+        if watermark not in ledger_events:
+            continue
+        first = next((r for r in obligations if r["before"] == watermark), None)
+        if first and receipt["pending"] == ledger_events[watermark] and receipt["command"] == first["command"]:
+            resumed.append(dict(watermark=watermark, next_confirmed=first["event"], command=first["command"]))
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
-        "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
+        "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
         "coverage": "observed contexts and actual parameter visits; causal sufficiency requires separate experiments",
@@ -315,13 +485,24 @@ def audit(root, args):
     status = len(catalog) == len(games) == wins == 25 and not failures
     certified = {g:v for g,v in games.items() if v["official"] and v["build_match"] and v["effective_profile_match"] and v["independent_replay"]}
     revisions = {g:v["P45_confirmed_revisions"] for g,v in certified.items() if v["P45_confirmed_revisions"]}
-    ledger_complete = len(certified) == 25 and all(v["P46_current_ledger"] for v in certified.values())
-    write_json(args.output, {"P44": "PASS" if status else "PENDING" if recorded.get("status")=="IN_PROGRESS" else "FAIL", "required_wins": 25, "wins": wins,
-               "fixed_current_build": stable, "P45": "PASS" if revisions else "UNVERIFIED",
-               "cross_level_revision_witnesses":revisions, "P46":"PASS" if ledger_complete else "UNVERIFIED",
+    running = recorded.get("status")=="IN_PROGRESS"
+    if running:
+        prerequisite = "NOT_RUN"
+    elif failures or not stable or len(certified)!=25:
+        prerequisite = "FAIL"
+    else:
+        prerequisite = None
+    resumed = {g:v["resumed_ledgers"] for g,v in certified.items() if v["resumed_ledgers"]}
+    ledger_complete = len(certified)==25 and all(v["P46_current_ledger"] for v in certified.values())
+    ended = any(v["state"] in ("WIN","GAME_OVER") for v in certified.values())
+    verdicts = {"P44":prerequisite or ("PASS" if status else "FAIL"),
+                "P45":prerequisite or ("PASS" if revisions else "UNCOVERED"),
+                "P46":prerequisite or ("PASS" if ledger_complete and ended and resumed else "UNCOVERED")}
+    write_json(args.output, {**verdicts, "required_wins": 25, "wins": wins,
+               "fixed_current_build": stable,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
                "ledger_scope":"confirmed obligations and explicit remaining questions; causal closure graded separately",
                "campaign_manifest": metadata, "games": games, "unverified": failures})
-    return 0 if status else 1
+    return STATUS_EXIT[aggregate_status(verdicts.values())]
 
 
 def compare(args):

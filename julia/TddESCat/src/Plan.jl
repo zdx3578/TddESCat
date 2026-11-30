@@ -71,17 +71,17 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             material = isnothing(ledger) ? "" : repr((model.states,model.enabled,model.effects,model.observations,
                 model.versions,belief,goal,depth,queries,query_reads,
                 [(o,observation(o)) for os in values(model.observations) for o in os]))
-            construct() = induce_control_abstraction(model,[query,queries...];observation,query_reads)
+            construct() = induce_control_abstraction(model,[query,queries...];observation,query_reads,roots=belief,goals=goal)
             build = isnothing(ledger) ? (;value=construct(),ns=0,bytes=0) : compression_view(construct,ledger,material)
             view = build.value
             isnothing(on_revision) || foreach(on_revision,view.revisions)
             if view.status == :qualified && length(view.quotient.states) < length(model.states)
                 function use_quotient()
                     high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
-                        Set(view.alpha[s] for s in goal);depth,abstract=false)
+                        Set(view.alpha[s] for s in goal if haskey(view.alpha,s));depth,abstract=false)
                     isnothing(high.policy) && return nothing
                     policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief))
-                    return isnothing(policy) ? nothing : merge(high,(;policy,backend="validated_quotient",
+                    return isnothing(policy) || !finite_policy_certificate(model,policy,belief,goal) ? nothing : merge(high,(;policy,backend="validated_quotient",
                         abstraction=view,work=high.work+view.work))
                 end
                 if isnothing(COMPRESSION_RUN[])

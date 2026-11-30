@@ -27,8 +27,10 @@ effect_points(shape) = Set((x, y) for (x,y,_) in shape)
 """The same public measurement interpretation delimits discrete members in every phase."""
 struct CountDomain
     exclusions::Vector{MeterBinding}
+    include_displays::Bool
 end
 
+CountDomain(exclusions) = CountDomain(exclusions,false)
 CountDomain() = CountDomain(MeterBinding[])
 function count_exclusions(domain,template)
     isempty(template) && return MeterBinding[]
@@ -44,8 +46,9 @@ function count_exclusions(domain,template)
     end
 end
 
-count_domain_ref(domain,template) = semantic_hash(["discrete-component-count",template,
-    sort!(meter_identity.(count_exclusions(domain,template)))])
+count_domain_ref(domain,template) = domain.include_displays ?
+    semantic_hash(["all-visible-component-count",template]) :
+    semantic_hash(["discrete-component-count",template,sort!(meter_identity.(count_exclusions(domain,template)))])
 
 function in_display(shape, binding)
     return all(cell -> in_window(binding.face.box, cell[1], cell[2]), shape)
@@ -53,6 +56,7 @@ end
 
 function discrete_members(domain::CountDomain, template, frame, groups, meters)
     candidates = filter(shape -> shape_template(shape) == template, groups)
+    domain.include_displays && return unique(candidates)
     live = Dict(meter_identity(b) => b for b in meters)
     excluded = Set{MotionShape}()
     relevant = count_exclusions(domain,template)
@@ -124,6 +128,8 @@ end
 function observed_public_delta(previous, current; regions=nothing)
     a, b = previous.observation, current.observation
     delta = Dict{String,Any}()
+    boundary = receipt_query_boundary(a,b)
+    boundary.reason==:continuous || (delta["object_boundary"]=string(boundary.reason))
     for (name,left,right) in (("state",a.state,b.state),
             ("levels_completed",a.levels_completed,b.levels_completed),
             ("available_actions",a.available_actions,b.available_actions))
@@ -195,6 +201,10 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
     effects = LocalEffect[]
     alternatives = String[]
     public_delta = observed_public_delta(previous,current;regions=after_regions)
+    if haskey(public_delta,"object_boundary")
+        return PublicEffects(sample.event_id,sample.before_id,action,frame_before,frame_after,effects,Pixel[],
+            ["unresolved_old_scene_roles"],public_delta,false,0,MeterBinding[],String[])
+    end
     if size(before) != size(after)
         return PublicEffects(sample.event_id, sample.before_id, action, frame_before, frame_after,
             effects, Pixel[], ["different_frame_domains"], public_delta, false, 0,MeterBinding[],String[])
@@ -376,7 +386,7 @@ end
 function local_output_observed(output,effect;phase=output.frame_after)
     0 <= phase <= output.frame_after || return false
     # Coordinates and identified object slots belong to the pre-action scene.
-    haskey(output.public_delta,"levels_completed") && return false
+    (haskey(output.public_delta,"object_boundary") || haskey(output.public_delta,"levels_completed")) && return false
     if phase < output.frame_after
         # A final endpoint observed later cannot supply a missing phase.
         rows = get(output.public_delta,"phase_outputs",())
@@ -577,7 +587,17 @@ function observed_effect_interfaces(output)
     return interfaces
 end
 
-function relation_corpus(pairs; previous_signature=nothing, observations=Dict{String,PublicEffects}())
+function registered_pattern(wire)
+    kind=wire["kind"]
+    kind=="Param" && return Parameter(wire["index"])
+    kind=="Slot" && return Slot(wire["index"])
+    kind=="Const" && return Literal(wire["sort"],wire["value"])
+    kind=="Call" || error("Invalid registered effect term")
+    return Call(wire["operator"],ConceptTerm[registered_pattern(arg) for arg in wire["args"]])
+end
+
+function relation_corpus(pairs; previous_signature=nothing, observations=Dict{String,PublicEffects}(),
+        library=nothing, prior_constructions=())
     programs = String[]
     origins = Dict{String,Any}[]
     bindings = Dict{String,Any}()
@@ -595,11 +615,12 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
     if !isnothing(previous_signature)
         for op in previous_signature["operators"]
             op["output"] == "Integer" && isempty(op["inputs"]) || continue
-            push!(values, parse(Int, op["symbol"][2:end]))
+            occursin(r"^i-?[0-9]+$",op["symbol"]) && push!(values,parse(Int,op["symbol"][2:end]))
         end
     end
     signature = typed_motion_signature(((v,0) for v in values))
-    registry, _ = registry_from(signature, [])
+    isnothing(previous_signature) || merge_semantic_signature!(signature,previous_signature)
+    registry,definitions = registry_from(signature,isnothing(library) ? [] : library.entries)
     slots = Dict{String,Any}[]
     ports = Dict{Tuple{Int,String},Int}()
     schemas = NamedTuple[]
@@ -607,7 +628,51 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
     source_terms = Dict{String,Dict{String,NamedTuple}}()
     compared = Set{Tuple{String,String}}()
     typed_registry = evidence_signature()
+    entries=isnothing(library) ? Dict{String,Any}[] : library.entries
+    published=Dict(e["stable_id"]=>e for e in entries)
+    historical=NamedTuple[]
+    for proof in prior_constructions
+        ref=proof["stable_id"]
+        entry=published[ref]
+        d=entry["definition"]
+        push!(historical,(;ref,entry,pattern=registered_pattern(d["body"]),sorts=d["parameter_sorts"],sources=proof["events"]))
+    end
+    for (id,d) in definitions
+        typed_registry[id]=primitive(d["parameter_sorts"],d["result_sort"])
+    end
+    remaining=Set(o.event_id for o in observed)
+    function generalize!(term,port,event,sorts)
+        key=semantic_hash([render_term(term),sorts])
+        referents=get!(Dict{String,NamedTuple},source_terms,term.name)
+        made=String[]
+        for (oldkey,source) in referents
+            source.event==event && continue
+            compared_key=minmax(key,oldkey)
+            compared_key in compared && continue
+            push!(compared,compared_key)
+            g=anti_unify(source.term,term,typed_registry;left_slots=source.slots,right_slots=sorts)
+            (isnothing(g) || !(g.pattern isa Call)) && continue
+            e=constructed_definition(g.pattern,g.sorts,g.result_sort,registry)
+            id=e["stable_id"]
+            if id ∉ schema_ids
+                inputs=(render_term(source.term),render_term(term))
+                args=(g.left_args,g.right_args)
+                all(render_term(instantiate_term(g.pattern,x))==t for (x,t) in zip(args,inputs)) ||
+                    error("A generalized effect did not reconstruct its source")
+                haskey(definitions,id) || check_register!(registry,definitions,id,e["definition"])
+                typed_registry[id]=primitive(g.sorts,g.result_sort)
+                push!(schemas,(;ref=id,entry=e,pattern=g.pattern,sorts=g.sorts,sources=(source.event,event),
+                    inputs,slot_sorts=(source.slots,copy(sorts)),ports=(source.port,port),substitutions=map(x->render_term.(x),args)))
+                push!(schema_ids,id)
+            end
+            push!(made,id)
+        end
+        get!(referents,key,(;event,term,slots=copy(sorts),port))
+        return made
+    end
     for output in observed
+        available=[filter(v->all(e->e ∉ remaining,v.sources),historical);schemas]
+        delete!(remaining,output.event_id)
         if isempty(output.effects)
             dispositions[output.event_id] = isempty(output.alternatives) ? "no_supported_effect" : "unresolved"
             continue
@@ -643,51 +708,42 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             for (effect,(pre,post)) in zip(output.effects,role_slots)]
         slot_sorts = String[row["sort"] for row in slots]
         compiled_schema = String[]
-        for (i,term) in enumerate(effect_terms)
-            key = semantic_hash([render_term(term),slot_sorts])
-            refs = get!(Dict{String,NamedTuple},source_terms,term.name)
-            for (source_key,source) in refs
-                source.event == output.event_id && continue
-                comp = minmax(key,source_key)
-                comp in compared && continue
-                push!(compared,comp)
-                generalized = anti_unify(source.term,term,typed_registry;left_slots=source.slots,right_slots=slot_sorts)
-                isnothing(generalized) && continue
-                body = generalized.pattern
-                # Only definitions with a common operation constrain another instance.
-                body isa Call || continue
-                ref = semantic_hash([render_term(body),generalized.sorts])
-                if ref ∉ schema_ids
-                    push!(schema_ids,ref)
-                    inputs = (render_term(source.term),render_term(term))
-                    substitutions = (generalized.left_args,generalized.right_args)
-                    all(render_term(instantiate_term(body,args))==input for (args,input) in zip(substitutions,inputs)) ||
-                        error("A generalized effect did not reconstruct its source")
-                    push!(schemas,(;ref,pattern=body,sorts=generalized.sorts,sources=(source.event,output.event_id),
-                        inputs,substitutions=map(args->render_term.(args),substitutions)))
-                end
-                push!(compiled_schema,ref)
-            end
-            for schema in schemas
-                arguments = match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts)
+        applications=NamedTuple[]
+        function use_definition(term,port)
+            choice=nothing
+            for schema in available
+                schema.pattern isa Call && schema.pattern.name==term.name || continue
+                arguments=match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts)
                 isnothing(arguments) && continue
-                # The inferred schema supplies the grounded ports and constants
-                # to the corpus consumed by the production mechanism decoder.
-                effect_terms[i] = instantiate_term(schema.pattern,arguments)
+                push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments)))
                 push!(compiled_schema,schema.ref)
+                if isnothing(choice) || schema.ref<choice.name
+                    choice=Call(schema.ref,arguments)
+                end
             end
-            get!(refs,key,(event=output.event_id,term,slots=slot_sorts))
+            return isnothing(library) || isnothing(choice) ? term : choice
         end
-        term = compose_effects(effect_terms)
+        for (i,term) in enumerate(effect_terms)
+            append!(compiled_schema,generalize!(term,i,output.event_id,slot_sorts))
+            effect_terms[i]=use_definition(term,i)
+        end
+        term=compose_effects(effect_terms)
+        if term isa Call && term.name=="pair" && any(t->startswith(t.name,"lib_"),effect_terms)
+            # Repeated compositions can introduce definitions that depend on
+            # definitions from an earlier prefix. Port zero denotes the joint
+            # relation and retains variable sharing across the actual effects.
+            append!(compiled_schema,generalize!(term,0,output.event_id,slot_sorts))
+            term=use_definition(term,0)
+        end
         rendered = render_term(term)
         syntax = decode_program(rendered,registry)
         index = length(programs)
         push!(programs, rendered)
         dispositions[output.event_id] = output.complete ? "compiled" : "compiled_with_unresolved_interpretation"
-        push!(compiled, (output=output, roles=role_slots))
+        push!(compiled,(output=output,roles=role_slots,applications))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
-            Dict("qualified_queries"=>local_effect_key.(output.effects),
+            Dict("definition_applications"=>applications,"qualified_queries"=>local_effect_key.(output.effects),
                 "omitted_queries"=>[local_effect_key(e) for e in raw.effects if e ∉ output.effects],
                 "catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
                 "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,

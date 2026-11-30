@@ -70,7 +70,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 active = only(model for model in knowledge.active if model.rule.id == need.rule)
                 result = candidate_evaluation(active,frame,view.groups,view.enclosure,need.action,recent;meters)
                 result.truth == proven || continue
-                projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),frame,recent)
+                projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),frame,recent;
+                    action=need.action,public_input=obs)
                 projection_allowed(projection) || continue
                 successors = observed_goal_relations(goal,projection.frame,[recent;need.action["id"]])
                 establishes = filter(key->getproperty(facts,key) != proven &&
@@ -284,17 +285,19 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             continue
         end
         append!(offers,endpoint_preparation_offers(goal,agenda,obs,decision,history))
-        remaining > 1 && any(it->!isnothing(it.projection),decision.ranked) || continue
-        direct = filter(decision.ranked) do it
-            !isnothing(it.projection) && goal_truth(goal,it.projection,[history;it.action["id"]]) == proven
+        remaining>1 || continue
+        direct=false
+        for it in decision.ranked
+            witness=projected_preparation(goal,it,history)
+            isnothing(witness) && continue
+            direct=true
+            note=Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
+                "steps"=>[(;action=it.action,witness.projection)],"preparation_query"=>witness,
+                "event_reads"=>unique([goal.reads;witness.reads]))
+            push!(offers,(item=merge(it,(reason="regress_public_goal",)),note,cursor=nothing))
         end
-        for it in direct
-            note = Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
-                "steps"=>[(;action=it.action,projection=it.projection_contract.version)],
-                "event_reads"=>unique([goal.reads;it.projection_contract.reads]))
-            push!(offers,(item=merge(it,(reason="regress_public_goal",)),note=note,cursor=nothing))
-        end
-        isempty(direct) || continue
+        direct && continue
+        any(it->!isnothing(it.projection),decision.ranked) || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;meters)
         witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs)
         isnothing(witness) || push!(offers,witness)

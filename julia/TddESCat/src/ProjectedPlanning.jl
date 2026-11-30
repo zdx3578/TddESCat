@@ -55,30 +55,43 @@ function project_frame(choice,before)
     return isnothing(patch) ? nothing : patch.frame
 end
 
-function compatible_frame_projection(supports,expected,frame;memory=ProjectionMemory(),history=Int[])
-    matched = nothing
-    probe = nothing
-    unresolved = false
-    for choice in supports
-        choice.expected == expected || continue
-        contract = projected_contract(memory,choice,frame,history)
-        isnothing(contract) && continue
-        if !projection_allowed(contract)
-            isnothing(probe) && (probe = (choice,contract))
-            unresolved = true
-            continue
-        end
-        if isnothing(matched)
-            matched = (choice,contract)
-        elseif contract.frame != last(matched).frame
-            return (choice=nothing,frame=nothing,contract=nothing,probe=nothing,conflict=true)
+function compatible_frame_projection(supports,expected,frame;memory=ProjectionMemory(),history=Int[],
+                                     action=nothing,public_input=nothing,forecasts=())
+    # A partial alternative is relevant to a whole-frame prediction; an
+    # outstanding forecast is never silently removed from the model census.
+    open=String[]
+    for forecast in forecasts
+        if any(q->q.guard!="disproven" && (isnothing(q.holds) || !haskey(expected,q.channel) ||
+                         q.holds===true && !isequal(q.value,expected[q.channel])),forecast.claims)
+            push!(open,forecast.choice.model.id)
         end
     end
-    if unresolved || isnothing(matched)
-        return (choice=nothing,frame=nothing,contract=nothing,probe,conflict=false)
+    choices=filter(s->s.expected==expected,supports)
+    isempty(choices) && return (choice=nothing,frame=nothing,contract=nothing,probe=nothing,conflict=false)
+    contracts=[projected_contract(memory,s,frame,history;action,public_input) for s in choices]
+    known=[(c,p) for (c,p) in zip(choices,contracts) if !isnothing(p)]
+    isempty(known) && return (choice=first(choices),frame=nothing,contract=nothing,probe=nothing,conflict=false)
+    chosen,base=first(known)
+    coverage=base.coverage
+    consensus=copy(coverage.known_pixels)
+    for (_,p) in Iterators.drop(known,1)
+        filter!(consensus) do pixel
+            x,y=pixel
+            pixel in p.coverage.known_pixels && p.frame[y+1,x+1]==base.frame[y+1,x+1]
+        end
     end
-    choice,contract = matched
-    return (;choice,frame=contract.frame,contract,probe=(choice,contract),conflict=false)
+    unresolved=!isempty(open) || length(known)!=length(choices)
+    full=!unresolved && all(row->projection_allowed(last(row)),known)
+    disagreement=full && any(row->last(row).frame!=base.frame,known)
+    actions=all(row->last(row).coverage.action_complete && last(row).coverage.next_actions==coverage.next_actions,known)
+    combined=merge(coverage,(frame_complete=full && !disagreement,action_complete=!unresolved && actions,
+        next_actions=!unresolved && actions ? coverage.next_actions : nothing,
+        known_pixels=unresolved ? Pixel[] : consensus,open_models=unique(open),
+        reads=unique([ref for (_,p) in known for ref in p.coverage.reads]),
+        model_versions=[active_id(c.model) for c in choices]))
+    contract=merge(base,(coverage=combined,))
+    return (choice=chosen,frame=combined.frame_complete ? contract.frame : nothing,contract,
+        probe=(chosen,contract),conflict=disagreement)
 end
 
 function projected_program_ports(choice,frame,selected=eachindex(choice.fragments))
@@ -109,6 +122,7 @@ end
 
 function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accepts,reaches,steps_available)
     draft = ProgramCursor(cursor.program,cursor.next_step,copy(cursor.outputs))
+    merge!(draft.substitution,cursor.substitution)
     observation = obs
     sequence = NamedTuple[]
     previous = last(obs.frames)
@@ -129,9 +143,16 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
         recent = last(recent,min(width,length(recent)))
         reaches(i,frame,recent) && return sequence
         draft.outputs = outputs
+        # Hypothetical values stay inside this forecast. The executing cursor waits for the receipt.
+        assignments=program_output_substitution(item.program_application,Dict(enumerate(outputs)),nothing)
+        isnothing(assignments) && return nothing
+        merge!(draft.substitution,item.program_application.inputs,assignments)
         draft.next_step += 1
         previous = frame
-        observation = (frames=[frame],available_actions=obs.available_actions,levels_completed=obs.levels_completed)
+        contract=item.projection_contract
+        (!isnothing(contract) && contract.coverage.action_complete) || return nothing
+        observation=(frames=[frame],available_actions=contract.coverage.next_actions,levels_completed=obs.levels_completed,
+            game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
     end
     return nothing
 end
@@ -264,6 +285,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     gaps = NamedTuple[]
     work = 0
     index = 1
+    expanded=Set{Int}()
     while index <= length(states)
         state = states[index]
         reached = goal_truth(goal,state.frame,state.history)
@@ -272,7 +294,8 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
             enabled[index] = Set{ConcreteAction}()
             break
         else
-            view = (frames=[state.frame],available_actions=state.actions,levels_completed=obs.levels_completed)
+            push!(expanded,index)
+            view = (frames=[state.frame],available_actions=state.actions,levels_completed=obs.levels_completed,game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
             decision = ranked_public_actions(knowledge,view,state.history,Dict{ConcreteAction,Int}(),
                 max_action_coordinates;composing=true,meters)
             enabled[index] = Set(action_key(item.action) for item in decision.ranked)
@@ -284,7 +307,8 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 work += 1
                 choice = item.chosen
                 predicted = item.projection
-                if isnothing(predicted)
+                contract=item.projection_contract
+                if isnothing(predicted) || !projection_allowed(contract;require_actions=true)
                     reason = isnothing(choice) ? item.reason : "unproved_frame_projection"
                     push!(gaps,(state=index,action,reason))
                     continue
@@ -299,7 +323,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 end
                 advanced = [state.history;action[1]]
                 next_history = last(advanced,min(history_width,length(advanced)))
-                after = ProjectedState(predicted,state.actions,next_history)
+                after = ProjectedState(predicted,copy(contract.coverage.next_actions),next_history)
                 key = state_key(after)
                 target = get(ids,key,0)
                 if target == 0
@@ -307,13 +331,21 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                     target = ids[key] = length(states)
                 end
                 edges[(index,action)] = ProjectedEdge(target,rule,choice.expected)
-                effects[(index,action)] = SuccessorScope(Set([target]),proven,true,Set([rule]))
+                refs=Set([rule;contract.coverage.reads])
+                for ref in contract.coverage.reads
+                    model_versions[ref]=ref
+                end
+                effects[(index,action)] = SuccessorScope(Set([target]),proven,contract.coverage.frame_complete &&
+                    contract.coverage.action_complete,refs)
             end
         end
         index += 1
     end
     observations = Dict(i=>Set([frame_key(state.frame)]) for (i,state) in enumerate(states))
     model = PlanningModel(Set(1:length(states)),enabled,effects,observations,model_versions)
+    for state in setdiff(model.states,union(expanded,goals))
+        push!(gaps,(;state,action=nothing,reason="unexpanded_task_frontier"))
+    end
     return GoalProjection(model,states,edges,goals,gaps,work,obs.levels_completed)
 end
 
@@ -375,7 +407,10 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
         obs.levels_completed == p.level ||
         return (reason="public_observation_changed",item=nothing)
     active = Dict(item.rule.id=>active_id(item) for item in knowledge.active)
+    evidence=Set(ref for scope in values(knowledge.projections.scopes) for trial in scope.trials
+        for ref in (trial.before_ref,trial.event))
     for ref in keys(cursor.node.dependencies)
+        ref in evidence && (active[ref]=ref)
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
         isnothing(fact) || (active[ref] = semantic_hash(fact))
     end
@@ -446,11 +481,13 @@ function public_projection_record(result)
             "claimed_queries"=>["goal_membership","public_component_color_and_size","intervention_image"],
             "candidate_omissions"=>["absolute_positions","component_identity","history"],
             "refined_with"=>get(result,:learned,String[]),
-            "proof_scope"=>"enumerated_model","definition_reads"=>sort!(collect(view.reads)),
+            "proof_scope"=>"declared_task_model","certificate"=>get(view,:task_scope,nothing),"definition_reads"=>sort!(collect(view.reads)),
             "role_refinements"=>get(result,:role_maps,Dict()))
     end
     return Dict("status"=>result.status,"scope"=>"observed_frame_patches","abstraction"=>mapping,
         "projection_work"=>p.work,"search_work"=>result.search_work,"gaps"=>p.gaps,
+        "expanded_states"=>sort!(collect(setdiff(keys(p.model.enabled),p.goals))),
+        "frontier_states"=>sort!(collect(setdiff(p.model.states,keys(p.model.enabled)))),
         "states"=>[Dict("id"=>i,"frame_sha256"=>frame_key(state.frame),
             "actions"=>state.actions,"goal"=>(i in p.goals)) for (i,state) in enumerate(p.states)],
         "edges"=>[Dict("before"=>index,"action"=>action,"after"=>edge.target,

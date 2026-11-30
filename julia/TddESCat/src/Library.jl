@@ -200,11 +200,114 @@ function publication_from(base, checkpoint, result; current_version, current_evi
         "cost"=>cost)
 end
 
+"""Make an inferred pattern a callable typed definition in the existing registry."""
+function constructed_definition(pattern,sorts,result_sort,registry)
+    body=decode_node(encoded_syntax(render_term(pattern)),registry,:pattern)
+    arity=length(sorts)
+    deps=String[]
+    walk_wire(body) do term,_
+        term["kind"]=="Call" && startswith(term["operator"],"lib_") && push!(deps,term["operator"])
+    end
+    def=Dict("temporary_name"=>"fn_0","arity"=>arity,"parameter_sorts"=>sorts,
+        "result_sort"=>result_sort,"parameter_reads"=>collect(0:arity-1),"body"=>body,
+        "dependencies"=>sort!(unique!(deps)),"pattern_text"=>wire_text(body),
+        "closed_lambda_text"=>lambda_text(body,arity),"body_cost"=>string(wire_cost(body)),
+        "semantic_digest"=>definition_semantics(body,registry))
+    return Dict("stable_id"=>definition_id(def),"definition"=>def)
+end
+
+function verify_constructed_sources(rows,signature,entries)
+    registry,defs=registry_from(signature,entries)
+    for row in rows
+        id=row["stable_id"]
+        def=defs[id]
+        allunique(row["events"]) && length(row["events"])>=2 || error("Missing distinct construction evidence")
+        n=length(row["events"])
+        all(length(row[k])==n for k in ("inputs","substitutions","slot_sorts","ports")) ||
+            error("Incomplete construction provenance")
+        for (text,args,slots) in zip(row["inputs"],row["substitutions"],row["slot_sorts"])
+            call=wire_call(id,[decode_program(a,registry) for a in args])
+            original=decode_program(text,registry)
+            wire_sort(call,registry;slots)==def["result_sort"] && instantiate_wire(def["body"],call["args"])==original &&
+                expand_library_term(call,defs)==expand_library_term(original,defs) ||
+                error("Constructed definition does not reproduce its original typed source")
+        end
+    end
+    return true
+end
+
+function current_learning_library(directory)
+    pointer=joinpath(directory,"current.json")
+    head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+    job=get(head,"publication",nothing)
+    current=isnothing(job) ? nothing : read_published_stitch(directory;publication=job)
+    base=isnothing(current) ? LibrarySnapshot() : current.snapshot
+    signature=isnothing(current) ? nothing : deepcopy(published_signature(current))
+    ref=get(head,"construction",nothing)
+    isnothing(ref) && return (;snapshot=base,signature,evidence=Dict{String,Any}[],ref)
+    occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid construction identity")
+    bytes=read(joinpath(directory,"construction-"*ref*".json"))
+    content_hash(bytes)==ref || error("Construction digest differs")
+    record=parse_json(String(bytes))
+    record["schema_version"]==1 || error("Unknown construction record")
+    verify_constructed_sources(record["evidence"],record["signature"],record["entries"])
+    merged=isnothing(signature) ? record["signature"] : merge_semantic_signature!(signature,record["signature"])
+    entries=copy(base.entries)
+    by_id=Dict(e["stable_id"]=>e for e in entries)
+    for e in record["entries"]
+        id=e["stable_id"]
+        if haskey(by_id,id)
+            e["definition"]["body"]==by_id[id]["definition"]["body"] || error("Conflicting construction")
+        else
+            push!(entries,e);by_id[id]=e
+        end
+    end
+    registry_from(merged,entries)
+    return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence=record["evidence"],ref)
+end
+
+function publish_constructed_definitions!(directory,schemas,signature)
+    isempty(schemas) && return current_learning_library(directory)
+    return with_run(directory) do store
+        base=current_learning_library(store.public_dir)
+        merged=deepcopy(signature)
+        isnothing(base.signature) || merge_semantic_signature!(merged,base.signature)
+        entries=copy(base.snapshot.entries)
+        registered=Set(e["stable_id"] for e in entries)
+        evidence=collect(Dict{String,Any},base.evidence)
+        proofs=Set(semantic_hash(row) for row in evidence)
+        added=false
+        for schema in schemas
+            if schema.ref ∉ registered
+                push!(entries,schema.entry)
+                push!(registered,schema.ref)
+            end
+            row=Dict{String,Any}("stable_id"=>schema.ref,"events"=>schema.sources,
+                "inputs"=>schema.inputs,"substitutions"=>schema.substitutions,"slot_sorts"=>schema.slot_sorts,
+                "ports"=>schema.ports)
+            key=semantic_hash(row)
+            key in proofs && continue
+            push!(proofs,key);push!(evidence,row);added=true
+        end
+        added || return base
+        verify_constructed_sources(evidence,merged,entries)
+        content=JSON.json((;schema_version=1,entries,signature=merged,evidence))
+        ref=content_hash(content)
+        atomic_write(store_path(store,"construction-"*ref*".json"),content)
+        pointer=store_path(store,"current.json")
+        head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+        head["construction"]=ref
+        atomic_json(pointer,head)
+        return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,ref)
+    end
+end
+
 function read_published_stitch(directory; publication=nothing)
     if isnothing(publication)
         pointer = joinpath(directory, "current.json")
         isfile(pointer) || return nothing
-        publication = read_json(pointer)["publication"]
+        publication = get(read_json(pointer),"publication",nothing)
+        isnothing(publication) && return nothing
     end
     occursin(r"^[a-f0-9]{64}\z", publication) || error("Invalid publication identity")
     path = joinpath(directory, publication * ".json")
@@ -271,7 +374,8 @@ end
 function publish_stitch!(directory, checkpoint; current_evidence,validate_consumer=nothing)
     return with_run(directory) do store
         current = read_published_stitch(store.public_dir)
-        global_base = isnothing(current) ? LibrarySnapshot() : current.snapshot
+        head=current_learning_library(store.public_dir)
+        global_base=head.snapshot
         isempty(checkpoint.verified) && error("No verified round to publish")
         current_evidence == checkpoint.manifest["evidence_snapshot_id"] || error("Stale publication evidence")
         job = compute_digest(parse_json(JSON.json([checkpoint.manifest,last(checkpoint.verified)])))
@@ -300,7 +404,7 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
             added = filter(entry->entry["stable_id"] ∉ existing,bundle["library"])
             entries = vcat(global_base.entries,added)
             combined = deepcopy(checkpoint.signature)
-            isnothing(current) || merge_semantic_signature!(combined,published_signature(current))
+            isnothing(head.signature) || merge_semantic_signature!(combined,head.signature)
             bundle["global_library"] = Dict("version"=>library_version(entries),"entries"=>entries,"signature"=>combined,
                 "parent_version"=>global_base.version,"frozen_version"=>base.version,
                 "prelude_digest"=>semantic_hash(frozen),"storage_cost"=>string(sum(
@@ -319,7 +423,10 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         else
             atomic_write(path, bytes)
         end
-        atomic_json(store_path(store, "current.json"), Dict("publication"=>digest))
+        pointer=store_path(store,"current.json")
+        current_head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+        current_head["publication"]=digest
+        atomic_json(pointer,current_head)
         return digest
     end
 end

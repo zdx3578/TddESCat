@@ -44,7 +44,7 @@ class Mixture:
         self.dimensions = tuple(dimensions)
         self.units = units
         self.structure = structure if structure is not None else mixture_structure(dimensions, units)
-        self.context = PipelineContext(backend="torch")
+        self.context = PipelineContext(backend="torch", semiring="lse-sum")
         self.active = [i for i, size in enumerate(dimensions) if size > 1]
         physical = {logical: i for i, logical in enumerate(self.active)}
         layers, edges, sharing = [], {}, {}
@@ -116,11 +116,11 @@ class Mixture:
         self.compiled = None if root is None else self.context.compile(Circuit(layers, edges, [root]))
         self.views = {(): self.compiled}
 
-    def mass(self, rows):
+    def log_mass(self, rows):
         if not rows:
             return torch.empty(0, dtype=torch.float64)
         if self.compiled is None:
-            return torch.ones(len(rows), dtype=torch.float64)
+            return torch.zeros(len(rows), dtype=torch.float64)
         rows = [[row[i] for i in self.active] for row in rows]
         groups = defaultdict(list)
         for index, row in enumerate(rows):
@@ -147,6 +147,9 @@ class Mixture:
             for index, value in zip(indexes, values, strict=True):
                 result[index] = value
         return torch.stack(result)
+
+    def mass(self, rows):
+        return self.log_mass(rows).exp()
 
     def artifact(self):
         parameters = {
@@ -314,12 +317,10 @@ def train(payload):
     for _ in range(steps):
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
-        likelihood = model.mass(rows)
+        likelihood = model.log_mass(rows)
         if not torch.all(torch.isfinite(likelihood)).item():
             return {"status": "unknown", "reason": "nonfinite_likelihood"}
-        if torch.any(likelihood <= 0).item():
-            return {"status": "unknown", "reason": "zero_or_underflowed_likelihood"}
-        loss = -likelihood.log().mean()
+        loss = -likelihood.mean()
         if optimizer is None:
             break
         loss.backward()
@@ -351,27 +352,38 @@ def conditional(model, evidence, target):
     ) or len(set(targets)) != len(targets):
         raise ValueError("Conditional targets must be distinct unbound columns")
     with torch.no_grad():
-        denominator = float(model.mass([row])[0])
+        if not supported_assignment(model.structure, row):
+            return {"status": "out_of_domain", "reason": "structurally_unsupported_input"}
+        denominator = float(model.log_mass([row])[0])
         if not math.isfinite(denominator):
-            return {"status": "unknown", "reason": "numeric_failure"}
-        if denominator <= 0:
-            return {"status": "unknown", "reason": "zero_denominator"}
+            return {"status": "unknown", "reason": "nonfinite_input_log_mass"}
         assignments = []
         for values in product(*(range(model.dimensions[i]) for i in targets)):
             assignment = row.copy()
             for i, value in zip(targets, values, strict=True):
                 assignment[i] = value
             assignments.append(assignment)
-        numerator = model.mass(assignments)
-        result = [float(value) / denominator for value in numerator]
-        if not all(math.isfinite(value) and value >= 0 for value in result):
-            return {"status": "unknown", "reason": "numeric_failure"}
-        if not math.isclose(sum(result), 1.0, rel_tol=1e-6):
+        structural = [supported_assignment(model.structure, a) for a in assignments]
+        logs = model.log_mass(assignments).detach().double().tolist()
+        # CirKit may encode categorical indicator zeros with a finite log floor.
+        # The compiled tree proves those zeros exactly. The remaining mass must
+        # still independently normalize to one on the actual conditioning input.
+        if any(admitted and not math.isfinite(logp) for admitted, logp in zip(structural, logs, strict=True)):
+            return {"status": "unknown", "reason": "nonfinite_admissible_log_mass"}
+        conditioned = [value - denominator if allowed else None for allowed, value in zip(structural, logs, strict=True)]
+        probabilities = [math.exp(value) if value is not None else 0.0 for value in conditioned]
+        total = sum(probabilities)
+        if not math.isclose(total, 1.0, rel_tol=2e-5):
             return {"status": "unknown", "reason": "inconsistent_marginal"}
+        # A representable log likelihood can have an unrepresentable linear mass.
+        # Only the Boolean support certificate is evidence of a structural zero.
         return {
             "status": "supported",
-            "probabilities": [p / sum(result) for p in result],
-            "denominator": denominator,
+            "probabilities": [value / total for value in probabilities],
+            "log_probabilities": [value-math.log(total) if value is not None else None for value in conditioned],
+            "structural_support": structural,
+            "denominator": math.exp(denominator),
+            "log_denominator": denominator,
         }
 
 
@@ -380,10 +392,38 @@ def restored_model(encoded):
     return Mixture.restore(json.loads(encoded))
 
 
+def design_conditioning(model, row, random_columns):
+    if not isinstance(random_columns,list) or len(set(random_columns))!=len(random_columns) or any(
+        type(i) is not int or not 0<=i<len(row) or row[i] is None for i in random_columns
+    ):
+        raise ValueError("Random evidence must be distinct measured covariates")
+    if not random_columns:
+        return 0.0
+    fixed=[None if i in random_columns else value for i,value in enumerate(row)]
+    if not supported_assignment(model.structure,fixed):
+        return None
+    with torch.no_grad():
+        full, denominator=model.log_mass([row,fixed]).tolist()
+    return full-denominator if math.isfinite(full) and math.isfinite(denominator) else None
+
+
 def query_model(payload):
     model = restored_model(stable_bytes(payload["artifact"]))
     target = payload["target"]
-    return {
-        "status": "supported",
-        "rows": [conditional(model, row, target) for row in payload["evidence"]],
-    }
+    evidence = payload["evidence"]
+    random = payload.get("random_evidence", [[] for _ in evidence])
+    result=[]
+    for row, columns in zip(evidence,random,strict=True):
+        forecast=conditional(model,row,target)
+        if forecast["status"]=="out_of_domain" and columns:
+            fixed=[None if i in columns else value for i,value in enumerate(row)]
+            if supported_assignment(model.structure,fixed):
+                forecast={"status":"excluded_by_evidence","reason":"structurally_impossible_random_evidence"}
+        if forecast["status"]=="supported":
+            weight=design_conditioning(model,row,columns)
+            if weight is None:
+                forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
+            else:
+                forecast["log_evidence"]=weight
+        result.append(forecast)
+    return {"status":"supported","rows":result}

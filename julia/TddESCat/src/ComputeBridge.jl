@@ -175,7 +175,12 @@ function with_compute(f,config)
                 worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends[name] = worker
                 if name == "circuit_python"
-                    declare_compute_backend!(worker,name,"cvc5",["train_circuit","query_circuit"])
+                    declare_compute_backend!(worker,name,"cvc5",["train_circuit","query_circuit","sample_circuit"])
+                    # Interactive inference owns a separate pipe and request lock.
+                    query = ComputeWorker(command;config_digest=worker.config_digest,shutdown_grace)
+                    backends["circuit_query"] = query
+                    declare_compute_backend!(query,"circuit_query","cvc5",["query_circuit"])
+                    query.pin == worker.pin || error("Circuit fitting and inference builds differ")
                 elseif name == "solver_python"
                     declare_compute_backend!(worker,name,"cvc5",["solve","synthesize_guard"])
                 else

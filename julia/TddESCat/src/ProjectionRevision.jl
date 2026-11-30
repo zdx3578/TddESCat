@@ -8,7 +8,11 @@ struct ProjectionTrial
     correction::Vector{NTuple{5,Int}}
     origin::Union{Nothing,Pixel}
     channels::Vector{String}
+    public_transition::Union{Nothing,NamedTuple}
 end
+
+ProjectionTrial(event,before_ref,before,history,quantities,outcome,correction,origin,channels) =
+    ProjectionTrial(event,before_ref,before,history,quantities,outcome,correction,origin,channels,nothing)
 
 ProjectionTrial(event,before_ref,before,history,quantities,outcome,correction) =
     ProjectionTrial(event,before_ref,before,history,quantities,outcome,correction,nothing,String[])
@@ -247,7 +251,41 @@ function projection_patch(choice,before)
         bindings,quantities,channels,origin)
 end
 
-function projected_contract(memory,choice,before,history)
+# A sparse effect patch predicts its written queries. Invariance of omitted
+# public cells and availability of the next command need their own witnesses.
+function projection_public_transition(action,previous,next,frame)
+    (isnothing(previous) || isnothing(next)) && return nothing
+    boundary=receipt_query_boundary(previous,next)
+    return (game=previous.game_id,level=previous.levels_completed,prior_actions=sort(previous.available_actions),
+        action=action_key(action),post_actions=sort(next.available_actions),state=next.state,
+        continuous=boundary.reason==:continuous,final_digest=frame_key(frame))
+end
+
+function projection_coverage(memory,id,before,history,action,public_input,target,writes,training,qualified)
+    scope=get(memory.scopes,id,nothing)
+    match=ProjectionTrial[]
+    if !isnothing(scope) && !isnothing(action) && !isnothing(public_input) &&
+            hasproperty(public_input,:game_id)
+        for trial in scope.trials
+            public=trial.public_transition
+            isnothing(public) && continue
+            public.action==action_key(action) && public.prior_actions==sort(public_input.available_actions) &&
+                public.game==public_input.game_id && public.level==public_input.levels_completed &&
+                trial.history==history && trial.before==before && push!(match,trial)
+        end
+    end
+    known=qualified ? copy(writes) : Pixel[]
+    receipts=sort!(unique([r for t in match for r in (t.before_ref,t.event)]))
+    complete=qualified && !isempty(match) && all(t->t.public_transition.continuous &&
+        t.public_transition.final_digest==frame_key(target),match)
+    action_known=!isempty(match) && all(t->t.public_transition.continuous && t.public_transition.state=="NOT_FINISHED",match) &&
+        allequal(t.public_transition.post_actions for t in match)
+    return (frame_complete=complete,known_pixels=known,action_complete=action_known,
+        next_actions=action_known ? copy(first(match).public_transition.post_actions) : nothing,
+        source=training,reads=receipts,open_models=String[])
+end
+
+function projected_contract(memory,choice,before,history;action=nothing,public_input=nothing)
     patch = projection_patch(choice,before)
     isnothing(patch) && return nothing
     id = projection_identity(memory,choice.model.rule)
@@ -275,7 +313,9 @@ function projected_contract(memory,choice,before,history)
         append!(writes,[(x,y) for (x,y,_,_,_) in scope.correction])
         sort!(unique!(writes))
     end
-    return (;id,scope.version,status,scope.reads,frame=target,base=patch.frame,writes,
+    coverage=projection_coverage(memory,id,before,history,action,public_input,target,writes,choice.model.rule.training_event,
+        status in ("witnessed_base","conditioned_projection"))
+    return (;id,scope.version,status,scope.reads,coverage,frame=target,base=patch.frame,writes,
         base_scope=patch.writes,
         patch.bindings,patch.binding_reads,patch.quantities,patch.channels,patch.origin,history=copy(history),
         mechanism=active_id(choice.model),rule=choice.model.rule.id,
@@ -283,8 +323,13 @@ function projected_contract(memory,choice,before,history)
         conditions=predicate_record.(choice.model.condition.atoms))
 end
 
-projection_allowed(projection) = !isnothing(projection) &&
-    projection.status in ("witnessed_base","conditioned_projection")
+function projection_allowed(projection;pixels=nothing,require_actions=false)
+    isnothing(projection) && return false
+    projection.status in ("witnessed_base","conditioned_projection") || return false
+    coverage=projection.coverage
+    require_actions && !coverage.action_complete && return false
+    return coverage.frame_complete || !isnothing(pixels) && issubset(pixels,coverage.known_pixels)
+end
 
 function projection_changes(before,after)
     size(before) == size(after) || return nothing
@@ -305,7 +350,8 @@ function projection_record(projection,before)
         "anchor"=>projection.origin,"quantity_channels"=>projection.channels,
         "bindings"=>projection.bindings,"binding_reads"=>projection.binding_reads,
         "writes"=>projection.writes,"base_scope"=>projection.base_scope,
-        "invariance"=>"all_undeclared_cells_and_public_state",
+        "known_pixels"=>projection.coverage.known_pixels,"coverage"=>projection.coverage,
+        "invariance"=>"only_queries_with_frozen_invariance_evidence",
         "base_writes"=>projection_changes(before,projection.base),
         "projected_writes"=>projection_changes(before,projection.frame),
         "base_sha256"=>frame_key(projection.base),"projected_sha256"=>frame_key(projection.frame))
@@ -343,7 +389,7 @@ function observe_projection!(memory, id, trial, history_lengths)
     return updated
 end
 
-function check_projection!(memory, projection, before, after, effects, assessment, history_lengths; frozen)
+function check_projection!(memory, projection, before, after, effects, assessment, history_lengths; frozen,previous=nothing,next=nothing)
     supported = joint_query_truth(assessment.assessments) == proven
     eligible = effects.complete && isempty(effects.residual)
     changes = [key for key in keys(effects.public_delta) if key != "response_trace"]
@@ -352,7 +398,8 @@ function check_projection!(memory, projection, before, after, effects, assessmen
     if !frozen
         old = get(memory.scopes,projection.id,nothing)
         trial = ProjectionTrial(effects.event_id,effects.before_id,before,projection.history,
-            projection.quantities,observed.outcome,observed.correction,projection.origin,projection.channels)
+            projection.quantities,observed.outcome,observed.correction,projection.origin,projection.channels,
+            projection_public_transition(effects.action,previous,next,after))
         updated = observe_projection!(memory,projection.id,trial,history_lengths)
         previous = isnothing(old) ? projection.id : old.version
         if updated.version != previous && (updated.disputed || !isnothing(old) && old.disputed)
@@ -436,7 +483,8 @@ function replay_projection_feedback!(memory,directory,events,observations,histor
             feedback["observed_sha256"] == frame_key(after) || error("Projection feedback received a different frame")
         end
         trial = ProjectionTrial(ref,prior.event["event_id"],before,history,quantities,
-            observed.outcome,observed.correction,origin,channels)
+            observed.outcome,observed.correction,origin,channels,
+            projection_public_transition(current.observation.action,prior.observation,current.observation,after))
         observe_projection!(memory,id,trial,history_lengths)
     end
     return memory

@@ -235,8 +235,15 @@ function observed_producer!(agenda,sample,before,after;groups=nothing)
         all(e->local_output_observed(output,e),output.effects) || return nothing
     end
     rule = observed_joint_model(output,before,after;before_groups=groups)
-    action = rule.action_id
-    action == 6 && isnothing(rule.click) && return nothing
+    rule.action_id==6 && isnothing(rule.click) && return nothing
+    primary=index_observed_rule!(agenda,sample,output,rule)
+    domains=[index_observed_rule!(agenda,sample,output,world) for world in
+        competing_count_domains(rule,output,before,after;groups)]
+    return merge(primary,(;domains))
+end
+
+function index_observed_rule!(agenda,sample,output,rule)
+    action=rule.action_id
     relations = producer_relations(rule)
     scope = rule.click
     profile = action == 6 ? click_profile(scope.support,scope.point) : primitive_profile(action)
@@ -244,8 +251,11 @@ function observed_producer!(agenda,sample,before,after;groups=nothing)
     visibility = [[(x-origin[1],y-origin[2],c) for (x,y,c) in model.visibility] for model in rule.effects]
     guards = isnothing(scope) ? [model.position for model in rule.effects] :
         relative_effect_roles(scope) ? scope.offsets : [origin]
-    key = semantic_hash([profile,relations,guards,visibility,rule.spacing,rule.entry_colors,
-        isnothing(rule.patch) ? nothing : (rule.patch.moving,rule.patch.fixed)])
+    port_keys=[m.family==:count ? ("count",count_domain_ref(m.count_domain,m.template)) :
+        m.family==:measurement ? ("measurement",meter_identity(m.measurement)) : relation
+        for (m,relation) in zip(rule.effects,relations)]
+    shape_claim=all(m->!isnothing(m.numeric),rule.effects) || isnothing(rule.patch) ? nothing : (rule.patch.moving,rule.patch.fixed)
+    key = semantic_hash([profile,port_keys,guards,visibility,rule.spacing,rule.entry_colors,shape_claim])
     producer = get!(agenda.producers,key) do
         push!(get!(Vector{String},agenda.by_action,profile),key)
         for relation in unique(relations)
@@ -253,20 +263,27 @@ function observed_producer!(agenda,sample,before,after;groups=nothing)
         end
         RelationProducer(rule,relations,Int[],Int[])
     end
-    push!(producer.support,length(agenda.samples))
-    sample.state == "NOT_FINISHED" &&
-        push!(get!(Vector{Int},agenda.produced_at,sample.context),length(agenda.samples))
+    for relation in setdiff(relations,producer.relations)
+        push!(producer.relations,relation)
+        push!(get!(Vector{String},agenda.by_relation,relation),key)
+    end
+    i=length(agenda.samples)
+    i in producer.support || push!(producer.support,i)
+    if sample.state=="NOT_FINISHED"
+        occurrences=get!(Vector{Int},agenda.produced_at,sample.context)
+        i in occurrences || push!(occurrences,i)
+    end
     evidence_scope = output.complete ? :observed_transition : scene_translation_unresolved(output) ?
         :observed_scene_coordinates : :observed_endpoints
     return (;key,relations,scope=evidence_scope)
 end
 
-function relation_checks(proposal,after,effects;groups=nothing)
+function relation_checks(proposal,after,effects;groups=nothing,boundary=nothing)
     isnothing(proposal) && return nothing
     isnothing(groups) && !isempty(proposal.tests) && (groups = public_components(after))
     results = NamedTuple[]
     for test in proposal.tests
-        verdict = measure_joint((model=test.rule,fragments=test.fragments),after;effects,groups)
+        verdict = measure_joint((model=test.rule,fragments=test.fragments),after;effects,groups,boundary)
         truth = joint_query_truth(verdict.assessments)
         status = truth == disproven ? :refuted : truth == proven ? :established : :unresolved
         push!(results,(producer=test.key,scope=test.scope,status,expected=test.expected,
@@ -388,7 +405,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     if sample.preceding != 0 && agenda.samples[sample.preceding].unchanged
         push!(agenda.pairs,(sample.context,previous,action))
     end
-    feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups)
+    feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups,boundary=receipt_query_boundary(prev,next))
     if !isnothing(proposal) && proposal.intent in
             (:recover_confirmed_progress,:restore_failure_experiment_context,:explore_observed_frontier_path)
         observed = sample.next_context == proposal.obligation.expected &&
@@ -1274,13 +1291,72 @@ mutable struct ServiceRound
     remaining::Set{String}
     blocked::Dict{String,NamedTuple}
     receipts::Set{String}
+    pending::Dict{String,NamedTuple}
 end
+ServiceRound(n,remaining,blocked,receipts) = ServiceRound(n,remaining,blocked,receipts,Dict{String,NamedTuple}())
 ServiceRound() = ServiceRound(0,Set{String}(),Dict{String,NamedTuple}(),Set{String}())
 
-function settle_service!(state,ticket,event)
-    event["event_id"] in state.receipts && return
+function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task)
+    declarations = [q for f in get(item,:forecasts,()) for q in f.claims]
+    result = NamedTuple[]
+    for id in arbitration.served
+        p = only(unique((;p.question,p.source,p.subject,p.reason) for p in arbitration.candidates
+            if p.question==id && p.action==item.action && get(p,:ready,true)))
+        references = if p.source == :effect_discrimination
+            [q.query_ref for q in declarations if !isnothing(q.holds) && q.definition in p.subject]
+        elseif p.source in (:endpoint,:relation) && !isnothing(relation_task) && relation_task.intent==Symbol(p.reason)
+            [q.query_ref for t in get(relation_task,:transitions,()) for q in get(t,:query_refs,())]
+        else
+            [q.query_ref for q in proofs if q.question==id]
+        end
+        push!(result,(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references))))
+    end
+    return result
+end
+
+function question_result(contract,checks,observations)
+    source = contract.source
+    rows = [checks[k] for k in contract.queries if haskey(checks,k)]
+    verdict(r) = get(r,:agreement,r.status)
+    verdicts = Set(verdict(r) for r in rows)
+    if source == :frontier && contract.reason == "distinguish_public_frontier"
+        return (:resolved,:visited_public_action)
+    elseif source == :effect_discrimination || source == :endpoint
+        # Two outcomes on different ports can coexist. Only opposing forecasts
+        # of the same observable can witness this particular discrimination.
+        channels = unique(get(r,:channel,get(r,:operand,nothing)) for r in rows)
+        for channel in channels
+            isnothing(channel) && continue
+            same = [r for r in rows if get(r,:channel,get(r,:operand,nothing))==channel]
+            any(r->verdict(r)==:supported,same) && any(r->verdict(r)==:refuted,same) &&
+                return (:resolved,:distinguished_predictions)
+        end
+    elseif source == :repeat_confirmation
+        c = observations.confirmation
+        if !isnothing(c) && c.origin == first(contract.subject) && c.status == "completed" && isnothing(c.question)
+            return (:resolved,:repeat_question_answered)
+        end
+    elseif source == :public_goal
+        g = observations.goal
+        if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject) &&
+                g.query_status in (:public_goal_observed,:preparation_observed)
+            return (:resolved,g.query_status)
+        end
+    elseif source == :program && observations.program in ("completed","advance") &&
+            !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
+        return (:resolved,:required_step_outputs_observed)
+    elseif source == :base && !isempty(rows) && length(rows)==length(contract.queries) &&
+            all(s->s in (:supported,:refuted),verdicts)
+        return (:resolved,:declared_action_outputs_checked)
+    end
+    return (:pending,isempty(rows) ? :needs_observation : :requires_further_evidence)
+end
+
+function settle_service!(state,ticket,event;checks=(),observations=(;confirmation=nothing,goal=nothing,program=nothing))
     event["action"] == ticket.choice.action && event["completion"] == "confirmed" ||
         error("Service requires the selected command's confirmed receipt")
+    before = sort!(collect(keys(state.pending)))
+    event["event_id"] in state.receipts && return (;event=event["event_id"],before,after=before,questions=NamedTuple[])
     state.number <= ticket.round <= state.number + 1 || error("Stale service round")
     for question in ticket.blocked
         get!(state.blocked,question,(;event=event["event_id"],reason=:preconditions_unavailable,
@@ -1291,32 +1367,61 @@ function settle_service!(state,ticket,event)
     end
     state.number = ticket.round
     state.remaining = setdiff(Set(ticket.ready),ticket.served)
+    results = NamedTuple[]
+    by_ref = Dict(r.query_ref=>r for r in checks if !isnothing(get(r,:query_ref,nothing)))
+    for c in get(ticket,:contracts,())
+        c.before_ref==event["before_ref"] && c.action==event["action"] && c.question in ticket.served ||
+            error("Question was not frozen for this command")
+        status,reason = question_result(c,by_ref,observations)
+        last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
+            c.action,c.queries,status,reason,attempted=true)
+        push!(results,last_result)
+        if status==:resolved
+            delete!(state.pending,c.question)
+        else
+            state.pending[c.question] = last_result
+        end
+    end
     push!(state.receipts,event["event_id"])
+    return (;event=event["event_id"],before,after=sort!(collect(keys(state.pending))),questions=results)
 end
 
 """Freeze the currently reachable questions. An action may serve multiple declarations."""
+as_offers(x) = isnothing(x) ? () : x isa AbstractVector ? x : (x,)
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,service=ServiceRound(),qualify=_->true)
     proposals = NamedTuple[]
-    function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0)
+    function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
+                 measure=nothing)
         q = content_hash(JSON.json([string(source),question]))
-        push!(proposals,(;source,action,reason,question=q,separation,control,contrast,unvisited,information))
+        unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
+            contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
+        comparison_scope = frozen_query_ref(string(unit),measure, nothing,nothing,nothing,nothing,:design,-1)
+        push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
+            information,unit,comparison_scope,ready=source!=:circuit || information>0))
     end
-    if !isnothing(circuit) && isfinite(circuit.information) && circuit.information>0
-        add(:circuit,circuit.action,string(circuit.intent),circuit.reads;contrast=true,information=circuit.information)
+    for c in as_offers(circuit)
+        isfinite(c.information) && c.information>=0 || continue
+        target = get(c.obligation,:comparison_scope,(get(c.obligation,:circuit,nothing),
+            get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
+        add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
+            contrast=c.information>0,information=c.information,measure=target)
     end
-    if !isnothing(contrast)
-        ids = sort!(unique(q.definition for f in contrast.forecasts for q in f.claims if !isnothing(q.holds)))
-        add(:effect_discrimination,contrast.action,"distinguish_effect_definitions",ids;separation=contrast.separation)
+    for c in as_offers(contrast)
+        ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))
+        add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     base = program ? :program : :base
-    add(base,item.action,item.reason,(item.reason,action_key(item.action));control=program || conditional,unvisited=get(item,:unvisited,false),
+    model_control = !isnothing(get(item,:chosen,nothing)) && item.reason=="published_joint_effects"
+    add(base,item.action,item.reason,(item.reason,action_key(item.action));control=program || conditional || model_control,unvisited=get(item,:unvisited,false),
         separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
     baseline = last(proposals)
-    tickets = Dict{String,NamedTuple}()
+    tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    ticket_key(p) = (p.question,action_key(p.action))
     function qualified_use(it;ports=nothing)
         chosen = get(it,:program_choice,get(it,:chosen,nothing))
         isnothing(chosen) && return true
@@ -1332,7 +1437,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
         add(:program,p.item.action,p.item.reason,use;control=!experimental,contrast=experimental)
-        tickets[last(proposals).question] = p
+        tickets[ticket_key(last(proposals))] = p
     end
     for g in goal_offers
         purpose = g.note["goal"]["definition"]
@@ -1343,7 +1448,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         add(:public_goal,g.item.action,g.item.reason,use;
             control=g.note["status"] == "ready",contrast=g.note["status"] == "experimental")
-        tickets[last(proposals).question] = g
+        tickets[ticket_key(last(proposals))] = g
     end
     if !isnothing(spatial)
         add(:spatial,Dict("id"=>spatial.id),spatial.reason,(spatial.reason,get(spatial,:frontier,nothing));
@@ -1353,22 +1458,25 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:intervention,intervention.action,intervention.reason,(intervention.reason,action_key(intervention.action));
             control=!isnothing(intervention.goal))
     end
-    for task in (relation,endpoint)
-        isnothing(task) && continue
-        source = task === relation ? :relation : :endpoint
+    relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
         qualified = qualify(task)
-        add(source,task.action,string(task.intent),(task.intent,get(task,:reads,()),action_key(task.action));
+        ids = sort!(unique(t.key for t in get(task,:transitions,())))
+        subject = (task.intent,action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
+            get(task,:obligation,nothing))
+        add(source,task.action,string(task.intent),subject;measure=isempty(ids) ? subject : ids,
             control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
+        relation_tickets[(last(proposals).question,action_key(task.action))] = task
     end
     isnothing(experiment) || add(:experiment,experiment.action,"distinguish_public_experiment",
         (get(experiment,:round,nothing),get(experiment,:cursor,nothing),action_key(experiment.action));contrast=get(experiment,:independent,false))
     (isnothing(policy) || !qualify(policy)) || add(:relation_policy,policy.action,"execute_relation_policy",get(policy,:obligation,nothing);
         control=continuing_policy || !policy_yield)
     isnothing(confirmation) || add(:repeat_confirmation,confirmation.action,"confirm_changed_action",
-        (confirmation.origin,confirmation.ordinal);contrast=true)
+        (confirmation.origin,get(confirmation,:question,nothing),get(confirmation,:mode,nothing));contrast=true)
     if !isnothing(comparison) && comparison.stage != :repeat
         add(:effect_comparison,comparison.action,string(comparison.stage),(comparison.series.reads[2],comparison.stage);
             contrast=true)
@@ -1380,7 +1488,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:frontier,frontier_task.action,string(frontier_task.intent),
             (frontier_task.intent,action_key(frontier_task.action),get(frontier_task,:obligation,nothing)))
     end
-    questions = Set(p.question for p in proposals)
+    available = filter(p->p.ready,proposals)
+    questions = Set(p.question for p in available)
     active = intersect(questions,service.remaining)
     blocked = sort!(collect(setdiff(service.remaining,questions)))
     fresh = isempty(active)
@@ -1388,38 +1497,40 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # can supply a public command again. New questions wait for its boundary.
     resumed = intersect(questions,keys(service.blocked))
     ready = fresh ? questions : union(active,resumed)
-    merit(p) = (p.separation,p.control,p.contrast || p.unvisited,p.information)
+    merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
+    service_index = length(service.receipts)
     function select_group(offers,ready_questions)
         grouped = Dict{PublicActionKey,Vector{NamedTuple}}()
         for p in offers
             push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
         end
-        function rank(group)
-            eligible = filter(p->p.question in ready_questions,group)
-            strongest = isempty(eligible) ? (0,false,false,0.0) : maximum(merit,eligible)
-            return (!isempty(eligible),strongest,length(Set(p.question for p in eligible)))
-        end
+        scopes = sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
+        scope = scopes[mod1(service_index+1,length(scopes))]
+        eligible(p) = p.question in ready_questions && p.comparison_scope==scope
+        rank(group) = (maximum((merit(p) for p in group if eligible(p));init=-Inf),
+            length(Set(p.question for p in group if p.question in ready_questions)))
         winner = argmax(key->rank(grouped[key]),sort!(collect(keys(grouped))))
         group = grouped[winner]
-        return group,argmax(merit,filter(p->p.question in ready_questions,group))
+        return group,argmax(merit,filter(eligible,group))
     end
-    group,choice = select_group(proposals,ready)
+    group,choice = select_group(available,ready)
     # These references describe every proposal served by the one public command.
     sources = unique(p.source for p in group)
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
-    without = filter(p->p.source != :effect_comparison,proposals)
+    without = filter(p->p.source != :effect_comparison,available)
     available_without = intersect(ready,Set(p.question for p in without))
     # If the removed proposal was the last ready question, the remaining
     # producers start their next round under the same rule as live arbitration.
     isempty(available_without) && union!(available_without,(p.question for p in without))
-    alternate = length(without)==length(proposals) ? choice : last(select_group(without,available_without))
+    alternate = length(without)==length(available) ? choice : last(select_group(without,available_without))
     function ticket_for(source)
-        options = filter(p->p.source == source && haskey(tickets,p.question),group)
+        options = filter(p->p.source == source && p.question in ready && haskey(tickets,ticket_key(p)),group)
         isempty(options) && return nothing
+        choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
         # A cursor only commits the selected prefix. Other programs sharing
         # the command remain ready until their own interface is served.
         return argmax(options) do p
-            t = tickets[p.question]
+            t = tickets[ticket_key(p)]
             (p.question in ready,source == :program && hasproperty(t.cursor,:repair) && !isnothing(t.cursor.repair),
                 merit(p),source == :program && t.cursor.next_step > 1,
                 source == :program && !isnothing(t.forecast) ? -length(t.forecast.path) : 0)
@@ -1427,11 +1538,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
     selected_tickets = Set(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
-    filter!(q->!haskey(tickets,q) || q in selected_tickets,served)
+    filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
     function lookup(p)
-        return isnothing(p) ? nothing : tickets[p.question]
+        return isnothing(p) ? nothing : tickets[ticket_key(p)]
     end
-    return (;choice,baseline,candidates=proposals,frontier_task,sources,program_offer=lookup(program_ticket),
+    relation_offer = get(relation_tickets,(choice.question,action_key(choice.action)),nothing)
+    return (;choice,baseline,candidates=proposals,frontier_task,sources,relation_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
         ready=sort!(collect(ready)),blocked,served,without_comparison=alternate)
 end

@@ -234,8 +234,9 @@ function scene_survey(control, spatial, obs, decision)
             isempty(tile.patch) && continue
             haskey(spatial.layouts,q) || 2count(==(floor),tile.patch) >= length(tile.patch) || continue
             already_used,moved = q in used,p != q
-            transfer = get!(transfers,(p,id,tile.patch,left,already_used,moved)) do
-                visual_meter_prediction(control,meter_model,id,tile.patch,left,already_used;moved,origin=p)
+            transfer = get!(transfers,(p,id,tile.patch,left,already_used,moved,current)) do
+                visual_meter_prediction(control,meter_model,id,tile.patch,left,already_used;moved,origin=p,
+                    frame=current ? frame : nothing,previous_action=obs.action["id"])
             end
             isnothing(transfer) && continue
             remaining = transfer.value
@@ -343,16 +344,26 @@ function observe_visual!(control, spatial, before, after, move, effects)
         old,new = read_meter(a,met),read_meter(b,met)
         action = after.observation.action["id"]
         changed = !isnothing(old) && !isnothing(new) && old != new
-        if !isnothing(old) && !isnothing(new) && !isnothing(there) && !isnothing(here)
-            row = record_meter_transition!(use.dynamics,action,patch,there in control.spent,moved,old,new,effects.event_id)
+        confirmed=observed_meter_transition((;effects,sample=(before=a,after=b,event_id=effects.event_id)),id)
+        if !isnothing(confirmed) && !haskey(effects.public_delta,"object_boundary")
+            box=met.face.box
+            cells=ColorCell[(x,y,a[y+1,x+1]) for x in box.x:box.x+box.width-1 for y in box.y:box.y+box.height-1]
+            state=bound_numeric_state(old,:measurement,a,public_components(a),[cells],after.observation.action;
+                meters=values(bindings))
+            row = record_meter_transition!(use.dynamics,action,patch,there in control.spent,moved,old,new,effects.event_id;
+                state,capacity=meter_length(box),reads=[effects.before_id,effects.event_id])
             motion = measured_offset(spatial,action)
-            if !isnothing(motion)
+            if !isnothing(motion) && !isnothing(here) && !isnothing(there) && isempty(effects.uncertain_meters) &&
+                    all(t->!isnothing(last(t)),pre_readings)
                 site = (here,Tuple(footprint(a,spatial.role,here .+ first(motion))))
                 get!(Dict{String,NamedTuple},use.contrasts,(action,site))[row.event] =
                     (;row.before,row.after,row.moved,row.event,
                         other_values=Tuple(r for r in pre_readings if first(r)!=id))
             end
             acquired |= moved && new > old
+        elseif haskey(use.dynamics.frontiers,action)
+            observe_numeric!(use.dynamics.frontiers[action],effects.event_id,old,nothing,numeric_state(old);
+                capacity=meter_length(met.face.box),reads=[effects.before_id,effects.event_id])
         end
         purpose = meter_control_actions(use)
         push!(counters,(;field=met.face,binding=met,before=old,after=new,changed,
@@ -604,7 +615,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                     inferred.value
                 end
                 transfer = visual_meter_prediction(control,meter_model,step.action,patch,charge,
-                    step.to in control.spent;moved=step.to!=here,origin=here)
+                    step.to in control.spent;moved=step.to!=here,origin=here,frame,previous_action=facts.previous_action)
                 if value == step.signal_after && !isnothing(transfer)
                     isnothing(inferred) || append!(reads,inferred.reads)
                     append!(reads,transfer.reads)
@@ -800,10 +811,10 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                     continue
                 prediction = (value=s.signal,reads=String[])
             end
-            meter_key = (s.point,id,patch,s.charge,destination in s.spent,destination!=s.point)
+            meter_key = (s.point,id,patch,s.charge,destination in s.spent,destination!=s.point,current)
             transfer = get!(meter_predictions,meter_key) do
                 visual_meter_prediction(control,meter_model,id,patch,s.charge,destination in s.spent;
-                    moved=destination!=s.point,origin=s.point)
+                    moved=destination!=s.point,origin=s.point,frame=current ? frame : nothing,previous_action=obs.action["id"])
             end
             if isnothing(transfer)
                 if current && isnothing(experiment)

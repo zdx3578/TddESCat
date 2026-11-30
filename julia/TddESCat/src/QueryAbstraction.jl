@@ -261,8 +261,59 @@ goal membership). Each refinement checks every enabled intervention. Equal
 action images may share an operation while their concrete refinements are
 retained per input. No sample frequency serves as a transition probability.
 """
-function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work=typemax(Int),operation=public_operation,observation=identity,query_reads=String[]) where {S,A,O}
+function task_abstraction_domain(model::PlanningModel{S,A,O},roots,goals,queries,observation) where {S,A,O}
+    known(s)=!isempty(get(model.observations,s,Set{O}())) &&
+        all(o->!unresolved_mapping_value(observation(o)),model.observations[s]) &&
+        all(q->!unresolved_mapping_value(get(q,s,nothing)),queries)
+    states=Set{S}(roots)
+    queue=collect(states)
+    enabled=Dict{S,Set{A}}()
+    edges=Dict{Tuple{S,A},SuccessorScope{S}}()
+    boundary=NamedTuple[]
+    at=1
+    while at<=length(queue)
+        state=queue[at];at+=1
+        commands=get(model.enabled,state,nothing)
+        allowed=enabled[state]=Set{A}()
+        if isnothing(commands) || !known(state) || state in goals
+            reason=state in goals ? :goal_boundary : isnothing(commands) ? :unexpanded : :unknown_observation_or_query
+            push!(boundary,(;state,reason,actions=isnothing(commands) ? nothing : copy(commands)))
+            continue
+        end
+        for action in commands
+            scope=transition_view(model,state,action)
+            if scope.domain!=proven || !scope.complete || scope.failed || isempty(scope.states) || !all(known,scope.states)
+                push!(boundary,(;state,action,reason=:open_successor,successors=copy(scope.states),reads=copy(scope.dependencies)))
+                continue
+            end
+            push!(allowed,action)
+            edges[(state,action)]=scope
+            for target in scope.states
+                target in states && continue
+                push!(states,target);push!(queue,target)
+            end
+        end
+    end
+    local_model=PlanningModel(states,enabled,edges,
+        Dict(s=>model.observations[s] for s in states if haskey(model.observations,s)),model.versions)
+    query_scope=[Dict(s=>get(query,s,nothing) for s in states) for query in queries]
+    return (;local_model,state_scope=states,intervention_scope=enabled,query_scope,boundary,
+        outside=setdiff(model.states,states),starts=Set{S}(roots),goals=intersect(states,goals))
+end
+
+function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work=typemax(Int),operation=public_operation,
+                                    observation=identity,query_reads=String[],roots=nothing,goals=Set{S}()) where {S,A,O}
     positive_integer(max_work) || throw(ArgumentError("Invalid abstraction budget"))
+    if !isnothing(roots)
+        issubset(roots,model.states) || error("Local certificate roots escaped the planning model")
+        domain=task_abstraction_domain(model,roots,goals,queries,observation)
+        view=induce_control_abstraction(domain.local_model,domain.query_scope;max_work,operation,observation,query_reads)
+        certificate=(state_scope=domain.state_scope,intervention_scope=domain.intervention_scope,
+            query_scope=domain.query_scope,boundary=domain.boundary,outside=domain.outside,
+            starts=domain.starts,goals=domain.goals,
+            versions=Dict(ref=>get(model.versions,ref,nothing) for ref in view.reads))
+        return merge(view,(task_scope=certificate,))
+    end
     states = sort!(collect(model.states);by=repr)
     labels = Dict(o=>observation(o) for os in values(model.observations) for o in os)
     raw = Dict(s=>(Tuple(sort!(unique([labels[o] for o in get(model.observations,s,Set{O}())]);by=repr)),
@@ -366,12 +417,19 @@ end
 
 function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) where {S,A,O}
     !isempty(belief) && all(s->haskey(view.alpha,s) && view.alpha[s] in node.belief,belief) || return nothing
+    certificate=get(view,:task_scope,nothing)
+    if !isnothing(certificate)
+        issubset(belief,certificate.state_scope) || return nothing
+        all(p->!isnothing(p.second) && get(model.versions,p.first,nothing)==p.second,certificate.versions) || return nothing
+        all(q->all(s->!unresolved_mapping_value(get(q,s,nothing)),belief),certificate.query_scope) || return nothing
+    end
     all(ref->haskey(model.versions,ref),view.reads) || return nothing
     versions = Dict(ref=>model.versions[ref] for ref in view.reads)
     branches = Dict{O,PolicyNode{S,A,O}}()
     isnothing(node.action) && return PolicyNode{S,A,O}(belief,nothing,branches,versions)
     refs = reduce(intersect,(get(view.rho,(s,node.action),Set{A}()) for s in belief))
     for a in sort!(collect(refs);by=repr)
+        isnothing(certificate) || all(s->a in certificate.intervention_scope[s],belief) || continue
         empty!(branches)
         step = observable_successors(model,belief,a)
         step.complete && all(label->haskey(view.labels,label) && haskey(node.branches,view.labels[label]),keys(step.branches)) || continue
