@@ -60,6 +60,7 @@ function compatible_frame_projection(supports,expected,frame;memory=ProjectionMe
     # A partial alternative is relevant to a whole-frame prediction; an
     # outstanding forecast is never silently removed from the model census.
     open=String[]
+    conflicts=NamedTuple[]
     for forecast in forecasts
         if any(q->q.guard!="disproven" && (isnothing(q.holds) || !haskey(expected,q.channel) ||
                          q.holds===true && !isequal(q.value,expected[q.channel])),forecast.claims)
@@ -67,10 +68,10 @@ function compatible_frame_projection(supports,expected,frame;memory=ProjectionMe
         end
     end
     choices=filter(s->s.expected==expected,supports)
-    isempty(choices) && return (choice=nothing,frame=nothing,contract=nothing,probe=nothing,conflict=false)
-    contracts=[projected_contract(memory,s,frame,history;action,public_input) for s in choices]
+    isempty(choices) && return (choice=nothing,frame=nothing,contract=nothing,probe=nothing,conflict=false,conflicts)
+    contracts=[projected_contract(memory,s,frame,history;action,public_input,conflicts) for s in choices]
     known=[(c,p) for (c,p) in zip(choices,contracts) if !isnothing(p)]
-    isempty(known) && return (choice=first(choices),frame=nothing,contract=nothing,probe=nothing,conflict=false)
+    isempty(known) && return (choice=first(choices),frame=nothing,contract=nothing,probe=nothing,conflict=false,conflicts)
     chosen,base=first(known)
     coverage=base.coverage
     consensus=copy(coverage.known_pixels)
@@ -91,7 +92,7 @@ function compatible_frame_projection(supports,expected,frame;memory=ProjectionMe
         model_versions=[active_id(c.model) for c in choices]))
     contract=merge(base,(coverage=combined,))
     return (choice=chosen,frame=combined.frame_complete ? contract.frame : nothing,contract,
-        probe=(chosen,contract),conflict=disagreement)
+        probe=(chosen,contract),conflict=disagreement,conflicts)
 end
 
 function projected_program_ports(choice,frame,selected=eachindex(choice.fragments))
@@ -276,7 +277,7 @@ state_key(state) = (frame_key(state.frame), Tuple(state.actions), Tuple(state.hi
 function project_goal_model(knowledge,obs,history,goal,history_width,max_action_coordinates;meters=())
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
-    ids = Dict{Tuple{String,Tuple,Tuple},Int}(state_key(initial)=>1)
+    ids = Dict{Tuple{String,Tuple,Tuple},Vector{Int}}(state_key(initial)=>[1])
     model_versions = Dict(rule.rule.id=>active_id(rule) for rule in knowledge.active)
     enabled = Dict{Int,Set{ConcreteAction}}()
     effects = Dict{Tuple{Int,ConcreteAction},SuccessorScope{Int}}()
@@ -308,6 +309,9 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 choice = item.chosen
                 predicted = item.projection
                 contract=item.projection_contract
+                for issue in get(item,:projection_conflicts,())
+                    push!(gaps,(;state=index,action,reason="joint_interface_recheck",issue))
+                end
                 if isnothing(predicted) || !projection_allowed(contract;require_actions=true)
                     reason = isnothing(choice) ? item.reason : "unproved_frame_projection"
                     push!(gaps,(state=index,action,reason))
@@ -325,10 +329,22 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 next_history = last(advanced,min(history_width,length(advanced)))
                 after = ProjectedState(predicted,copy(contract.coverage.next_actions),next_history)
                 key = state_key(after)
-                target = get(ids,key,0)
-                if target == 0
+                bucket = get!(Vector{Int},ids,key)
+                position = findfirst(id->states[id].frame==after.frame && states[id].actions==after.actions &&
+                    states[id].history==after.history,bucket)
+                if !isempty(bucket)
+                    record_operation!("planning","state_content",length(after.frame)÷16) do
+                        wire_state(v)=(;size=size(v.frame),pixels=bytes2hex(vec(v.frame)),v.actions,v.history)
+                        (;digest=first(key),query=wire_state(after),candidates=wire_state.(states[bucket]),
+                            position,training=choice.model.rule.training_event)
+                    end
+                end
+                target = if isnothing(position)
                     push!(states,after)
-                    target = ids[key] = length(states)
+                    push!(bucket,length(states))
+                    length(states)
+                else
+                    bucket[position]
                 end
                 edges[(index,action)] = ProjectedEdge(target,rule,choice.expected)
                 refs=Set([rule;contract.coverage.reads])
@@ -387,13 +403,18 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     solved = solve_policy(projection.model,Set([1]),projection.goals;on_revision=failed_mapping,
         observation=o->role_maps[o].observation,queries=learned.queries,query_reads=learned.reads)
     cursor = nothing
-    if !isnothing(solved.policy) && !isnothing(solved.policy.action)
+    certified = isnothing(solved.policy) || isnothing(solved.policy.action) ||
+        finite_policy_certificate(projection.model,solved.policy,Set([1]),projection.goals)
+    if !certified
+        push!(projection.gaps,(state=1,action=solved.policy.action,reason="unproved_sequential_interface"))
+    end
+    if certified && !isnothing(solved.policy) && !isnothing(solved.policy.action)
         index = index_observed_policy(projection,solved.policy,command)
         refs = Set(ref for model in knowledge.active for ref in model.rule.references
             if haskey(solved.policy.dependencies,model.rule.id))
         cursor = GoalCursor(projection,solved.policy,command,1,index,sort!(collect(refs)))
     end
-    status = isnothing(solved.policy) && !isempty(projection.gaps) ? "incomplete" : solved.status
+    status = !certified || isnothing(solved.policy) && !isempty(projection.gaps) ? "incomplete" : solved.status
     return (;cursor,projection,status,search_work=solved.work,role_maps,learned=learned.reads,
         abstraction=get(solved,:abstraction,nothing))
 end
@@ -443,7 +464,7 @@ function confirm_goal_step(cursor::GoalCursor, obs, assessment)
         return (status="withdrawn_after_feedback",next=nothing,
             invalidation=goal_invalidation!(cursor,binding_conflict ? "binding" : "relation"))
     end
-    if length(obs.frames) != 1 || obs.state == "GAME_OVER" || (obs.state == "WIN" && edge.target ∉ p.goals) ||
+    if obs.state == "GAME_OVER" || (obs.state == "WIN" && edge.target ∉ p.goals) ||
         (obs.state != "WIN" && (sort(obs.available_actions) != after.actions || obs.levels_completed != p.level))
         return (status="withdrawn_public_transition",next=nothing,
             invalidation=goal_invalidation!(cursor,"condition"))
@@ -502,6 +523,35 @@ end
 candidate at the current dispatch point. No cursor is consumed during preview.
 """
 function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=nothing)
+    for gap in projection.gaps
+        gap.reason=="joint_interface_recheck" && gap.issue.reason==:contradictory_pixel_writes || continue
+        command=gap.action
+        if gap.state!=1
+            path=solve_policy(projection.model,Set([1]),Set([gap.state]);abstract=false)
+            (isnothing(path.policy) || isnothing(path.policy.action)) && continue
+            command=path.policy.action
+        end
+        ranked=findfirst(row->action_key(row.action)==command,decision.ranked)
+        isnothing(ranked) && continue
+        issue=gap.issue
+        x,y=issue.detail.point
+        predicted_values=[last(issue.detail.first),last(issue.detail.other)]
+        frame=projection.states[gap.state].frame
+        before=frame_key(frame)
+        question=semantic_hash([issue.rule,issue.version,issue.source,gap.action,before,[x,y],predicted_values])
+        if !isnothing(knowledge) && any(r->r["question"]==question && r["status"]=="resolved",
+                values(knowledge.projections.abstraction_trials))
+            continue
+        end
+        obligation=Dict{String,Any}(goal_query_record(goal))
+        get!(() -> semantic_hash(obligation),obligation,"definition")
+        return (item=merge(decision.ranked[ranked],(reason="test_joint_interface",)),cursor=nothing,
+            note=Dict("operation"=>"test_joint_interface","status"=>"experimental","goal"=>obligation,
+                "phase"=>gap.state==1 ? "intervention" : "preparation","event_reads"=>[issue.source],
+                "definition_reads"=>[issue.version],"question"=>question,"command"=>gap.action,
+                "before"=>before,"point"=>[x,y],"competing_values"=>predicted_values,"rule"=>issue.rule,
+                "version"=>issue.version,"history"=>projection.states[gap.state].history))
+    end
     witnesses = filter(g->g.reason=="abstract_intervention_disagreement",projection.gaps)
     sort!(witnesses;by=g->(g.state!=1,g.state,repr(g.action)))
     for witness in witnesses
@@ -607,6 +657,24 @@ function abstraction_separator(rows)
 end
 
 function observe_abstraction_trial!(memory, note, command, event, before, after, history)
+    if !isnothing(note) && get(note,"operation",nothing)=="test_joint_interface"
+        get(note,"phase",nothing)=="intervention" && Tuple(note["command"])==action_key(command) || return nothing
+        return get!(memory.abstraction_trials,event) do
+            x,y=note["point"]
+            frame=last(after.frames)
+            current=frame_key(last(before.frames))==note["before"] &&
+                last(history,min(length(history),length(note["history"])))==note["history"]
+            readable=current && query_window(receipt_query_boundary(before,after),:final,-1).readable &&
+                checkbounds(Bool,frame,y+1,x+1)
+            raw=readable ? Int(frame[y+1,x+1]) : nothing
+            verdicts=[isnothing(raw) ? "unknown" : raw==v ? "compatible" : "counterexample" for v in note["competing_values"]]
+            Dict{String,Any}("operation"=>"test_joint_interface","question"=>note["question"],"event"=>event,
+                "game"=>before.game_id,"level"=>before.levels_completed,"command"=>action_key(command),"before"=>note["before"],
+                "history"=>note["history"],"rule"=>note["rule"],"version"=>note["version"],"point"=>note["point"],
+                "predictions"=>note["competing_values"],"after"=>frame_key(frame),"raw"=>raw,"verdicts"=>verdicts,
+                "status"=>readable ? "resolved" : "unresolved","separator"=>nothing)
+        end
+    end
     (isnothing(note) || get(note,"operation","")!="test_control_abstraction" ||
         get(note,"phase","")!="intervention" || Tuple(note["command"])!=action_key(command)) && return nothing
     comparisons = note["comparisons"]
@@ -665,6 +733,7 @@ end
 
 function disproved_projection(memory,obs,state,action,rule,version,frame)
     for (event,row) in memory.abstraction_trials
+        get(row,"operation",nothing)=="test_joint_interface" && continue
         first(row["verdicts"])=="counterexample" || continue
         row["game"]==obs.game_id && row["level"]==obs.levels_completed && action==Tuple(row["command"]) || continue
         source = first(row["comparisons"])

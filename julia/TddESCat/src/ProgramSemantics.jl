@@ -613,7 +613,9 @@ function program_command_observation(query,before,observed)
         return merge(receipt,(status=:unknown,))
     outputs = [(query=local_effect_key(e),value=local_query_observation(observed,e)) for e in observed.effects
         if local_output_observed(observed,e)]
-    return merge(receipt,(status=:command_role_observed,support=identity,
+    parameter = query isa AbstractDict ? get(query,"parameter",nothing) : get(query,:parameter,nothing)
+    bindings = isnothing(parameter) ? Dict{String,String}() : Dict(string(parameter)=>identity)
+    return merge(receipt,(status=:command_role_observed,support=identity,parameter,bindings,
         outputs,unexplained=observed.residual,alternatives=field(:alternatives)))
 end
 
@@ -985,7 +987,10 @@ function program_interface_probe(cursor,decision,knowledge)
             binding = (row.action,[(scope_key(raw.fragments[i]),program_input(raw.fragments[i]),raw.fragments[i].expected) for i in ports])
             isnothing(identity) || binding == identity || return nothing
             if isnothing(selected)
-                selected,identity = merge(candidate,(program_ports=ports,program_application=program_application(cursor,candidate,ports))),binding
+                application=program_application(cursor,candidate,ports)
+                interface=program_interface_view(cursor,application,decision,candidate)
+                !isnothing(interface) && !interface.ready && continue
+                selected,identity = merge(candidate,(program_ports=ports,program_application=application,program_interface=interface)),binding
             end
         end
     end
@@ -1143,10 +1148,13 @@ function program_receipt!(cursor,item,assessment,observed)
     frozen_bindings = [(program_query(item,f),f.expected) for f in program_fragments(item)]
     command = get(item,:program_command,nothing)
     command_key = isnothing(command) ? nothing : semantic_hash([command.action,command.contract,command.support])
+    frozen_application=get(item,:program_application,nothing)
+    frozen_revision=get(item,:program_interface,nothing)
+    use_ref=content_hash(JSON.json((frozen_application,isnothing(frozen_revision) ? nothing : frozen_revision.revision.version)))
     if haskey(cursor.receipts,event)
         old = cursor.receipts[event]
-        (old.before,old.action,old.binding,get(old,:command_role,nothing)) ==
-            (observed.before_id,item.action,frozen_bindings,command_key) ||
+        (old.before,old.action,old.binding,get(old,:command_role,nothing),get(old,:use_ref,use_ref)) ==
+            (observed.before_id,item.action,frozen_bindings,command_key,use_ref) ||
             error("Confirmed program receipt was reused under a different binding")
         return old
     end
@@ -1208,7 +1216,10 @@ function program_receipt!(cursor,item,assessment,observed)
         cursor.next_step > length(cursor.program.steps) ? "completed" : "advance"
     end
     if !isnothing(application)
-        merge!(cursor.substitution,application.inputs)
+        for (key,row) in application.inputs
+            row.kind==:relation && row.step==step && !haskey(verified_outputs,row.port) && continue
+            cursor.substitution[key]=row
+        end
         isnothing(assignments) || merge!(cursor.substitution,assignments)
     end
     if response in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved")
@@ -1217,7 +1228,7 @@ function program_receipt!(cursor,item,assessment,observed)
             observations=String[])
     end
     receipt = (;response,event,step,checks,outputs,verified_outputs,domains,before=observed.before_id,
-        action=copy(item.action),binding=frozen_bindings,
+        action=copy(item.action),binding=frozen_bindings,use_ref,
         interface=isnothing(application) ? nothing : application.interface,
         substitution=copy(cursor.substitution))
     return cursor.receipts[event] = isnothing(command_key) ? receipt : merge(receipt,(command_role=command_key,))

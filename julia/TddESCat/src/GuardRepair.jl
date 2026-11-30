@@ -173,7 +173,12 @@ mutable struct GuardFrontier
     solutions::Vector{BitSet}
     deferred::Vector{BitSet}
     local_frontiers::Dict{Int,GuardFrontier}
+    literals::Vector{String}
+    pruning::Vector{NamedTuple}
+    parent::Union{Nothing,String}
 end
+GuardFrontier(digest,cursor,queue,seen,solutions,deferred,local_frontiers) =
+    GuardFrontier(digest,cursor,queue,seen,solutions,deferred,local_frontiers,String[],NamedTuple[],nothing)
 # Older cognitive snapshots have only the common-scope search queue.
 GuardFrontier(digest,cursor,queue,seen,solutions,deferred) =
     GuardFrontier(digest,cursor,queue,seen,solutions,deferred,Dict{Int,GuardFrontier}())
@@ -257,12 +262,37 @@ function evaluate_predicate(p::CompetingGuards,frame,binding,delta,history,parts
 end
 
 function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, max_work=nothing,
-                       local_scopes=true,frontier=nothing,keep_frontier=false)
+                       local_scopes=true,frontier=nothing,keep_frontier=false,query_scope=nothing,groundings=nothing)
     return search_guard_branches(ids,support,broken,pool,cached_predicate_values(evaluate);
-        max_atoms,max_work,local_scopes,frontier,keep_frontier)
+        max_atoms,max_work,local_scopes,frontier,keep_frontier,query_scope,groundings)
 end
 
-function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier)
+function grade_minimal_guard(group,clauses)
+    return all(c->!isdisjoint(group,c),clauses) &&
+        all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group)
+end
+
+function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings)
+    ledger=COMPRESSION_RUN[]
+    isnothing(ledger) && return
+    isempty(positive) && return
+    scope=store_path(ledger.store,"learning","guard-proofs",f.digest)
+    source=joinpath(scope,"input.json")
+    if !isfile(source)
+        atoms=predicate_record.(pool)
+        atomic_json(source,(;events=ids,positive=collect(positive),negative=collect(negative),
+            literals=f.literals,atoms,false_literals=collect.(rows),query_scope,
+            operands=isnothing(groundings) ? nothing : groundings()))
+    end
+    result=(;scope=f.digest,parent=f.parent,complete,max_atoms,pruning=f.pruning,
+        visited=f.cursor-1,pending=length(f.queue)-f.cursor+1,deferred=collect.(f.deferred),solutions=collect.(f.solutions))
+    id=semantic_hash(result)
+    path=joinpath(scope,id*".json")
+    isfile(path) || atomic_json(path,result)
+end
+
+function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier,
+        query_scope=nothing,groundings=nothing)
     positives, negatives = BitSet(support), BitSet(broken)
     allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
     literals = unique(predicate_key,sort(pool;by=predicate_key))
@@ -286,8 +316,23 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     sort!(clauses;by=c->(length(c),Tuple(c)))
     signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
         collect.(unique(clauses))]))
+    isnothing(query_scope) || (signature=semantic_hash([query_scope,signature]))
     f = if isnothing(frontier) || frontier.digest != signature
-        GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
+        fresh=GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
+        fresh.literals=predicate_key.(literals)
+        if !isnothing(frontier)
+            fresh.parent=frontier.digest
+            index=Dict(k=>i for (i,k) in pairs(fresh.literals))
+            for previous in frontier.solutions
+                all(i->i<=length(frontier.literals) && haskey(index,frontier.literals[i]),previous) || continue
+                mapped=BitSet(index[frontier.literals[i]] for i in previous)
+                if grade_minimal_guard(mapped,clauses)
+                    push!(fresh.solutions,mapped)
+                    push!(fresh.pruning,(;kind="revalidated_minimal",group=collect(mapped),reason=collect(previous)))
+                end
+            end
+        end
+        fresh
     else
         frontier
     end
@@ -311,13 +356,19 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
             push!(f.deferred,group)
             continue
         end
-        any(s->issubset(s,group),f.solutions) && continue
+        known=findfirst(s->issubset(s,group),f.solutions)
+        if !isnothing(known)
+            push!(f.pruning,(;kind="has_adequate_subset",group=collect(group),reason=collect(f.solutions[known])))
+            continue
+        end
         missing = findfirst(c->isdisjoint(c,group),clauses)
         if isnothing(missing)
             # Each selected literal must have a clause only it covers.
             all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group) &&
                 push!(f.solutions,group)
         elseif isempty(clauses[missing])
+            witness=findfirst(isempty,observed_clauses)
+            push!(f.pruning,(;kind="no_known_excluding_literal",group=collect(group),reason=[collect(negatives)[witness]]))
             continue
         elseif !isnothing(max_atoms) && length(group) >= max_atoms
             push!(f.deferred,group)
@@ -334,13 +385,14 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
         by=v->(length(v),Tuple(v)))
     complete = f.cursor>length(f.queue) && isempty(f.deferred)
+    publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings)
     if isempty(minimal) && local_scopes && length(positives)>1 && complete
         partial = GuardSearch[]
         for i in positives
             remaining = isnothing(max_work) ? nothing : max(0,max_work-visited)
             child = get(f.local_frontiers,i,nothing)
             result = search_guard_branches(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,
-                local_scopes=false,frontier=child,keep_frontier=true)
+                local_scopes=false,frontier=child,keep_frontier=true,query_scope,groundings)
             f.local_frontiers[i] = result.frontier
             visited += result.visited
             complete &= result.complete

@@ -105,7 +105,7 @@ function policy_factor_inputs(atoms,votes,positive_count,n)
             push!(values,index in factor.extent)
         end
     end
-    return (;definitions,valuations,rectangles)
+    return (;definitions,valuations,rectangles,certificate=factor_certificate(rectangles,incidence,[1:positive_count,positive_count+1:n]))
 end
 
 function typed_policy_guard(worker,positives,negatives,snapshot)
@@ -116,7 +116,7 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     votes = Dict(key=>(atom.kind == "relative_component_color" ?
         [policy_atom_value(scene,atom) for scene in examples] :
         [haskey(policy_atom_definitions(scene),key) for scene in examples]) for (key,atom) in atoms)
-    (;definitions,valuations) = policy_factor_inputs(atoms,votes,positive_count,length(examples))
+    (;definitions,valuations,certificate) = policy_factor_inputs(atoms,votes,positive_count,length(examples))
     isempty(definitions) && return nothing
     names = ["atom_" * string(i) for i in eachindex(definitions)]
     samples = [(features=row,expected=index<=positive_count)
@@ -138,6 +138,10 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     definitions = Dict(name=>atom for (name,atom) in zip(names,definitions) if name in used)
     layout = Dict("guard_schema"=>"public-atoms-v1","guard"=>guard,
         "atoms"=>parse_json(JSON.json(definitions)),"synthesis"=>"cvc5","validation"=>"held_out")
+    if all(e->e isa NamedTuple && hasproperty(e,:event),examples)
+        layout["incidence"]=parse_json(JSON.json((;view=certificate,atoms,operands=[
+            (;event=e.event,support=[isnothing(b) ? nothing : b.support for b in e.bindings]) for e in examples])))
+    end
     policy_guard_value(layout,last(positives)) === true &&
         policy_guard_value(layout,last(negatives)) === false || return nothing
     return layout

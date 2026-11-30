@@ -1,0 +1,1008 @@
+"""Recompute scoped relation, program and construction claims on original SDK receipts."""
+from collections import Counter, defaultdict
+from fractions import Fraction
+from hashlib import sha256
+from itertools import product
+import json
+import struct
+from pathlib import Path
+
+from scripts.check_v13_process import check_command_binding, public_response
+from scripts.v14_public_validation import checked_query_contracts, semantic_digest
+
+
+M1_IDS = tuple(f"P{i:02}" for i in range(9, 25)) + tuple(f"I{i:02}" for i in range(1, 8)) + ("I15",)
+M2_IDS = ("P25", "P33", "P34", "P36", "I11", "I12", "I14", "abstract_control", "public_program_revision")
+
+# Each named requirement needs affirmative evidence. An unobserved original
+# event or a missing production instrument stays visible in the grade.
+REQUIRED = {
+    "P09": "full_partitions reversible_delta bridge split merge diagonal resize ordered_response",
+    "P10": "join project union select safe_difference recursive_closure shared_binding repeated_path",
+    "P11": "boolean_exists count rational marginal signed invalid_algebra_rejected",
+    "P12": "per_input possible guaranteed probability nonvacuous cross_time empirical_open revoked",
+    "P13": "set attribute condition object mechanism time unknowns provenance consumer",
+    "P14": "joint_enumeration shared_binding unknowns selection_after_conflict",
+    "P15": "canonical_hit changed_domain empty_then_added scoped_concurrent content_collision",
+    "P16": "boolean_atdd rational_ttn signed variable_split exists_not_sum",
+    "P17": "large_relation compressed_input native_build no_dense_expansion actual_update cost peak_bytes",
+    "P18": "historic_partition same_color_split internal_response proposed_parts consumed_parts distinction",
+    "P19": "multicolor nonadjacent ordered_motion joint_role residual competition distinction",
+    "P20": "click_support remote_support rival_roles selected_distinction scoped_feedback numeric_domain",
+    "P21": "first_level relation delayed_observed no_change_pending separate_windows numeric_phase",
+    "P22": "direct_1_7 legal_points visited untested blocked initial_frontier resume_cursor",
+    "P23": "frontier control experiment common_choice competing_ready unchosen_retained shared_settlement",
+    "P24": "frozen_old_use original_counterexample scope_withdrawal revised_binding changed_next confirmed_next",
+    "P25": "new_set repeated_expression co_change conflict residual distinction typed_reverse_binding",
+    "P33": "query_equivalence nonempty empty_scope history_similarity heldout_counterexample index_revision",
+    "P34": "two_task_families sequence branch repeat source_ast public_guard loop_exit ports",
+    "P36": "corpus native_search published adopted binding local_variable step_control qualified_output revision subsequent_use",
+    "I01": "locked_json locked_compose request_roundtrip worker_roundtrip canonical null false zero unicode absent",
+    "I02": "installed_pins locks source binary license internal_finch actual_consumer",
+    "I03": "galley_join projection boolean_or distinct_count repeated_path consumer",
+    "I04": "completed unsupported invalid_input unknown failed incomplete value_zero value_empty live_consumer",
+    "I05": "author_source native_build legal_domain nonempty empty counterexample boolean exact_rational",
+    "I06": "boolean_or count condition eliminate rotation zero_variable one_variable actual_consumer",
+    "I07": "leases independent_leases duplicate_release generation_restart stale_rejected late_batch",
+    "I11": "sat unsat unknown empty_premise synthesized_ast training_replay heldout_replay interpreter",
+    "I12": "joint_guard history_guard branch loop observed_bound heldout source_revision",
+    "I14": "enumerated_states open_edge guarded_plan full_content_equal rebound confirmed_steps natural_collision",
+    "I15": "relevant_change unrelated_preserved late_requalified atomic_versions original_preserved",
+}
+REQUIRED = {key: tuple(value.split()) for key, value in REQUIRED.items()}
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def verify(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+
+class Evidence:
+    def __init__(self):
+        self.counts = defaultdict(Counter)
+        self.examples = defaultdict(lambda: defaultdict(list))
+        self.omitted = Counter()
+
+    def record(self, key, dimension, evidence):
+        if dimension not in REQUIRED[key]:
+            raise ValueError(f"Unknown {key} requirement {dimension}")
+        self.counts[key][dimension] += 1
+        examples = self.examples[key][dimension]
+        if len(examples) < 4 and evidence not in examples:
+            examples.append(evidence)
+
+    def result(self, game, receipts):
+        result = {}
+        for key, names in REQUIRED.items():
+            missing = [name for name in names if not self.counts[key][name]]
+            result[key] = (not missing, {"game": game, "confirmed_receipts": receipts,
+                "required": names, "observations": dict(self.counts[key]), "missing": missing,
+                "examples": dict(self.examples[key]), "operation_capture_omissions": dict(self.omitted)})
+        return result
+
+
+def components(frame):
+    height, width = len(frame), len(frame[0])
+    owner, groups = {}, {}
+    for y in range(height):
+        for x in range(width):
+            if (x, y) in owner:
+                continue
+            number, color = len(groups) + 1, frame[y][x]
+            stack = [(x, y)]
+            cells = groups[number] = set(stack)
+            while stack:
+                i, j = stack.pop()
+                owner[i, j] = number
+                for a, b in ((i-1,j), (i+1,j), (i,j-1), (i,j+1)):
+                    if 0 <= a < width and 0 <= b < height and frame[b][a] == color and (a,b) not in cells:
+                        cells.add((a,b))
+                        stack.append((a,b))
+    return owner, groups
+
+
+def topology(before, after, left, right):
+    if (len(before),len(before[0])) != (len(after),len(after[0])):
+        return {"status":"incompatible_frame_domains","splits":[],"merges":[]}
+    overlap = Counter((left[0][x,y], right[0][x,y]) for x,y in left[0] if before[y][x] == after[y][x])
+    forward,backward=defaultdict(list),defaultdict(list)
+    for (old,new),count in sorted(overlap.items()):
+        forward[old].append([new,count]); backward[new].append([old,count])
+    splits, merges = [], []
+    for i, points in left[1].items():
+        targets = forward[i]
+        if len(targets) > 1:
+            splits.append({"before":i,"after":targets,"lost":len(points)-sum(r[1] for r in targets)})
+    for i, points in right[1].items():
+        sources = backward[i]
+        if len(sources) > 1:
+            merges.append({"before":sources,"after":i,"gained":len(points)-sum(r[1] for r in sources)})
+    return {"status":"observed_overlap","splits":splits,"merges":merges}
+
+
+def geometry(state, public, event, prior, response, previous, replay):
+    ref = event["event_id"]
+    f = public/"grounding"/(ref+".json")
+    record = read(f) if f.is_file() else {}
+    stored = record.get("frames",[])
+    if stored:
+        verify(len(stored)==len(response["frame"]), "Grounding lost an ordered frame")
+    independent_previous = previous
+    continuous = prior and prior["game_id"]==response["game_id"] and prior["guid"]==response["guid"] and (
+        prior["state"]=="NOT_FINISHED" and event["action"]["id"] and
+        response.get("full_reset") is not True and prior["levels_completed"]==response["levels_completed"])
+    prior_frame = prior["frame"][-1] if prior else None
+    prior_ground = previous if continuous else None
+    for phase, frame in enumerate(response["frame"]):
+        point = {"event":ref,"phase":phase}
+        right = components(frame)
+        h, w = len(frame), len(frame[0])
+        stage = stored[phase] if stored else {}
+        digest = stage.get("members_sha256")
+        if digest is not None:
+            roots = {i:min(y*w+x for x,y in cells) for i,cells in right[1].items()}
+            native = b"".join(roots[right[0][x,y]].to_bytes(2,"big")+bytes([frame[y][x]]) for y in range(h) for x in range(w))
+            verify(sha256(native).hexdigest()==digest and stage["regions"]==len(roots)
+                   and stage["shape"]==[h,w] and stage["frame"]==phase and record["response_blob"]==event["response_blob"],
+                   "Original ownership or receipt identity disagrees with the published partition")
+            state.record("P09","full_partitions",point)
+            state.record("P18","historic_partition",point)
+            if any(frame[y][x]==frame[y+1][x+1] and right[0][x,y]!=right[0][x+1,y+1]
+                   for y in range(h-1) for x in range(w-1)):
+                state.record("P09","diagonal",point)
+            if len(response["frame"])>1:
+                state.record("P09","ordered_response",point)
+        if prior_frame is not None:
+            same = h==len(prior_frame) and w==len(prior_frame[0])
+            changes = [(x,y,prior_frame[y][x],frame[y][x]) for y in range(h) for x in range(w)
+                       if prior_frame[y][x]!=frame[y][x]] if same else []
+            if replay is not None:
+                k = phase if prior else phase-1
+                delta = replay["transitions"][k]
+                if same:
+                    actual = [(r["x"],r["y"],r["before"],r["after"]) for r in delta]
+                    verify(actual==changes,"Public reversible delta differs from the two source frames")
+                    if changes:
+                        state.record("P09","reversible_delta",point)
+                else:
+                    verify(delta=={"before_shape":[len(prior_frame),len(prior_frame[0])],"after_shape":[h,w]},
+                           "Resized frame was represented as a same-domain pixel delta")
+            if prior_ground and stage and (changes or not same):
+                expected = topology(prior_frame,frame,prior_ground,right)
+                verify(stage.get("topology")==expected,"Component overlap differs from the raw chronological frames")
+                if not same and digest:
+                    state.record("P09","resize",point)
+                for area,tag in (("splits","split"),("merges","merge")):
+                    if expected[area] and digest:
+                        state.record("P09",tag,point)
+                        if area=="splits":
+                            state.record("P18","same_color_split",point)
+                    if any(r.get("lost",r.get("gained"))==1 for r in expected[area]) and digest:
+                        state.record("P09","bridge",point)
+            # Historical archives may predate the scoped topology field.
+            # Their real pixels are diagnostic input only for that responsibility.
+        independent_previous = prior_ground = right
+        prior_frame = frame
+    return independent_previous
+
+
+def key(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",",":"))
+
+
+def public_read_set(rows, cutoff, sequence):
+    return bool(rows) and all(r in sequence and sequence[r]<=sequence[cutoff] for r in rows)
+
+
+def finite_relation(info, op, state, ref):
+    tables, out, layout = info["inputs"], info["output"], info["layout"]
+    rows = [set(tuple(map(key,r["values"])) for r in t["rows"]) for t in tables]
+    actual = {tuple(map(key,r["values"])) for r in out["rows"]}
+    first = rows[0]
+    duplicate = False
+    if op=="Join":
+        shared, output = layout["shared"], layout["output"]
+        paths = [tuple((x+y)[i] for i in output) for x in first for y in rows[1]
+                 if all(x[i]==y[j] for i,j in shared) and all((x+y)[i]!=(x+y)[j] for i,j in layout["distinct"])]
+        expected, duplicate = set(paths), len(paths)!=len(set(paths))
+    elif op in ("Project","Rename"):
+        paths = [tuple(r[i] for i in layout["columns"]) for r in first]
+        expected, duplicate = set(paths),len(paths)!=len(set(paths))
+    elif op=="SelectEqual":
+        expected = {r for r in first if r[layout["left"]]==(r[layout["right"]] if layout.get("right") is not None else key(layout["value"]))}
+    elif op=="Union":
+        expected = set.union(*rows)
+    elif op=="SafeNegate":
+        expected = rows[1]-first if all(t["closed"] for t in tables) else set()
+    elif op=="CountDistinct":
+        expected = {g+(key(len({tuple(r[k] for k in layout["distinct"]) for r in first if
+            tuple(r[i] for i in layout["groups"])==g})),) for g in rows[1]} if all(t["closed"] for t in tables) else set()
+    elif op=="TransitiveClosure":
+        expected = set(first)
+        while True:
+            more = {(x,z) for x,y in expected for a,z in first if y==a}-expected
+            if not more:
+                break
+            expected.update(more)
+    else:
+        return
+    verify(actual==expected, "Finite relation result differs from direct enumeration: "+op)
+    name = {"Join":"join","Project":"project","Union":"union","SelectEqual":"select","SafeNegate":"safe_difference",
+            "TransitiveClosure":"recursive_closure"}.get(op)
+    if name:
+        state.record("P10",name,ref)
+    if op=="Join" and layout["shared"] and actual:
+        state.record("P10","shared_binding",ref)
+    if duplicate:
+        state.record("P10","repeated_path",ref)
+    if op=="Join" and info["backend"]=="galley" and actual:
+        state.record("I03","galley_join",ref)
+        state.record("I03","consumer",ref)
+        if duplicate:
+            state.record("I03","repeated_path",ref)
+            state.record("I03","boolean_or",ref)
+        if len(layout["output"])<sum(len(t["columns"]) for t in tables):
+            state.record("I03","projection",ref)
+    if op=="CountDistinct" and actual:
+        state.record("P11","count",ref)
+        state.record("I03","distinct_count",ref)
+
+
+def order_truth(a,b):
+    if (a["axis"],a["domain"])!=(b["axis"],b["domain"]):
+        return None
+    def subset(x,y):
+        return y[:len(x)]==x if a["axis"]=="time" else set(x)<=set(y)
+    if b["possible"] is not None and not subset(a["known"],b["possible"]):
+        return False
+    if a["axis"]=="time":
+        n=min(len(a["known"]),len(b["known"]))
+        if a["known"][:n]!=b["known"][:n]:
+            return False
+    return True if a["possible"] is not None and subset(a["possible"],b["known"]) else None
+
+
+def natural_join(factors):
+    joined = [dict()]
+    for group in factors:
+        indexed = defaultdict(list)
+        common = (set(joined[0]) & set(group[0])) if joined and group else set()
+        for value in group:
+            indexed[tuple(key(value[k]) for k in sorted(common))].append(value)
+        joined = [dict(existing,**value) for existing in joined
+                  for value in indexed[tuple(key(existing[k]) for k in sorted(common))]
+                  if all(existing[k]==value[k] for k in set(existing)&set(value))]
+    return {key(row) for row in joined}
+
+
+def order_read(info,state,ref,sequence,cutoff):
+    checkpoint=info["input"]["contents"]
+    require=info["requests"]
+    verify(info["input"]["stamp"]==semantic_digest(checkpoint),"Order checkpoint lost its canonical material")
+    known, possible, reads, matches, axes = [], [], set(), set(), set()
+    materials = defaultdict(list)
+    for request in require:
+        yes, maybe = [], []
+        for row in checkpoint["rows"]:
+            value = row["value"]
+            if [value["axis"],value["domain"]]!=[request["axis"],request["domain"]]:
+                continue
+            truth = order_truth(request,value)
+            if truth is not False:
+                reads.update(row["reads"])
+                maybe.append(row["bindings"])
+                if truth is True:
+                    yes.append(row["bindings"])
+            materials[key(value)].append(row["id"])
+        known.append(yes); possible.append(maybe); axes.add(request["axis"])
+    yes, maybe = natural_join(known), natural_join(possible)
+    unknown = maybe-yes
+    verify(yes==set(map(key,info["known"])) and unknown==set(map(key,info["unknown"])) and
+           reads==set(info["reads"]),"Association recall lost an unknown, shared binding or source")
+    closed = {tuple(r) for r in checkpoint["closed"]}
+    missing = {(r["axis"],r["domain"]) for r in require}-closed
+    verify(set(map(tuple,info["missing"]))==missing,"Indexed range falsely claims completeness")
+    exact = {json.loads(row)["instance"] for row in yes}
+    eligible = info["eligible"]
+    ranked=info["ranked"]
+    verify(set(ranked)==set(eligible) and len(ranked)==len(eligible) and
+           not any(k not in exact for k in ranked[:len(exact & set(ranked))]),
+           "Production association recall discarded or misranked a matching instance")
+    verify(public_read_set(eligible.values(),cutoff,sequence) and info["query_event"] in sequence,
+           "Association instance has no original observation")
+    for axis in axes:
+        state.record("P13",axis,ref)
+    if yes:
+        for tag in ("provenance","consumer"):
+            state.record("P13",tag,ref)
+        state.record("P14","joint_enumeration",ref)
+        if len(require)>1:
+            state.record("P14","shared_binding",ref)
+    if missing or unknown:
+        state.record("P13","unknowns",ref)
+        state.record("P14","unknowns",ref)
+    if any(len(set(ids))>1 for ids in materials.values()):
+        state.record("P15","canonical_hit",ref)
+    return (info["query_event"],checkpoint,ranked)
+
+
+def compute_wire(value):
+    if value is None:
+        return b"n"
+    if isinstance(value,bool):
+        return b"t" if value else b"f"
+    if isinstance(value,int):
+        return f"i{value};".encode()
+    if isinstance(value,float):
+        return b"d"+struct.pack(">d",value).hex().encode()+b";"
+    if isinstance(value,str):
+        raw=value.encode()
+        return b"s"+str(len(raw)).encode()+b":"+raw
+    if isinstance(value,list):
+        return b"["+b"".join(map(compute_wire,value))+b"]"
+    return b"{"+b"".join(compute_wire(k)+compute_wire(value[k]) for k in sorted(value))+b"}"
+
+
+def wire_hash(value):
+    return sha256(compute_wire(value)).hexdigest()
+
+
+def protocol_values(value, observed, state, ref):
+    if value is None:
+        observed.add("null")
+    elif value is False:
+        observed.add("false")
+    elif isinstance(value,(int,float)) and not isinstance(value,bool) and value==0:
+        observed.add("zero")
+    elif isinstance(value,str) and not value.isascii():
+        observed.add("unicode")
+    elif isinstance(value,list):
+        for x in value:
+            protocol_values(x,observed,state,ref)
+    elif isinstance(value,dict):
+        for k,x in value.items():
+            protocol_values(k,observed,state,ref)
+            protocol_values(x,observed,state,ref)
+
+
+def exact_number(value):
+    if isinstance(value,list):
+        return Fraction(int(value[0]),int(value[1]))
+    return Fraction(str(value))
+
+
+def bool_formula(node,bits):
+    op = node["op"]
+    if op=="constant":
+        return node["value"]
+    if op=="cube":
+        return all(bits[i] is b for i,b in node["literals"])
+    if op=="not":
+        return not bool_formula(node["arg"],bits)
+    if op in ("or","and"):
+        return (any if op=="or" else all)(bool_formula(arg,bits) for arg in node["args"])
+    raise ValueError("Unknown Boolean factor operation "+op)
+
+
+def compute_transactions(rows,state,sequence):
+    handles, released, seen_leases, sessions = {}, set(), defaultdict(set), defaultdict(set)
+    facts = defaultdict(set)
+    for ref,outer in sorted(rows,key=lambda x:(sequence[x[1]["cutoff"]],x[1]["body"]["response"]["requested_scope"].get("request_id") or -1)):
+        body = outer["body"]
+        op, inp, response = body["operation"],body["input"],body["response"]
+        requested, status, value = response["requested_scope"],response["execution_status"],response["value"]
+        verify(requested["protocol"]=="compute/v2" and requested["operation"]==op,"Mixed compute protocol")
+        if "input_digest" in requested:
+            verify(requested["backend_pin"]==body["backend"] and wire_hash(inp)==requested["input_digest"],
+                   "Compute receipt altered its backend or input")
+            state.record("I01","canonical",ref)
+        values = set()
+        protocol_values([inp,response],values,state,ref)
+        for name in values:
+            state.record("I01",name,ref)
+        if status!="completed":
+            verify(value is None and response["semantic_status"]=="unknown" and response["completeness"]!="complete",
+                   "Unfinished computation claimed a value")
+            if status in ("unsupported","invalid_input","failed","incomplete"):
+                state.record("I04",status,ref)
+            state.record("I04","unknown",ref)
+            if status=="invalidated" and "session" in key(inp):
+                state.record("I07","stale_rejected",ref)
+            if status=="invalid_input" and op in ("contract_rational","apply_bool","entails_bool") and (
+                    any(s in str(response["detail"]).lower() for s in ("algebra","boolean","coefficient"))):
+                state.record("P11","invalid_algebra_rejected",ref)
+            continue
+        verify(response["read_dependencies"]==[{"field":k,"sha256":wire_hash(v)} for k,v in sorted(inp.items())],
+               "Compute result lost a frozen input dependency")
+        if response["completeness"]=="complete":
+            verify(response["covered_scope"]==requested and not response["remaining_work"],
+                   "A complete worker result kept an unresolved scope")
+        state.record("I04","completed",ref)
+        state.record("I01","worker_roundtrip",ref)
+        if value==[]:
+            state.record("I04","value_empty",ref)
+        if value==0 and not isinstance(value,bool) or value=="0":
+            state.record("I04","value_zero",ref)
+        if response["semantic_status"]=="unknown":
+            state.record("I04","unknown",ref)
+        if isinstance(value,dict) and "session" in value:
+            sessions[body["backend"]].add(value["session"])
+        if op=="capabilities" and value.get("backend")=="atddc":
+            facts["caps"].add(body["backend"])
+        if op=="compile_bool":
+            order = inp["layout"]["order"]
+            if len(order)<=16:
+                table = {row for row in product((False,True),repeat=len(order))
+                         if bool_formula(inp["formula"], dict(zip(order,row)))}
+                handles[key(value)]=(order,table)
+        elif op=="condition_bool" and key(inp["value"]) in handles:
+            order, rows = handles[key(inp["value"])]
+            mask = {inp["bit"]:inp["selected"]}
+            left = [i for i in order if i not in mask]
+            remaining = {tuple(r[order.index(i)] for i in left) for r in rows
+                         if all(r[order.index(i)]==b for i,b in mask.items())}
+            handles[key(value)] = (left,remaining)
+            facts["condition"].add(key(value))
+        elif op=="project_bool" and key(inp["value"]) in handles:
+            order, rows = handles[key(inp["value"])]
+            removed = set(inp["bits"])
+            left = [i for i in order if i not in removed]
+            if removed:
+                reduced = {tuple(r[order.index(i)] for i in left) for r in rows}
+                handles[key(value)] = (left,reduced)
+                facts["eliminate"].add(key(value))
+                if len(reduced)<len(rows):
+                    facts["exists"].add(key(value))
+        elif op=="apply_bool" and key(inp["left"]) in handles and key(inp["right"]) in handles:
+            order,a=handles[key(inp["left"])]
+            order_b,b=handles[key(inp["right"])]
+            if order==order_b:
+                combine={"or":set.union,"and":set.intersection,"xor":set.symmetric_difference}
+                if inp["op"] in combine:
+                    handles[key(value)] = (order,combine[inp["op"]](a,b))
+                    if inp["op"]=="or":
+                        facts["boolean_or"].add(key(value))
+        elif op=="count_models" and key(inp["value"]) in handles:
+            handle=key(inp["value"])
+            order,rows = handles[handle]
+            verify(response["result_kind"]=="Integer" and int(value)==len(rows),"Boolean model count differs from enumeration")
+            state.record("P11","count",ref)
+            state.record("I06","count",ref)
+            state.record("P16","boolean_atdd",ref)
+            if not order or len(order)==1:
+                state.record("I06","one_variable" if order else "zero_variable",ref)
+            if handle in facts["exists"]:
+                state.record("P16","exists_not_sum",ref)
+                state.record("P11","boolean_exists",ref)
+            for operation in ("boolean_or","eliminate","condition","rotation"):
+                if handle in facts[operation]:
+                    state.record("I06",operation,ref)
+        elif op=="entails_bool" and key(inp["left"]) in handles and key(inp["right"]) in handles:
+            o,a=handles[key(inp["left"])]; p,b=handles[key(inp["right"])]
+            if o==p:
+                difference=a-b
+                verify(value["entailed"]==bool(not difference),"Boolean implication differs from direct enumeration")
+                state.record("I05","boolean",ref)
+                state.record("I05","nonempty" if a else "empty",ref)
+                if difference:
+                    model=dict(value["counterexample"])
+                    verify(tuple(model[i] for i in o) in difference,"Boolean counterexample is outside the difference")
+                    state.record("I05","counterexample",ref)
+        elif op=="rotate_bool" and key(inp["value"]) in handles:
+            handles[key(value)]=handles[key(inp["value"])]
+            facts["rotation"].add(key(value))
+        elif op in ("evaluate_bool","evaluate_bool_batch") and key(inp["value"]) in handles:
+            handle=key(inp["value"]); order,truth=handles[handle]
+            checks=inp["assignments"] if op=="evaluate_bool_batch" else [inp["assignment"]]
+            expected=[tuple(dict(row)[i] for i in order) in truth for row in checks]
+            verify((value if op=="evaluate_bool_batch" else [value])==expected,"ATDD point evaluation changed a Boolean result")
+            state.record("P16","boolean_atdd",ref)
+            if handle in facts["rotation"]:
+                state.record("I06","rotation",ref)
+        elif op=="synthesize_guard" and value.get("status")=="solution":
+            from tests.bench.v14_policy_evidence import logic
+            samples=inp["samples"]
+            verify(samples and all(logic(value["guard"],dict(zip(inp["features"],row["features"],strict=True))) is row["expected"]
+                                   for row in samples),"Actual SyGuS AST fails its finite input examples")
+            state.record("I11","synthesized_ast",ref)
+            state.record("I11","training_replay",ref)
+        elif op=="contract_rational":
+            order=inp["layout"]["order"]; network=inp["network"]; fixed=dict(inp["assignment"])
+            if len(order)>16 or network["kind"] not in ("terms","scalar"):
+                continue
+            terms=network.get("terms",[])
+            total=Fraction(0)
+            for assignment in product((False,True),repeat=len(order)):
+                bits=dict(zip(order,assignment))
+                if all(bits[i]==b for i,b in fixed.items()):
+                    total+=exact_number(network["value"]) if network["kind"]=="scalar" else sum(
+                        (exact_number(t["weight"]) for t in terms if all(bits[i]==b for i,b in t["literals"])),Fraction(0))
+            verify(total==Fraction(int(value["numerator"]),int(value["denominator"])) and response["result_kind"]=="Rational",
+                   "Signed rational marginal differs from direct finite sum")
+            state.record("P11","rational",ref); state.record("P16","rational_ttn",ref)
+            state.record("I05","exact_rational",ref)
+            if fixed and set(order)-set(fixed):
+                state.record("P16","variable_split",ref)
+            if any(exact_number(t["weight"])<0 for t in terms):
+                state.record("P11","signed",ref); state.record("P16","signed",ref)
+        elif op=="acquire":
+            old=inp["value"]
+            verify(value["lease_id"]==inp["lease_id"] and all(old[k]==value[k] for k in old if k!="lease_id"),
+                   "Acquisition changed the object or bound the wrong lease")
+            if key(old) in handles:
+                handles[key(value)]=handles[key(old)]
+            target=(value["session"],value["object"])
+            seen_leases[target].update([old["lease_id"],value["lease_id"]])
+            state.record("I07","leases",ref)
+        elif op=="release":
+            handle=key(inp["value"])
+            if handle in released:
+                state.record("I07","duplicate_release",ref)
+            released.add(handle)
+        if "value" in inp and isinstance(inp["value"],dict) and "lease_id" in inp["value"] and op not in ("acquire","release"):
+            h=inp["value"]
+            if len(seen_leases[(h["session"],h["object"])])>1 and any(
+                key(dict(h,lease_id=other)) in released for other in seen_leases[(h["session"],h["object"])] if other!=h["lease_id"]):
+                state.record("I07","independent_leases",ref)
+    for backend,live in sessions.items():
+        if len(live)>1:
+            state.record("I07","generation_restart",{"backend":backend,"sessions":sorted(live)})
+    return facts
+
+
+def transition(info,state,ref):
+    states,goal=set(map(key,info["states"])),set(map(key,info["goal"]))
+    active=info["domain"]=="proven"
+    closed=bool(active and info["complete"] and not info["failed"] and states)
+    verify(info["possible"]==bool(active and states&goal) and info["guaranteed"]==bool(closed and states<=goal),
+           "Incomplete, failed or empty successor set promoted to a guarantee")
+    state.record("P12","per_input",ref); state.record("P12","possible",ref)
+    if info["guaranteed"]:
+        state.record("P12","guaranteed",ref)
+    if not closed:
+        state.record("I14","open_edge",ref)
+        if not states:
+            state.record("P12","nonvacuous",ref)
+        if not info["complete"]:
+            state.record("P12","empirical_open",ref)
+    mass=info["mass"]
+    weights=info["weights"]
+    if mass is None:
+        return
+    verify(closed and weights is not None,"Open successor distribution produced a probability")
+    dist={key(k):exact_number(p) for k,p in weights}
+    verify(set(dist)==states and sum(dist.values())==1 and min(dist.values())>=0,"Invalid categorical domain")
+    correct=sum((p for k,p in dist.items() if k in goal),Fraction(0))
+    verify(abs(correct-exact_number(mass))<=Fraction(1,10**12),"Wrong goal probability for successor contract")
+    state.record("P12","probability",ref); state.record("P11","marginal",ref)
+
+
+def operation_evidence(public,state,sequence):
+    rows, order_versions = [],defaultdict(list)
+    for path in sorted((public/"learning"/"operations").glob("*.json")):
+        raw=path.read_bytes(); item=json.loads(raw)
+        if item.get("status") in ("omitted_size","sample_limit"):
+            state.omitted[item["operation"]+"/"+item["status"]]+=1
+            continue
+        verify(sha256(raw).hexdigest()==path.stem,"Operation receipt content digest differs")
+        cutoff,info=item["cutoff"],item["body"]
+        verify(cutoff in sequence,"Production operation refers to a missing public prefix")
+        identity={"cutoff":cutoff,"operation_sha256":path.stem}
+        family,op=item["family"],item["operation"]
+        if family=="compute":
+            rows.append((identity,item))
+        elif family=="relations" and public_read_set(info["sources"],cutoff,sequence):
+            finite_relation(info,op,state,identity)
+        elif family=="frontier" and op=="reachability":
+            start,goal=key(info["start"]),key(info["goal"])
+            graph=defaultdict(set); edge_by_event=defaultdict(set)
+            for edge in info["edges"]:
+                if not public_read_set(edge["sources"],cutoff,sequence):
+                    break
+                source,target=key(edge["from"]),key(edge["to"])
+                graph[source].add(target)
+                for witness in edge["sources"]:
+                    edge_by_event[witness].add((source,target))
+            else:
+                reachable={start}
+                while True:
+                    next_states={v for u in reachable for v in graph[u]}-reachable
+                    if not next_states:
+                        break
+                    reachable.update(next_states)
+                route=info["route"]; live={start}
+                for event in route:
+                    live={target for source,target in edge_by_event[event] if source in live}
+                verify(goal in reachable and goal in live and route,"Published frontier route is not in the observed transitive closure")
+                state.record("P10","recursive_closure",identity)
+                if len(route)>1:
+                    state.record("P12","cross_time",identity)
+        elif family=="planning" and op=="state_content" and public_read_set([info["training"]],cutoff,sequence):
+            q=info["query"]; contents=bytes.fromhex(q["pixels"])
+            verify(sha256(contents).hexdigest()==info["digest"],"State lookup used a foreign content digest")
+            matches=[i for i,row in enumerate(info["candidates"],1) if row==q]
+            verify(info["position"]==(matches[0] if matches else None),"State lookup skipped complete canonical state comparison")
+            state.record("I14","full_content_equal",identity)
+            if any(row!=q and sha256(bytes.fromhex(row["pixels"])).hexdigest()==info["digest"] for row in info["candidates"]):
+                state.record("I14","natural_collision",identity)
+        elif family=="composition" and op=="sequential":
+            left_edges=defaultdict(set); right_edges=defaultdict(set); refs=set()
+            for row,target in ((info["left"],left_edges),(info["right"],right_edges)):
+                for x,y,source in row:
+                    target[key(x)].add(key(y)); refs.update(source)
+            joined={(x,y) for x,mid in left_edges.items() for m in mid for y in right_edges[m]}
+            owed=set(map(key,info["left_covered"]))-set(map(key,info["left_failed"]))
+            ready={x for x in owed if left_edges[x] and all(m in set(map(key,info["right_covered"])) and
+                   m not in set(map(key,info["right_failed"])) and right_edges[m] for m in left_edges[x])}
+            verify(joined=={(key(x),key(y)) for x,y in info["successors"]} and ready==set(map(key,info["ready"])),
+                   "Sequential proof dropped an intermediate observation or open branch")
+            real_refs=set(sequence)&refs
+            if public_read_set(real_refs,cutoff,sequence):
+                state.record("P12","cross_time",identity)
+                state.record("I14","enumerated_states",identity)
+                if owed-ready:
+                    state.record("I14","open_edge",identity)
+        elif family=="orders":
+            event,checkpoint,ranked=order_read(info,state,identity,sequence,cutoff)
+            order_versions[tuple((r["axis"],r["domain"]) for r in info["requests"])].append(
+                (sequence[cutoff],event,checkpoint,ranked,identity))
+        elif family=="transitions" and public_read_set(info["dependencies"],cutoff,sequence):
+            transition(info,state,identity)
+    compute_transactions(rows,state,sequence)
+    for versions in order_versions.values():
+        ordered=sorted(versions,key=lambda r:r[0])
+        for left,right in zip(ordered,ordered[1:]):
+            if left[2]["versions"]!=right[2]["versions"]:
+                state.record("P15","changed_domain",[left[4],right[4]])
+                if not left[3] and right[3]:
+                    state.record("P15","empty_then_added",[left[4],right[4]])
+
+
+def original_decision(public,state,event,prior,response,seen,dec,check,pred,report):
+    identity=event["event_id"]
+    action=event["action"]
+    point={"event":identity,"before":event["before_ref"],"command":event["command_ref"]}
+    req=read(public/"commands"/(event["command_ref"]+".json"))
+    original=json.loads(req["request_body"])
+    verify(json.loads(key(original))==original and json.loads(key(response))==response,"JSON round trip changed public data")
+    state.record("I01","request_roundtrip",point)
+    if (action["id"]!=6 and "x" not in original and "y" not in original and
+            "x" not in action and "y" not in action):
+        state.record("I01","absent",point)
+    values=set(); protocol_values([original,response.get("action_input")],values,state,point)
+    for tag in values:
+        state.record("I01",tag,point)
+
+    frames=response["frame"]; first=prior["frame"][-1]
+    prior_regions=None
+    coord=dec.get("coordinate_domain",{})
+    if action["id"]==6:
+        x,y=action["x"],action["y"]
+        prior_regions=components(first)
+        selected=prior_regions[1][prior_regions[0][x,y]]
+        click=(check.get("public_relation_feedback") or {}).get("binding")
+        if click and list(click["point"])==[x,y]:
+            state.record("P20","click_support",dict(point,selected=len(selected)))
+        if coord.get("protocol_points")==4096 and 0<=x<64 and 0<=y<64:
+            state.record("P22","legal_points",point)
+    facts, adopted=checked_query_contracts(dec,check,pred,event,prior,response,set(seen))
+    declarations={q.get("query_ref"):q for q in dec.get("effect_declarations",()) if q.get("query_ref")}
+    current=(check.get("evidence") or {})
+    if action["id"]==6 and facts:
+        for fact in facts:
+            footprint={(x,y) for x,y,_ in fact["support"]}
+            if footprint.isdisjoint(selected):
+                state.record("P20","remote_support",dict(point,query=fact["ref"]))
+                if not any((x+dx,y+dy) in selected for x,y in footprint for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))):
+                    state.record("P19","nonadjacent",dict(point,query=fact["ref"]))
+    classes={q["version"] for q in facts}
+    if len(classes)>1 and len({key(f["support"]) for f in facts})>1:
+        state.record("P20","rival_roles",point)
+    if facts and any(f["status"]=="refuted" for f in facts):
+        state.record("P20","scoped_feedback",point)
+    if not prior["levels_completed"] and facts:
+        state.record("P21","first_level",point); state.record("P21","relation",point)
+    if len(frames)>1 and all(len(f)==len(first) and all(len(a)==len(b) for a,b in zip(f,first)) for f in frames):
+        changed=[{(x,y) for y,row in enumerate(f) for x,c in enumerate(row) if c!=first[y][x]} for f in frames]
+        if any(changed) and current and (current.get("ordered_frames") or current.get("frame_trace")):
+            state.record("P19","ordered_motion",point)
+        if not changed[0] and any(changed[1:]):
+            winrows=[r for r in check.get("effect_query_checks",()) if r.get("observable") and
+                     r.get("query_ref") in declarations]
+            if any(r.get("window")=="indexed" and r.get("status") in ("supported","refuted") and
+                   0<r.get("phase",-1)<len(frames) for r in winrows):
+                state.record("P21","delayed_observed",point)
+                if any(r.get("window")=="final" for r in winrows):
+                    state.record("P21","separate_windows",point)
+            if any(r.get("status")=="unresolved" for r in check.get("effect_query_checks",())):
+                state.record("P21","no_change_pending",point)
+        cells=set.union(*changed)
+        if cells and len({first[y][x] for x,y in cells})>1 and facts:
+            state.record("P19","multicolor",point)
+    if facts and current.get("residual"):
+        state.record("P19","residual",point)
+    arb=dec.get("task_arbitration") or {}
+    choice=arb.get("choice",{})
+    settled=check.get("question_settlement") or {}
+    contracts={q["question"]:q for q in dec.get("question_contracts",())}
+    if choice.get("action")==action and contracts and choice.get("question") in contracts:
+        state.record("P23","common_choice",point)
+        if choice.get("control") and adopted:
+            state.record("P23","control",point)
+        rankings=arb.get("candidates",arb.get("ranking",[]))
+        if any(p.get("source") in ("public_frontier","frontier","open_exploration") for p in rankings):
+            state.record("P23","frontier",point)
+        if any("experiment" in p.get("source","") for p in rankings):
+            state.record("P23","experiment",point)
+        if len({p.get("source") for p in rankings})>=3 and contracts[choice["question"]].get("action")==action:
+            state.record("P23","competing_ready",point)
+        answers=settled.get("questions",[])
+        if len(contracts)>1 and set(contracts)=={q["question"] for q in answers}:
+            state.record("P23","shared_settlement",point)
+        if any(q.get("reason")=="distinguished_predictions" and len(q.get("queries",[]))>=2 for q in answers):
+            for gate,tag in (("P18","distinction"),("P19","distinction"),("P20","selected_distinction")):
+                if facts and any(f["ref"] in q.get("queries",[]) for f in facts for q in answers):
+                    state.record(gate,tag,point)
+
+    if proof:=dec.get("resource_constraint_proof"):
+        from tests.bench.check_v14_process import check_resource
+        results=[check_resource(proof.get(k),event) for k in ("feasible","counterexample")]
+        for verdict in filter(None,results):
+            if verdict in ("sat","unsat","unknown"):
+                state.record("I11",verdict,point)
+        if proof.get("status")=="empty_premise" and results[0]=="unsat":
+            state.record("I11","empty_premise",point)
+        if any(results) and dec.get("public_relation_task"):
+            state.record("I04","live_consumer",point)
+    if proof:=dec.get("role_factor_proof"):
+        if proof.get("source_reads") and public_read_set(proof["source_reads"],event["before_ref"],seen):
+            if proof.get("domain_status") in ("empty_scope","nonempty"):
+                state.record("I05","legal_domain",point)
+            if proof.get("domain_status")=="empty_scope" and proof.get("value") is None:
+                state.record("I05","empty",point)
+            if dec.get("public_relation_task") and proof.get("execution_status")=="completed":
+                state.record("I06","actual_consumer",point)
+    rel=check.get("relation_policy_feedback") or {}
+    policy=dec.get("relation_policy") or {}
+    settled_scope=rel.get("claim_scope",{})
+    if keep:=settled_scope.get("event"):
+        verify(keep==identity and settled_scope["action"]==action and settled_scope["definition"]==policy["definition"],
+               "Policy settlement differs from frozen strategy and command")
+        status=settled_scope["claim"]
+        if status=="unresolved":
+            verify(rel["result"] in ("confirmed_waiting_observation","stopped_at_terminal","stopped_at_public_advance"),
+                   "Missing policy observation withdrew an instance")
+        if rel["result"]=="waiting_for_preparation":
+            verify(status=="established" and rel["preparation"]["action"] not in response["available_actions"],
+                   "An established step was confused with the next unavailable command")
+        if identity not in policy.get("training",()) and policy.get("training") and set(policy["training"]) <= set(seen):
+            state.record("I12","heldout",point)
+        for branch in rel.get("branches",()):
+            if branch["control"]=="branch":
+                state.record("I12","branch",point)
+            elif branch["control"]=="repeat" and isinstance(branch.get("iteration"),int):
+                state.record("I12","loop",point)
+    for fact in facts:
+        if fact["adopted"] and fact["status"]=="refuted":
+            state.record("P24","frozen_old_use",dict(point,query=fact["ref"]))
+            state.record("P24","original_counterexample",dict(point,query=fact["ref"]))
+    return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
+
+
+def public_context(response):
+    frame=response["frame"][-1]
+    digest=sha256(bytes(row[x] for x in range(len(frame[0])) for row in frame)).hexdigest()
+    return semantic_digest([response["levels_completed"],[len(frame),len(frame[0])],digest,sorted(response["available_actions"])])
+
+
+def public_receipt(response):
+    middle=[]
+    for f in response["frame"][:-1]:
+        digest=sha256(bytes(row[x] for x in range(len(f[0])) for row in f)).hexdigest()
+        middle.append([[len(f),len(f[0])],digest])
+    return semantic_digest([public_context(response),middle])
+
+
+class CoverageHistory:
+    def __init__(self):
+        self.rows={}
+        self.previous=None
+        self.contexts=defaultdict(list)
+
+    def suffix(self, ref, scope):
+        history, reads = [],[]
+        for _ in range(scope["width"]):
+            if ref is None:
+                break
+            prior,action,receipt=self.rows[ref]
+            history.append([action,receipt] if scope["receipts"] else action)
+            reads.append(ref)
+            ref=prior
+        return history[::-1],reads[::-1]
+
+    def consume(self,event,dec,check,prior,after,state):
+        ref=event["event_id"]
+        action=event["action"]
+        action_key=[action["id"],action.get("x",-1),action.get("y",-1)]
+        context=public_context(prior)
+        available=sorted(prior["available_actions"])
+        frozen=dec.get("context_coverage")
+        final=((check.get("coverage") or {}).get("domain") or {}).get("context_coverage")
+        if frozen is not None:
+            history=frozen["history"]; scope=history["scope"]
+            verify(isinstance(scope["width"],int) and scope["width"]>=0 and isinstance(scope["receipts"],bool),
+                   "Invalid frozen context history")
+            values,read_refs=self.suffix(self.previous,scope)
+            verify((frozen["context"],frozen["level"],frozen["available"])==(context,prior["levels_completed"],available)
+                   and history["value"]==values and history["reads"]==read_refs and history["definition"]==
+                   semantic_digest(["public_pre_action_suffix",context,scope["width"],scope["receipts"]]),
+                   "Coverage context and history differ from the original prefix")
+            visited={}
+            for old in self.contexts[context]:
+                parent,key_,_=self.rows[old]
+                old_history,_=self.suffix(parent,scope)
+                if old_history==values:
+                    visited.setdefault(tuple(key_),old)
+            actual=[{"key":list(k),"event":v} for k,v in sorted(visited.items())]
+            domain=sum(4096 if a==6 else 1 for a in available)
+            def untested():
+                for a in available:
+                    if a!=6 and (a,-1,-1) not in visited:
+                        return [a,-1,-1]
+                if 6 in available:
+                    for n in range(4096):
+                        x=sum(((n>>(2*i+1))&1)<<(5-i) for i in range(6))
+                        y=sum(((n>>(2*i))&1)<<(5-i) for i in range(6))
+                        if (6,x,y) not in visited:
+                            return [6,x,y]
+                return None
+            verify((frozen["previous"],frozen["domain"],frozen["unvisited"],frozen["next_unvisited"])==
+                   (actual,domain,domain-len(actual),untested()),"Visited or open parameters escaped their history domain")
+            if final is not None:
+                fresh=tuple(action_key) not in visited
+                verify(all(final[k]==v for k,v in frozen.items()) and final["confirmed_key"]==action_key and
+                       final["event"]==ref and final["new_binding"]==fresh and final["remaining"]==domain-len(actual)-fresh,
+                       "Incorrect confirmed coverage settlement")
+                state.record("P22","resume_cursor",ref)
+                if domain>len(actual):
+                    state.record("P22","untested",ref)
+                if actual:
+                    state.record("P22","visited",ref)
+                if not self.rows and not dec.get("effect_declarations") and not dec.get("program") and not dec.get("goal"):
+                    state.record("P22","initial_frontier",ref)
+                if 6 in available:
+                    state.record("P22","legal_points",ref)
+                if (dec.get("task_arbitration") or {}).get("blocked"):
+                    state.record("P22","blocked",ref)
+        self.rows[ref]=(self.previous,action_key,public_receipt(after))
+        self.contexts[context].append(ref)
+        self.previous=None if after["levels_completed"]>prior["levels_completed"] else ref
+
+
+def build_evidence(public,state):
+    import tomllib
+    root=Path(__file__).resolve().parents[2]
+    manifest=tomllib.loads((root/"julia/TddESCat/Manifest.toml").read_text())
+    direct=tomllib.loads((root/"julia/TddESCat/Project.toml").read_text())["deps"]
+    deps=manifest["deps"]
+    for name,dimension in (("JSON","locked_json"),("Compose","locked_compose")):
+        item=deps.get(name,[])
+        if len(item)==1 and item[0].get("git-tree-sha1") and item[0].get("version"):
+            state.record("I01",dimension,{"package":name,"version":item[0]["version"],"tree":item[0]["git-tree-sha1"]})
+    pins=tomllib.loads((root/"config/sources.lock.toml").read_text())["source"]
+    for pin in pins:
+        package=pin["name"]
+        if pin["kind"]=="julia":
+            matched=deps.get(package,[])
+            verify(len(matched)==1 and matched[0]["version"]==pin["version"] and
+                   matched[0]["git-tree-sha1"]==pin["tree_sha1"],"Julia manifest differs from pinned source "+package)
+        if pin["kind"]=="rust-vendored" and package=="atddc":
+            from scripts.check_sources import rust_build_digest
+            path=root/pin["local_path"]
+            if rust_build_digest(path)==pin["build_sha256"] and (path/pin["license_path"]).is_file():
+                state.record("I05","author_source",{"revision":pin["revision"],"build":pin["build_sha256"]})
+    if len(deps.get("Galley",[]))==1 and "Finch" not in direct and "Finch" not in deps:
+        galley_pin=next(p for p in pins if p["name"]=="Galley")
+        state.record("I02","internal_finch",{"tree":galley_pin["tree_sha1"],"standalone_finch_in_manifest":False})
+    machine=public/"manifest.json"
+    if not machine.is_file():
+        return
+    m=read(machine)
+    identity=public/"source-identity.json"
+    build=read(identity).get("learning_build",{}) if identity.is_file() else m.get("learning_build",{})
+    if not isinstance(build,dict):
+        return
+    from tddesc_tools.suite import learning_source_digest
+    if build.get("source_sha256")==learning_source_digest(root):
+        state.record("I02","source",{"sha256":build["source_sha256"]})
+        from scripts.check_sources import build_digest, rust_build_digest
+        vendored=[pin for pin in pins if "local_path" in pin]
+        if vendored and all((root/pin["local_path"]/pin["license_path"]).is_file() and
+                (rust_build_digest(root/pin["local_path"]) if "rust" in pin["kind"] else
+                 build_digest(root/pin["local_path"],"Project.toml",pin["license_path"]))==pin["build_sha256"]
+                for pin in vendored):
+            state.record("I02","license",{p["name"]:p["license"] for p in vendored})
+        if (root/"Cargo.lock").is_file() and all((root/p).is_file() for p in ("julia/TddESCat/Manifest.toml","python/uv.lock")):
+            state.record("I02","locks",{"build":build["source_sha256"]})
+    factor=root/"target/release/factor-kernel"
+    if factor.is_file() and sha256(factor.read_bytes()).hexdigest()==build.get("factor_kernel"):
+        for gate,tag in (("I02","binary"),("I05","native_build"),("P17","native_build")):
+            state.record(gate,tag,{"factor_sha256":build["factor_kernel"]})
+
+
+def observe(public, *, audited=None):
+    public=Path(public)
+    source=read(public/"arc-source.json")
+    root=Path(__file__).resolve().parents[2]
+    frozen=read(root/"config/official-public25-sources.json")
+    game=source["game_id"]; pin=frozen["games"][game]
+    verify(source["environment"]=="official_offline_http" and source["catalog_sha256"]==frozen["catalog_sha256"]
+           and source["game_source_sha256"]==pin["source_sha256"] and source["metadata_sha256"]==pin["metadata_sha256"],
+           "Process evidence does not identify the pinned original public edition")
+    from scripts.v14_public_validation import audit_game
+    report=audited if audited is not None else audit_game(public,game)
+    verify(report["game_id"]==game,"Different game in public process report")
+    replay_file=public/"replay.json"
+    replay={row["event_id"]:row for row in read(replay_file)["applied_events"]} if replay_file.is_file() else {}
+    seq={}; state=Evidence(); previous=None; prior=None; prior_ref=None
+    contexts=CoverageHistory()
+    observed_actions=set(); available_actions=set()
+    for ref in report["event_ids"]:
+        event=read(public/"events"/(ref+".json")); check_command_binding(public,event,game)
+        verify(event["event_id"]==ref and event["before_ref"]==prior_ref,"Public chain identity mismatch")
+        raw=public_response(public,event)
+        replay_row=replay.get(ref)
+        if replay_row:
+            verify(replay_row["response_blob"]==event["response_blob"] and replay_row["frame_count"]==len(raw["frame"]),
+                   "Reversible delta uses a different original source")
+        previous=geometry(state,public,event,prior,raw,previous,replay_row)
+        command=event["command_ref"]
+        if event["action"]["id"]:
+            dec=read(public/"decisions"/(command+".json")); check=read(public/"checks"/(command+".json"))
+            pred=read(public/"predictions"/(command+".json"))
+            verify(check["event_ref"]==ref and dec["before_ref"]==prior_ref and dec["action"]==event["action"],
+                   "Policy evidence belongs to another command")
+            original_decision(public,state,event,prior,raw,seq,dec,check,pred,report)
+            contexts.consume(event,dec,check,prior,raw,state)
+            visible=set(prior["available_actions"]); available_actions.update(visible)
+            subset={p["action"]["id"] for p in dec["candidates"]}
+            if visible==subset:
+                observed_actions.update(subset)
+            if event["action"]["id"] in subset:
+                state.record("P22","visited",ref)
+        else:
+            contexts.previous=None
+        seq[ref]=event["sequence"]
+        prior,prior_ref=raw,ref
+    if observed_actions==available_actions==set(range(1,8)):
+        state.record("P22","direct_1_7",sorted(observed_actions))
+    for change in report.get("P45_confirmed_revisions",()):
+        orig=change["counterexample"]
+        if orig in seq and change.get("new_action"):
+            known=report["obligation_ledger"]
+            previous_event=next(r for r in known if r["event"]==orig)
+            after=next((r for r in known if r["event"]==change.get("confirmed_successor")),None)
+            if after and after["before"]==orig and after["action"]!=previous_event["action"]:
+                for dim in ("scope_withdrawal","revised_binding","changed_next","confirmed_next"):
+                    state.record("P24",dim,change)
+    operation_evidence(public,state,seq)
+    from tests.bench.v14_policy_evidence import inspect_programs
+    inspect_programs(public,seq,state)
+    build_evidence(public,state)
+    from tests.bench.v14_numeric_process import observe as numeric_read
+    numbers=numeric_read(public)
+    for subkey,(gate,dim) in {
+        "P18.joint_support":("P18","proposed_parts"), "P20.numeric_domain":("P20","numeric_domain"),
+        "P21.numeric_phase":("P21","numeric_phase"), "P25.constructed_definition":("P25","typed_reverse_binding")
+    }.items():
+        matched,record=numbers[subkey]
+        if matched:
+            state.record(gate,dim,record)
+    result=state.result(game,len(seq))
+    for alias,keys in (("abstract_control",("P33","I14")),("public_program_revision",("P36",))):
+        result[alias]=(all(result[k][0] for k in keys),{"requires":keys,"missing":{k:result[k][1]["missing"] for k in keys}})
+    return result

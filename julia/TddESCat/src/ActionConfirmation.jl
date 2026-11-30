@@ -30,13 +30,17 @@ function repeat_question(observations)
     isempty(observations) && throw(ArgumentError("A confirmation needs a source event"))
     source,latest = first(observations),last(observations)
     length(observations)==1 && return :reproduce_response
-    prior = @view observations[1:end-1]
-    # Comparing the same bound public state answers the repeat question even
-    # when the outputs disagree. Disagreement calls for a history distinction.
+    window=get(source,:response_window,:ordered)
+    response(o)=confirmation_projection(o,window)
+    latest_value=response(latest)
+    isnothing(latest_value) && return :observe_readable_response
+    prior=filter(o->!isnothing(response(o)),@view observations[1:end-1])
     any(o->o.before_digest==latest.before_digest,prior) && return nothing
-    latest.response == source.response && return any(o->o.response==source.response,prior[2:end]) ?
+    source_value=response(source)
+    isnothing(source_value) && return :observe_readable_response
+    latest_value==source_value && return any(o->o.event!=source.event && response(o)==source_value,prior) ?
         nothing : :test_response_transfer
-    return any(o->o.response==latest.response,prior) ? nothing : :distinguish_history_response
+    return any(o->response(o)==latest_value,prior) ? nothing : :distinguish_history_response
 end
 
 function effect_confirmation_record(group::EffectConfirmationGroup)
@@ -144,7 +148,7 @@ function confirmation_projection(row,window)
     window==:public_result && return p.public_result
     outcome=getproperty(p,window)
     isnothing(outcome.pattern) && return nothing
-    return (outcome.pattern,row.response[2],row.response[3],row.response[4])
+    return outcome.pattern
 end
 
 function bind_confirmation_history!(state,definition,samples;window=nothing)
@@ -172,7 +176,10 @@ function settle_revisits!(state,before,action,observation;selected=nothing,store
         isnothing(confirmation_boundary(group,before)) && group.action==action && observation.before_digest==origin.before_digest || continue
         push!(group.followups,observation)
         same_input = filter(r->r.before_digest==origin.before_digest,[group.observations;group.followups])
-        distinct = length(Set(r.response for r in same_input))
+        window=get(origin,:response_window,:ordered)
+        known=[value for r in same_input for value in (confirmation_projection(r,window),) if !isnothing(value)]
+        isnothing(confirmation_projection(observation,window)) && continue
+        distinct = length(Set(known))
         test = group.history_test
         if isnothing(test)
             group.revisit = distinct == 1 ? nothing : :distinguish_history_response
@@ -220,10 +227,12 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
     response,_ = confirmation_response(before.observation,after.observation)
     if !isnothing(selected)
         response_window=get(first(state.groups[selected.group].observations),:response_window,:ordered)
+    elseif response_window==:ordered && isempty(delta.changed_frames) && !isempty(delta.changed_public_conditions)
+        response_window=:public_result
     end
     before_digest = confirmation_input(before.observation)
     observation = (;event,before_ref=prior,action=copy(action),before_digest,history=Tuple(history),
-        response=(getproperty(response,response_window).pattern,response.gained,response.lost,after.observation.state),response_window,
+        response=(response.pattern,response.gained,response.lost,after.observation.state),response_window,
         response_projections=(;response.final,response.ordered,response.indexed,response.public_result),delta...,
         before_state=before.observation.state,after_state=after.observation.state,
         before_level=before.observation.levels_completed,after_level=after.observation.levels_completed,
@@ -252,7 +261,10 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         state.seen[event] = group.origin
         if isnothing(repeat_question(group.observations))
             group.status = :completed
-            if any(r->r.before_digest==before_digest && r.response!=observation.response,
+            chosen_window=get(first(group.observations),:response_window,:ordered)
+            latest=confirmation_projection(observation,chosen_window)
+            if !isnothing(latest) && any(r->r.before_digest==before_digest && !isnothing(confirmation_projection(r,chosen_window)) &&
+                    confirmation_projection(r,chosen_window)!=latest,
                     @view(group.observations[1:end-1]))
                 group.revisit = :distinguish_history_response
             end

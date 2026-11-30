@@ -99,9 +99,10 @@ mutable struct ScalarFrontier
     cursor::BigInt
     grammar_cursor::BigInt
     grammar_revision::Int
+    role_language::Dict{String,NamedTuple}
 end
 ScalarFrontier(next,observations,compatible,excluded) = ScalarFrontier(next,observations,compatible,excluded,
-    Dict(),String[],ScalarProgram[],NumericAtom[],String[],Dict(),Tuple[],0,0,1)
+    Dict(),String[],ScalarProgram[],NumericAtom[],String[],Dict(),Tuple[],0,0,1,Dict())
 ScalarFrontier() = ScalarFrontier(0,Dict(),Set(),Dict())
 
 function numeric_verdict(term,guard,row)
@@ -162,8 +163,11 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     isnothing(old) && push!(f.order,event)
     f.rows[event] = row
     old_sizes = (length(f.slots),length(f.literals))
+    new_role_slots=String[]
     for name in sort!(collect(keys(state.slots)))
-        name in f.slots || push!(f.slots,name)
+        name in f.slots && continue
+        push!(f.slots,name)
+        haskey(f.role_language,name) && push!(new_role_slots,name)
     end
     for (k,v) in sort!(collect(state.features);by=first)
         (k,v) in f.literals || push!(f.literals,(k,v))
@@ -177,6 +181,14 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     if !isnothing(x) && !isnothing(y)
         for term in inverted_programs(x,y,capacity)
             remember_term!(f,term;immediate=true)
+        end
+    end
+    for name in new_role_slots
+        # A new public role is immediately a lawful same-unit operand. These
+        # are regular terms and retain their own scoped counterexamples.
+        remember_term!(f,ScalarProgram(0,(name,));immediate=true)
+        for op in (3,4)
+            remember_term!(f,ScalarProgram(scalar_binary(op,big(0),big(0)),("",name));immediate=true)
         end
     end
     for term in f.terms
@@ -263,8 +275,15 @@ function numeric_images(f,state,input;lower=0,upper=nothing)
         legal = !isnothing(value) && (isnothing(lower) || value>=lower) && (isnothing(upper) || value<=upper)
         syntax = (;code=string(term.code),ports=term.ports,guard)
         refs = unique!(String[r for e in f.order if c.answers[e] in (:positive,:outside) for r in f.rows[e].reads])
+        definitions=String[]
+        for name in (term.ports...,first.(guard)...)
+            role=get(f.role_language,name,nothing)
+            isnothing(role) && continue
+            union!(refs,role.reads)
+            role.parent in definitions || push!(definitions,role.parent)
+        end
         push!(images,(;expression=syntax,value=legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing,
-            applicable=applicability,reads=refs))
+            applicable=applicability,reads=refs,definitions))
     end
     return sort!(images;by=i->(length(i.expression.guard),length(i.expression.code),i.expression.code,repr(i.expression)))
 end
@@ -316,7 +335,7 @@ end
 
 function scalar_checkpoint(f)
     scoped = isempty(f.rows) && iszero(f.cursor) ? nothing : pack_cognition((;schema=1,
-        f.rows,f.order,f.terms,f.literals,f.slots,f.claims,f.work,f.cursor,f.grammar_cursor,f.grammar_revision))
+        f.rows,f.order,f.terms,f.literals,f.slots,f.claims,f.work,f.cursor,f.grammar_cursor,f.grammar_revision,f.role_language))
     return (;scoped,scoped_digest=isnothing(scoped) ? nothing : semantic_hash(scoped),next_code=string(f.next_code),observations=copy(f.observations),
         compatible=string.(sort!(collect(f.compatible))),excluded=Dict(string(k)=>v for (k,v) in f.excluded))
 end
@@ -349,6 +368,7 @@ function restore_scalar(checkpoint)
         for name in (:rows,:order,:terms,:literals,:slots,:claims,:work,:cursor,:grammar_cursor,:grammar_revision)
             setproperty!(f,name,getproperty(restored,name))
         end
+        hasproperty(restored,:role_language) && (f.role_language=restored.role_language)
         for ((term,guard),c) in f.claims
             term in f.terms && all(a->a in f.literals,guard) || error("Unknown numeric definition")
             all(numeric_verdict(term,guard,f.rows[e])==v for (e,v) in c.answers) ||
@@ -540,7 +560,7 @@ end
 
 # A finite interpretation of currently readable operands. Geometry is relative
 # to the named port. Discrete membership is kept as separate components.
-function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing)
+function bound_numeric_state(n,family,frame,groups,members,action;meters=(),history=nothing,language=nothing)
     state = numeric_state(n)
     features,slots = state.features,state.slots
     features["command"] = action["id"]
@@ -563,6 +583,14 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
         name = "display/$(meter_identity(m))"
         features[name] = v
         family==:measurement && (slots[name]=v)
+    end
+    if !isnothing(language) && !isempty(language)
+        observed=group_by_shape(groups)
+        for (name,role) in language
+            count=length(get(observed,role.template,()))
+            features[name]=count
+            family==:count && (slots[name]=count)
+        end
     end
     features["role-members"] = length(members)
     if action["id"]==6 && haskey(action,"x") && haskey(action,"y")

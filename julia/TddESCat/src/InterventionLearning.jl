@@ -140,57 +140,60 @@ function primitive_outcome(earlier,prev,next)
     return :new_observation
 end
 
-function choose_intervention(memory,scene,obs,ranked,attempts;
+function intervention_offers(memory,scene,obs,ranked,attempts;
                              explore,goal_learning,confirmed_count,agenda=nothing,
                              groups=nothing,meters=(),condition_view=nothing)
+    6 in obs.available_actions || (scene = ())
     level = obs.levels_completed
+    offers = NamedTuple[]
     models = goal_learning ? intervention_models(memory) : NamedTuple[]
     for candidate in scene
         get(memory.probes,(level,candidate.instance),0) > 0 && continue
         goal = object_advancement(models,candidate,memory.samples)
-        isnothing(goal) || return (action=click_action(candidate.point),
-            probe=:representative,candidate,goal,fallback=nothing,
-            reason="apply_learned_object_advancement")
+        isnothing(goal) || push!(offers,(action=click_action(candidate.point),
+            probe=:representative,candidate,goal,fallback=nothing,reason="apply_learned_object_advancement"))
     end
-    explore || return nothing
+    explore || return offers
     if !isnothing(agenda)
-        reopened = changed_context_probe(agenda,obs,scene)
-        isnothing(reopened) || return reopened
+        append!(offers,changed_context_probes(agenda,obs,scene))
     end
     primitive = filter(ranked) do row
         id = row.action["id"]
         _,eligible_at = get(memory.primitive_schedule,(level,id),(0,0))
         return id != 6 && confirmed_count >= eligible_at
     end
-    if !isempty(primitive) && iseven(confirmed_count)
-        row = argmin(item->(get(attempts,action_key(item.action),0),item.rank),primitive)
-        return (action=row.action,probe=:primitive,candidate=nothing,goal=nothing,fallback=nothing,
-            reason="sample_action_alternative")
-    end
+    sort!(primitive;by=row->(get(attempts,action_key(row.action),0),row.rank))
+    alternatives = [(action=row.action,probe=:primitive,candidate=nothing,goal=nothing,fallback=nothing,
+        reason="sample_action_alternative") for row in primitive]
+    iseven(confirmed_count) && append!(offers,alternatives)
     context = isnothing(agenda) ? nothing : relation_context(obs)
-    role = [c for c in scene if get(memory.probes,(level,c.instance),0) == 0 ||
+    roles = [c for c in scene if get(memory.probes,(level,c.instance),0) == 0 ||
         !isnothing(agenda) && !c.broad && !haskey(agenda.visits,(context,action_key(click_action(c.point))))]
+    sort!(roles;by=c->(c.broad,(level,c.point) in memory.points,c.features.shape_multiplicity,-length(c.support),c.point))
     fallback = coordinate_intervention(memory,level,obs.available_actions)
-    if !isempty(role) && (isnothing(fallback) || mod(confirmed_count,7) != 6)
-        followup = isnothing(agenda) ? nothing :
-            object_effect_followup(agenda,obs,context,role;groups,meters,condition_view)
-        if !isnothing(followup)
-            return (action=click_action(followup.candidate.point),probe=:representative,
-                candidate=followup.candidate,tests=followup.tests,goal=nothing,fallback=nothing,
-                effect_experiment=followup.purpose,reason="extend_observed_object_effect")
-        end
-        candidate = argmin(c->(c.broad,(level,c.point) in memory.points,c.features.shape_multiplicity,
-            -length(c.support),c.point),role)
-        return (action=click_action(candidate.point),probe=:representative,candidate,goal=nothing,
-            fallback=nothing,reason="probe_visible_object")
+    coordinate = if !isnothing(fallback)
+        point,index = fallback
+        role = findfirst(c->any(cell->(cell[1],cell[2]) == point,c.support),scene)
+        candidate = isnothing(role) ? nothing : scene[role]
+        (;action=click_action(point),probe=:coordinate,candidate,goal=nothing,fallback=index,
+            reason="distinguish_uncovered_coordinate")
     end
-    isnothing(fallback) && return nothing
-    point,index = fallback
-    role_index = findfirst(c->any(cell->(cell[1],cell[2]) == point,c.support),scene)
-    candidate = isnothing(role_index) ? nothing : scene[role_index]
-    return (action=click_action(point),probe=:coordinate,candidate,goal=nothing,
-        fallback=index,reason="distinguish_uncovered_coordinate")
+    !isnothing(coordinate) && mod(confirmed_count,7)==6 && push!(offers,coordinate)
+    if !isnothing(agenda)
+        for task in object_effect_followups(agenda,obs,context,roles;groups,meters,condition_view)
+            push!(offers,(action=click_action(task.candidate.point),probe=:representative,candidate=task.candidate,
+                task.tests,goal=nothing,fallback=nothing,effect_experiment=task.purpose,reason="extend_observed_object_effect"))
+        end
+    end
+    for candidate in roles
+        push!(offers,(action=click_action(candidate.point),probe=:representative,candidate,goal=nothing,
+            fallback=nothing,reason="probe_visible_object"))
+    end
+    !isnothing(coordinate) && mod(confirmed_count,7)!=6 && push!(offers,coordinate)
+    isodd(confirmed_count) && append!(offers,alternatives)
+    return offers
 end
+choose_intervention(args...;kwargs...) = first_offer(intervention_offers(args...;kwargs...))
 
 function executed_intervention(choice,scene,action)
     isnothing(choice) || return choice

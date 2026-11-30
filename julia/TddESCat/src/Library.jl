@@ -236,9 +236,12 @@ function verify_constructed_sources(rows,signature,entries)
     return true
 end
 
-function current_learning_library(directory)
+function learning_head(directory)
     pointer=joinpath(directory,"current.json")
-    head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+    return isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+end
+
+function current_learning_library(directory;head=learning_head(directory))
     job=get(head,"publication",nothing)
     current=isnothing(job) ? nothing : read_published_stitch(directory;publication=job)
     base=isnothing(current) ? LibrarySnapshot() : current.snapshot
@@ -268,7 +271,7 @@ end
 
 function publish_constructed_definitions!(directory,schemas,signature)
     isempty(schemas) && return current_learning_library(directory)
-    return with_run(directory) do store
+    return with_run(directory;wait=true) do store
         base=current_learning_library(store.public_dir)
         merged=deepcopy(signature)
         isnothing(base.signature) || merge_semantic_signature!(merged,base.signature)
@@ -372,7 +375,7 @@ function verify_published_stitch(bundle)
 end
 
 function publish_stitch!(directory, checkpoint; current_evidence,validate_consumer=nothing)
-    return with_run(directory) do store
+    return with_run(directory;wait=true) do store
         current = read_published_stitch(store.public_dir)
         head=current_learning_library(store.public_dir)
         global_base=head.snapshot
@@ -386,10 +389,24 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         end
         selected = Set(entry["stable_id"] for entry in checkpoint.entries)
         frozen = filter(entry->entry["stable_id"] in selected,global_base.entries)
-        frozen == checkpoint.entries || error("Frozen library dependencies differ from the current version")
+        function receipt(status;publication=nothing)
+            record_operation!("publications",status,length(checkpoint.entries)+length(global_base.entries)) do
+                (;job,frozen_version=checkpoint.manifest["library_base_version"],current_version=global_base.version,
+                    evidence=current_evidence,inputs=checkpoint.manifest["evidence_snapshot_id"],
+                    frozen=[(id=e["stable_id"],digest=semantic_hash(e)) for e in checkpoint.entries],
+                    current=[(id=e["stable_id"],digest=semantic_hash(e)) for e in global_base.entries],
+                    acquired=checkpoint.manifest,round=last(checkpoint.verified),publication,
+                    rechecked=!isnothing(validate_consumer))
+            end
+        end
+        if frozen != checkpoint.entries
+            receipt("changed_dependency")
+            error("Frozen library dependencies differ from the current version")
+        end
         if haskey(earlier,job)
             original = read_published_stitch(store.public_dir;publication=earlier[job])
             if !isnothing(validate_consumer) && validate_consumer(original) === false
+                receipt("rejected_consumer";publication=original.publication)
                 return nothing
             end
             return original.publication
@@ -414,7 +431,10 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         bytes = JSON.json(bundle)
         digest = content_hash(bytes)
         if !isnothing(validate_consumer)
-            validate_consumer(published_result(digest,bundle)) === false && return nothing
+            if validate_consumer(published_result(digest,bundle)) === false
+                receipt("rejected_consumer";publication=digest)
+                return nothing
+            end
             content_hash(JSON.json(bundle)) == digest || error("Consumer mutated the staged publication")
         end
         path = store_path(store, digest * ".json")
@@ -427,6 +447,7 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         current_head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
         current_head["publication"]=digest
         atomic_json(pointer,current_head)
+        receipt(haskey(bundle,"global_library") ? "published_rebased" : "published";publication=digest)
         return digest
     end
 end

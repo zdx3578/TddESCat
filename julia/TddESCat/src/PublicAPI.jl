@@ -23,7 +23,8 @@ end
 
 function public_request(client::PublicClient, method, path, body=nothing)
     if method == "GET"
-        path == "/api/games" || throw(ArgumentError("Unsupported public route"))
+        (path == "/api/games" || path isa String && occursin(r"^/api/scorecard/[A-Za-z0-9_-]+\z",path)) ||
+            throw(ArgumentError("Unsupported public route"))
     else
         method == "POST" && path isa String &&
             (path in (SCORECARD_OPEN, SCORECARD_CLOSE, RESET_ROUTE) ||

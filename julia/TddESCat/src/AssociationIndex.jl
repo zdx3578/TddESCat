@@ -459,7 +459,8 @@ function recall_associations(index,current)
         support = support_features(current.sample.before,current.binding.support)
         r = observed_orders(current,support)
         query(values) = query_orders(index.orders,[(value=v,) for v in values])
-        exact = Set(row["instance"] for row in query(r).rows)
+        all_axes = query(r)
+        exact = Set(row["instance"] for row in all_axes.rows)
         # This retrieval route deliberately uses the effect and the neighbor
         # condition across shapes. A missed/partial index still has the original
         # public action scan, including competing negative examples.
@@ -467,6 +468,13 @@ function recall_associations(index,current)
         ids = [id for (id,entry) in index.entries if entry.sample.action==action]
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
         sort!(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
+        record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
+            checkpoint = order_checkpoint(index.orders)
+            (;input=checkpoint,requests=[order_material(v) for v in r],known=all_axes.rows,
+                unknown=all_axes.unknown,missing=all_axes.missing,reads=sort!(all_axes.reads),
+                ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
+                query_event=current.sample.event_id,consumer="recall_associations")
+        end
         return [index.entries[id] for id in ids]
     end
 end

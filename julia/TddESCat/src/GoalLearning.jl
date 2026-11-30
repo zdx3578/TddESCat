@@ -269,11 +269,14 @@ function settle_public_goal!(note,action,previous,next,event)
     executed = get(note,"operation",nothing)
     query = goal["preparation"]
     advanced = next.state == "WIN" || next.levels_completed > previous.levels_completed
+    local_window=query_window(receipt_query_boundary(previous,next),:final,-1;global_extent=true)
     status = if executed == "apply_public_goal_producer" && action == goal["goal_action"]
         advanced ? :public_goal_observed : :no_immediate_advancement
     elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal")
         frame = last(next.frames)
-        if query.kind == :interface_query
+        if !local_window.readable
+            :preparation_unknown
+        elseif query.kind == :interface_query
             answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"]))
             answer==proven ? :preparation_observed : answer==disproven ? :preparation_absent : :preparation_unknown
         elseif query.kind == :template_membership
@@ -292,5 +295,5 @@ function settle_public_goal!(note,action,previous,next,event)
         return
     end
     note["public_goal_feedback"] = (;scope=goal["definition"],event,action,query_status=status,
-        observed_advance=advanced,terminal=next.state,window=:this_receipt)
+        observed_advance=advanced,terminal=next.state,binding_window=local_window,window=:this_receipt)
 end

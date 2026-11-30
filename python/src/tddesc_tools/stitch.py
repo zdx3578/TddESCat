@@ -141,7 +141,7 @@ def verified_search_exit(public, output, frozen, contracts):
         raise ValueError("Worker summary differs from the frozen input, dependencies or build")
     metrics = json.loads(public_bytes(public, output / "metrics.json"))
     code, reason = metrics["exit_code"], summary["termination_reason"]
-    if metrics["stop_reason"] != reason or type(code) is not int:
+    if metrics["stop_reason"] != reason or type(code) is not int or code not in (0, 10, 20, 21, 22, 23):
         raise ValueError("Worker exit differs from its summary")
     parent = None
     last_result = None
@@ -162,12 +162,15 @@ def verified_search_exit(public, output, frozen, contracts):
             last_result["parent_checkpoint_sha256"], last_result["round_committed"]) != (
                 manifest["job_id"], digest, index, parent, True):
             raise ValueError("Committed result differs from its round")
+        if not all(last_result[k] is True for k in ("apply_complete", "match_support_exact", "saturation_complete", "search_exhausted")):
+            raise ValueError("Committed round did not exhaust its declared search")
         parent = hashlib.sha256(blob).hexdigest()
     last = {"round_index": count, "sha256": parent} if count else None
     if (summary["last_checkpoint"] != last or (output / f"round-{count + 1:06}" / "manifest.json").is_file()):
         raise ValueError("Worker summary refers to a different committed frontier")
     fixed = reason == "verified_compression_fixed_point"
-    if (summary["fixed_point"] != fixed or (fixed and not (manifest["input_scope_complete"] and
+    if (summary["accepted_definitions"] != (len(last_result["definitions"]) if last_result else 0)
+            or summary["fixed_point"] != fixed or (fixed and not (manifest["input_scope_complete"] and
             last_result and last_result["round_outcome"] == "no_positive_gain" and summary["search_rounds"] == count))
             or (reason == "no_eligible_corpus" and manifest["program_count"] != 0)
             or (code == 0) != (fixed or reason == "no_eligible_corpus") or (code == 10 and not count)):

@@ -107,10 +107,10 @@ def public_settings(root, config, data, *, recovery=False):
     return tuple(paths)
 
 
-def _solver_arguments(root, runtime, config, public, data, *, recovery):
+def _solver_arguments(root, runtime, config, public, data, *, recovery, resume=False):
     solver = julia_command(
         root, runtime, root / "scripts/run.jl", "--supervised",
-        *(["--recover-learning"] if recovery else []),
+        *(["--recover-learning"] if recovery else ["--resume-online"] if resume else []),
         "--config", str(config), "--public-dir", str(public),
     )
     if data.get("compute") and not recovery:
@@ -238,7 +238,8 @@ def process_jobs(
             continue
         if not (job / "input/manifest.json").is_file():
             continue
-        if (job / "worker-status.json").exists() or (job / "assessment.json").exists():
+        previous_status = job / "worker-status.json"
+        if (job / "assessment.json").exists() and not previous_status.exists():
             continue
         serviced.add(job.name)
         if not (
@@ -264,6 +265,14 @@ def process_jobs(
             handoff = search_obligation_handoff(public, job, frozen, contracts)
             if handoff:
                 identity["obligation_handoff"] = handoff
+            if previous_status.is_file():
+                status = json.loads(public_bytes(public, previous_status))
+                if ((status["binary_sha256"], status["policy_sha256"]) != (worker_sha, policy_sha)
+                        or status.get("frozen_search", identity) != identity):
+                    raise ValueError("A prior worker status refers to a different frozen job")
+                if status["code"] in (0, 10) and verified_search_exit(public, output, frozen, contracts)[0] != status["code"]:
+                    raise ValueError("A prior worker status conflicts with its committed output")
+                continue
             if deferred.is_file():
                 row = json.loads(public_bytes(public, deferred))
                 if ((row["manifest"], row["binary"], row["policy"]) != (digest, worker_sha, policy_sha)
@@ -293,6 +302,11 @@ def process_jobs(
                 )
         except Exception as exc:
             failure = f"{type(exc).__name__}: {exc}"
+            if previous_status.is_file():
+                write_public_bytes(public, job / "worker-recovery-conflict.json", json.dumps({
+                    "identity": identity, "reason": failure,
+                }).encode())
+                raise
         if failure is None and stop_requested is not None and stop_requested() and code != 0:
             # The public solver ended with a persisted backlog. Its worker may
             # have exited between checkpoints. Keep both the input and the
@@ -326,6 +340,14 @@ def supervisor_liveness(public, state, *, recovery):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if recovery:
             previous = json.loads(public_bytes(public, public / "supervision.json"))
+            source = previous.get("interrupted_supervision") if (previous.get("launch_mode")=="offline_recovery" or
+                    previous.get("launch_mode")=="online_resume" and previous.get("state")=="BLOCKED") else None
+            if source is None:
+                source = {k:previous.get(k) for k in ("state","supervisor_pid","launcher_pid","config_sha256","launch_mode")}
+            state["interrupted_supervision"] = source
+            if state.get("launch_mode") == "online_resume":
+                if source["state"] == "FINISHED" or (public / "public-run.json").exists():
+                    raise ValueError("The recorded public session has already finished")
             if any(
                 previous[key] != state[key]
                 for key in ("config_sha256", "engine_identity", "policy_sha256", "learning_build")
@@ -342,6 +364,18 @@ def supervisor_liveness(public, state, *, recovery):
             if identity.exists():
                 raise ValueError("The native run already has a private supervision receipt")
             persist_private(identity, frozen)
+        if state.get("launch_mode") == "online_resume":
+            stamp = uuid4().hex
+            directory = public.parent / "private/online-resumes"
+            directory.mkdir(mode=0o700, exist_ok=True)
+            commands = sorted((public / "commands").glob("*.json"))
+            last = json.loads(public_bytes(public,commands[-1])) if commands else {}
+            record = {"resume_id":stamp,"interrupted":state["interrupted_supervision"],
+                      "supervisor":state["supervisor_pid"],"config_sha256":frozen["config_sha256"],
+                      "native_access_sha256":sha256(public_bytes(public,public/"native-access.json")).hexdigest(),
+                      "last_command":last.get("command_id"),"last_completion":last.get("completion")}
+            persist_private(directory / (stamp+".json"),record)
+            state["resume_id"] = stamp
         atomic_json(public / "supervision.json", state)
         try:
             yield
@@ -351,7 +385,8 @@ def supervisor_liveness(public, state, *, recovery):
             raise
 
 
-def supervise(root, config, public, *, expected_paths=None, recovery=False, service_pid=None):
+def supervise(root, config, public, *, expected_paths=None, recovery=False, resume=False, service_pid=None):
+    existing = recovery or resume
     runtime = runtime_paths(root)
     public = host_public(runtime, public)
     data = tomllib.loads(config.read_text(encoding="utf-8"))
@@ -361,7 +396,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
     if not public.is_dir():
         raise NativeAccessUnavailable(f"Missing provisioned native public run directory: {public}")
     url = data["environment"]["base_url"].rstrip("/")
-    if not recovery and not (public / "native-access.json").is_file():
+    if not existing and not (public / "native-access.json").is_file():
         if url.startswith("https://"):
             proof = remote_access_evidence(root, runtime, url, public)
         else:
@@ -369,7 +404,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
         atomic_json(public / "native-access.json", proof)
     private_identity = public.parent / "private/native-supervision.json"
     config_sha = sha256(config.read_bytes()).hexdigest()
-    if recovery and (not private_identity.is_file() or json.loads(private_identity.read_bytes())["config_sha256"] != config_sha):
+    if existing and (not private_identity.is_file() or json.loads(private_identity.read_bytes())["config_sha256"] != config_sha):
         raise ValueError("Frozen recovery config differs from the coordinator's private original")
     binary = (config.parent / data["learning"]["engine"]).resolve()
     compute = compute_paths(config, data, root=root)
@@ -404,7 +439,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
         for value in (solver_memory, hard_memory)
     ):
         raise ValueError("Invalid hard memory cap")
-    if recovery:
+    if existing:
         if not (public / "learning/session.json").is_file():
             raise ValueError("No recorded learning session to recover")
     elif (public / "commands").exists() or (public / "supervision.json").exists():
@@ -427,6 +462,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
         "solver_uid": account["uid"],
         "solver_gid": account["gid"],
         "supervisor_pid": os.getpid(),
+        "launch_mode": "online_resume" if resume else "offline_recovery" if recovery else "fresh",
         "binary_sha256": worker_sha,
         "engine_identity": identity,
         "solver_source_sha256": build["source_sha256"],
@@ -442,10 +478,10 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
         prefix = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
                   *(["-p", f"MemoryMax={solver_memory}"] if solver_memory else []),
                   "-p", "MemorySwapMax=0", "-p", "TasksMax=128", "--"]
-    command = _solver_arguments(root, runtime, config, public, data, recovery=recovery)
+    command = _solver_arguments(root, runtime, config, public, data, recovery=recovery, resume=resume)
     with (
-        supervisor_liveness(public, state, recovery=recovery),
-        public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if recovery else "xb") as log,
+        supervisor_liveness(public, state, recovery=existing),
+        public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
         native_process(runtime, "solver", command, cwd=public, memory=None if unit else solver_memory,
                        cgroup_command=prefix, stdout=log, stderr=subprocess.STDOUT) as solver,
     ):
@@ -484,7 +520,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, serv
                 signal.signal(signal.SIGTERM, handler)
         code = solver.wait()
         state.update(
-            state="FINISHED" if code == 0 else "FAILED",
+            state="FINISHED" if code == 0 else "BLOCKED" if resume and code==SUPERVISOR_BLOCKED else "FAILED",
             code=code,
             jobs=sorted(
                 path.parent.name
@@ -499,11 +535,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--public-dir", type=Path)
-    parser.add_argument("--recover-learning", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--recover-learning", action="store_true")
+    modes.add_argument("--resume-online", action="store_true", help="continue the original open scorecard from its confirmed prefix")
     parser.add_argument("--service-pid", type=int, help="verified original local service for a fresh public session")
     args = parser.parse_args()
-    if args.recover_learning and args.public_dir is None:
-        parser.error("--recover-learning requires --public-dir")
+    if (args.recover_learning or args.resume_online) and args.public_dir is None:
+        parser.error("Recovery and resumption require --public-dir")
     root = Path(__file__).resolve().parents[3]
     config = args.config.resolve()
     if args.public_dir is None:
@@ -512,12 +550,12 @@ def main():
         public = run_root / (data["run_name"] + "-" + uuid4().hex) / "public"
     else:
         public = args.public_dir.resolve()
-    if not args.recover_learning:
+    if not (args.recover_learning or args.resume_online):
         if public.name != "public":
             parser.error("The configured public directory must be the public subdirectory of its case")
         prepare_native_case(root, runtime_paths(root), public.parent)
     print(public, flush=True)
-    return supervise(root, config, public, recovery=args.recover_learning, service_pid=args.service_pid)
+    return supervise(root, config, public, recovery=args.recover_learning, resume=args.resume_online, service_pid=args.service_pid)
 
 
 if __name__ == "__main__":

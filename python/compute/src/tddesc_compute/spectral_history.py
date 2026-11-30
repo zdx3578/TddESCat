@@ -8,19 +8,23 @@ import numpy as np
 
 
 def spectral_history(episodes, counterexamples=()):
-    # Each held-out episode is disjoint from all events used to select a test.
-    # Once a future counterexample is *used* to create a test, retire that
-    # entire episode from the independent evaluation of this new realization.
-    cut = max(1, len(episodes)*4//5)
     witnesses = set(counterexamples)
-    training, validation = [], []
-    for index,ep in enumerate(episodes):
-        (training if index<cut or any(s["event"] in witnesses for s in ep["steps"]) else validation).append(ep)
+    events = {s["event"] for ep in episodes for s in ep["steps"]}
+    if not witnesses <= events:
+        raise ValueError("A history counterexample has no recorded intervention")
+    # An older unused episode cannot validate a test discovered from a later one.
+    last_witness = max((i+1 for i,ep in enumerate(episodes) if
+                        any(s["event"] in witnesses for s in ep["steps"])),default=0)
+    cut = max(1, len(episodes)*4//5, last_witness)
+    training, validation = episodes[:cut], episodes[cut:]
+    origin=training[0]["origin"] if training else None
+    root=digest(["controlled-history-prefix",origin])
     tests = {}
     prefix_outputs = {}
     for episode in training:
         symbols=[]
         actions=[]
+        prefixes=[root]
         for step in episode["steps"]:
             a,o,e=step["input"],step["output"],step["event"]
             actions.append(a)
@@ -35,7 +39,8 @@ def spectral_history(episodes, counterexamples=()):
                     candidate=tuple(symbols[-size:])
                     if candidate not in tests:
                         source={"selection":"frozen_history_conflict" if e in witnesses else "observed_prefix_disagreement",
-                                "counterexample":e,"events":[s["event"] for s in episode["steps"][len(symbols)-size:len(symbols)]]}
+                                "counterexample":e,"prefix":prefixes[-size],
+                                "events":[s["event"] for s in episode["steps"][len(symbols)-size:len(symbols)]]}
                         if conflict:
                             source["other_event"]=previous[1]
                         tests[candidate]=source
@@ -44,6 +49,7 @@ def spectral_history(episodes, counterexamples=()):
                 adjacent=tuple(symbols[-2:])
                 tests.setdefault(adjacent,{"selection":"measured_shifted_test",
                                           "events":[seq["event"] for seq in episode["steps"][len(symbols)-2:len(symbols)]]})
+            prefixes.append(digest([prefixes[-1],a,o]))
     columns=sorted(tests)
     singles=[q[0] for q in columns if len(q)==1]
     # Shifted blocks need joint observations of (a,o) followed by the full
@@ -52,8 +58,6 @@ def spectral_history(episodes, counterexamples=()):
     lengths=sorted({len(word) for word in column_words}|{len(word)+1 for word in column_words})
     cells=defaultdict(lambda:defaultdict(dict))
     truncated=defaultdict(list)
-    origin=training[0]["origin"] if training else None
-    root=digest(["controlled-history-prefix",origin])
     prefix_nodes={root:(None,None)}
     for ep in training:
         seq=ep["steps"]
@@ -105,6 +109,28 @@ def spectral_history(episodes, counterexamples=()):
             "validation_events":[s["event"] for ep in validation for s in ep["steps"]],
             "origin":origin,"prefix_root":root,"tests":[{"steps":[list(p) for p in q],"source":tests[q]} for q in columns],
             "matrix":matrix,"absent_cell":"unmeasured"}
+    # Reuse the frozen counterexample test on the same initial history in
+    # later episodes. A different commanded string is outside the opportunity.
+    originating=defaultdict(list)
+    followups={}
+    for j,q in enumerate(columns):
+        if "counterexample" in tests[q]:
+            originating[tests[q]["prefix"],q[0][0]].append((j,q))
+            followups[j]={"column":j,"prefix":tests[q]["prefix"],"matched":[],"mismatched":[],"incomplete":[]}
+    for ep in validation:
+        prefix=root
+        seq=ep["steps"]
+        for i,s in enumerate(seq):
+            for j,q in originating.get((prefix,s["input"]),()):
+                window=seq[i:i+len(q)]
+                if any(t["input"]!=pair[0] for t,pair in zip(window,q)):
+                    continue
+                verdict="incomplete" if len(window)<len(q) else "matched" if all(t["output"]==pair[1]
+                    for t,pair in zip(window,q)) else "mismatched"
+                followups[j][verdict].append([t["event"] for t in window])
+            prefix=digest([prefix,s["input"],s["output"]])
+    result["future_test_followups"]=list(followups.values())
+    result["construction_episode_count"]=len(training)
     def probability(p,q):
         return measure(p,q)["observed_probability"]
     eligible=[q for q in columns if probability(root,q) is not None]
@@ -122,19 +148,32 @@ def spectral_history(episodes, counterexamples=()):
     omega=vt[:rank,0]
     ops={}
     blocked={}
-    result.update(rank=rank,rank_tolerance=tol,singular_values=singular.tolist())
+    result.update(rank=rank,rank_tolerance=tol,singular_values=singular.tolist(),
+                  observation_basis=vt[:rank].tolist(),shifted_support=[])
     for a,o in singles:
         source,shifted=[],[]
+        observed_prefixes=[]
+        missing=[]
         for i,p in enumerate(basis):
             actual=[probability(p,((a,o),)),*(probability(p,((a,o),)+q) for q in eligible)]
-            if all(v is not None for v in actual):
+            unknown=[j for j,v in enumerate(actual) if v is None]
+            if unknown:
+                missing.append({"prefix":p,"missing":unknown})
+            else:
                 source.append(coordinates[i])
-                shifted.append(np.asarray(actual)@vt[:rank].T)
-        if not source or np.linalg.matrix_rank(source)<rank:
+                shifted.append(actual)
+                observed_prefixes.append(p)
+        observed_rank=int(np.linalg.matrix_rank(source)) if source else 0
+        detail={"symbol":[a,o],"prefixes":observed_prefixes,"missing":missing,"rank":observed_rank}
+        result["shifted_support"].append(detail)
+        if observed_rank<rank:
             blocked[a]="missing_measured_shifted_tests"
             continue
-        op=np.linalg.lstsq(source,shifted,rcond=None)[0]
-        if not np.allclose(np.asarray(source)@op,shifted,atol=1e-8,rtol=1e-8):
+        observed=np.asarray(shifted)
+        op=np.linalg.lstsq(source,observed@vt[:rank].T,rcond=None)[0]
+        reconstructed=np.asarray(source)@op@vt[:rank]
+        detail["closure_residual"]=float(np.max(np.abs(reconstructed-observed)))
+        if not np.allclose(reconstructed,observed,atol=1e-8,rtol=1e-8):
             blocked[a]="observed_test_basis_not_closed"
             continue
         ops[a,o]=op

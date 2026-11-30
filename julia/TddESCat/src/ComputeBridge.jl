@@ -86,8 +86,21 @@ end
 compute_has_value(row) = row.execution_status == "completed" && row.completeness == "complete" &&
     row.semantic_status in ("available","true","false","model_result") && !isnothing(row.value)
 
+function bounded_wire_size(value)
+    value isa AbstractString && return max(1,cld(ncodeunits(value),32))
+    xs = value isa AbstractDict || value isa NamedTuple ? values(value) :
+        value isa AbstractArray || value isa Tuple ? value : nothing
+    isnothing(xs) && return 1
+    n = 1
+    for x in xs
+        n += bounded_wire_size(x)
+        n <= 4096 || break
+    end
+    return n
+end
+
 function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing;evidence_cutoff=snapshot)
-    return lock(worker.lock) do
+    response = lock(worker.lock) do
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
         if !isnothing(worker.capabilities) && operation ∉ worker.capabilities["operations"]
@@ -122,6 +135,15 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             return unavailable_computation("failed",scope,sprint(showerror,e))
         end
     end
+    if !isnothing(OPERATION_RECEIPTS[])
+        # The live adapter still returns the exact original response. The
+        # recorder samples completed and failed transactions separately.
+        work = () -> bounded_wire_size((payload,response.value))
+        record_operation!("compute",operation * "-" * response.execution_status,work) do
+            (;operation,input=isnothing(payload) ? Dict{String,Any}() : payload,response,backend=worker.pin)
+        end
+    end
+    return response
 end
 
 function Base.close(worker::ComputeWorker)

@@ -336,11 +336,11 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
     episodes = NamedTuple[]
     features = Dict{String,Set{String}}()
     continuity = Dict{Tuple{Int,Int},Bool}()
-    atom_features = Dict{String,Dict{String,NamedTuple}}()
+    atom_features = Dict{String,NamedTuple}()
     role_features = Dict{Tuple{String,Int},Any}()
     function scene(ref)
         isnothing(solver) && return policy_features!(features,trace,ref)
-        return get!(() -> policy_scene_atoms(trace.by_ref[ref]),atom_features,ref)
+        return get!(() -> (;atoms=policy_scene_atoms(trace.by_ref[ref]),bindings=(),event=ref),atom_features,ref)
     end
     before(index) = scene(agenda.samples[index].effects.before_id)
     after(index) = scene(relation_ref(agenda.samples[index]))
@@ -350,7 +350,8 @@ function policy_episodes(agenda,entries;solver=nothing,snapshot="trajectory")
             return scene(ref)
         end
         return get!(role_features,(ref,previous)) do
-            policy_role_context(trace.by_ref[ref],witnessed_policy_ports(agenda.samples[previous]);suggest=true)
+            observed=policy_role_context(trace.by_ref[ref],witnessed_policy_ports(agenda.samples[previous]);suggest=true)
+            observed isa NamedTuple ? merge(observed,(;event=ref)) : (;atoms=observed,bindings=(),event=ref)
         end
     end
     distinguish(a,b) = isnothing(solver) ? separating_feature(a,b) : typed_policy_guard(solver,a,b,snapshot)
@@ -548,6 +549,7 @@ mutable struct RelationPolicyCursor
     max_lookback::Int
     loop_states::Set{Tuple{String,String}}
     purpose::Union{Nothing,NamedTuple}
+    blocked::Union{Nothing,NamedTuple}
 end
 
 function preparation_lookback(node)
@@ -564,11 +566,22 @@ end
 
 RelationPolicyCursor(policy) = RelationPolicyCursor(policy,
     [(node=policy.body["tree"],iteration=0,shared=Any[])],String[],Any[],Vector{Any}[],
-    get(()->preparation_lookback(policy.body["tree"]),policy.body,"preparation_lookback"),Set{Tuple{String,String}}(),nothing)
+    get(()->preparation_lookback(policy.body["tree"]),policy.body,"preparation_lookback"),Set{Tuple{String,String}}(),nothing,nothing)
+
+copy_policy_cursor(cursor) = RelationPolicyCursor(cursor.policy,copy(cursor.pending),copy(cursor.observed),
+    copy(cursor.outputs),copy(cursor.output_history),cursor.max_lookback,copy(cursor.loop_states),cursor.purpose,cursor.blocked)
 
 function peek_relation_instruction(cursor,scene)
-    candidate = RelationPolicyCursor(cursor.policy,copy(cursor.pending),copy(cursor.observed),
-        copy(cursor.outputs),copy(cursor.output_history),cursor.max_lookback,copy(cursor.loop_states),cursor.purpose)
+    candidate = copy_policy_cursor(cursor)
+    if !isnothing(candidate.blocked)
+        problem = candidate.blocked
+        if problem.reason != :next_action_unavailable || !(scene isa PublicObservation) ||
+                scene.state != "NOT_FINISHED" || scene.levels_completed != problem.level ||
+                problem.action ∉ scene.available_actions
+            return (;cursor=candidate,instruction=nothing,branches=NamedTuple[],status=problem.reason)
+        end
+        candidate.blocked = nothing
+    end
     result = next_relation_instruction!(candidate,scene)
     return merge(result,(;cursor=candidate))
 end
@@ -588,7 +601,7 @@ function next_relation_instruction!(cursor,scene)
         elseif kind == "RelationBranch"
             yes = relation_predicate(first(children)["layout"],scene,cursor.outputs)
             isnothing(yes) && return (;instruction=nothing,branches,status=:unknown_guard)
-            push!(branches,(control=:branch,outcome=yes))
+            push!(branches,(control=:branch,outcome=yes,guard_ref=semantic_hash(first(children))))
             shared = haskey(layout,"shared_by_branch") ?
                 layout["shared_by_branch"][yes ? 1 : 2] : instruction.shared
             outputs = haskey(layout,"outputs_by_branch") ?
@@ -597,7 +610,7 @@ function next_relation_instruction!(cursor,scene)
         elseif kind == "RelationRepeat"
             yes = relation_predicate(first(children)["layout"],scene,cursor.outputs)
             isnothing(yes) && return (;instruction=nothing,branches,status=:unknown_guard)
-            push!(branches,(control=:repeat,outcome=yes,iteration=instruction.iteration))
+            push!(branches,(control=:repeat,outcome=yes,iteration=instruction.iteration,guard_ref=semantic_hash(first(children))))
             yes || continue
             context = scene isa PublicObservation ? relation_context(scene) : content_hash(vec(scene))
             guard_scope = (semantic_hash(node),context)
@@ -1027,7 +1040,9 @@ end
 
 function policy_interface_gap(cursor,obs,decision,agenda)
     next = peek_relation_instruction(cursor,obs)
-    gap = if next.status == :task
+    gap = if !isnothing(next.cursor.blocked)
+        merge(next.cursor.blocked,(;truth=:unknown))
+    elseif next.status == :task
         something(policy_port_conflict(cursor,next.instruction,agenda,decision.groups),
             (;truth=:unknown,reason=:unbound_next_task))
     else
@@ -1187,18 +1202,18 @@ function policy_advancement_purpose(candidate,ends,agenda,obs,decision)
 end
 
 function policy_comparison_purpose(proposal,relation,agenda,obs,context)
-    if !isnothing(relation) && proposal.action == relation.action && relation.intent in
-            (:establish_preparation,:test_delayed_effect,:test_history_response,:distinguish_changed_context,
-                :test_concrete_effect)
-        same_effect = if isempty(relation.tests)
+    for offered in as_offers(relation)
+        proposal.action == offered.action && offered.intent in (:establish_preparation,:test_delayed_effect,
+            :test_history_response,:distinguish_changed_context,:test_concrete_effect) || continue
+        same_effect = if isempty(offered.tests)
             proposal.obligation.wait
         else
             all(wanted->any(test->test.key == wanted.key && test.expected == wanted.expected,proposal.tests),
-                relation.tests)
+                offered.tests)
         end
         if same_effect
-            purpose = (;kind=:distinguish_relation,comparison=relation.intent,relation=relation.obligation)
-            return (;purpose,reads=relation.reads)
+            purpose = (;kind=:distinguish_relation,comparison=offered.intent,relation=offered.obligation)
+            return (;purpose,reads=offered.reads)
         end
     end
     history = relation_history_key(agenda,context,agenda.previous)
@@ -1369,6 +1384,18 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
 
     choices = [policy for policy in Iterators.reverse(policies) if haskey(policy.body,"tree") &&
         (policy.body["scope"],context) ∉ attempted]
+    # Other exploration can make a previously unavailable continuation legal.
+    # Resume only a still-published policy with the source instance's own ports.
+    if isnothing(cursor) || !isnothing(cursor.blocked)
+        for (_,obligation) in sort!(collect(agenda.policy_obligations);by=first)
+            obligation.reason==:next_action_unavailable || continue
+            pending=obligation.cursor
+            any(p->p.publication==pending.policy.publication && p.definition==pending.policy.definition &&
+                p.body["scope"]==pending.policy.body["scope"],policies) || continue
+            resumed=ready(pending)
+            isnothing(resumed) || return resumed
+        end
+    end
     if !isnothing(cursor)
         current = ready(cursor)
         isnothing(current) && return nothing
@@ -1428,45 +1455,83 @@ function observed_policy_port(effects,fragment)
     return length(matches) == 1 && !isempty(only(matches)) ? only(matches) : nothing
 end
 
+function policy_claim_result(public_outcome,waited,advanced,unchanged,result)
+    public_outcome=="advancement" && return advanced ? :established : :refuted
+    waited && return unchanged ? :established : :refuted
+    return result in (:established,:refuted) ? result : :unresolved
+end
+
 function confirm_relation_policy!(selection,agenda,feedback,after)
-    cursor = selection.cursor
+    # Settlement may be replayed against the same frozen selection.
+    cursor = copy_policy_cursor(selection.cursor)
     row = last(agenda.samples)
+    event = relation_ref(row)
+    task = selection.proposal
     check_precondition = isempty(cursor.observed) && !isnothing(cursor.purpose) &&
         cursor.purpose.kind == :enable_policy_action
-    push!(cursor.observed,relation_ref(row))
-    task = selection.proposal
-    success = if get(task.obligation,:public_outcome,nothing) == "advancement"
-        row.advanced
-    elseif task.obligation.wait
-        row.unchanged
-    else
-        !isnothing(feedback.feedback) && feedback.feedback.result == :established
+    event in cursor.observed && error("Policy receipt was already consumed before this selection")
+    task.action == row.effects.action || error("Policy selection and confirmed action differ")
+    if !isempty(cursor.observed)
+        key=(cursor.policy.definition,last(cursor.observed))
+        deferred=get(agenda.policy_obligations,key,nothing)
+        if !isnothing(deferred) && deferred.reason==:next_action_unavailable
+            delete!(agenda.policy_obligations,key)
+        end
     end
-    if check_precondition && !row.advanced
-        success &= cursor.purpose.action in after.observation.available_actions
+    push!(cursor.observed,event)
+    result = isnothing(feedback) ? nothing : feedback.feedback
+    tests = isnothing(result) ? NamedTuple[] : result.tests
+    claim = policy_claim_result(get(task.obligation,:public_outcome,nothing),task.obligation.wait,
+        row.advanced,row.unchanged,isnothing(result) ? nothing : result.result)
+    outputs = Any[]
+    if !isempty(tests)
+        # A competing producer's match does not establish another producer's
+        # role. Preserve only uniquely witnessed values shared by viable rows.
+        viable = [i for i in eachindex(tests) if tests[i].status != :refuted]
+        width = maximum((length(task.tests[i].fragments) for i in viable);init=0)
+        for slot in 1:width
+            matches = map(viable) do i
+                parts = task.tests[i].fragments
+                slot <= length(parts) || return nothing
+                part = parts[slot]
+                isnothing(part) && return nothing
+                get(tests[i].judgments,scope_key(part),"unknown") == "supported" || return nothing
+                return observed_policy_port(row.effects,part)
+            end
+            push!(outputs,!isempty(matches) && all(==(first(matches)),matches) ? first(matches) : nothing)
+        end
     end
-    experiment_after = row.state == "NOT_FINISHED" && !row.advanced ? relation_ref(row) : nothing
-    if !success || row.state == "GAME_OVER"
+    save_policy_outputs!(cursor,outputs)
+    experiment_after = row.state=="NOT_FINISHED" && !row.advanced ? event : nothing
+    ports = [(producer=t.producer,status=t.status,queries=t.judgments) for t in tests]
+    claim_scope = (;event,action=task.action,definition=cursor.policy.definition,claim,ports,
+        outputs=[isnothing(value) ? nothing : semantic_hash(value) for value in outputs])
+    answer(next,result;branches=NamedTuple[],experiment=experiment_after,preparation=nothing) =
+        (;cursor=next,result,branches,experiment_after=experiment,claim_scope,preparation)
+    if claim == :refuted
         if !isnothing(cursor.purpose) && cursor.purpose.kind==:test_policy_precondition &&
                 haskey(task.obligation,:role_reads)
             push!(agenda.checked_effects,(:policy_precondition,cursor.purpose.trial,action_key(task.action)))
         end
-        return (;cursor=nothing,result=:withdrawn,branches=NamedTuple[],experiment_after)
+        return answer(nothing,:withdrawn)
     end
-    row.advanced && return (;cursor=nothing,result=:stopped_at_public_advance,branches=NamedTuple[],experiment_after)
-    outputs = if isempty(task.tests)
-        []
-    else
-        [observed_policy_port(row.effects,part) for part in first(task.tests).fragments]
+    row.advanced && return answer(nothing,:stopped_at_public_advance)
+    row.state in ("WIN","GAME_OVER") && return answer(nothing,:stopped_at_terminal)
+    if claim == :unresolved
+        cursor.blocked = (;reason=:unobserved_policy_query,event,ports)
+        agenda.policy_obligations[(cursor.policy.definition,event)]=(;reason=cursor.blocked.reason,cursor,claim_scope)
+        return answer(cursor,:confirmed_waiting_observation;preparation=cursor.blocked)
+    elseif check_precondition && cursor.purpose.action ∉ after.observation.available_actions
+        cursor.blocked = (;reason=:next_action_unavailable,event,action=cursor.purpose.action,level=row.level)
+        agenda.policy_obligations[(cursor.policy.definition,event)]=(;reason=cursor.blocked.reason,cursor,claim_scope)
+        return answer(cursor,:waiting_for_preparation;preparation=cursor.blocked)
     end
-    save_policy_outputs!(cursor,outputs)
-    # Peek through zero-action control nodes only after the receipt.
     next = peek_relation_instruction(cursor,after.observation)
     if next.status == :task
         push!(next.cursor.pending,next.instruction)
-        return (;cursor=next.cursor,result=:continue,branches=next.branches,experiment_after=nothing)
+        return answer(next.cursor,:continue;branches=next.branches,experiment=nothing)
     elseif next.status in (:unknown_guard,:unresolved_repeat_progress)
-        return (;cursor,result=next.status,branches=next.branches,experiment_after)
+        return answer(cursor,next.status;branches=next.branches)
     end
-    return (;cursor=nothing,result=next.status,branches=next.branches,experiment_after)
+    return answer(nothing,next.status;branches=next.branches)
 end

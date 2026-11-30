@@ -143,11 +143,22 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if (proof != frozen.get("control-proof-"+ref) or proof["before_ref"] != event["before_ref"] or
                 proof["action"] != event["action"] or proof["question"] != choice.get("question") or
                 proof["consumer"] != choice.get("source") or choice.get("control") is not True or
+                (proof["kind"]=="effect" and "qualification" in q and
+                 (proof.get("qualification")!=q["qualification"] or proof.get("definition")!=q["definition"])) or
                 any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window"))):
             raise ValueError("Control proof differs from the winning proposal or its frozen prediction")
         adopted.add(ref)
     if any(frozen.get("question-"+c["question"])!=c for c in decision.get("question_contracts",())):
         raise ValueError("Served question differs from its pre-command contract")
+    for c in decision.get("question_contracts",()):
+        model=c.get("model")
+        if model:
+            name=model["kind"]+"_prediction"
+            forecast=decision.get(name) or {}
+            if (forecast.get("digest")!=model["digest"] or forecast.get("model_ref")!=model["model_ref"] or
+                    frozen.get(name)!=model["digest"] or forecast.get("before_ref")!=event["before_ref"] or
+                    forecast.get("action")!=event["action"]):
+                raise ValueError("Scientific question lost its pre-dispatch model prediction")
     facts = []
     for row in check.get("effect_query_checks", []):
         q = queries[row["query_ref"]]
@@ -156,6 +167,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         pre = frozen.get("claim-"+ref, {})
         if (ref != q["query_ref"] or q["action"] != event["action"] or q["before_ref"] != event["before_ref"] or
                 q["definition_version"] != row["definition_version"] or q["semantic_digest"] != row["semantic_digest"] or
+                ("qualification" in q and (pre.get("qualification")!=q["qualification"] or row.get("qualification")!=q["qualification"])) or
                 any(pre.get(k) != q[k] for k in ("value","holds","channel","definition_version","before_ref","phase","window"))):
             raise ValueError("Query changed between forecast and receipt")
         if row["status"] not in ("supported","refuted") or q["guard"] != "proven" or q["window"] != "final":
@@ -178,6 +190,8 @@ def revision_witnesses(events):
                         "old_definition":change["withdrawn"],"new_definition":row["version"],
                         "adopted_query":row["ref"],"new_action":event["action"],"confirmed_successor":event["event"]})
             if row["status"] == "supported":
+                if not row["adopted"]:
+                    continue
                 sources.setdefault(key, []).append({**row,"event":event["event"],"level":event["level"]})
                 continue
             for change in event["revisions"]:
@@ -251,6 +265,80 @@ def check_ledger(decision, check, event, prior, response, preceding_pending):
     if pending != set(settled["after"]):
         raise ValueError("Unanswered scientific question lost across confirmed receipt")
     return pending
+
+
+def original_play_counts(prefix):
+    plays = []
+    for event, packet in prefix:
+        fresh = event["action"]["id"] == 0 and (not plays or packet.get("full_reset") is True)
+        if fresh:
+            plays.append({"game":packet["game_id"],"guid":packet["guid"],"actions":0,"resets":0})
+        elif not plays or plays[-1]["guid"]!=packet["guid"] or plays[-1]["game"]!=packet["game_id"]:
+            raise ValueError("Resumption crosses an unobserved game or play")
+        else:
+            reset = event["action"]["id"] == 0
+            if reset and packet.get("full_reset") is not False:
+                raise ValueError("Ambiguous public RESET in resumed prefix")
+            plays[-1]["actions"] += 1
+            plays[-1]["resets"] += int(reset)
+        plays[-1].update(state=packet["state"],level=packet["levels_completed"])
+    return plays
+
+
+def confirmed_resumptions(public, ledger_events, obligations, paths):
+    def blob(ref):
+        if not isinstance(ref,str) or len(ref)!=64 or any(c not in "0123456789abcdef" for c in ref):
+            raise ValueError("Invalid resumption blob reference")
+        raw=(public/"blobs"/ref).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=ref:
+            raise ValueError("Resumption source digest mismatch")
+        return json.loads(raw)
+    result=[]
+    for marker in sorted((public/"learning/online-resumes").glob("*.json")):
+        receipt=json.loads(marker.read_bytes())
+        watermark=receipt["watermark"]
+        first=next((r for r in obligations if r["before"]==watermark),None)
+        if watermark not in ledger_events or not first:
+            continue
+        token=receipt.get("resume_id","")
+        if len(token)!=32 or any(c not in "0123456789abcdef" for c in token):
+            continue
+        origin=public.parent/"private/online-resumes"/(token+".json")
+        if not origin.is_file():
+            continue
+        native=json.loads(origin.read_bytes())
+        proof=receipt["transport"]
+        if (origin.is_symlink() or origin.stat().st_mode & 0o077 or native["resume_id"]!=token or
+                native["interrupted"]!=receipt["supervision"] or native["supervisor"]!=receipt["supervisor"] or
+                native["native_access_sha256"]!=sha256_file(public/"native-access.json") or
+                native["interrupted"]["state"] not in ("RUNNING","FAILED") or
+                (native["last_command"] or "")>=first["command"]):
+            raise ValueError("The coordinator did not attest this interrupted native session")
+        manifest=blob(receipt["cognitive_manifest"])
+        before=[]
+        for event_path in paths:
+            event=json.loads(event_path.read_bytes())
+            packet=public_response(public,event)
+            before.append((event,{k:packet[k] for k in ("game_id","guid","state","levels_completed","full_reset") if k in packet}))
+            if event["event_id"]==watermark:
+                break
+        cut,_=before[-1]
+        score=blob(proof["response"])
+        plays=original_play_counts(before)
+        actual=[dict(game=env["id"],guid=r["guid"],actions=r["actions"],resets=r.get("resets",0),
+                     state=r["state"],level=r["levels_completed"]) for env in score["environments"] for r in env["runs"]]
+        opens=[json.loads(c.read_bytes()) for c in (public/"commands").glob("*.json")]
+        opened=[c for c in opens if c["kind"]=="open_scorecard" and c["completion"]=="confirmed" and c["sequence"]<cut["sequence"]]
+        if (len(opened)!=1 or blob(opened[0]["response_blob"])["card_id"]!=proof["card_id"] or
+                proof["method"]!="GET" or proof["route"]!="/api/scorecard/"+proof["card_id"] or proof["http_status"]!=200 or
+                score["card_id"]!=proof["card_id"] or actual!=plays or proof["plays"]!=plays or
+                proof["actions"]!=len(before) or proof["ordinary"]!=sum(bool(e["action"]["id"]) for e,_ in before) or
+                manifest["event"]!=watermark or manifest["response"]!=cut["response_blob"] or manifest["sequence"]!=cut["sequence"] or
+                receipt["pending"]!=ledger_events[watermark] or receipt["command"]!=first["command"]):
+            raise ValueError("Restored ledger, scorecard and next confirmed command disagree")
+        result.append(dict(watermark=watermark,next_confirmed=first["event"],command=first["command"],
+                           resume_id=token,pending=receipt["pending"],manifest=receipt["cognitive_manifest"]))
+    return result
 
 
 def audit_game(public, game):
@@ -393,15 +481,7 @@ def audit_game(public, game):
     for row in obligations:
         row.pop("prefix_frame")
     p46 = bool(obligations) and len(ledger_events) == len(obligations)
-    resumed = []
-    for marker in sorted((public / "learning/online-resumes").glob("*.json")):
-        receipt = json.loads(marker.read_bytes())
-        watermark = receipt["watermark"]
-        if watermark not in ledger_events:
-            continue
-        first = next((r for r in obligations if r["before"] == watermark), None)
-        if first and receipt["pending"] == ledger_events[watermark] and receipt["command"] == first["command"]:
-            resumed.append(dict(watermark=watermark, next_confirmed=first["event"], command=first["command"]))
+    resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "grouped_interventions": len({x["event"] for x in obligations}),

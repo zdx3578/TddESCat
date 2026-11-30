@@ -133,6 +133,15 @@ function transition_goal(scope::SuccessorScope,goal)
                 sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
         end
     end
+    if !isempty(scope.dependencies)
+        record_operation!("transitions","goal",length(scope.states)+length(goal)) do
+            weight(p) = p isa Rational ? [string(numerator(p)),string(denominator(p))] : p
+            (;states=collect(scope.states),goal=collect(goal),domain=string(scope.domain),scope.complete,
+                scope.failed,dependencies=sort!(collect(scope.dependencies)),
+                weights=isnothing(scope.weights) ? nothing : [(s,weight(p)) for (s,p) in scope.weights],
+                possible,guaranteed,mass=weight(mass))
+        end
+    end
     return (;possible,guaranteed,mass)
 end
 

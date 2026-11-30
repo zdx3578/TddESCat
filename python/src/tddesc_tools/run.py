@@ -17,14 +17,19 @@ from .contracts import Contracts, schema_id
 
 # Only tasks with a real public source and a native checker are executable.
 # Coverage declarations have no checker or subprocess entry point.
+M1_PROCESS_IDS = tuple(f"P{i:02}" for i in range(2,25)) + tuple(f"I{i:02}" for i in range(1,8)) + (
+    "I15","I11.constraint_protocol","frozen_interventions","public_effect_discrimination","restored_scientific_state",
+    "competing_mechanisms","program_query_feedback","inherited_exact_computation","association_kernel")
+M2_PROCESS_IDS = tuple(f"P{i:02}" for i in range(25,43)) + tuple(f"I{i:02}" for i in range(8,15)) + (
+    "I16","abstract_control","compression_preservation_and_cost","learned_probabilistic_state","public_circuit_choice",
+    "public_history_choice","public_program_revision","public_domain_revision","open_definition_reuse","stitch_growth")
 KIND_IDS = {
     "real_public": ("public_learning_loop",),
     "arc_offline": ("public_learning_loop","P01"),
-    "v14_public_process": ("public_learning_loop","P01","P02","P08","I11.constraint_protocol",
-        "frozen_interventions","public_effect_discrimination","restored_scientific_state"),
+    "v14_public_process": ("public_learning_loop","P01",*M1_PROCESS_IDS),
     "autonomous_offline": ("autonomous_public_win",),
     "v14_public_replay": ("P43",),
-    "v14_public_win": ("P44", "P45", "P46"),
+    "v14_public_win": ("P44","P45","P46",*M2_PROCESS_IDS),
 }
 MODULES = {
     "real_public": "tests.bench.check_real_public",

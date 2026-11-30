@@ -270,7 +270,7 @@ function support_selection(rule,view,origin)
                 groups
             elseif term.kind=="clicked"
                 filter(g->(origin[1],origin[2],UInt8(rule.input_color)) in g,groups)
-            elseif term.kind=="shape"
+            elseif term.kind in ("shape","definition")
                 if isempty(group_shapes)
                     for g in groups
                         push!(get!(Vector{MotionShape},group_shapes,canonical_bytes(shape_template(g))),g)
@@ -363,7 +363,7 @@ mutable struct SupportFrontier
     position::BigInt
 end
 
-function support_frontiers(before,after,trigger,phase,origin,event,previous,context)
+function support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=nothing,reopening=false)
     changes = Dict{Tuple{Int,Int},Vector{Pixel}}()
     for j in CartesianIndices(before.frame)
         checkbounds(Bool,after.frame,j) || continue
@@ -383,7 +383,8 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
         atoms = NamedTuple[support_selector("color")]
         trigger[2]==6 && push!(atoms,support_selector("clicked"))
         shapes,parts,coordinates = Int[],Int[],Int[]
-        ids = Dict(atom=>i for (i,atom) in pairs(atoms))
+        role_seeds=Vector{Int}[]
+        ids = Dict{NamedTuple,Int}(atom=>i for (i,atom) in pairs(atoms))
         function atom!(value)
             return get!(ids,value) do
                 push!(atoms,value)
@@ -394,14 +395,35 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
             first(g)[3]==a && any(p->(p[1],p[2]) in cells,g) || continue
             point = anchor(g)
             form = support_selector("shape";shape=canonical_bytes(shape_template(g)))
-            push!(shapes,atom!(form))
+            shapeid=atom!(form)
+            push!(shapes,shapeid)
+            local_parts,local_coordinates=Int[],Int[]
             for (x,y,_) in g
                 (x,y) in cells || continue
-                push!(parts,atom!(support_selector("part";dx=x-point[1],dy=y-point[2])))
-                push!(coordinates,atom!(support_selector("coordinate";dx=x-origin[1],dy=y-origin[2])))
+                push!(local_parts,atom!(support_selector("part";dx=x-point[1],dy=y-point[2])))
+                push!(local_coordinates,atom!(support_selector("coordinate";dx=x-origin[1],dy=y-origin[2])))
+            end
+            append!(parts,local_parts);append!(coordinates,local_coordinates)
+            append!(role_seeds,[Int[shapeid],sort!(local_coordinates),sort!(local_parts)])
+        end
+        prior=Vector{Int}[]
+        if !isnothing(language)
+            for ref in sort!(collect(keys(language)))
+                role=language[ref]
+                # The source-checked parameter contract binds a four-connected
+                # input component. Its membership still comes from this frame.
+                template=canonical_bytes(role.template)
+                candidate=support_selector("shape";shape=template)
+                haskey(ids,candidate) || continue
+                atom=merge(support_selector("definition";shape=template),(;ref))
+                push!(prior,Int[atom!(atom)])
             end
         end
-        seeds = unique([Int[1],sort!(unique!(coordinates)),sort!(unique!(shapes)),sort!(unique!(parts))])
+        reopening && isempty(prior) && continue
+        # A heterogeneous role and each changed portion of a component are
+        # independent inverse solutions over this actual intervention.
+        seeds = unique([prior;Vector{Int}[Int[1],sort!(unique!(coordinates))];role_seeds;
+            Vector{Int}[sort!(unique!(shapes)),sort!(unique!(parts))]])
         filter!(!isempty,seeds)
         ops = [("constant",0,0)]
         target = first(output)

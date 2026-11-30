@@ -54,12 +54,26 @@ end
 
 frontier_state(agenda,context,index) = (context,relation_history_key(agenda,context,index))
 
-function frontier_options!(search,context,ranked,intervention)
-    candidates = PublicActionKey[action_key(row.action) for row in ranked]
-    isnothing(intervention) || push!(candidates,action_key(intervention.action))
-    options = get!(Vector{PublicActionKey},search.options,context)
-    union!(options,candidates)
-    return options
+function frontier_options(search,context,ranked,interventions)
+    current = PublicActionKey[action_key(row.action) for row in ranked]
+    append!(current,(action_key(p.action) for p in as_offers(interventions)))
+    return union(get(search.options,context,PublicActionKey[]),current)
+end
+
+function frontier_options!(search,context,ranked,interventions)
+    return search.options[context] = frontier_options(search,context,ranked,interventions)
+end
+
+function frozen_context_coverage(frontier,agenda,obs)
+    context = relation_context(obs)
+    cell = public_history_cell(agenda,context,agenda.previous)
+    visits = get(frontier.outcomes,(context,cell.value),nothing)
+    previous = isnothing(visits) ? NamedTuple[] :
+        [(;key,event=relation_ref(agenda.samples[first(visits[key])])) for key in sort!(collect(keys(visits)))]
+    available = sort(obs.available_actions)
+    domain = sum(id->id==6 ? 4096 : 1,available;init=0)
+    return (;context,level=obs.levels_completed,available,history=cell,previous,domain,
+        unvisited=domain-length(previous),next_unvisited=frontier_new_configuration(frontier,(context,cell.value),available))
 end
 
 function index_frontier_observation!(search,agenda,index)
@@ -189,8 +203,7 @@ function frontier_observe!(search,agenda)
         status=isnothing(refined) ? "unresolved" : "refined")
 end
 
-function frontier_untried(search,node)
-    options = get(search.options,first(node),PublicActionKey[])
+function frontier_untried(search,node;options=get(search.options,first(node),PublicActionKey[]))
     tried = get(search.outcomes,node,nothing)
     return isnothing(tried) ? options : filter(key->!haskey(tried,key),options)
 end
@@ -286,7 +299,18 @@ function frontier_path(search,agenda,start;include_configurations=false,seek_omi
         cursor,index = parents[cursor]
         push!(route,index)
     end
-    return merge(best,(;route=reverse!(route)))
+    reverse!(route)
+    record_operation!("frontier","reachability",length(agenda.samples)) do
+        edges=NamedTuple[]
+        for (from,allowed) in search.outcomes, (action,indices) in allowed
+            action in get(search.options,first(from),PublicActionKey[]) || continue
+            to=frontier_successor(agenda,indices)
+            isnothing(to) || push!(edges,(;from,to,action,sources=relation_ref.(agenda.samples[indices])))
+        end
+        (;start,goal=best.target,edges,route=relation_ref.(agenda.samples[route]),
+            consumer="reachable_frontier_experiment",include_configurations,seek_omission)
+    end
+    return merge(best,(;route))
 end
 
 function frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
@@ -373,33 +397,36 @@ function confirm_frontier_route!(search,agenda,proposal)
     return (;status=:confirmed,step=route.cursor,next=search.route.cursor)
 end
 
-function frontier_choice(search,agenda,obs,decision,intervention,preferred;allow_coverage=true)
+function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow_coverage=true)
     context = relation_context(obs)
     node = frontier_state(agenda,context,agenda.previous)
-    frontier_options!(search,context,decision.ranked,intervention)
+    options = frontier_options(search,context,decision.ranked,intervention)
     live_history = frontier_prior(agenda,agenda.previous,history_scope(agenda,context).width)
     history_reads = relation_ref.(agenda.samples[live_history])
+    offers = NamedTuple[]
     if !isnothing(search.route)
         next = frontier_route_step(search,agenda,obs,decision,node,search.route,preferred,history_reads)
-        isnothing(next) || return next
+        isnothing(next) || push!(offers,next)
     end
     directed = frontier_omission_route(search,agenda,obs,decision,preferred,node,history_reads)
-    isnothing(directed) || return directed
-    allow_coverage || return nothing
+    isnothing(directed) || push!(offers,directed)
+    allow_coverage || return offers
     repeated = get(get(search.outcomes,node,Dict()),action_key(preferred),nothing)
-    isnothing(repeated) && return nothing
+    isnothing(repeated) && return offers
     latest = agenda.samples[last(repeated)]
     # Preserve repeated actions backed by a newly observed transition. Search a
     # different branch when the planned action already led to a known state.
     successor = frontier_successor(agenda,repeated)
     (latest.advanced || !isnothing(successor) && successor != node &&
-        !haskey(search.outcomes,successor)) && return nothing
+        !haskey(search.outcomes,successor)) && return offers
 
-    untried = frontier_untried(search,node)
+    untried = frontier_untried(search,node;options)
     if !isempty(untried)
         obligation = (previous=relation_ref(latest),baseline=preferred,context)
-        return (;action=concrete_action(first(untried)),intent=:distinguish_public_frontier,
-            tests=NamedTuple[],reads=unique([history_reads;relation_refs(latest)]),obligation)
+        for key in untried
+            push!(offers,(;action=concrete_action(key),intent=:distinguish_public_frontier,
+                tests=NamedTuple[],reads=unique([history_reads;relation_refs(latest)]),obligation))
+        end
     end
     found = frontier_path(search,agenda,node)
     if isnothing(found)
@@ -407,13 +434,17 @@ function frontier_choice(search,agenda,obs,decision,intervention,preferred;allow
         if !isnothing(fresh)
             obligation = (previous=relation_ref(latest),baseline=preferred,context,
                 source="untried_public_configuration")
-            return (;action=concrete_action(fresh),intent=:distinguish_public_frontier,
-                tests=NamedTuple[],reads=unique([history_reads;relation_refs(latest)]),obligation)
+            push!(offers,(;action=concrete_action(fresh),intent=:distinguish_public_frontier,
+                tests=NamedTuple[],reads=unique([history_reads;relation_refs(latest)]),obligation))
         end
         found = frontier_path(search,agenda,node;include_configurations=true)
-        isnothing(found) && return nothing
+        isnothing(found) && return offers
     end
     route = FrontierRoute(found.route,1,found.target,found.experiment)
-    return frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
+    step = frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
+    isnothing(step) || push!(offers,step)
+    return offers
 end
 
+
+frontier_choice(args...;kwargs...) = first_offer(frontier_offers(args...;kwargs...))

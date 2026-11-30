@@ -70,10 +70,11 @@ mutable struct RelationAgenda
     previous::Int
     restart::Union{Nothing,NamedTuple}
     preparing::Union{Nothing,NamedTuple}
+    policy_obligations::Dict{Tuple{String,String},NamedTuple}
 end
 
 RelationAgenda() = RelationAgenda(TransitionMemory(),RelationSample[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),Dict(),Dict(),Set(),Set(),Dict(),Set(),
-    Dict(),Dict(),Dict(),Dict(),Dict(),NamedTuple[],OutcomeRelationWitness[],RelationUseIndex(),Dict(),Set(),1,1,0,nothing,nothing)
+    Dict(),Dict(),Dict(),Dict(),Dict(),NamedTuple[],OutcomeRelationWitness[],RelationUseIndex(),Dict(),Set(),1,1,0,nothing,nothing,Dict())
 
 relation_context(obs) = semantic_hash([obs.levels_completed,size(last(obs.frames)),
     content_hash(vec(last(obs.frames))),sort(obs.available_actions)])
@@ -535,7 +536,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         public_outcome,fact_flow,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
 end
 
-function outcome_preparation(agenda,obs,decision,context)
+function outcome_preparations(agenda,obs,decision,context)
+    offers = NamedTuple[]
     appearances = nothing
     current_history = relation_history_key(agenda,context,agenda.previous)
     for outcome in Iterators.reverse(agenda.outcomes)
@@ -549,7 +551,7 @@ function outcome_preparation(agenda,obs,decision,context)
                 isnothing(appearances) && (appearances = visible_role_multiset(decision.groups))
                 get(agenda.preparation_roles,preparation.index,nothing) == appearances || continue
             end
-            candidate = findfirst(decision.ranked) do option
+            candidates = findall(decision.ranked) do option
                 key = action_key(option.action)
                 first(key) == row.effects.action["id"] || return false
                 observed = get(agenda.visits,(context,key),Int[])
@@ -559,7 +561,7 @@ function outcome_preparation(agenda,obs,decision,context)
                 support = point_component(decision.groups,key[2:3])
                 return !isnothing(support) && click_profile(support,key[2:3]) == row.binding.appearance
             end
-            isnothing(candidate) && continue
+            isempty(candidates) && continue
             reads = relation_refs(agenda.samples[outcome.index])
             for required in outcome.requirements
                 append!(reads,relation_refs(agenda.samples[required.index]))
@@ -568,24 +570,28 @@ function outcome_preparation(agenda,obs,decision,context)
             obligation = (;outcome=outcome.event,preparation=relation_ref(row),action=preparation.action,
                 relation=preparation.relation,scope=row.context == context ? "observed_instance" : "new_instance",
                 chain=links,step)
-            return (;action=decision.ranked[candidate].action,intent=:prepare_public_outcome,tests=NamedTuple[],
-                reads=unique!(reads),obligation)
+            unique!(reads)
+            for candidate in candidates
+                push!(offers,(;action=decision.ranked[candidate].action,intent=:prepare_public_outcome,tests=NamedTuple[],reads,obligation))
+            end
         end
     end
-    return nothing
+    return offers
 end
+outcome_preparation(args...;kwargs...) = first_offer(outcome_preparations(args...;kwargs...))
 
-function partition_experiment(agenda,scene,obs,context,regions)
-    (isnothing(regions) || 6 ∉ obs.available_actions) && return nothing
+function partition_experiments(agenda,scene,obs,context,regions)
+    offers = NamedTuple[]
+    (isnothing(regions) || 6 ∉ obs.available_actions) && return offers
     index = findlast(!isnothing,regions.topology)
-    isnothing(index) && return nothing
+    isnothing(index) && return offers
     change = regions.topology[index]
-    change.status == "observed_overlap" || return nothing
+    change.status == "observed_overlap" || return offers
     affected = BitSet(merge.after for merge in change.merges)
     for split in change.splits
         union!(affected,first.(split.after))
     end
-    isempty(affected) && return nothing
+    isempty(affected) && return offers
     labels = last(regions.frames).owner
     for candidate in scene
         candidate.broad && continue
@@ -596,10 +602,11 @@ function partition_experiment(agenda,scene,obs,context,regions)
         haskey(agenda.visits,(context,action_key(action))) && continue
         obligation = (;source=regions.event,response_frame=index-1,region=label,
             binding=candidate.instance,status="unresolved")
-        return (;action,intent=:probe_partition_binding,tests=NamedTuple[],reads=[regions.event],obligation)
+        push!(offers,(;action,intent=:probe_partition_binding,tests=NamedTuple[],reads=[regions.event],obligation))
     end
-    return nothing
+    return offers
 end
+partition_experiment(args...;kwargs...) = first_offer(partition_experiments(args...;kwargs...))
 
 function matches_outcome_binding(row,action,groups)
     id,x,y = action_key(action)
@@ -712,18 +719,20 @@ function confirmed_outcome_roles(agenda,proposal)
     return roles
 end
 
-function prepare_outcome_relation(agenda,obs,decision,context;meters,condition_view)
+function prepare_outcome_relations(agenda,obs,decision,context;meters,condition_view)
+    offers = NamedTuple[]
     for witness in Iterators.reverse(agenda.outcome_relations)
         target = rebound_outcome_action(agenda.samples[witness.outcome],decision)
         isnothing(target) && continue
         next = outcome_preparation_step(agenda,witness,1,obs,decision,context,target;meters,condition_view)
-        isnothing(next) || return next
+        isnothing(next) || push!(offers,next)
     end
-    return nothing
+    return offers
 end
+prepare_outcome_relation(args...;kwargs...) = first_offer(prepare_outcome_relations(args...;kwargs...))
 
-function advancement_probe(agenda,obs,decision,context)
-    isempty(agenda.advancement) && return nothing
+function advancement_probes(agenda,obs,decision,context)
+    isempty(agenda.advancement) && return NamedTuple[]
     previous = previous_key(agenda,agenda.previous)
     current_history = relation_history_key(agenda,context,agenda.previous)
     available = Set(obs.available_actions)
@@ -767,14 +776,16 @@ function advancement_probe(agenda,obs,decision,context)
             break
         end
     end
-    isempty(choices) && return nothing
-    best = argmin(item->(!isnothing(item.transfer),item.prior,item.rank),choices)
-    obligation = (;source=relation_ref(best.row),expected="public_advancement",
-        scope=isnothing(best.transfer) ? "observed_instance" : "new_instance",
-        source_level=best.row.level,transfer=best.transfer)
-    return (;action=best.action,intent=:probe_observed_advancement,tests=NamedTuple[],
-        reads=relation_refs(best.row),obligation)
+    sort!(choices;by=item->(!isnothing(item.transfer),item.prior,item.rank))
+    return map(choices) do best
+        obligation = (;source=relation_ref(best.row),expected="public_advancement",
+            scope=isnothing(best.transfer) ? "observed_instance" : "new_instance",
+            source_level=best.row.level,transfer=best.transfer)
+        return (;action=best.action,intent=:probe_observed_advancement,tests=NamedTuple[],
+            reads=relation_refs(best.row),obligation)
+    end
 end
+advancement_probe(args...;kwargs...) = first_offer(advancement_probes(args...;kwargs...))
 
 function verified_instance(agenda,producer,context,action,previous,level;condition=nothing)
     history = relation_history_key(agenda,context,previous)
@@ -1041,8 +1052,11 @@ function separates_current_effects(obligation,tests)
         distinguish_predictions([test.expected for test in tests]).separated > 0
 end
 
-function relation_experiment(agenda,obs,decision,intervention,context;meters=(),uncertainty=Dict{Int,Float64}(),
+function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing)
+    offers = NamedTuple[]
+    supplied = as_offers(interventions)
+    intervention = first_offer(supplied)
     previous = agenda.previous
     prior = previous == 0 ? nothing : agenda.samples[previous]
     condition_view = get(decision,:condition_view,nothing)
@@ -1063,8 +1077,8 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
                     expected=row.next_context,advanced=row.advanced,step=failure.cursor)
                 intent = failure.cursor <= length(failure.prefix) ?
                     :recover_confirmed_progress : :restore_failure_experiment_context
-                return (;action,intent,tests=NamedTuple[],
-                    reads=unique([failure.event;relation_refs(row)]),obligation)
+                push!(offers,(;action,intent,tests=NamedTuple[],
+                    reads=unique([failure.event;relation_refs(row)]),obligation))
             end
         end
         if !isnothing(frontier) && !isempty(agenda.uses.omissions) && obs.levels_completed == failure.level
@@ -1076,15 +1090,16 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
                 omitted = frontier_omission_route(frontier,agenda,obs,decision,first(decision.ranked).action,node,history_reads)
             end
             if !isnothing(omitted)
-                return merge(omitted,(;revises_failure=failure.event,reads=unique([failure.event;omitted.reads])))
+                push!(offers,merge(omitted,(;revises_failure=failure.event,reads=unique([failure.event;omitted.reads]))))
             end
         end
         # The original first action is excluded only in its own public context.
         altered(row) = failure.initial != context || action_key(row.action) != failure.first
         rows = [(action=row.action,rank=row.rank) for row in decision.ranked if altered(row)]
-        if !isnothing(intervention) && altered(intervention) &&
-                all(row->row.action != intervention.action,rows)
-            push!(rows,(action=intervention.action,rank=(0,0)))
+        for choice in supplied
+            if altered(choice) && all(row->row.action != choice.action,rows)
+                push!(rows,(action=choice.action,rank=(0,0)))
+            end
         end
         if !isnothing(frontier)
             node = frontier_state(agenda,context,previous)
@@ -1108,9 +1123,10 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
                     !isnothing(failure.role) && role != failure.role,
                     length(get(agenda.visits,(context,key),Int[])),row.rank)
             end
-            row = argmin(rank_revision,rows)
-            return (;action=row.action,intent=:revise_failed_trace,tests=NamedTuple[],
-                reads=[failure.event],obligation=failure)
+            for row in sort!(rows;by=rank_revision)
+                push!(offers,(;action=row.action,intent=:revise_failed_trace,tests=NamedTuple[],
+                    reads=[failure.event],obligation=failure))
+            end
         end
     end
     if !isnothing(agenda.preparing)
@@ -1130,13 +1146,13 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
                     if step > length(plan.witness.steps)
                         if !observed_failure(agenda,context,action_key(target),previous)
                             obligation = merge(plan.obligation,(;target,confirmed,established=plan.event,role_reads))
-                            return (;action=target,intent=:continue_outcome_relation,tests=NamedTuple[],
-                                reads=plan.reads,obligation)
+                            push!(offers,(;action=target,intent=:continue_outcome_relation,tests=NamedTuple[],
+                                reads=plan.reads,obligation))
                         end
                     else
                         next = outcome_preparation_step(agenda,plan.witness,step,obs,decision,context,target;
                             meters,condition_view,confirmed,prepared_roles=plan.prepared_roles)
-                        isnothing(next) || return next
+                        isnothing(next) || push!(offers,next)
                     end
                 end
             end
@@ -1144,7 +1160,7 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
                 prior.effects.action == plan.first && plan.next["id"] in obs.available_actions
             tests = prepare_relation_tests(agenda,context,obs,decision.groups,plan.next;meters,condition_view)
             if any(test->test.key == plan.producer && test.scope == :bound,tests)
-                return (;action=plan.next,intent=:complete_preparation,tests,reads=plan.reads,obligation=plan)
+                push!(offers,(;action=plan.next,intent=:complete_preparation,tests,reads=plan.reads,obligation=plan))
             end
         end
     end
@@ -1159,31 +1175,24 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
         all(producer in agenda.by_relation[relation] for relation in sought) || continue
         reads = unique([relation_refs(prefix);relation_refs(row)])
         obligation = (;context,first=prefix.effects.action,next=row.effects.action,producer,sought,reads,index)
-        return (;action=prefix.effects.action,intent=:establish_preparation,tests=NamedTuple[],
-            reads,obligation)
+        push!(offers,(;action=prefix.effects.action,intent=:establish_preparation,tests=NamedTuple[],
+            reads,obligation))
     end
-    outcome_relation = prepare_outcome_relation(agenda,obs,decision,context;meters,condition_view)
-    isnothing(outcome_relation) || return outcome_relation
-    comparison = isnothing(intervention) ? nothing : get(intervention,:effect_experiment,nothing)
-    # Alternative roles can make compatible claims on disjoint channels. Give
-    # a concrete contrast precedence when a shared observable separates them.
-    if !isnothing(intervention) && separates_current_effects(comparison,get(intervention,:tests,()))
-        return (;intervention.action,intent=:test_concrete_effect,intervention.tests,
-            reads=String[],obligation=comparison)
+    append!(offers,prepare_outcome_relations(agenda,obs,decision,context;meters,condition_view))
+    for choice in supplied
+        comparison = get(choice,:effect_experiment,nothing)
+        if separates_current_effects(comparison,get(choice,:tests,()))
+            push!(offers,(;choice.action,intent=:test_concrete_effect,choice.tests,reads=String[],obligation=comparison))
+        end
     end
     omission = current_omission_experiment(frontier,agenda,obs,decision,context)
-    isnothing(omission) || return omission
-    sought = observed_relation_task(agenda,obs,decision,context;meters)
-    isnothing(sought) || return sought
-    progress = advancement_probe(agenda,obs,decision,context)
-    isnothing(progress) || return progress
-    preparation = outcome_preparation(agenda,obs,decision,context)
-    isnothing(preparation) || return preparation
-    transform = transition_experiment(agenda,obs,decision,context)
-    isnothing(transform) || return transform
+    isnothing(omission) || push!(offers,omission)
+    append!(offers,observed_relation_tasks(agenda,obs,decision,context;meters))
+    append!(offers,advancement_probes(agenda,obs,decision,context))
+    append!(offers,outcome_preparations(agenda,obs,decision,context))
     if !isnothing(frontier) && (isnothing(history_model) || history_scope(agenda,context).receipts)
         contrast = frontier_history_probe(frontier,agenda,obs,context)
-        isnothing(contrast) || return contrast
+        isnothing(contrast) || push!(offers,contrast)
     end
     # A new competition can be tested before any level advance or click.
     # Confirmed observations of this action in the same history already served it.
@@ -1201,7 +1210,7 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
         competing = filter(unverified_competing_role,tests)
         if !isempty(competing)
             obligation = (comparison=:distinguish_moving_roles,producers=[test.key for test in competing])
-            return (;action,intent=:test_concrete_effect,tests,reads=String[],obligation)
+            push!(offers,(;action,intent=:test_concrete_effect,tests,reads=String[],obligation))
         end
     end
     rows = if !isnothing(prior) && (prior.unchanged || !isnothing(history_model))
@@ -1216,10 +1225,8 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
     unseen(row) = !isnothing(history_model) && !haskey(history_model.edges,history_action(row.action))
     has_history_target = !isnothing(history_model) && any(unseen,rows)
     # A model with no unresolved input here cannot reserve the coverage slot.
-    if !has_history_target && (isnothing(intervention) || !hasproperty(intervention,:changed_context))
-        rebound = rebound_omission_experiment(agenda,obs,decision,context)
-        isnothing(rebound) || return rebound
-    end
+    rebound = rebound_omission_experiment(agenda,obs,decision,context)
+    isnothing(rebound) || push!(offers,rebound)
     if !isempty(rows) && (prior.unchanged || has_history_target)
         priority(row) = (row.action["id"] == 6,
             !isnothing(intervention) && row.action != intervention.action,
@@ -1227,39 +1234,49 @@ function relation_experiment(agenda,obs,decision,intervention,context;meters=(),
         baseline = argmin(row->(priority(row),row.rank),rows)
         information(row) = isnothing(circuit_ref) ? 0.0 : experimental_response_score(uncertainty,row.action,decision.groups)
         circuit = isnothing(circuit_ref) ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
-        row = isnothing(history_model) ? circuit :
+        preferred = isnothing(history_model) ? circuit :
             argmin(row->(priority(row),!unseen(row),-information(row),row.rank),rows)
-        history = if unseen(row)
-            (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != circuit.action)
-        end
-        history_only = isnothing(history_model) ? baseline : argmin(row->(priority(row),!unseen(row),row.rank),rows)
-        circuit_changed = row.action != history_only.action
-        tests = prepare_relation_tests(agenda,context,obs,decision.groups,row.action;meters,condition_view)
-        reads = relation_refs(prior)
-        circuit_changed && push!(reads,circuit_ref)
-        isnothing(history) || push!(reads,history.scope)
-        if prior.unchanged || !isnothing(history)
-            intent = prior.unchanged ? :test_delayed_effect : :test_history_response
-            return (;action=row.action,intent,tests,reads=unique!(reads),
-                information=circuit_changed ? information(row) : 0.0,
-                obligation=(prefix=relation_ref(prior),action=prior.effects.action,
-                    circuit=circuit_changed ? circuit_ref : nothing,history,baseline=baseline.action))
+        prefix_reads = isnothing(history_model) ? String[] : [s.event for s in recorded_history_prefix(agenda,context).steps]
+        for row in sort(rows;by=r->r.action!=preferred.action,alg=Base.Sort.MergeSort)
+            history = if unseen(row)
+                (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != circuit.action)
+            end
+            prior.unchanged || !isnothing(history) || continue
+            tests = prepare_relation_tests(agenda,context,obs,decision.groups,row.action;meters,condition_view)
+            reads = relation_refs(prior)
+            if prior.unchanged
+                push!(offers,(;action=row.action,intent=:test_delayed_effect,tests,reads,
+                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history=nothing,baseline=baseline.action)))
+            end
+            if !isnothing(history)
+                # The model content address identifies a derived prediction. The
+                # event ledger retains the public steps actually read to bind it.
+                push!(offers,(;action=row.action,intent=:test_history_response,tests,reads=union(reads,prefix_reads),
+                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history,baseline=baseline.action)))
+            end
         end
     end
-    isnothing(intervention) && return nothing
-    action = intervention.action
-    tests = get(intervention,:tests,nothing)
-    isnothing(tests) && (tests = prepare_relation_tests(agenda,context,obs,decision.groups,action;
-        meters,condition_view))
-    if hasproperty(intervention,:changed_context)
-        return (;action,intent=:distinguish_changed_context,tests,reads=intervention.changed_context.reads,
-            obligation=intervention.changed_context)
+    for choice in supplied
+        action = choice.action
+        tests = get(choice,:tests,nothing)
+        isnothing(tests) && (tests = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view))
+        if hasproperty(choice,:changed_context)
+            push!(offers,(;action,intent=:distinguish_changed_context,tests,reads=choice.changed_context.reads,
+                obligation=choice.changed_context))
+        elseif !isempty(tests)
+            push!(offers,(;action,intent=:test_concrete_effect,tests,reads=String[],
+                obligation=get(choice,:effect_experiment,nothing)))
+        end
     end
-    isempty(tests) && return nothing
-    return (;action,intent=:test_concrete_effect,tests,reads=String[],obligation=comparison)
+    return offers
 end
 
-function observed_relation_task(agenda,obs,decision,context;meters)
+function relation_experiment(agenda,obs,decision,intervention,context;kwargs...)
+    offers = relation_experiments(agenda,obs,decision,intervention,context;kwargs...)
+    return isempty(offers) ? transition_experiment(agenda,obs,decision,context) : first(offers)
+end
+
+function observed_relation_tasks(agenda,obs,decision,context;meters)
     previous = agenda.previous
     history = relation_history_key(agenda,context,previous)
     condition_view = get(decision,:condition_view,nothing)
@@ -1283,8 +1300,9 @@ function observed_relation_task(agenda,obs,decision,context;meters)
         push!(candidates,(;action,intent=:establish_observed_relation,tests,reads=relation_refs(row),
             obligation,priority))
     end
-    return isempty(candidates) ? nothing : argmin(row->row.priority,candidates)
+    return sort!(candidates;by=row->row.priority,alg=Base.Sort.MergeSort)
 end
+observed_relation_task(args...;kwargs...) = first_offer(observed_relation_tasks(args...;kwargs...))
 
 mutable struct ServiceRound
     number::Int
@@ -1296,20 +1314,29 @@ end
 ServiceRound(n,remaining,blocked,receipts) = ServiceRound(n,remaining,blocked,receipts,Dict{String,NamedTuple}())
 ServiceRound() = ServiceRound(0,Set{String}(),Dict{String,NamedTuple}(),Set{String}())
 
-function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task)
+function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing)
     declarations = [q for f in get(item,:forecasts,()) for q in f.claims]
+    endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     result = NamedTuple[]
     for id in arbitration.served
         p = only(unique((;p.question,p.source,p.subject,p.reason) for p in arbitration.candidates
             if p.question==id && p.action==item.action && get(p,:ready,true)))
+        model = if p.source==:circuit && !isnothing(circuit)
+            (;kind=:circuit,digest=circuit.digest,model_ref=circuit.model_ref)
+        elseif p.reason=="test_history_response" && !isnothing(history)
+            (;kind=:history,digest=history.digest,model_ref=history.model_ref)
+        end
         references = if p.source == :effect_discrimination
             [q.query_ref for q in declarations if !isnothing(q.holds) && q.definition in p.subject]
-        elseif p.source in (:endpoint,:relation) && !isnothing(relation_task) && relation_task.intent==Symbol(p.reason)
-            [q.query_ref for t in get(relation_task,:transitions,()) for q in get(t,:query_refs,())]
+        elseif p.source == :endpoint
+            ids = p.subject[3]
+            [q.query_ref for t in endpoints if t.key in ids for q in get(t,:query_refs,())]
+        elseif p.source==:relation && !isnothing(relation_task) && relation_task.intent==Symbol(p.reason)
+            [q.query_ref for t in endpoints for q in get(t,:query_refs,())]
         else
             [q.query_ref for q in proofs if q.question==id]
         end
-        push!(result,(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references))))
+        push!(result,(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model))
     end
     return result
 end
@@ -1317,10 +1344,31 @@ end
 function question_result(contract,checks,observations)
     source = contract.source
     rows = [checks[k] for k in contract.queries if haskey(checks,k)]
-    verdict(r) = get(r,:agreement,r.status)
+    verdict(r) = let v = get(r,:agreement,r.status); v==:established ? :supported : v end
     verdicts = Set(verdict(r) for r in rows)
     if source == :frontier && contract.reason == "distinguish_public_frontier"
         return (:resolved,:visited_public_action)
+    elseif source==:intervention && contract.reason in ("sample_action_alternative","probe_visible_object","distinguish_uncovered_coordinate")
+        return (:resolved,:visited_declared_public_binding)
+    elseif source==:circuit
+        frozen = get(contract,:model,nothing)
+        scored = get(observations,:circuit,nothing)
+        if !isnothing(frozen) && !isnothing(scored) && response_field(scored,:prediction)==frozen.digest &&
+                response_field(scored,:model_ref)==frozen.model_ref
+            members = response_field(scored,:members,())
+            statuses = [response_field(m,:status) for m in members]
+            isempty(statuses) && return (:pending,:needs_model_prediction)
+            any(==("structural_conflict"),statuses) && return (:pending,:model_members_revised)
+            all(==("scored"),statuses) && return (:pending,:likelihood_updated)
+        end
+        return (:pending,:needs_qualified_model_observation)
+    elseif contract.reason=="test_history_response"
+        frozen=get(contract,:model,nothing)
+        feedback=get(observations,:history,nothing)
+        if !isnothing(frozen) && !isnothing(feedback) && response_field(feedback,:prediction)==frozen.digest
+            history_verdict=response_field(feedback,:verdict)
+            history_verdict in ("supported","refuted") && return (:resolved,:history_prediction_checked)
+        end
     elseif source == :effect_discrimination || source == :endpoint
         # Two outcomes on different ports can coexist. Only opposing forecasts
         # of the same observable can witness this particular discrimination.
@@ -1387,6 +1435,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
 end
 
 """Freeze the currently reachable questions. An action may serve multiple declarations."""
+first_offer(offers) = isempty(offers) ? nothing : first(offers)
 as_offers(x) = isnothing(x) ? () : x isa AbstractVector ? x : (x,)
 
 function task_arbitration(item,spatial,intervention,relation,experiment;
@@ -1454,9 +1503,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:spatial,Dict("id"=>spatial.id),spatial.reason,(spatial.reason,get(spatial,:frontier,nothing));
             control=continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
     end
-    if !isnothing(intervention)
-        add(:intervention,intervention.action,intervention.reason,(intervention.reason,action_key(intervention.action));
-            control=!isnothing(intervention.goal))
+    intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for option in as_offers(intervention)
+        binding = isnothing(option.candidate) ? nothing : option.candidate.instance
+        purpose = get(option,:effect_experiment,get(option,:changed_context,nothing))
+        subject = (option.reason,action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
+            get(something(purpose,(;)),:producers,nothing),get(something(purpose,(;)),:context,nothing))
+        add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal))
+        intervention_tickets[ticket_key(last(proposals))] = option
     end
     relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
@@ -1471,8 +1525,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
         relation_tickets[(last(proposals).question,action_key(task.action))] = task
     end
-    isnothing(experiment) || add(:experiment,experiment.action,"distinguish_public_experiment",
-        (get(experiment,:round,nothing),get(experiment,:cursor,nothing),action_key(experiment.action));contrast=get(experiment,:independent,false))
+    experiment_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for offer in as_offers(experiment)
+        purpose=get(offer,:obligation,nothing)
+        scope=isnothing(purpose) ? (:public_parameters,offer.round) : (:prefix_contrast,purpose.prefix,purpose.baseline)
+        add(:experiment,offer.action,"distinguish_public_experiment",(scope,action_key(offer.action));
+            contrast=!isnothing(purpose),unvisited=isnothing(purpose))
+        experiment_tickets[ticket_key(last(proposals))]=offer
+    end
     (isnothing(policy) || !qualify(policy)) || add(:relation_policy,policy.action,"execute_relation_policy",get(policy,:obligation,nothing);
         control=continuing_policy || !policy_yield)
     isnothing(confirmation) || add(:repeat_confirmation,confirmation.action,"confirm_changed_action",
@@ -1481,12 +1541,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:effect_comparison,comparison.action,string(comparison.stage),(comparison.series.reads[2],comparison.stage);
             contrast=true)
     end
-    frontier_task = if !isnothing(frontier)
-        frontier_choice(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action)
-    end
-    if !isnothing(frontier_task)
-        add(:frontier,frontier_task.action,string(frontier_task.intent),
-            (frontier_task.intent,action_key(frontier_task.action),get(frontier_task,:obligation,nothing)))
+    frontier_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    if !isnothing(frontier)
+        for task in frontier_offers(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action)
+            scope=task.obligation
+            add(:frontier,task.action,string(task.intent),(task.intent,action_key(task.action),get(scope,:context,frontier.context),
+                get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing));
+                unvisited=task.intent==:distinguish_public_frontier)
+            frontier_tickets[ticket_key(last(proposals))]=task
+        end
     end
     available = filter(p->p.ready,proposals)
     questions = Set(p.question for p in available)
@@ -1542,19 +1605,26 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     function lookup(p)
         return isnothing(p) ? nothing : tickets[ticket_key(p)]
     end
-    relation_offer = get(relation_tickets,(choice.question,action_key(choice.action)),nothing)
-    return (;choice,baseline,candidates=proposals,frontier_task,sources,relation_offer,service_index,program_offer=lookup(program_ticket),
+    function same_action_ticket(table)
+        key = ticket_key(choice)
+        haskey(table,key) && return table[key]
+        entry = findfirst(p->p.question in served && haskey(table,ticket_key(p)),group)
+        return isnothing(entry) ? nothing : table[ticket_key(group[entry])]
+    end
+    intervention_offer = same_action_ticket(intervention_tickets)
+    relation_offer = same_action_ticket(relation_tickets)
+    experiment_offer = same_action_ticket(experiment_tickets)
+    frontier_task = same_action_ticket(frontier_tickets)
+    return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
         ready=sort!(collect(ready)),blocked,served,without_comparison=alternate)
 end
 
-function changed_context_probe(agenda,obs,scene)
-    agenda.previous == 0 && return nothing
+function changed_context_probes(agenda,obs,scene)
+    offers = NamedTuple[]
+    agenda.previous == 0 && return offers
     latest = agenda.samples[agenda.previous]
-    latest.context == latest.next_context && return nothing
-    best = nothing
-    fewest_tests = typemax(Int)
-    comparison_reads = String[]
+    latest.context == latest.next_context && return offers
     for candidate in scene
         action = click_action(candidate.point)
         key = action_key(action)
@@ -1568,25 +1638,21 @@ function changed_context_probe(agenda,obs,scene)
         earlier.binding.appearance == appearance || continue
         comparisons = get(agenda.context_comparisons,(obs.levels_completed,key,appearance),nothing)
         count = isnothing(comparisons) ? 0 : length(comparisons)
-        count > 0 && push!(comparison_reads,relation_ref(agenda.samples[last(comparisons)]))
-        count < fewest_tests || continue
-        best = (;candidate,action,earlier)
-        fewest_tests = count
-        count == 0 && break
+        reads = unique([relation_refs(earlier);relation_refs(latest)])
+        count > 0 && push!(reads,relation_ref(agenda.samples[last(comparisons)]))
+        obligation = (;reads,prior=relation_ref(earlier),previous_context=latest.context,context=latest.next_context,
+            prior_confirmed_tests=count)
+        push!(offers,(;action,probe=:representative,candidate,goal=nothing,fallback=nothing,
+            changed_context=obligation,reason="distinguish_changed_object_context"))
     end
-    isnothing(best) && return nothing
-    # A different context still permits a comparison after earlier attempts.
-    # Give the eligible binding with fewer confirmed comparisons the first turn.
-    obligation = (;reads=unique([relation_refs(best.earlier);relation_refs(latest);comparison_reads]),
-        prior=relation_ref(best.earlier),previous_context=latest.context,context=latest.next_context,
-        prior_confirmed_tests=fewest_tests)
-    return (;best.action,probe=:representative,best.candidate,goal=nothing,fallback=nothing,
-        changed_context=obligation,reason="distinguish_changed_object_context")
+    return sort!(offers;by=p->p.changed_context.prior_confirmed_tests,alg=Base.Sort.MergeSort)
 end
+changed_context_probe(args...) = first_offer(changed_context_probes(args...))
 
 """Offer an experiment for a concrete effect whose current scope still needs a comparison."""
-function object_effect_followup(agenda::RelationAgenda,obs,context,candidates;
+function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
                                 groups=nothing,meters=(),condition_view=nothing)
+    offers = NamedTuple[]
     options = NamedTuple[]
     level = obs.levels_completed
     for candidate in candidates
@@ -1605,7 +1671,7 @@ function object_effect_followup(agenda::RelationAgenda,obs,context,candidates;
             push!(options,(;candidate,distance,witnesses=independent))
         end
     end
-    isempty(options) && return nothing
+    isempty(options) && return offers
     isnothing(groups) && (groups = public_components(last(obs.frames)))
     enclosure = enclosure_pairs(groups)
     role_index = EffectRoleIndex(isnothing(condition_view) ? nothing : get(condition_view,:competition,nothing))
@@ -1627,10 +1693,11 @@ function object_effect_followup(agenda::RelationAgenda,obs,context,candidates;
         comparison = all(test->test.expected == first(tests).expected,tests) ?
             :effect_at_bound_condition : :distinguish_concrete_effects
         purpose = (;comparison,producers=pending,history)
-        return (;candidate,tests,purpose)
+        push!(offers,(;candidate,tests,purpose))
     end
-    return nothing
+    return offers
 end
+object_effect_followup(args...;kwargs...) = first_offer(object_effect_followups(args...;kwargs...))
 
 function relation_task_record(proposal)
     reads = sort!(unique([proposal.reads;[ref for test in proposal.tests for ref in test.reads]]))
@@ -1676,10 +1743,19 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
     if task.intent == :test_rebound_omission
         # The historical response and the new external differences define an
         # experiment. A spatial model's default prediction cannot certify it.
+        declarations = Dict{String,Any}()
+        if !isnothing(prediction)
+            for (name,value) in prediction.payload["predicted_values"]
+                if startswith(name,"claim-") || startswith(name,"numeric-scope-")
+                    declarations[name] = value
+                end
+            end
+            append!(reads,prediction.payload["event_reads"])
+        end
         return (before_ref=rec.before_ref,payload=Dict{String,Any}(
             "model_version"=>nothing,"binding"=>[],"action"=>item.action,"guard_truth"=>"unknown",
-            "query_scope"=>String[],"predicted_values"=>Dict(),"event_reads"=>reads,
-            "enumeration_complete"=>false,"assumptions"=>[string(task.intent)]))
+            "query_scope"=>sort!(collect(keys(declarations))),"predicted_values"=>declarations,
+            "event_reads"=>sort!(unique!(reads)),"enumeration_complete"=>false,"assumptions"=>[string(task.intent)]))
     end
     representative = agreed_role_contract(task.contracts)
     admitted = !isnothing(representative)

@@ -46,6 +46,13 @@ function relational_factors(objects,attributes,incidence,seeds)
     return (;factors,concepts,residual,negative,objects=domains,attributes=vocabulary)
 end
 
+function factor_certificate(view,incidence,seeds)
+    cell(v)=v==proven ? '1' : v==disproven ? '0' : '?'
+    rows=[join(cell(get(incidence,(o,a),unknown_truth)) for a in view.attributes) for o in view.objects]
+    return (;view.objects,view.attributes,rows,seeds=[collect(seed) for seed in seeds],
+        view.factors,view.concepts,view.residual,negative=sort!(collect(view.negative);by=repr))
+end
+
 function factor_incidence(view,object,attribute)
     (object in view.objects && attribute in view.attributes) || throw(ArgumentError("Factor query escaped its domain"))
     (object,attribute) in view.negative && return disproven
@@ -269,7 +276,6 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
         close_order_domain!(index.orders,axis,domain)
     end
     recalled = recall_associations(index,last(examples))
-    filter!(entry->entry.verdict != unknown_truth,recalled)
     any(entry->entry.verdict == proven,recalled) || return nothing
     contexts = [observed_relation_context(example.sample.before,example.binding,example.sample.before_id)
         for example in recalled]
@@ -278,6 +284,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
     candidates = []
     generated_by = Dict{String,Set{String}}()
     closures = NamedTuple[]
+    factorizations=NamedTuple[]
+    labelled=findall(e->e.verdict!=unknown_truth,recalled)
     function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1)
         query = depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count)
@@ -288,18 +296,20 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
         end
         generated_by[term] = Set([generator])
         judged = [relation_truth(term,signature,observed,connectivity) for observed in contexts]
-        all(result.verdict == example.verdict for (result,example) in zip(judged,recalled)) || return
+        all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(term,signature)
         push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth))
     end
     for connectivity in (4,8)
         counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
-        any(isnothing,counts) && continue
         positive = findall(r->r.verdict==proven,recalled)
         negative = findall(r->r.verdict==disproven,recalled)
-        incidence = Dict((i,c)=>(counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
-        seeds = Iterators.flatten(((positive,),([i] for i in positive)))
+        incidence = Dict((i,c)=>(isnothing(counts[i]) ? unknown_truth : counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
+        seeds = [positive,([i] for i in positive)...]
         view = relational_factors(eachindex(counts),0:15,incidence,seeds)
+        operands=[(;event=r.sample.event_id,before=r.sample.before_id,port=association_port(r),support=r.binding.support)
+            for r in recalled]
+        push!(factorizations,(;connectivity,operands,view=factor_certificate(view,incidence,seeds)))
         for concept in view.concepts
             length(concept.intent)>1 && issubset(positive,concept.extent) && isdisjoint(negative,concept.extent) || continue
             test_candidate(connectivity,Tuple(concept.intent);generator="incidence_closure")
@@ -309,8 +319,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
                 bindings=[(;event=recalled[i].sample.event_id,before=recalled[i].sample.before_id,
                     port=association_port(recalled[i]),role=contexts[i].subjects[connectivity]) for i in concept.extent]))
         end
+        any(i->isnothing(counts[i]),labelled) && continue
         for pigment in 0:15
-            values = [row[pigment+1] for row in counts]
+            values = [isnothing(row) ? nothing : row[pigment+1] for row in counts]
             if all(i->values[i]>0,positive) && all(i->iszero(values[i]),negative)
                 test_candidate(connectivity,pigment;generator="positive_incidence")
             end
@@ -318,18 +329,18 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
             n = first(values[positive])
             all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n,generator="distinct_count")
         end
-        for pigments in pigment_conjunctions(counts,recalled)
+        for pigments in pigment_conjunctions(counts[labelled],recalled[labelled])
             length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
         end
     end
     if isempty(candidates) && any(row->row.verdict == disproven,recalled)
-        for connectivity in (4,8), path in invent_path_conditions(contexts,recalled,connectivity)
+        for connectivity in (4,8), path in invent_path_conditions(contexts[labelled],recalled[labelled],connectivity)
             test_candidate(connectivity,path.pigment;depth=path.depth,generator="invented_path")
         end
     end
     isempty(candidates) && return nothing
     certificate = Dict("kind"=>"constructed-query",
-        "closed_intensions"=>closures,
+        "closed_intensions"=>closures,"incidence_views"=>factorizations,
         "recalled_events"=>unique([event.sample.event_id for event in recalled]),
         "precise_ports"=>[association_port(event) for event in recalled],
         "comparison"=>[Dict("event_ref"=>entry.sample.event_id,"before_ref"=>entry.sample.before_id,

@@ -68,7 +68,7 @@ negative cost decision changes the representation only. Each family uses one
 declared objective and preserves all other measured units separately."""
 function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,certificate;
                             consumer,objective=:elapsed_ns,size_cost=nothing,current=()->true,
-                            default_alternative=true,setup_ns=0,setup_allocated=0,lookup_ns=0,lookup_allocated=0)
+                            default_alternative=true,setup_ns=0,setup_allocated=0,lookup_ns=0,lookup_allocated=0,validation_context=nothing)
     ledger = COMPRESSION_RUN[]
     if isnothing(ledger)
         return (;value=default_alternative ? alternative() : direct(),alternate=default_alternative)
@@ -85,7 +85,7 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
     end
     attempt = @timed lock(owner) do
         measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated)
+            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context)
     end
     elapsed = Int(time_ns()-started)
     lock(ledger.lock) do
@@ -96,8 +96,58 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
     return attempt.value
 end
 
+function compression_wire(value)
+    if isnothing(value) || value isa Union{Bool,Integer,AbstractString}
+        return value
+    elseif value isa Union{Symbol,Enum}
+        return string(value)
+    elseif value isa NamedTuple
+        return Dict(string(k)=>compression_wire(v) for (k,v) in pairs(value))
+    elseif value isa AbstractDict
+        return sort!([(key=compression_wire(k),value=compression_wire(v)) for (k,v) in value];by=x->canonical_bytes(x.key))
+    elseif value isa AbstractSet
+        return sort!(compression_wire.(collect(value));by=canonical_bytes)
+    elseif value isa Union{Tuple,AbstractArray}
+        return [compression_wire(x) for x in value]
+    elseif value isa Rational
+        return [string(numerator(value)),string(denominator(value))]
+    elseif value isa AbstractFloat
+        return string(value)
+    end
+    return Dict(string(k)=>compression_wire(getfield(value,k)) for k in fieldnames(typeof(value)))
+end
+
+function compression_operand(store,kind,value)
+    result=if kind==:raw
+        value
+    elseif kind==:relation
+        canonical_bytes(compression_wire((;value.columns,value.rows,value.enumerated,value.domain_complete,
+            value.witnesses_complete,value.completion_ref)))
+    elseif kind==:algebra
+        p=value.proof
+        canonical_bytes(compression_wire((;p.execution_status,p.result_kind,p.value,p.semantic_status,p.completeness)))
+    elseif kind==:state && !isnothing(value)
+        canonical_bytes(compression_wire((;value.status,value.policy)))
+    else
+        canonical_bytes(compression_wire(value))
+    end
+    data=result isa AbstractString ? codeunits(result) : result
+    key=content_hash(data)
+    path=store_path(store,"learning","compression-operands",key)
+    isfile(path) || atomic_write(path,data)
+    return (;sha256=key,bytes=length(data))
+end
+
+const EMPTY_COMPRESSION_COSTS = (direct_ns=0,alternative_ns=0,verification_ns=0,setup_ns=0,lookup_ns=0,
+    reuse_ns=0,direct_allocated=0,alternative_allocated=0,verification_allocated=0,
+    setup_allocated=0,lookup_allocated=0,reuse_allocated=0,record_ns=0,record_allocated=0)
+function charge_costs(prior;charges...)
+    totals=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
+    return (;(k=>v+get(charges,k,0) for (k,v) in pairs(totals))...)
+end
+
 function measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated)
+                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context)
     kind,scope_id,dependency = key
     prior = lock(ledger.lock) do
         get(ledger.choices,key,nothing)
@@ -115,7 +165,9 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         measured = @timed (chosen ? alternative() : direct())
         lock(ledger.lock) do
             row = ledger.choices[key]
-            ledger.choices[key] = merge(row,(;uses=row.uses+1,
+            total=charge_costs(row;reuse_ns=compression_ns(measured),reuse_allocated=measured.bytes,
+                lookup_ns,lookup_allocated)
+            ledger.choices[key] = merge(row,(;uses=row.uses+1,total,
                 reuse_ns=row.reuse_ns+compression_ns(measured)+lookup_ns,
                 reuse_allocated=row.reuse_allocated+measured.bytes+lookup_allocated))
         end
@@ -127,8 +179,9 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
     reuse_ns = isnothing(prior) ? 0 : prior.reuse_ns
     reuse_allocated = isnothing(prior) ? 0 : prior.reuse_allocated
     if !live || !current()
+        total=charge_costs(prior;direct_ns=compression_ns(base),direct_allocated=base.bytes,setup_ns,setup_allocated,lookup_ns,lookup_allocated)
         row = (;kind=String(kind),consumer,scope=scope_id,dependency,reads,objective=String(objective),
-            history,baseline=nothing,alternative=nothing,status="pending",baseline_ns=compression_ns(base),
+            history,total,operands=nothing,baseline=nothing,alternative=nothing,status="pending",baseline_ns=compression_ns(base),
             alternative_ns=nothing,verification_ns=0,setup_ns,lookup_ns,baseline_allocated=base.bytes,
             alternative_allocated=nothing,verification_allocated=0,uses,reuse_ns,reuse_allocated,
             paired_trials=isnothing(prior) ? 0 : prior.paired_trials)
@@ -155,8 +208,14 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
     decision = isnothing(check.value) || !current() ? "pending" : !check.value ? "refuted" :
         opt_cost < base_cost ? "materialized" : "retained_source"
     chosen = decision == "materialized"
+    record=@timed (direct=compression_operand(ledger.store,kind,base.value),
+        alternative=compression_operand(ledger.store,kind,opt.value),
+        context=isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context()))
+    total=charge_costs(prior;direct_ns=bs,direct_allocated=base.bytes,alternative_ns=compression_ns(opt),
+        alternative_allocated=opt.bytes,verification_ns=verification,verification_allocated=check.bytes+measured_cost.bytes,
+        setup_ns,setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes)
     row = (;kind=String(kind),consumer,scope=scope_id,dependency,reads,objective=String(objective),history,
-        baseline=base_cost,alternative=opt_cost,status=decision,baseline_ns=bs,alternative_ns=os,
+        total,operands=record.value,baseline=base_cost,alternative=opt_cost,status=decision,baseline_ns=bs,alternative_ns=os,
         verification_ns=verification,setup_ns,lookup_ns,baseline_allocated=base.bytes,
         alternative_allocated=opt.bytes+setup_allocated+lookup_allocated,
         verification_allocated=check.bytes+measured_cost.bytes,uses,reuse_ns,reuse_allocated,

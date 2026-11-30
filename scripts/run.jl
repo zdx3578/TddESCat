@@ -35,12 +35,57 @@ function check_solver_launch(config, public_dir)
     end
 end
 
-function launch_supervisor(config, args; recovery=false)
+function launch_supervisor(config, args; recovery=false,resume=false)
     python = TddESCat.configured_host_python("python"; root=ROOT)
-    options = recovery ? ["--recover-learning"] : String[]
+    options = recovery ? ["--recover-learning"] : resume ? ["--resume-online"] : String[]
     append!(options, ["--config", config.path])
     length(args) == 4 && append!(options, ["--public-dir", abspath(last(args))])
     return run(ignorestatus(Cmd([python, "-m", "tddesc_tools.public_run", options...]))).exitcode
+end
+
+function resume_session(config,public_dir)
+    check_solver_launch(config,public_dir)
+    return with_run(public_dir) do store
+        launch = TddESCat.read_json(TddESCat.store_path(store,"supervision.json"))
+        launch["launch_mode"]=="online_resume" || error("Online resume requires an exclusive native supervisor")
+        events = recover_run(store)
+        current = TddESCat.resume_recorder(store,config,events)
+        rec = current.rec
+        entry = last(events)
+        frozen = TddESCat.read_json(TddESCat.store_path(store,"learning","session.json"))["frozen"]
+        restored = TddESCat.recover_cognitive_watermarks!(store,events,config;frozen)
+        isnothing(restored) && error("Missing original cognitive transaction")
+        restored.report.watermark==rec.before_ref && restored.state.count==rec.ordinary_sent ||
+            error("Restored learner and transport disagree on the confirmed prefix")
+        id = TddESCat.command_id(rec.next_sequence)
+        if !isnothing(restored.ticket)
+            # A sent command was either recovered into events or classified unknown
+            # by recover_run. Only a never-sent proposal remains at this point.
+            restored.ticket.before==rec.before_ref || error("Unresolved dispatched intervention")
+            for dir in ("predictions","decisions")
+                path = TddESCat.store_path(store,dir,id*".json")
+                if isfile(path)
+                    blob = TddESCat.write_blob(store,read(path))
+                    TddESCat.atomic_json(TddESCat.store_path(store,"learning","unsent",id*"-"*dir*"-"*blob*".json"),(;blob))
+                end
+            end
+        end
+        journal = TddESCat.read_json(TddESCat.store_path(store,"learning","cognitive-current.json"))["manifest"]
+        marker = (;schema_version=1,resume_id=launch["resume_id"],watermark=rec.before_ref,pending=restored.report.pending_questions,
+            command=id,cognitive_manifest=journal,transport=current.proof,supervision=launch["interrupted_supervision"],
+            supervisor=launch["supervisor_pid"],reprocessed=restored.report.reprocessed)
+        TddESCat.atomic_json(TddESCat.store_path(store,"learning","online-resumes",id*".json"),marker)
+        learned = TddESCat.with_compute(config) do backends
+            Base.invokelatest(TddESCat.run_online!,rec,entry,config,ROOT;frozen,backends,restored)
+        end
+        rec.frozen || isnothing(rec.card_id) || close_scorecard!(rec)
+        entries = recover_run(store)
+        audit = TddESCat.recover_effect_confirmations!(store,entries)
+        output = (;recorded=length(entries),requested_game_id=entry.observation.game_id,quarantined=rec.frozen,
+            learned,sequence=learned.sequence,effect_confirmation_audit=audit,resumed=marker.watermark)
+        TddESCat.atomic_json(TddESCat.store_path(store,"public-run.json"),output)
+        return output
+    end
 end
 
 function capture(config, public_dir; supervised=false, collect_only=false)
@@ -193,8 +238,9 @@ function main(args)
     supervised = !isempty(args) && first(args) == "--supervised"
     supervised && (args = args[2:end])
     recovery = !isempty(args) && first(args) == "--recover-learning"
-    recovery && (args = args[2:end])
-    recovery && length(args) != 4 && throw(ArgumentError("Recovery requires an existing public directory"))
+    resume = !isempty(args) && first(args) == "--resume-online"
+    (recovery || resume) && (args = args[2:end])
+    (recovery || resume) && length(args) != 4 && throw(ArgumentError("Recovery requires an existing public directory"))
     if !(length(args) in (2, 4) && first(args) == "--config" &&
             (length(args) == 2 || args[3] == "--public-dir"))
         throw(ArgumentError("usage: run.jl --config <file> [--public-dir <dir>] | --replay <dir>"))
@@ -202,7 +248,7 @@ function main(args)
     cfg = load_run_config(args[2])
     cfg.execution["memory_enforcement"] in ("native_process", "cgroup_v2") ||
         error("Current public runs require native process or cgroup supervision")
-    supervised || return launch_supervisor(cfg,args;recovery)
+    supervised || return launch_supervisor(cfg,args;recovery,resume)
     public_dir = if length(args) == 4
         abspath(last(args))
     else
@@ -218,7 +264,18 @@ function main(args)
         return isempty(result.pending) && isempty(result.programs) ? 0 : 1
     end
     # Give replay and cold protocol startup their own compilation boundary.
-    result = Base.invokelatest(capture,cfg,public_dir;supervised)
+    result = try
+        resume ? Base.invokelatest(resume_session,cfg,public_dir) : Base.invokelatest(capture,cfg,public_dir;supervised)
+    catch err
+        if resume && err isa TddESCat.ProtocolError && err.reason in ("resume_unknown_dispatch",
+                "resume_requires_open_card","resume_public_session_unavailable","resume_missing_confirmed_observation")
+            reason=(;status="BLOCKED",reason=err.reason)
+            TddESCat.atomic_json(joinpath(public_dir,"learning","resume-blocked.json"),reason)
+            println(JSON.json(reason))
+            return 3
+        end
+        rethrow()
+    end
     println(JSON.json(result))
     return result.quarantined || result.recorded == 0 ? 1 : 0
 end

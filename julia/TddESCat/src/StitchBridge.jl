@@ -86,6 +86,19 @@ function constructed_origin(node,registry,definitions)
     return haskey(definitions,op) || (!isnothing(descriptor) && descriptor["kind"]!="Atom")
 end
 
+function exact_effect_origins(corpus,entries)
+    registry,defs=registry_from(corpus.signature,entries)
+    source=Dict((r["program_index"],Tuple(r["expression_path"]))=>r for r in corpus.origins)
+    rows=Dict{String,Any}[]
+    for (i,text) in enumerate(corpus.programs)
+        walk_wire(decode_program(text,registry)) do node,path
+            row=source[(i-1,Tuple(path))]
+            push!(rows,merge(row,Dict("source_kind"=>constructed_origin(node,registry,defs) ? "constructed" : "observed")))
+        end
+    end
+    return rows
+end
+
 function describe_learning_context(signature, entries, programs, origins, slots;
         intent, consumer, obligation_refs)
     intent in ("effect","relation","program","symbolic") && valid_id(consumer) &&

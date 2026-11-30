@@ -53,6 +53,21 @@ function region_membership_digest(regions::FrameRegions)
     return content_hash(bytes)
 end
 
+"""Identify every shared and exterior edge count by canonical public component roots."""
+function region_boundary_digest(regions::FrameRegions)
+    width = size(regions.owner,2)
+    roots = [minimum(y*width+x for (x,y,_) in g) for g in regions.groups]
+    edges = Tuple{Int,Int,Int}[]
+    for ((a,b),length) in regions.boundaries
+        lo,hi = minmax(roots[a],roots[b])
+        push!(edges,(lo,hi,length))
+    end
+    for (i,n) in pairs(regions.exterior)
+        n>0 && push!(edges,(-1,roots[i],n))
+    end
+    return content_hash(join((string(a,",",b,",",n,"\n") for (a,b,n) in sort!(edges))))
+end
+
 function frame_regions(frame)
     parts = color_components(frame)
     borders = Dict{Tuple{Int,Int},Int}()

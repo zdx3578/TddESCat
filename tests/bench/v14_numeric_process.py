@@ -1,0 +1,472 @@
+"""Recompute numeric and role subclaims from an original public game's frames."""
+from collections import Counter, defaultdict
+from hashlib import sha256
+from math import isqrt
+import json
+from pathlib import Path
+import re
+
+from scripts.check_v13_process import check_command_binding, public_response
+from tests.bench import measurement_audit as meter
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def components(frame):
+    """Maximal same-pigment four-connected components of the actual frame."""
+    pending = {(x, y) for y, row in enumerate(frame) for x in range(len(row))}
+    groups = []
+    while pending:
+        x, y = pending.pop()
+        color = frame[y][x]
+        cells = [(x, y)]
+        for u, v in cells:
+            for p in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
+                if p in pending and frame[p[1]][p[0]] == color:
+                    pending.remove(p)
+                    cells.append(p)
+        groups.append((color, frozenset(cells)))
+    return groups
+
+
+def shape(color, group):
+    x0 = min(x for x, _ in group)
+    y0 = min(y for _, y in group)
+    return tuple(sorted((x - x0, y - y0, color) for x, y in group))
+
+
+def binding_read(binding, frame):
+    face = binding["face"]
+    box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
+    field = meter.rectangle(box)
+    key = meter.identity(box, face["fill"], face["rim"], face["source"], binding["blank"], binding["from_end"])
+    reading = meter.value(meter.read_colors(frame, box, face["rim"]), face["fill"], binding["blank"], binding["from_end"])
+    return key, field, reading
+
+
+def scoped_read(scope, frame, groups):
+    source = scope["source"]
+    if scope["family"] == "measurement":
+        key, cells, reading = binding_read(source["binding"], frame)
+        if scope["instance"] != key or scope["unit"] != meter.UNIT:
+            raise ValueError("Meter identity and unit disagree with the original definition")
+        box = source["binding"]["face"]["box"]
+        if scope["capacity"] != max(box["width"], box["height"]):
+            raise ValueError("Meter capacity differs from its physical window")
+        return reading, [cells]
+    if scope["family"] != "count" or scope["unit"] != "discrete-component" or scope["capacity"] is not None:
+        raise ValueError("A discrete count requires an unbounded natural-number interpretation")
+    for x, y, color in source["visibility"]:
+        if not (0 <= y < len(frame) and 0 <= x < len(frame[y]) and frame[y][x] == color):
+            return None, []
+    template = tuple(map(tuple, source["template"]))
+    members = [cells for color, cells in groups if shape(color, cells) == template]
+    exclusions = [binding_read(b, frame) for b in source["exclusions"]]
+    if source["include_displays"]:
+        identity = digest(["all-visible-component-count", template])
+    else:
+        identity = digest(["discrete-component-count", template, sorted(key for key, _, _ in exclusions)])
+    if scope["instance"] != identity:
+        raise ValueError("Count domain identity changed between dispatch and replay")
+    if source["include_displays"]:
+        return len(members), members
+    current = {key: (box, v) for b in scope["meters"] for key, box, v in [binding_read(b, frame)]}
+    if any(key not in current or current[key][1] is None for key, _, _ in exclusions):
+        return None, []
+    known = {key for key, _, _ in exclusions}
+    if any(key not in known and any(g <= box for g in members) for key, (box, _) in current.items()):
+        return None, []
+    members = [g for g in members if not any(g <= box for _, box, _ in exclusions)]
+    return len(members), members
+
+
+def read_state(scope, frame, groups, action, previous_action):
+    v, members = scoped_read(scope, frame, groups)
+    features = {"command": action["id"], "role-members": len(members)}
+    slots = {}
+    if v is not None:
+        features["value"] = v
+    if "previous-public-action" in scope["state"]["features"]:
+        features["previous-public-action"] = previous_action
+    if action["id"] == 6:
+        features["selected-member"] = int(any((action["x"], action["y"]) in m for m in members))
+    for color, size in Counter(c for c, _ in groups).items():
+        key = f"component-count/color/{color}"
+        features[key] = size
+        if scope["family"] == "count":
+            slots[key] = size
+    for binding in scope["meters"]:
+        key, _, x = binding_read(binding, frame)
+        if x is not None:
+            key = "display/" + key
+            features[key] = x
+            if scope["family"] == "measurement":
+                slots[key] = x
+    language = scope.get("language",{})
+    geometry = Counter(shape(c, cells) for c, cells in groups) if language else {}
+    for name, role in language.items():
+        template = tuple(map(tuple, role["template"]))
+        expected = "definition-role/" + role["parent"] + "/" + digest([role["port"], template])
+        if name != expected:
+            raise ValueError("Published source role refers to different geometry")
+        features[name] = geometry[template]
+        if scope["family"] == "count":
+            slots[name] = features[name]
+    state = {"features": features, "slots": slots}
+    if state != scope["state"] or scope["before"] != v:
+        raise ValueError("Input of numeric expression differs from original pre-action pixels and history")
+    return v, state
+
+
+def integer_program(code, names, x, slots):
+    """Decode the published natural-number expression using exact integers."""
+    if not code:
+        port = next(names, "")
+        return x if not port else slots.get(port)
+    payload, tag = divmod(code - 1, 8)
+    if tag == 0:
+        return payload // 2 if not payload % 2 else -(payload // 2 + 1)
+    if tag in (1, 2):
+        a = integer_program(payload, names, x, slots)
+        return None if a is None else (-a if tag == 1 else abs(a))
+    diag = (isqrt(8 * payload + 1) - 1) // 2
+    second = payload - diag * (diag + 1) // 2
+    a = integer_program(diag - second, names, x, slots)
+    b = integer_program(second, names, x, slots)
+    if a is None or b is None:
+        return None
+    return {3: lambda: a + b, 4: lambda: a - b, 5: lambda: a * b, 6: lambda: min(a, b), 7: lambda: max(a, b)}[tag]()
+
+
+def term_text(term, args=None):
+    kind = term["kind"]
+    if kind == "Param":
+        return "?#" + str(term["index"]) if args is None else args[term["index"]]
+    if kind == "Slot":
+        return "$" + str(term["index"])
+    if kind == "Const":
+        v = term["value"]
+        return v if isinstance(v, str) else ("i" if term["sort"] == "Integer" else "color") + str(v)
+    return "(" + " ".join([term["operator"], *(term_text(k, args) for k in term["args"])]) + ")" if term["args"] else term["operator"]
+
+
+def unpack_term(text, definitions):
+    stream=iter(re.findall(r"[^()\s]+|[()]",text))
+    def visit(token, scope):
+        if token.startswith("?#"):
+            return scope[int(token[2:])]
+        if token!="(":
+            return token
+        name=next(stream)
+        args=[]
+        for t in stream:
+            if t==")":
+                break
+            args.append(visit(t,scope))
+        if name in definitions:
+            return unpack_term(term_text(definitions[name]["body"],args),definitions)
+        return "("+" ".join([name,*args])+")"
+    value=visit(next(stream),[])
+    if next(stream,None) is not None:
+        raise ValueError("Definition has trailing source terms")
+    return value
+
+
+def grounded_relation(effect,slots):
+    pre,post=("$"+str(x) for x in slots)
+    value=effect["values"]
+    family=effect["family"]
+    if family=="translation":
+        delta="(vec i%d i%d)"%tuple(value)
+        return f"(link {pre} {post} {delta})"
+    if family=="pigment":
+        return f"(pigment {pre} {post} color{value[0]} color{value[1]})"
+    if family=="selection":
+        return f"(selection {pre} {post} (coord i{value[0]} i{value[1]}))"
+    if family in ("count","measurement"):
+        op="count_shift" if family=="count" else "display_shift"
+        return f"({op} {pre} {post} i{value[0]})"
+    raise ValueError("Unknown construction source effect")
+
+
+def joint_term(terms):
+    if len(terms)==1:
+        return terms[0]
+    middle=(len(terms)+1)//2
+    return f"(pair {joint_term(terms[:middle])} {joint_term(terms[middle:])})"
+
+
+def grounded_inputs(public):
+    by_event=defaultdict(list)
+    for path in (public/"learning").glob("*/observations.json"):
+        a=load(path)
+        for b in a.get("bindings",{}).values():
+            if "role_slots" not in b:
+                continue
+            event=b["event_ref"]
+            original=load(public/"events"/(event+".json"))
+            checked=public/"checks"/(original["command_ref"]+".json")
+            if not checked.is_file():
+                continue
+            captured=load(checked).get("evidence",{})
+            if captured.get("event_ref")!=event or captured.get("before_ref")!=original["before_ref"]:
+                continue
+            # Local slices can omit unrelated residual effects, but every
+            # compiled port must come from this actual confirmed receipt.
+            if not all(e in captured.get("effects",()) for e in b["effects"]):
+                continue
+            terms=[grounded_relation(e,pair) for e,pair in zip(b["effects"],b["role_slots"],strict=True)]
+            if terms:
+                by_event[event].append([joint_term(terms),*terms])
+    return by_event
+
+
+def construction_sources(public):
+    source = public / "publication"
+    pointer = source / "current.json"
+    if not pointer.is_file() or "construction" not in (head := load(pointer)):
+        return {}, {}
+    key = head["construction"]
+    if not re.fullmatch(r"[0-9a-f]{64}", key):
+        raise ValueError("Malformed construction reference")
+    raw = (source / f"construction-{key}.json").read_bytes()
+    if sha256(raw).hexdigest() != key:
+        raise ValueError("Constructed library digest differs from the publication")
+    record = json.loads(raw)
+    defs = {}
+    for e in record["entries"]:
+        d, ref = e["definition"], e["stable_id"]
+        identity = digest([d["parameter_sorts"], d["result_sort"], term_text(d["body"]), d["semantic_digest"]])
+        if ref != "lib_" + identity or set(d["dependencies"]) - defs.keys():
+            raise ValueError("Definition or its dependencies changed")
+        defs[ref] = d
+    sources = defaultdict(list)
+    paths = grounded_inputs(public)
+    for e in record["evidence"]:
+        events, ref = e["events"], e["stable_id"]
+        if len(events) < 2 or len(set(events)) != len(events):
+            raise ValueError("Definition lacks distinct confirmed source interventions")
+        grounded=True
+        for event,t,args,port in zip(events,e["inputs"],e["substitutions"],e["ports"],strict=True):
+            if term_text(defs[ref]["body"], args) != t or port < 0:
+                raise ValueError("Definition does not replay its original typed relation")
+            text=unpack_term(t,defs)
+            grounded &= any(port<len(row) and text==row[port] for row in paths.get(event,()))
+        if grounded:
+            sources[ref].append(events)
+    return defs, sources
+
+
+def edge_value(claim, before, after, groups):
+    color, old, new = claim["color"], tuple(claim["source"]), tuple(claim["box"])
+    def rect(b):
+        l, t, r, d = b
+        return {(x, y) for x in range(l, r+1) for y in range(t, d+1)}
+    a, b = rect(old), rect(new)
+    if any(y < 0 or y >= len(f) or x < 0 or x >= len(f[y]) for x, y in a | b for f in (before, after)):
+        return None
+    if not any(c == color and s == b for c, s in groups):
+        return False
+    exclusion, smaller = (a - b, after) if len(a)>len(b) else (b - a, before)
+    return all(smaller[y][x] != color for x,y in exclusion)
+
+
+def joint_writes(claim, before, after):
+    parts = []
+    masks = defaultdict(lambda: 65535)
+    for p in claim["claims"]:
+        writes = set()
+        for x, y, positive, ink in p["cells"]:
+            if before[y][x] != p["source_color"]:
+                raise ValueError("Fitted role was bound to a different input color")
+            allowed = 1 << ink if positive else 65535 ^ (1 << ink)
+            masks[x,y] &= allowed
+            if positive and before[y][x] != after[y][x] and ink == after[y][x]:
+                writes.add((x,y))
+        parts.append(((p["source_color"], p["query_color"]), writes))
+    conflicts = {p for p,x in masks.items() if x == 0}
+    if conflicts != {tuple(w["point"]) for w in claim["conflicts"]} or bool(conflicts) != claim["conflict"]:
+        raise ValueError("Simultaneous write constraints disagree with the frozen joint role")
+    complementary = any(c == d and x - y and y - x for i,(c,x) in enumerate(parts) for d,y in parts[i+1:])
+    return bool(complementary and not conflicts and not claim["pending"] and
+                all(mask & (1 << after[y][x]) for (x,y),mask in masks.items()))
+
+
+def observe(public: Path):
+    meter_competition = set()
+    verified, endpoint_checked, combined, reused = [], [], [], []
+    defs, proofs = construction_sources(public)
+    head = load(public / "arc-source.json")
+    if head["environment"] != "official_offline_http":
+        raise ValueError("Expected the original public SDK/game archive")
+    previous = None
+    earlier = set()
+    latest_action = None
+    for path in sorted((public / "events").glob("*.json"), key=lambda p:load(p)["sequence"]):
+        event = load(path)
+        action, ref = event["action"], event["event_id"]
+        check_command_binding(public,event,head["game_id"])
+        response = public_response(public,event)
+        if event["before_ref"] != (previous[0]["event_id"] if previous else None):
+            raise ValueError("Public prefix is discontinuous")
+        cmd = event["command_ref"] + ".json"
+        pred_file, decision_file, check_file = (public / name / cmd for name in ("predictions","decisions","checks"))
+        if previous and action["id"] and all(p.is_file() for p in (pred_file,decision_file,check_file)):
+            decision, checks, pred = load(decision_file), load(check_file), load(pred_file)
+            prior = previous[1]
+            if decision["before_ref"] != event["before_ref"] or checks["event_ref"] != ref or decision["action"] != action:
+                raise ValueError("Pre-action choice and resulting event are unrelated")
+            frozen = pred.get("predicted_values",{})
+            before, final = prior["frame"][-1], response["frame"][-1]
+            qs = {q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("numeric_scope")}
+            stages = {}
+            def groups(idx):
+                if idx not in stages:
+                    stages[idx] = components(before if idx==-1 else response["frame"][idx])
+                return stages[idx]
+            local = {}
+            values = defaultdict(set)
+            for result in checks.get("effect_query_checks",()):
+                if (q := qs.get(result["query_ref"])) is None:
+                    continue
+                compare_numeric(q,result,pred,earlier,prior,response,action,latest_action,groups,local)
+                scope = frozen["numeric-scope-"+q["numeric_scope"]]
+                if result["agreement"] in ("supported","refuted"):
+                    verified.append({"event":ref,"family":scope["family"],"scope":scope["instance"],
+                                     "query":q["query_ref"],"guard":q["expression"]["guard"],"status":result["agreement"]})
+                    if q["holds"] is True:
+                        values[scope["family"],scope["instance"]].add(q["value"])
+                    if q["holds"] and result["agreement"]=="supported":
+                        for name in q.get("definition_reads",()):
+                            source = next((s for s in proofs.get(name,()) if set(s)<=earlier),None)
+                            if source:
+                                reused.append({"definition":name,"sources":source,"query":q["query_ref"],"event":ref})
+            meter_competition.update(k[0] for k,v in values.items() if len(v)>1)
+            trials = (decision.get("public_relation_task") or {}).get("transitions",[])
+            feedback = (checks.get("public_relation_feedback") or {}).get("feedback") or {}
+            responses = {(r["key"],r["version"]):r for r in feedback.get("transition_checks",())}
+            same_scene = prior["levels_completed"]==response["levels_completed"] and not response.get("full_reset")
+            if same_scene:
+                for t in trials:
+                    c = t["expected"]
+                    r = responses.get((t["key"],t["version"]))
+                    if not r or frozen.get("endpoint-"+t["key"]) != c:
+                        continue
+                    stage = c.get("frame_index",len(response["frame"])-1)
+                    if not 0<=stage<len(response["frame"]):
+                        continue
+                    frame = response["frame"][stage]
+                    if c["kind"] == "joint_support" and r["query_status"]=="established" and joint_writes(c,before,frame):
+                        combined.append({"key":t["key"],"event":ref,"source":t["reads"],"stage":stage})
+                    if (c["kind"] == "edge_displacement" and "frame_index" in c and stage>0 and
+                            r["query_status"]=="established" and t["reads"] and set(t["reads"])<=earlier and
+                            edge_value(c,before,frame,groups(stage)) and
+                            edge_value(c,before,response["frame"][0],groups(0)) is False):
+                        endpoint_checked.append({"key":t["key"],"event":ref,"source":t["reads"],"stage":stage})
+        earlier.add(ref)
+        latest_action = action["id"]
+        previous = event,response
+    return {
+        "P18.joint_support":(bool(combined),{"joint_writes":combined}),
+        "P20.numeric_domain":(meter_competition=={"count","measurement"} and any(r["guard"] for r in verified)
+            and {r["status"] for r in verified}=={"supported","refuted"},
+            {"families_with_competing_outputs":sorted(meter_competition),"verified_queries":verified}),
+        "P21.numeric_phase":(bool(endpoint_checked),{"delayed_queries":endpoint_checked}),
+        "P25.constructed_definition":(bool(reused),{"definition_count":len(defs),"prospective_uses":reused}),
+    }
+
+
+def compare_numeric(q,r,pred,earlier,prior,response,action,latest_action,groups,local):
+    ref = q["query_ref"]
+    frozen = pred["predicted_values"]
+    if q["before_ref"] not in earlier or set(q["reads"]) - earlier or q["action"] != action:
+        raise ValueError("Numeric declaration depends on an unconfirmed future row")
+    pre = frozen["claim-"+ref]
+    if any(pre[k]!=q[k] for k in ("expression","value","holds","numeric_scope","definition_reads","window","phase","before_ref")):
+        raise ValueError("Receipt's numeric statement differs from the frozen declaration")
+    key = q["numeric_scope"]
+    scope = frozen["numeric-scope-"+key]
+    if key != digest([q["definition_version"],q["port"],q["channel"]]) or q["channel"] != scope["family"]+"-"+scope["instance"]:
+        raise ValueError("Scope definition differs between numerical consumers")
+    if key not in local:
+        before, steps = prior["frame"][-1], response["frame"]
+        x, state = read_state(scope,before,groups(-1),action,latest_action)
+        raw,_ = scoped_read(scope,steps[-1],groups(len(steps)-1))
+        local[key] = x,state,raw
+    x,state,raw = local[key]
+    expr = q["expression"]
+    value = integer_program(int(expr["code"]),iter(expr["ports"]),x,state["slots"])
+    if value is not None and (value<0 or (scope["capacity"] is not None and value>scope["capacity"])):
+        value = None
+    if value != q["value"]:
+        raise ValueError("Frozen arithmetic does not run on the original role/input")
+    atoms = [state["features"].get(k)==v if k in state["features"] else None for k,v in expr["guard"]]
+    if not all(b is True for b in atoms) and q["guard"]=="proven":
+        raise ValueError("A missing or false numeric condition acquired support")
+    if r["observable"]:
+        if raw is None or r["raw_value"]!=raw:
+            raise ValueError("Numeric observation is not the original domain reading")
+    if r["agreement"] in ("supported","refuted"):
+        if not r["observable"] or q["holds"] is None or value is None:
+            raise ValueError("Unknown numeric evidence changed model qualification")
+        if ("supported" if (value==raw)==q["holds"] else "refuted")!=r["agreement"]:
+            raise ValueError("Query verdict differs from the original numerical output")
+
+
+def replay_diagnostics(path):
+    """Verify values from a native run over archived prefixes, separately from a capture."""
+    by_game = defaultdict(lambda: {"queries": 0, "events": set(), "role_queries": 0})
+    archives = {}
+    rows = {}
+    last = None
+    with Path(path).open() as source:
+        for line in source:
+            record = json.loads(line)
+            public = Path(record["public"])
+            if public not in archives:
+                entries = sorted((load(p) for p in (public/"events").glob("*.json")), key=lambda r:r["sequence"])
+                archives[public] = {r["event_id"]:r for r in entries}
+            index = archives[public]
+            event = index[record["event"]]
+            prev = index[event["before_ref"]]
+            identity = public, event["event_id"]
+            if identity != last:
+                prior = public_response(public,prev)
+                response = public_response(public,event)
+                groups_by_frame = {}
+                def groups(i):
+                    if i not in groups_by_frame:
+                        groups_by_frame[i] = components((prior if i==-1 else response)["frame"][i])
+                    return groups_by_frame[i]
+                earlier = {key for key,v in index.items() if v["sequence"]<event["sequence"]}
+                last = identity
+                rows, scopes = {}, {}
+            q, r = record["query"],record["result"]
+            key = q["numeric_scope"]
+            if record.get("scope") is not None:
+                scopes[key] = record["scope"]
+            values = {"claim-"+q["query_ref"]:record["frozen_value"],"numeric-scope-"+key:scopes[key]}
+            compare_numeric(q,r,{"predicted_values":values},earlier,prior,response,event["action"],prev["action"]["id"],groups,rows)
+            report = by_game[response["game_id"]]
+            report["queries"]+=1
+            report["events"].add(event["event_id"])
+            expr = q["expression"]
+            names = list(expr["ports"]) + [k for k,_ in expr["guard"]]
+            report["role_queries"]+=any(k.startswith("definition-role/") for k in names)
+    return {k:{**v,"events":len(v["events"])} for k,v in by_game.items()}
+
+
+if __name__=="__main__":
+    import argparse
+    cli = argparse.ArgumentParser()
+    group=cli.add_mutually_exclusive_group(required=True)
+    group.add_argument("--public",type=Path)
+    group.add_argument("--replay-queries",type=Path)
+    args=cli.parse_args()
+    print(json.dumps(observe(args.public) if args.public else replay_diagnostics(args.replay_queries),sort_keys=True))

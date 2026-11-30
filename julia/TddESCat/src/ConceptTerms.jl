@@ -142,11 +142,16 @@ function instantiate_term(pattern::ConceptTerm,args)
 end
 
 """Return one consistent, typed substitution for a new grounded instance."""
-function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;slots=String[])
+function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;slots=String[],on_type_mismatch=nothing)
     bindings = Dict{Int,ConceptTerm}()
     function visit(p,x)
         if p isa Parameter
-            infer_term(x,registry;slots).sort == sorts[p.index+1] || return false
+            actual=infer_term(x,registry;slots).sort
+            expected=sorts[p.index+1]
+            if actual!=expected
+                isnothing(on_type_mismatch) || on_type_mismatch((;parameter=p.index,expected,actual,input=render_term(x)))
+                return false
+            end
             match = get!(bindings,p.index,x)
             return render_term(match) == render_term(x)
         elseif p isa Call

@@ -645,7 +645,8 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         key=semantic_hash([render_term(term),sorts])
         referents=get!(Dict{String,NamedTuple},source_terms,term.name)
         made=String[]
-        for (oldkey,source) in referents
+        for oldkey in sort!(collect(keys(referents)))
+            source=referents[oldkey]
             source.event==event && continue
             compared_key=minmax(key,oldkey)
             compared_key in compared && continue
@@ -709,11 +710,13 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         slot_sorts = String[row["sort"] for row in slots]
         compiled_schema = String[]
         applications=NamedTuple[]
+        type_rejections=NamedTuple[]
         function use_definition(term,port)
             choice=nothing
             for schema in available
                 schema.pattern isa Call && schema.pattern.name==term.name || continue
-                arguments=match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts)
+                arguments=match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts,
+                    on_type_mismatch=w->push!(type_rejections,merge(w,(;definition=schema.ref,port,slots=slot_sorts))))
                 isnothing(arguments) && continue
                 push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments)))
                 push!(compiled_schema,schema.ref)
@@ -743,7 +746,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         push!(compiled,(output=output,roles=role_slots,applications))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
-            Dict("definition_applications"=>applications,"qualified_queries"=>local_effect_key.(output.effects),
+            Dict("definition_applications"=>applications,"type_rejections"=>type_rejections,"qualified_queries"=>local_effect_key.(output.effects),
                 "omitted_queries"=>[local_effect_key(e) for e in raw.effects if e ∉ output.effects],
                 "catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
                 "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,
@@ -753,11 +756,12 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                     for s in schemas if s.ref in compiled_schema],
                 "interfaces"=>[(ref=c.ref,before=c.before,after=c.after,incidence=c.incidence,distinct=c.distinct)
                     for c in interfaces]))
-        walk_wire(syntax) do _,path
+        walk_wire(syntax) do node,path
+            kind=!isnothing(library) && constructed_origin(node,registry,definitions) ? "constructed" : "observed"
             push!(origins, Dict("program_index"=>index, "expression_path"=>path,
                 "occurrence_id"=>"occ-" * join([index;path],"."),
                 "event_ref"=>output.event_id, "interpretation_ref"=>"bounded-event-effects-v1",
-                "slot_bindings_ref"=>reference,"support_ref"=>reference,"source_kind"=>"observed"))
+                "slot_bindings_ref"=>reference,"support_ref"=>reference,"source_kind"=>kind))
         end
     end
     return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,

@@ -136,8 +136,8 @@ function load_run_config(path::AbstractString)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
             optional=("prior_evidence","association","sequences","background_search","competing_role_backend","circuit_policy"), at="learning")
         if haskey(learning,"circuit_policy")
-            policy = require_keys(learning["circuit_policy"],();optional=("steps","structure_work","threads","seed","rate"),at="learning.circuit_policy")
-            all(k->positive_integer(get(policy,k,1)),("steps","structure_work","threads")) &&
+            policy = require_keys(learning["circuit_policy"],();optional=("steps","structure_work","threads","seed","rate","checkpoint_steps"),at="learning.circuit_policy")
+            all(k->positive_integer(get(policy,k,1)),("steps","structure_work","threads","checkpoint_steps")) &&
                 strict_integer(get(policy,"seed",0)) && get(policy,"seed",0)>=0 &&
                 seconds(get(policy,"rate",1.0)) ||
                 throw(ArgumentError("Invalid learning.circuit_policy"))

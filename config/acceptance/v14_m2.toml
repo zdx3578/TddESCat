@@ -2,15 +2,42 @@ schema_version = 1
 suite_id = "v14_m2"
 artifact_root = "../../runs"
 prerequisite_suite = "v14_m1"
-uncovered = [
-  "P25", "P26", "P27", "P28", "P29", "P30", "P31",
-  "P32", "P33", "P34", "P35", "P36", "P37", "P38",
-  "P39", "P40", "P41", "P42", "I08", "I09", "I10",
-  "I11", "I12", "I13", "I14", "I16", "abstract_control", "compression_preservation_and_cost",
-  "learned_probabilistic_state", "public_circuit_choice", "public_history_choice", "public_program_revision", "public_domain_revision", "open_definition_reuse", "stitch_growth",
-]
-
 [observation_tasks]
+P25 = "public25_win"
+P26 = "public25_win"
+P27 = "public25_win"
+P28 = "public25_win"
+P29 = "public25_win"
+P30 = "public25_win"
+P31 = "public25_win"
+P32 = "public25_win"
+P33 = "public25_win"
+P34 = "public25_win"
+P35 = "public25_win"
+P36 = "public25_win"
+P37 = "public25_win"
+P38 = "public25_win"
+P39 = "public25_win"
+P40 = "public25_win"
+P41 = "public25_win"
+P42 = "public25_win"
+I08 = "public25_win"
+I09 = "public25_win"
+I10 = "public25_win"
+I11 = "public25_win"
+I12 = "public25_win"
+I13 = "public25_win"
+I14 = "public25_win"
+I16 = "public25_win"
+abstract_control = "public25_win"
+compression_preservation_and_cost = "public25_win"
+learned_probabilistic_state = "public25_win"
+public_circuit_choice = "public25_win"
+public_history_choice = "public25_win"
+public_program_revision = "public25_win"
+public_domain_revision = "public25_win"
+open_definition_reuse = "public25_win"
+stitch_growth = "public25_win"
 P43 = "public_replay"
 P44 = "public25_win"
 P45 = "public25_win"

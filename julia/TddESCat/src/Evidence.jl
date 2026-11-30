@@ -23,6 +23,60 @@ function Recorder(store::RunStore, config::RunConfig)
         nothing, nothing, nothing, false, ReentrantLock(), Dict{String,Int}(), String[])
 end
 
+"""Match every play on the original scorecard to the confirmed local command prefix."""
+function check_scorecard_prefix(card,card_id,sources)
+    expect(card isa AbstractDict && get(card,"card_id",nothing)==card_id,"resume_card_mismatch")
+    plays = NamedTuple[]
+    for s in sources
+        obs = s.observation
+        if obs.action["id"]==0 && (isempty(plays) || obs.full_reset===true)
+            push!(plays,(;game=obs.game_id,guid=obs.guid,actions=0,resets=0,state=obs.state,level=obs.levels_completed))
+            continue
+        end
+        expect(!isempty(plays),"resume_missing_initial_reset")
+        prior = last(plays)
+        reset = obs.action["id"]==0
+        expect(prior.guid==obs.guid && prior.game==obs.game_id && (!reset || obs.full_reset===false),
+            "resume_ambiguous_play")
+        plays[end] = merge(prior,(;actions=prior.actions+1,resets=prior.resets+reset,state=obs.state,level=obs.levels_completed))
+    end
+    actual = [(;game=env["id"],guid=run["guid"],actions=run["actions"],resets=get(run,"resets",0),
+        state=run["state"],level=run["levels_completed"]) for env in get(card,"environments",[]) for run in env["runs"]]
+    expect(!isempty(plays) && actual==plays,"resume_scorecard_prefix_mismatch")
+    return plays
+end
+
+function resume_recorder(store,config,sources)
+    commands = records(store,"commands")
+    expect(!isempty(sources),"resume_missing_confirmed_observation")
+    expect(all(c->c["completion"] in ("confirmed","explicit_rejection"),commands),"resume_unknown_dispatch")
+    successful = filter(c->c["completion"]=="confirmed",commands)
+    opened = filter(c->c["kind"]=="open_scorecard",successful)
+    expect(length(opened)==1 && !any(c->c["kind"]=="close_scorecard",successful),"resume_requires_open_card")
+    card = checked_receipt(store,only(opened))
+    expect(occursin(r"^[A-Za-z0-9_-]+\z",card),"resume_invalid_card_identifier")
+    obs = last(sources).observation
+    client = open_client(config)
+    route = "/api/scorecard/"*card
+    response = public_request(client,"GET",route)
+    expect(response.status==200,"resume_public_session_unavailable")
+    key = client.api_key
+    expect(isnothing(key) || isnothing(findfirst(codeunits(key),response.body)),"resume_public_response_contains_credential")
+    plays = check_scorecard_prefix(response_json(response.body),card,sources)
+    previous = store_path(store,"prior-events.json")
+    seqs = isfile(previous) ? prior_sequence_index(read_json(previous)) : Dict{String,Int}()
+    for s in sources
+        seqs[s.event["event_id"]] = s.event["sequence"]
+    end
+    budget = config.execution["max_public_commands"]
+    rec = Recorder(store,client,length(commands)+1,count(is_action_command,successful),budget=="unlimited" ? nothing : Int(budget),
+        count(c->c["kind"]=="action",successful),get(config.execution,"max_ordinary_actions",nothing),
+        card,obs,last(sources).event["event_id"],false,ReentrantLock(),seqs,[s.event["event_id"] for s in sources])
+    proof = (;method="GET",route,http_status=Int(response.status),response=write_blob(store,response.body),
+        plays,card_id=card,guid=obs.guid,ordinary=rec.ordinary_sent,actions=rec.sent_count)
+    return (;rec,proof)
+end
+
 function remaining_public_actions(rec::Recorder)
     commands = isnothing(rec.limit) ? typemax(Int) : rec.limit - rec.sent_count
     actions = isnothing(rec.ordinary_limit) ? typemax(Int) : rec.ordinary_limit - rec.ordinary_sent

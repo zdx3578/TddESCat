@@ -383,6 +383,25 @@ function repeated_subdistributions(rows,variables,target,width)
     return Dict(cell=>response_digest((target,profile)) for (profile,cells) in groups for cell in cells if length(cells)>1)
 end
 
+function observed_cell_split(dims,variables,training,target,cursor)
+    counts=Dict{Tuple,Int}()
+    for row in training
+        cell=Tuple(row.values[i] for i in variables)
+        (isnothing(row.values[target]) || any(isnothing,cell)) && continue
+        counts[cell]=get(counts,cell,0)+1
+    end
+    length(counts)>1 || return nothing
+    ranked=sort!(collect(keys(counts));by=key->(counts[key],key))
+    selected=ranked[1+Int(mod(cursor,length(ranked)))]
+    factors=[circuit_leaf(i) for i in eachindex(dims)]
+    active=NamedTuple[factors...]
+    for (i,value) in zip(variables,selected)
+        active[i]=(;kind="indicator",variable=i-1,value)
+    end
+    # The unconstrained branch retains support outside the measured cell.
+    return circuit_mixture([circuit_product(factors),circuit_product(active)])
+end
+
 function response_structures(schema,cursor,budget;training=(),target=length(schema))
     dims = length.(getproperty.(schema,:domain))
     full = circuit_product(circuit_leaf.(eachindex(schema)))
@@ -414,14 +433,21 @@ function response_structures(schema,cursor,budget;training=(),target=length(sche
             admit(circuit_product(factors),"candidate-observed-response-range",1/64)
         end
         variables = findall(v->v.phase=="before" && length(v.domain)>1,schema)
-        pairs = [(i,j) for i in variables for j in variables if i<j && dims[i]*dims[j]<=budget]
+        pairs = [(i,j) for i in variables for j in variables if i<j]
         if !isempty(pairs)
-            pair = argmax(ij->response_joint_residual(training,ij...,target),pairs)
-            if response_joint_residual(training,pair...,target)>sqrt(eps())
+            page=cursor÷budget
+            rotating=pairs[1+Int(mod(page,length(pairs)))]
+            focus=observed_cell_split(dims,rotating,training,target,page÷length(pairs))
+            isnothing(focus) || admit(focus,"observed-cell-specialization",1/64)
+            pair=argmax(ij->response_joint_residual(training,ij...,target),pairs)
+            if response_joint_residual(training,pair...,target)>sqrt(eps()) && prod(big(dims[k]) for k in pair)<=budget
                 subset = collect(pair)
                 admit(context_split(dims,subset),"joint-conditional-residual",1/16)
                 sharing = repeated_subdistributions(training,subset,target,dims[target])
                 isempty(sharing) || admit(context_split(dims,subset;sharing,target),"shared-response-factors",1/32)
+            elseif pair!=rotating && response_joint_residual(training,pair...,target)>sqrt(eps())
+                joint=observed_cell_split(dims,pair,training,target,page)
+                isnothing(joint) || admit(joint,"joint-conditional-residual",1/16)
             end
         end
     end
@@ -447,21 +473,30 @@ function response_training_policy(config)
     getparam(k,d) = response_field(source,k,d)
     steps,work,threads,seed,rate = getparam(:steps,128),getparam(:structure_work,32),getparam(:threads,1),
         getparam(:seed,0),getparam(:rate,0.05)
-    all(p->p isa Integer && !(p isa Bool) && p>0,(steps,work,threads)) && seed isa Integer &&
+    checkpoint_steps=getparam(:checkpoint_steps,64)
+    all(p->p isa Integer && !(p isa Bool) && p>0,(steps,work,threads,checkpoint_steps)) && seed isa Integer &&
         !(seed isa Bool) && rate isa Real && isfinite(rate) && rate>0 || throw(ArgumentError("Invalid circuit training policy"))
     posterior = TOML.parsefile(normpath(joinpath(@__DIR__,"../../../config/circuit-posterior.toml")))
-    return (;steps,work,seed,posterior,backend=(;optimizer="adam",rate,threads,device="cpu"))
+    return (;steps,work,seed,posterior,checkpoint_steps,backend=(;optimizer="adam",rate,threads,device="cpu"))
 end
 
 circuit_blob(store,ref) = parse_json(String(read_blob(store,ref)))
 save_circuit_blob(store,value) = write_blob(store,Vector{UInt8}(codeunits(JSON.json(value))))
 circuit_job_path(store,id) = store_path(store,"learning","circuit-jobs",id*".json")
 
-function checkpoint_circuit_job!(store,job,members;state)
+function checkpoint_circuit_job!(store,job,members;state,worker=nothing)
     id = response_digest(job)
     report = Dict("format"=>"circuit-job/v3","id"=>id,"job"=>job,"members"=>members,"state"=>state)
     ref = save_circuit_blob(store,report)
-    atomic_json(circuit_job_path(store,id),(;id,ref))
+    path=circuit_job_path(store,id)
+    previous=isfile(path) ? read_json(path) : nothing
+    pid=isnothing(worker) || !process_running(worker.process) ? nothing : getpid(worker.process)
+    if isnothing(previous) || get(previous,"ref",nothing)!=ref || get(previous,"worker_pid",nothing)!=pid
+        journal=save_circuit_blob(store,(;format="circuit-job-history/v1",id,ref,worker_pid=pid,
+            prior=isnothing(previous) ? nothing : get(previous,"journal",nothing),
+            previous_report=isnothing(previous) ? nothing : previous["ref"]))
+        atomic_json(path,(;id,ref,journal,worker_pid=pid))
+    end
     return ref
 end
 
@@ -470,6 +505,35 @@ function read_circuit_job(store,id)
     report = circuit_blob(store,pointer["ref"])
     pointer["id"]==id==report["id"]==response_digest(report["job"]) || error("Invalid circuit job identity")
     return report
+end
+
+function resume_point_fit!(store,worker,job,members,key,payload)
+    member=get!(()->Dict{String,Any}("status"=>"unfinished"),members,key)
+    prior=haskey(member,"artifact") ? circuit_blob(store,member["artifact"]) : nothing
+    completed=isnothing(prior) ? 0 : prior["completed_steps"]
+    steps=payload.steps
+    0<=completed<=steps || error("Frozen optimizer checkpoint exceeds its requested work")
+    while completed<steps
+        n=min(steps-completed,get(job["fitting"],"checkpoint_steps",steps))
+        part=merge(payload,(;steps=n))
+        isnothing(prior) || (part=merge(part,(;resume=prior)))
+        answer=compute_request!(worker,job["snapshot"],"train_circuit",part)
+        value=answer.value
+        if !compute_has_value(answer) || get(value,"status",nothing)!="fitted"
+            conflict=answer.execution_status=="completed" && answer.semantic_status=="conflict" && value isa AbstractDict
+            merge!(member,Dict("status"=>conflict ? "conflict" : "unfinished","execution"=>answer.execution_status,
+                "semantic"=>answer.semantic_status,"detail"=>answer.detail,"result"=>value))
+            break
+        end
+        value["events"]==[row["event"] for row in job["samples"]] && value["sample_count"]==length(job["samples"]) &&
+            value["completed_steps"]==completed+n || error("Fitting changed the frozen interventions or work frontier")
+        prior=value
+        completed+=n
+        merge!(member,Dict("status"=>completed==steps ? "fitted" : "unfinished","artifact"=>save_circuit_blob(store,value),
+            "parameters"=>value["parameter_sha256"],"completed_steps"=>completed,"read_dependencies"=>answer.read_dependencies))
+        checkpoint_circuit_job!(store,job,members;state="working",worker)
+    end
+    return member
 end
 
 function run_circuit_job!(memory,store,worker,id)
@@ -488,19 +552,7 @@ function run_circuit_job!(memory,store,worker,id)
                 seed=config["seed"],schema_sha256=job["schema_digest"],structure=s["tree"],policy=config["backend"])
             try
                 if isnothing(prior) || prior["status"]!="fitted"
-                    answer = compute_request!(worker,job["snapshot"],"train_circuit",payload)
-                    value = answer.value
-                    if compute_has_value(answer) && get(value,"status",nothing)=="fitted"
-                        value["events"]==[row["event"] for row in job["samples"]] &&
-                            value["sample_count"]==length(job["samples"]) || error("Fitting changed the frozen interventions")
-                        members[key] = Dict("status"=>"fitted","artifact"=>save_circuit_blob(store,value),
-                            "parameters"=>value["parameter_sha256"],"read_dependencies"=>answer.read_dependencies)
-                    else
-                        conflict = answer.execution_status=="completed" && answer.semantic_status=="conflict" && value isa AbstractDict
-                        members[key] = Dict("status"=>conflict ? "conflict" : "unfinished","execution"=>answer.execution_status,
-                            "semantic"=>answer.semantic_status,"detail"=>answer.detail,"result"=>value)
-                    end
-                    checkpoint_circuit_job!(store,job,members;state="working")
+                    resume_point_fit!(store,worker,job,members,key,payload)
                 end
                 m = members[key]
                 if m["status"]=="fitted"
@@ -524,13 +576,13 @@ function run_circuit_job!(memory,store,worker,id)
                     members[key]["parameter_status"]="unfinished"
                     members[key]["parameter_failure"]=sprint(showerror,err)
                 else
-                    members[key] = Dict("status"=>"unfinished","reason"=>sprint(showerror,err))
+                    merge!(get!(()->Dict{String,Any}(),members,key),Dict("status"=>"unfinished","reason"=>sprint(showerror,err)))
                 end
             end
-            checkpoint_circuit_job!(store,job,members;state="working")
+            checkpoint_circuit_job!(store,job,members;state="working",worker)
         end
         unresolved = any(m->m["status"]=="unfinished" || (m["status"]=="fitted" && get(m,"parameter_status","unfinished")!="qualified"),values(members))
-        return checkpoint_circuit_job!(store,job,members;state=unresolved ? "continuation_required" : "settled")
+        return checkpoint_circuit_job!(store,job,members;state=unresolved ? "continuation_required" : "settled",worker)
     end
     return
 end
@@ -583,7 +635,7 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         level,cursor=string(memory.frontier),next=string(next),fitting,worker_pin=worker.pin,worker.config_digest)
     id = response_digest(job)
     if !isfile(circuit_job_path(store,id))
-        checkpoint_circuit_job!(store,job,Dict();state="queued")
+        checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
     end
     memory.worker = worker
     memory.submitted = n
@@ -636,7 +688,8 @@ function service_response_continuation!(memory,store,agenda)
     job=report["job"]
     if !isempty(agenda.samples) && length(agenda.samples)-memory.submitted>=job["batch"]
         fit=job["fitting"]
-        policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],threads=fit["backend"]["threads"])
+        policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],
+            threads=fit["backend"]["threads"],checkpoint_steps=get(fit,"checkpoint_steps",fit["steps"]))
         request_response_model!(memory,memory.worker,agenda,relation_ref(last(agenda.samples)),job["batch"];store,policy)
     elseif memory.worker.available && any(m->get(m,"parameter_status",nothing)=="continuation_required",values(report["members"]))
         run_circuit_job!(memory,store,memory.worker,report["id"])
@@ -1117,10 +1170,11 @@ function request_history_model!(memory,worker,agenda,snapshot,batch;priority=fal
     level = memory.level
     corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples)
     isnothing(corpus) && return
+    scopes = Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
     fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),worker.pin,worker.config_digest)
     fit.job = Threads.@spawn begin
         response = compute_request!(worker,snapshot,"learn_history",corpus)
-        return (;snapshot,level,corpus,response,worker_pin=worker.pin,config_digest=worker.config_digest)
+        return (;snapshot,level,corpus,scopes,response,worker_pin=worker.pin,config_digest=worker.config_digest)
     end
     return nothing
 end
@@ -1146,7 +1200,8 @@ function collect_history_model!(memory,store,agenda)
     end
     spectral = reply.value isa AbstractDict ? get(reply.value,"spectral_research",nothing) : nothing
     record = (;format="response-history/v3",result.snapshot,result.level,result.worker_pin,result.config_digest,
-        corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,model,applicable,spectral,
+        corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,
+        scopes=result.scopes,model,applicable,spectral,
         reply.execution_status,reply.semantic_status,reply.detail)
     ref = store_response_record(store,"histories",record)
     reply.execution_status=="completed" && (fit.pending=nothing)

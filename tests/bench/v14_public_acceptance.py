@@ -18,7 +18,7 @@ from tddesc_tools.suite import learning_build_identity
 from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
 from scripts.v14_public_validation import audit, audit_game, same_public_projection
 from scripts.check_v13_process import audit_case
-from tddesc_tools.run import append_assertion, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
+from tddesc_tools.run import M2_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_assertion, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
 
 
 def matching_campaign(root, template, build, official, external=None):
@@ -192,11 +192,30 @@ def run_replay(root, task, run, bundle, *, campaign=None):
     return stable and covered and not failures and set(completed)==set(games), ["public/replay-campaign.json","grade/P43.json",*files]
 
 
+def observe_second_stage(public, audited):
+    from tests.bench import v14_program_process, v14_computation_process, v14_construction_process, v14_control_process
+    program = v14_program_process.observe(public,audited=audited)
+    groups = [
+        {k:program[k] for k in v14_program_process.M2_IDS},
+        v14_computation_process.observe(public),
+        v14_construction_process.observe(public),
+        v14_control_process.observe(public,audited,program),
+    ]
+    results = {}
+    for group in groups:
+        if results.keys() & group.keys():
+            raise ValueError("Several checkers claim the same M2 responsibility")
+        results.update(group)
+    if results.keys()!=set(M2_PROCESS_IDS):
+        raise ValueError("Configured M2 checker coverage differs from actual observers")
+    return results
+
+
 def run_wins(root, task, run, bundle):
     args = SimpleNamespace(agent=task["agent_config"], output=None, bundle=bundle, workers=task["workers"])
     _, campaign = shared_public_campaign(args)
     report = run / "grade/P44.json"
-    result = audit(root, SimpleNamespace(campaign=campaign, output=report, agent=task["agent_config"], bundle=bundle))
+    audit(root, SimpleNamespace(campaign=campaign, output=report, agent=task["agent_config"], bundle=bundle))
     write_json(run / "public/campaign.json", {"directory":str(campaign), "manifest":"manifest.json",
                                             "scope":"per-game replayed transactions and scorecards"})
     evidence = ["grade/P44.json", "public/campaign.json"]
@@ -206,7 +225,34 @@ def run_wins(root, task, run, bundle):
     for identifier, reason in reasons.items():
         status = audited[identifier]
         append_status(run,identifier,status,evidence,None if status=="PASS" else reason)
-    return result
+    statuses=[audited[k] for k in reasons]
+    ledger=json.loads((campaign/"public25.json").read_bytes())
+    attempts={row["game_id"]:row.get("selected_attempt") or "" for row in ledger["games"]}
+    completed={k:[] for k in M2_PROCESS_IDS}
+    eligible=[]
+    if audited["fixed_current_build"]:
+        for game,record in audited["games"].items():
+            if not all(record.get(k) for k in ("official","build_match","effective_profile_match","independent_replay")):
+                continue
+            if attempts[game] not in ("","transport-retry"):
+                raise ValueError("Unknown campaign attempt")
+            public=campaign/game/attempts[game]/"public"
+            observations=observe_second_stage(public,record)
+            eligible.append(game)
+            for key,(passed,details) in observations.items():
+                path=f"grade/observations/{game}/{key}.json"
+                write_json(run/path,details)
+                completed[key].append((game,bool(passed),path))
+    for key,rows in completed.items():
+        verdict=("FAIL" if not audited["fixed_current_build"] else "PASS" if any(ok for _,ok,_ in rows)
+                 else "UNCOVERED" if rows else "NOT_RUN")
+        receipt=f"grade/{key}.json"
+        write_json(run/receipt,{"current_build":audited["campaign_manifest"]["learning_build"],
+            "qualified_source_games":eligible,"observations":rows})
+        append_status(run,key,verdict,[*evidence,receipt,*(p for _,_,p in rows)],
+            None if verdict=="PASS" else "insufficient_original_evidence" if verdict=="UNCOVERED" else "unavailable_current_campaign")
+        statuses.append(verdict)
+    return STATUS_EXIT[aggregate_status(statuses)]
 
 
 def main(config, run, *, solver_root=None, campaign=None):
@@ -227,7 +273,7 @@ def main(config, run, *, solver_root=None, campaign=None):
         success, evidence = run_replay(root,task,run,bundle,campaign=campaign)
     except NativeAccessUnavailable as exc:
         write_json(run / "grade/verification-error.json", {"type":type(exc).__name__, "message":str(exc)})
-        for member in (("P44","P45","P46") if win else ("P43",)):
+        for member in (("P44","P45","P46",*M2_PROCESS_IDS) if win else ("P43",)):
             append_status(run,member,"BLOCKED",["grade/verification-error.json"],str(exc))
         return 3
     except (AssertionError, OSError, KeyError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:

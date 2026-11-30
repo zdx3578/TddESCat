@@ -191,8 +191,28 @@ function projection_applicability(memory, id, before, history, quantities;origin
     return merge(unresolved,(status="conditioned_projection",correction))
 end
 
-function projection_patch(choice,before)
+function projection_patch(choice,before;conflicts=nothing)
     rule = choice.model.rule
+    function gap(reason;detail=nothing,unknown=false)
+        if !isnothing(conflicts)
+            push!(conflicts,(;rule=rule.id,source=rule.training_event,version=active_id(choice.model),
+                kind=unknown ? :unknown_interface : :model_conflict,reason,detail))
+        end
+        return nothing
+    end
+    missing=findall(isnothing,choice.fragments)
+    isempty(missing) || return gap(:missing_roles;detail=missing,unknown=true)
+    # All conditions and final values within this single explanation must
+    # admit the same typed assignment. Other explanations are evaluated separately.
+    factors = [(;ref=string(i),complete=!isnothing(part.expected),
+        rows=isnothing(part.expected) ? Dict{String,Any}[] : [Dict(scope_key(part)=>part.expected)])
+        for (i,part) in enumerate(choice.fragments)]
+    if !isempty(factors)
+        bindings=joint_bindings(factors)
+        if isempty(bindings.rows)
+            return gap(:incompatible_effect_ports;detail=bindings.conflict,unknown=!bindings.complete)
+        end
+    end
     patch = rule.patch
     (isnothing(patch) || !choice.model.condition.complete) && return nothing
     size(before) == patch.shape || return nothing
@@ -210,11 +230,15 @@ function projection_patch(choice,before)
     end
     target = copy(before)
     touched = Set{Pixel}()
-    for (changes,(dx,dy)) in ((patch.moving,shift),(patch.fixed,(0,0)))
+    writers = Dict{Pixel,Tuple{String,Int}}()
+    for (origin,changes,(dx,dy)) in (("moving_patch",patch.moving,shift),("fixed_patch",patch.fixed,(0,0)))
         for (u,v,old,new) in changes
             x,y = u+dx,v+dy
             checkbounds(Bool,before,y+1,x+1) && before[y+1,x+1] == old || return nothing
-            (x,y) ∉ touched || return nothing
+            if haskey(writers,(x,y)) && writers[(x,y)][2]!=new
+                return gap(:contradictory_pixel_writes;detail=(;point=(x,y),first=writers[(x,y)],other=(origin,new)))
+            end
+            writers[(x,y)]=(origin,new)
             push!(touched,(x,y))
             target[y+1,x+1] = new
         end
@@ -231,7 +255,17 @@ function projection_patch(choice,before)
                 push!(binding_reads,(x,y))
             end
             affected = meter_pixels(part.binding,part.basis,part.expected)
-            isdisjoint(touched,affected) && render_meter!(target,part.binding,part.expected) || return nothing
+            candidate=copy(target)
+            render_meter!(candidate,part.binding,part.expected) || return gap(:unbound_measurement;detail=part.instance,unknown=true)
+            for point in affected
+                x,y=point
+                value=Int(candidate[y+1,x+1])
+                if haskey(writers,point) && writers[point][2]!=value
+                    return gap(:contradictory_pixel_writes;detail=(;point,first=writers[point],other=(part.instance,value)))
+                end
+                writers[point]=(string(part.instance),value)
+                target[y+1,x+1]=candidate[y+1,x+1]
+            end
             union!(touched,affected)
             push!(quantities,part.basis)
             push!(channels,meter_identity(part.binding))
@@ -244,7 +278,8 @@ function projection_patch(choice,before)
         end
     end
     observed = measure_joint((model=rule,fragments=choice.fragments),target)
-    joint_query_truth(observed.assessments) == proven || return nothing
+    joint_truth=joint_query_truth(observed.assessments)
+    joint_truth == proven || return gap(:joint_postcondition;detail=observed.assessments,unknown=joint_truth!=disproven)
     origin = relative_effect_roles(rule.click) ? shift : !isempty(moved) ? anchor(first(moved).basis) :
         !isnothing(rule.click) && rule.click.local_pigment ? shift : nothing
     return (;frame=target,writes=sort!(collect(touched)),binding_reads=sort!(collect(binding_reads)),
@@ -285,8 +320,8 @@ function projection_coverage(memory,id,before,history,action,public_input,target
         source=training,reads=receipts,open_models=String[])
 end
 
-function projected_contract(memory,choice,before,history;action=nothing,public_input=nothing)
-    patch = projection_patch(choice,before)
+function projected_contract(memory,choice,before,history;action=nothing,public_input=nothing,conflicts=nothing)
+    patch = projection_patch(choice,before;conflicts)
     isnothing(patch) && return nothing
     id = projection_identity(memory,choice.model.rule)
     scope = projection_applicability(memory,id,before,history,patch.quantities;

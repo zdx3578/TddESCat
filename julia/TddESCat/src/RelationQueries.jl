@@ -120,13 +120,21 @@ function relation_support(evaluation,id;memo=Dict{String,NamedTuple}())
     end
 end
 
-function withdraw_relation_premises!(evaluation,refs)
-    for ref in refs
-        haskey(evaluation.sequence_by_event,ref) || haskey(evaluation.witnesses,ref) ||
-            throw(ArgumentError("Unknown relation premise"))
-        push!(evaluation.withdrawn,ref)
-    end
+function withdraw_relation_premises!(evaluation,refs;cause=nothing)
+    all(ref->haskey(evaluation.sequence_by_event,ref) || haskey(evaluation.witnesses,ref),refs) ||
+        throw(ArgumentError("Unknown relation premise"))
+    previous = isnothing(OPERATION_RECEIPTS[]) ? nothing : copy(evaluation.withdrawn)
+    union!(evaluation.withdrawn,refs)
     empty!(evaluation.postings)
+    if !isnothing(previous) && !isempty(setdiff(evaluation.withdrawn,previous))
+        record_operation!("relation_contract","withdraw",length(evaluation.witnesses)) do
+            memo = Dict{String,NamedTuple}()
+            results = Dict(id=>relation_support(evaluation,id;memo) for id in keys(evaluation.witnesses))
+            (;cause,previous=sort!(collect(previous)),withdrawn=sort!(collect(evaluation.withdrawn)),
+                nodes=evaluation.witnesses,results=Dict(id=>(;r.valid,events=sort!(collect(r.events))) for (id,r) in results))
+        end
+    end
+    return nothing
 end
 
 function live_relation_witness!(evaluation,id,memo)
@@ -188,17 +196,25 @@ function emit_relation_rows(evaluation, rows)
     return result
 end
 
+function reject_observed_relation(evaluation,name,header,values,events,reason)
+    record_operation!("relation_contract",reason,length(header)+length(events)) do
+        (;name,columns=header,values,events,phase=evaluation.scope.phase,scope=scope_identity(evaluation.scope))
+    end
+    error(reason=="invalid_column_phase" ? "Observed column phase differs from the relation scope" :
+        "Relation row violates its column contract")
+end
+
 function observe_relation!(evaluation, name, columns, rows; event_reads, domain_complete, enumerated=true)
     header = relation_columns(columns)
     all(column[2] in (evaluation.scope.phase,"timeless") for column in header) ||
-        error("Observed column phase differs from the relation scope")
+        reject_observed_relation(evaluation,name,header,nothing,event_reads,"invalid_column_phase")
     isempty(event_reads) && error("Observed relation requires public evidence")
     witnessed = Dict{Tuple,Vector{String}}()
     for values in rows
         tuple = Tuple(values)
         length(tuple) == length(header) &&
             all(relation_value(column[1],value) for (column,value) in zip(header,tuple)) ||
-            error("Relation row violates its column contract")
+            reject_observed_relation(evaluation,name,header,tuple,event_reads,"invalid_column_type")
         id = relation_witness!(evaluation,"atom",(); detail=[name,tuple],events=event_reads)
         push!(get!(Vector{String},witnessed,tuple),id)
     end
@@ -299,6 +315,26 @@ function finite_relation_result(evaluation, kind, header, rows, tables; detail=n
         domain_complete,all(table->table.witnesses_complete,tables),completion)
 end
 
+function record_relation_operation!(evaluation,operation,tables,layout,result,backend)
+    isnothing(OPERATION_RECEIPTS[]) && return result
+    work = sum(t->length(t.rows),tables) + length(result.rows)
+    record_operation!("relations",operation,work) do
+        sources = Set{String}()
+        memo = Dict{String,NamedTuple}()
+        function wire(t)
+            rows = map(sort!(collect(t.rows);by=x->repr(first(x)))) do (row,ref)
+                support = relation_support(evaluation,ref;memo)
+                union!(sources,support.events)
+                (;values=row,sources=sort!(collect(support.events)),valid=support.valid)
+            end
+            (;columns=t.columns,closed=t.enumerated && t.domain_complete,rows)
+        end
+        inputs,output = wire.(tables),wire(result)
+        (;backend,scope=scope_identity(evaluation.scope),layout,inputs,output,sources=sort!(collect(sources)))
+    end
+    return result
+end
+
 function exact_relation_join(evaluation, left, right, layout)
     scope_identity(left.scope) == scope_identity(right.scope) || error("Cannot join different relation scopes")
     shared, output, distinct = (layout[key] for key in ("shared","output","distinct"))
@@ -317,7 +353,9 @@ function exact_relation_join(evaluation, left, right, layout)
         witness = relation_witness!(evaluation,"and",[lref,rref];detail=[shared,output,distinct,row])
         push!(get!(Vector{String},result,values),witness)
     end
-    return finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
+    table = finite_relation_result(evaluation,"join",header,result,[left,right];detail=layout)
+    backend = max(length(left_rows),length(right_rows))>32 && !isempty(left_rows) && !isempty(right_rows) ? "galley" : "index"
+    return record_relation_operation!(evaluation,"Join",[left,right],layout,table,backend)
 end
 
 function exact_count_distinct(evaluation,input,domain,layout)
@@ -350,7 +388,8 @@ function exact_count_distinct(evaluation,input,domain,layout)
         proof = relation_witness!(evaluation,"distinct_count",parents;detail=[key,count])
         rows[(key...,count)] = [proof]
     end
-    return finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
+    table = finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
+    return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,"finite")
 end
 
 function apply_relation_operator(evaluation, operation, args, layout)
@@ -409,7 +448,8 @@ function apply_relation_operator(evaluation, operation, args, layout)
     else
         error("Unsupported relation operation " * operation)
     end
-    return finite_relation_result(evaluation,operation,header,rows,args;detail=layout)
+    table = finite_relation_result(evaluation,operation,header,rows,args;detail=layout)
+    return record_relation_operation!(evaluation,operation,args,layout,table,"finite")
 end
 
 function relation_range_digest(table::RelationTable, pattern::Tuple;matching=nothing)

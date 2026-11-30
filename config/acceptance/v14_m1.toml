@@ -1,23 +1,47 @@
 schema_version = 1
 suite_id = "v14_m1"
 artifact_root = "../../runs"
-uncovered = [
-  "P03", "P04", "P05", "P06", "P07",
-  "P09", "P10", "P11", "P12", "P13", "P14",
-  "P15", "P16", "P17", "P18", "P19", "P20", "P21",
-  "P22", "P23", "P24", "I01", "I02", "I03", "I04",
-  "I05", "I06", "I07", "I15", "competing_mechanisms",
-  "program_query_feedback", "inherited_exact_computation", "association_kernel",
-]
-
 [observation_tasks]
 P01 = "official_public_learning"
 P02 = "official_public_learning"
+P03 = "official_public_learning"
+P04 = "official_public_learning"
+P05 = "official_public_learning"
+P06 = "official_public_learning"
+P07 = "official_public_learning"
 P08 = "official_public_learning"
+P09 = "official_public_learning"
+P10 = "official_public_learning"
+P11 = "official_public_learning"
+P12 = "official_public_learning"
+P13 = "official_public_learning"
+P14 = "official_public_learning"
+P15 = "official_public_learning"
+P16 = "official_public_learning"
+P17 = "official_public_learning"
+P18 = "official_public_learning"
+P19 = "official_public_learning"
+P20 = "official_public_learning"
+P21 = "official_public_learning"
+P22 = "official_public_learning"
+P23 = "official_public_learning"
+P24 = "official_public_learning"
+I01 = "official_public_learning"
+I02 = "official_public_learning"
+I03 = "official_public_learning"
+I04 = "official_public_learning"
+I05 = "official_public_learning"
+I06 = "official_public_learning"
+I07 = "official_public_learning"
+I15 = "official_public_learning"
 "I11.constraint_protocol" = "official_public_learning"
 frozen_interventions = "official_public_learning"
 public_effect_discrimination = "official_public_learning"
 restored_scientific_state = "official_public_learning"
+competing_mechanisms = "official_public_learning"
+program_query_feedback = "official_public_learning"
+inherited_exact_computation = "official_public_learning"
+association_kernel = "official_public_learning"
 
 [[tasks]]
 id = "official_public_learning"

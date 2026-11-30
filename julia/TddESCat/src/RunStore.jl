@@ -38,11 +38,17 @@ atomic_json(path, value) = atomic_write(path, JSON.json(value) * "\n")
 parse_json(text) = JSON.parse(text; dicttype=Dict{String,Any}, allownan=false)
 read_json(path) = JSON.parsefile(path; dicttype=Dict{String,Any}, allownan=false)
 
-function with_run(f, public_dir::AbstractString)
+function with_run(f, public_dir::AbstractString;wait=false)
     dir = abspath(public_dir)
     mkpath(dir)
     return open(joinpath(dir, ".writer.lock"), "a") do io
-        systemerror("run already has a writer", ccall(:flock, Cint, (Cint, Cint), fd(io), 6) != 0)
+        # A run has a single owner. Independent scientific publications wait
+        # for the shared atomic head before comparing dependencies and merging.
+        flags=wait ? 2 : 6
+        while ccall(:flock,Cint,(Cint,Cint),fd(io),flags)!=0
+            Base.Libc.errno()==Base.Libc.EINTR && continue
+            systemerror("run already has a writer",true)
+        end
         with_compression_run(f,RunStore(dir))
     end
 end
@@ -88,4 +94,54 @@ function commit_event(store, event)
         atomic_json(path, event)
     end
     return event
+end
+
+# Bind operation evidence to the active original recorder. Spawned reduction
+# tasks inherit the same store and a synchronized bounded capture budget.
+mutable struct OperationReceipts
+    recorder
+    lock::ReentrantLock
+    counts::Dict{Tuple{String,String},Int}
+    seen::Set{String}
+end
+const OPERATION_RECEIPTS = Base.ScopedValues.ScopedValue{Union{Nothing,OperationReceipts}}(nothing)
+
+function record_operation!(contents,family,operation,work;limit=6)
+    capture = OPERATION_RECEIPTS[]
+    isnothing(capture) && return
+    lock(capture.lock) do
+        key = (family,operation)
+        count = get(capture.counts,key,0)
+        count > limit && return
+        cutoff = capture.recorder.before_ref
+        isnothing(cutoff) && return
+        directory = store_path(capture.recorder.store,"learning","operations")
+        if count==limit
+            capture.counts[key]=count+1
+            skipped=joinpath(directory,content_hash(family * "/" * operation) * "-sampled.json")
+            isfile(skipped) || atomic_json(skipped,(;family,operation,cutoff,status="sample_limit",limit))
+            return
+        end
+        units = work isa Function ? work() : work
+        if units>4096
+            # A dropped capture conveys no finite result. A later smaller call
+            # in this operation class is still eligible for inspection.
+            omitted=family * "/" * operation * ":size"
+            if omitted ∉ capture.seen
+                skipped = joinpath(directory,content_hash(omitted) * "-omitted.json")
+                isfile(skipped) || atomic_json(skipped,(;family,operation,cutoff,status="omitted_size",work=units))
+                push!(capture.seen,omitted)
+            end
+            return
+        end
+        body = contents()
+        identity = content_hash(JSON.json((;family,operation,body)))
+        identity in capture.seen && return
+        raw = JSON.json((;family,operation,cutoff,body))
+        path = joinpath(directory,content_hash(raw) * ".json")
+        isfile(path) || atomic_write(path,raw)
+        push!(capture.seen,identity)
+        capture.counts[key] = get(capture.counts,key,0)+1
+    end
+    return
 end

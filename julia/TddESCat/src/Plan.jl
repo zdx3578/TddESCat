@@ -95,7 +95,11 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                     end
                     physical = compression_choice(:state,"verified-future-interventions",reads,
                         ()->solve_policy(model,belief,goal;depth,abstract=false),use_quotient,certified;
-                        consumer="grounded-goal-policy",setup_ns=build.ns,
+                        consumer="grounded-goal-policy",validation_context=()->(;belief,goal,
+                            model.states,model.enabled,model.observations,model.versions,
+                            transitions=[(;state=s,action=a,scope=transition_view(model,s,a))
+                                for s in model.states for a in get(model.enabled,s,Set{A}())]),
+                        setup_ns=build.ns,
                         setup_allocated=build.bytes)
                     # The learned state map also serves abstraction experiments.
                     # Keep it when the concrete planner is cheaper to execute.
@@ -187,10 +191,75 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     return (;status,policy=nothing,work)
 end
 
+"""Compose the chosen action with each observed successor policy on the
+exact same intermediate state and public label. Unknown branches remain open."""
+function policy_step_composition(model::PlanningModel{S,A,O},node,belief,goal) where {S,A,O}
+    middle=Set{Tuple{S,O}}()
+    prefix=Tuple{S,Tuple{S,O},Set{String}}[]
+    prefix_known,prefix_failed=Set{S}(),Set{S}()
+    for x in belief
+        scope=transition_view(model,x,node.action)
+        known=scope.complete && scope.domain!=unknown_truth
+        (scope.failed || scope.domain==disproven) && push!(prefix_failed,x)
+        for y in scope.states
+            labels=get(model.observations,y,Set{O}())
+            isempty(labels) && (known=false)
+            for label in labels
+                joint=(y,label)
+                push!(middle,joint)
+                push!(prefix,(x,joint,scope.dependencies))
+            end
+        end
+        known && push!(prefix_known,x)
+    end
+    suffix=Tuple{Tuple{S,O},S,Set{String}}[]
+    suffix_known,suffix_failed=Set{Tuple{S,O}}(),Set{Tuple{S,O}}()
+    for m in middle
+        y,label=m
+        child=get(node.branches,label,nothing)
+        isnothing(child) && continue
+        y in child.belief && all(get(model.versions,k,nothing)==v for (k,v) in child.dependencies) || continue
+        if isnothing(child.action)
+            push!(suffix_known,m)
+            y in goal ? push!(suffix,(m,y,Set{String}())) : push!(suffix_failed,m)
+            continue
+        end
+        scope=transition_view(model,y,child.action)
+        scope.complete && scope.domain!=unknown_truth && push!(suffix_known,m)
+        (scope.failed || scope.domain==disproven) && push!(suffix_failed,m)
+        for z in scope.states
+            push!(suffix,(m,z,scope.dependencies))
+        end
+    end
+    left=finite_relation(belief,middle,prefix;covered=prefix_known,failed=prefix_failed)
+    right=finite_relation(middle,model.states,suffix;covered=suffix_known,failed=suffix_failed)
+    # The bounded join has one row per observed successor pair here. Never
+    # enumerate the Cartesian product of all finite model states.
+    fanout=Dict{Tuple{S,O},Int}()
+    for (m,_,_) in suffix
+        fanout[m]=get(fanout,m,0)+1
+    end
+    work=sum((get(fanout,m,0) for (_,m,_) in prefix);init=1)
+    composition=compose_relations(left,right;max_work=work)
+    record_operation!("composition","sequential",length(prefix)+length(suffix)+composition.work) do
+        (;starts=collect(belief),intermediates=collect(middle),action=node.action,
+            left=prefix,right=suffix,left_covered=collect(prefix_known),left_failed=collect(prefix_failed),
+            right_covered=collect(suffix_known),right_failed=collect(suffix_failed),
+            successors=collect(keys(composition.relation.evidence)),ready=collect(composition.execution_complete),
+            blocked=[(x,collect(m)) for (x,m) in composition.blocked],
+            unresolved=[(x,collect(m)) for (x,m) in composition.unresolved],
+            dependencies=sort!(unique([r for (_,_,reads) in Iterators.flatten((prefix,suffix)) for r in reads])),
+            consumer="finite_policy_certificate")
+    end
+    return composition
+end
+
 function finite_policy_certificate(model,node,belief,goal)
     validity = revalidate_policy(model,node,belief)
     isnothing(node.action) && return validity=="achieved" && issubset(belief,goal)
     validity=="ready" || return false
+    consent=policy_step_composition(model,node,belief,goal)
+    issubset(belief,consent.execution_complete) || return false
     edges = observable_successors(model,belief,node.action;goal)
     return edges.complete && all(finite_policy_certificate(model,node.branches[o],states,goal)
         for (o,states) in edges.branches)

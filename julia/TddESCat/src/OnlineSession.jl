@@ -46,10 +46,11 @@ mutable struct OnlineKnowledge
     relation_publications::Dict{String,Any}
     association_indexes::Dict{Tuple,Any}
     numeric_rotation::Vector{Tuple{Symbol,String,Int}}
+    role_language::Dict{String,NamedTuple}
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[])
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict())
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
@@ -70,7 +71,8 @@ function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(ent
     event = entry.event
     view.event == event["event_id"] || error("Grounding belongs to a different public receipt")
     frames = [(frame=index-1,shape=size(regions.owner),regions=length(regions.groups),
-        shared_boundaries=length(regions.boundaries),members_sha256=region_membership_digest(regions),changed_pixels=view.differences[index],
+        shared_boundaries=length(regions.boundaries),boundary_sha256=region_boundary_digest(regions),
+        members_sha256=region_membership_digest(regions),changed_pixels=view.differences[index],
         topology=view.topology[index])
         for (index,regions) in enumerate(view.frames)]
     atomic_json(store_path(store,"grounding",view.event * ".json"),
@@ -218,7 +220,8 @@ end
 
 function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,
                              association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope)
-    rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1))
+    rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1),
+        language=isnothing(knowledge) ? nothing : knowledge.role_language)
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
     for trial in trials
@@ -265,7 +268,10 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     components = [color_components(row.before) for row in rows]
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
-    found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,max_work=get(limits,:guard_work,nothing),
+    grounded_roles() = [(;before=row.before_id,default,roles=[
+        (;family=String(m.family),m.values,role.delta,support=isnothing(role.binding) ? nothing : role.binding.support)
+        for (m,role) in zip(rule.effects,out.roles)]) for (row,out) in zip(rows,chosen)]
+    found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope=rule.id,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
         max_atoms=nothing,local_scopes=true,keep_frontier=false)
     found.feasible && append!(alternatives,guard_alternatives(found.atoms))
     if isempty(broken) && !isempty(support)
@@ -313,7 +319,7 @@ function active_id(model::ActiveMechanism)
         if !isnothing(effect.numeric)
             frontier = effect.numeric
             push!(fields,(frontier.order,numeric_meaning(frontier),
-                [semantic_hash(frontier.rows[e].state) for e in frontier.order]))
+                [let r=frontier.rows[e];semantic_hash([r.before,r.after,r.state,r.capacity,string(r.phase),r.reads]) end for e in frontier.order]))
         end
     end
     return "mechanism-" * content_hash(JSON.json(fields))
@@ -442,7 +448,7 @@ end
 # abstains, while a total rule with the same guard predicts absence of this effect.
 function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
-                               version=active_id(active),digest=mechanism_digest(active))
+                               retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active))
     parts, rule = selected.fragments, active.rule
     active.condition.feasible && length(parts)==length(rule.effects) || return NamedTuple[]
     partial = selected.reason=="incomplete_effect_binding"
@@ -475,12 +481,17 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             local_truth = scoped ? truth : unknown_truth
             images = isnothing(part) ? nothing : get(part,:images,nothing)
             expected = isnothing(part) ? nothing : part.expected
+            numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel])
             alternatives = isnothing(images) ? [(expression=nothing,value=expected)] : images
             reads = unique([rule.training_event;guard_witnesses(active.condition,terms);
                 isnothing(part) ? String[] : get(part,:reads,String[]);isnothing(slice) ? String[] : [slice.before;slice.reads]])
             for outcome in alternatives, semantics in (:sufficient,:total)
                 definition = content_hash(JSON.json([rule.id,channel,guard,outcome.expression,semantics]))
-                get(get(feedback,(definition,context),(;)),:status,nothing) == :refuted && continue
+                history_cell = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
+                qualification = semantic_hash([digest,definition,context,history_cell,operands[slot]])
+                previous = get(feedback,(definition,qualification),nothing)
+                revoked = !isnothing(previous) && previous.status==:refuted
+                revoked && isnothing(retired) && continue
                 applicability = get(outcome,:applicable,proven)
                 combined = !scoped ? unknown_truth : disproven in (local_truth,applicability) ? disproven :
                     unknown_truth in (local_truth,applicability) ? unknown_truth : proven
@@ -490,16 +501,80 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 question = (;definition,port=slot)
                 query_ref = frozen_query_ref(version,question,operand,before_ref,action,context,:final,-1)
                 all_reads = hasproperty(outcome,:reads) ? union(reads,outcome.reads) : reads
-                push!(queries,(;definition,definition_version=version,semantic_digest=digest,query_ref,before_ref,
+                query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
                     action,operand,window=:final,phase=-1,predicate,semantics,channel,context,guard=string(combined),holds,
-                    value=outcome.value,reads=all_reads,port=slot,source_slice=slice,binding=witness))
+                    value=outcome.value,reads=all_reads,port=slot,source_slice=slice,binding=witness,numeric_scope,
+                    expression=outcome.expression,definition_reads=union(rule.references,get(outcome,:definitions,())))
+                if revoked
+                    push!(retired,(;query,cause=previous.event))
+                else
+                    push!(queries,query)
+                end
             end
         end
     end
     return queries
 end
 
+function freeze_effect_values!(values,forecasts)
+    for group in forecasts
+        for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
+            q=first(q for q in group.claims if q.port==port)
+            m,part=group.choice.model.effects[port],group.choice.fragments[port]
+            values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part)
+        end
+        for q in group.claims
+            values["claim-"*q.query_ref]=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
+                q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
+                q.numeric_scope,q.expression,q.definition_reads)
+        end
+    end
+    return values
+end
+
 """Record only the necessary ports actually read by the winning controller."""
+function surviving_control_proofs(expected,claims,retired,source,sequences)
+    proofs = Dict{String,NamedTuple}()
+    matches(q) = q.holds===true && haskey(expected,q.channel) && isequal(q.value,expected[q.channel])
+    for q in claims
+        matches(q) && get!(proofs,q.channel,q)
+    end
+    rejected = filter(r->matches(r.query),retired)
+    (isempty(rejected) || isnothing(sequences) || isnothing(source)) && return proofs
+    cutoff=get(sequences,source,0)+1
+    all(q->all(ref->get(sequences,ref,cutoff)<cutoff,q.reads),Iterators.flatten((values(proofs),(r.query for r in rejected)))) ||
+        return Dict{String,NamedTuple}()
+    scope=RelationScope("control",source,"required_effects","bound_action","before")
+    evaluation=RelationEvaluation(scope,sequences,cutoff)
+    ports=Dict(channel=>String[] for channel in keys(expected))
+    choices=Dict{String,NamedTuple}()
+    function witness(q)
+        id=relation_witness!(evaluation,"control_claim",();detail=(q.definition,q.qualification),events=q.reads)
+        push!(ports[q.channel],id)
+        return id
+    end
+    for q in claims
+        if matches(q) && all(ref->get(sequences,ref,cutoff)<cutoff,q.reads)
+            choices[witness(q)]=q
+        end
+    end
+    removals=[(witness(r.query),r.cause) for r in rejected]
+    any(isempty,values(ports)) && return Dict{String,NamedTuple}()
+    joined=[relation_witness!(evaluation,"or",nodes;detail=channel) for (channel,nodes) in ports]
+    root=relation_witness!(evaluation,"and",joined;detail=sort!(collect(keys(ports))))
+    for (id,cause) in removals
+        withdraw_relation_premises!(evaluation,[id];cause)
+    end
+    memo=Dict{String,NamedTuple}()
+    relation_support(evaluation,root;memo).valid || return Dict{String,NamedTuple}()
+    empty!(proofs)
+    for (channel,nodes) in ports
+        alternative=findfirst(id->haskey(choices,id) && relation_support(evaluation,id;memo).valid,nodes)
+        isnothing(alternative) || (proofs[channel]=choices[nodes[alternative]])
+    end
+    return proofs
+end
+
 function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task)
     selected.control && selected.action == item.action || return NamedTuple[]
     result = NamedTuple[]
@@ -534,7 +609,7 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
         isnothing(q) && return NamedTuple[]
         q.before_ref == before_ref && q.action == item.action && q.port == i ||
             error("A required control port belongs to a different public dispatch")
-        push!(result,(;kind=:effect,q.query_ref,q.definition_version,q.semantic_digest,q.channel,
+        push!(result,(;kind=:effect,q.query_ref,q.definition,q.qualification,q.definition_version,q.semantic_digest,q.channel,
             q.port,q.operand,q.before_ref,q.context,q.phase,q.window,q.action,
             consumer=selected.source,question=selected.question))
     end
@@ -593,13 +668,13 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing))
             status = isnothing(q.holds) ? (applicability==:inapplicable && q.semantics==:sufficient ? :inapplicable : :unknown) :
                 isnothing(effect) || incomplete && !independent ? :unknown : effect==q.holds ? :supported : :refuted
-            row=(;q.definition,q.channel,q.context,query_ref=get(q,:query_ref,nothing),
+            row=(;q.definition,q.channel,q.context,qualification=get(q,:qualification,q.context),query_ref=get(q,:query_ref,nothing),
                 definition_version=get(q,:definition_version,q.definition),semantic_digest=get(q,:semantic_digest,q.definition),
                 actual,raw_value=actual,raw_effect=effect,observable,observation_reason=reason,
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             push!(checks,row)
             if learn && status in (:supported,:refuted)
-                knowledge.query_feedback[(q.definition,q.context)] = row
+                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = row
             end
         end
     end
@@ -687,7 +762,7 @@ function disputed_control_channels(supports,forecasts)
 end
 
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
-        composing=false, required_action=nothing, programs_pending=false, program_cursor=nothing,meters=(),
+        composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
@@ -753,12 +828,15 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source)
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments))
+            retired = NamedTuple[]
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
-                source_frame=source_frame(model.rule,selected),slice_cache,action,version=version(model),digest=digest(model))
+                source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history,version=version(model),digest=digest(model))
             if !isnothing(state_history)
-                claims = [merge(q,(;reads=unique([q.reads;state_history.reads]))) for q in claims]
+                with_history(q) = merge(q,(;reads=union(q.reads,state_history.reads)))
+                claims = with_history.(claims)
+                retired = [merge(r,(;query=with_history(r.query))) for r in retired]
             end
             isempty(claims) || push!(forecasts,(choice=(model=model.rule,fragments=selected.fragments),claims,qualification=selected.reason))
             for term in model.condition.atoms, atom in guard_leaves(term)
@@ -780,11 +858,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             isnothing(expected) && continue
             # A refuted declaration is excluded from the frozen set above.
             # Each positive effect used for control needs a surviving declaration.
-            proofs = Dict{String,NamedTuple}()
-            for q in claims
-                q.holds === true && haskey(expected,q.channel) && isequal(q.value,expected[q.channel]) || continue
-                get!(proofs,q.channel,q)
-            end
+            prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
+            proofs = surviving_control_proofs(expected,claims,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
             push!(supports,(;model,selected.fragments,expected,proofs))
         end
@@ -806,12 +881,14 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         projection = nothing
         projection_contract = nothing
         projection_probe = nothing
+        projection_conflicts = NamedTuple[]
         if composing && !isnothing(chosen)
             agreed = all(other->issubset(keys(other.expected),keys(chosen.expected)),supports)
             if agreed
                 evaluated = compatible_frame_projection(supports,chosen.expected,values.frame;
                     memory=knowledge.projections,history,action,public_input=observation,forecasts)
                 projection_probe = evaluated.probe
+                projection_conflicts = get(evaluated,:conflicts,NamedTuple[])
                 if evaluated.conflict
                     agreed = false
                     reason = "competing_frame_projections"
@@ -854,7 +931,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts))
         return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history,separation,unvisited=trial_count==0,projection,projection_contract,
-            projection_probe,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
+            projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count))
     end
     judged = [evaluate_action(action) for action in values.actions]
@@ -864,7 +941,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
 end
 
 function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
-                         public_input=nothing,history=(),frames=nothing,program=nothing,relation_task=nothing,relation_result=nothing)
+                         public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,relation_task=nothing,relation_result=nothing)
     scope = if isnothing(item.chosen)
         "unresolved"
     elseif !item.chosen.model.condition.complete
@@ -903,7 +980,12 @@ function coverage_record(decision, item, effects, assessment;checks=(),service=n
                 phase=isnothing(result) ? nothing : get(result,:phase,nothing),actual=isnothing(result) ? nothing : result.actual))
         end
     end
-    domain = isnothing(public_input) ? nothing : (;scene=relation_context(public_input),
+    scoped = if !isnothing(context_coverage)
+        key = action_key(item.action)
+        fresh = all(r->r.key!=key,context_coverage.previous)
+        (;context_coverage...,confirmed_key=key,event=effects.event_id,new_binding=fresh,remaining=context_coverage.unvisited-fresh)
+    end
+    domain = isnothing(public_input) ? nothing : (;scene=relation_context(public_input),context_coverage=scoped,
         level=public_input.levels_completed,available=sort(public_input.available_actions),
         parameter_count=sum(id->id==6 ? 4096 : 1,public_input.available_actions;init=0))
     return Dict("qualification"=>scope,"candidate_status"=>item.reason,
@@ -1134,24 +1216,53 @@ function wait_worker(job, public_dir)
     end
 end
 
+function register_source_roles!(language,schema,output,port,before)
+    groups=public_components(before)
+    for i in (iszero(port) ? eachindex(output.effects) : (port:port))
+        effect=output.effects[i]
+        members=if effect.family==:count
+            get(effect.context,:before_members,())
+        elseif effect.family==:measurement
+            (g for g in groups if in_display(g,effect.context.binding))
+        else
+            (effect.before,)
+        end
+        for g in members
+            isempty(g) && continue
+            # These are shape-defined pre-action supports. Keeping the source
+            # definition and port does not confer its effect/control eligibility.
+            any(==(g),groups) || continue
+            template=shape_template(g)
+            ref="definition-role/"*schema.ref*"/"*semantic_hash([i,template])
+            get!(language,ref) do
+                (;parent=schema.ref,port=i,template,observed_at=output.event_id,
+                    reads=sort!(unique([schema.sources...;output.before_id;output.event_id])))
+            end
+        end
+    end
+end
+
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
-    events=Dict(b.event["event_id"]=>a for (a,b) in pairs)
+    events=Dict(b.event["event_id"]=>(a,b) for (a,b) in pairs)
     compiled=Dict(x.output.event_id=>x.output for x in corpus.compiled)
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
+    language_size=length(knowledge.role_language)
+    has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
     for schema in corpus.schemas
         body=schema.pattern
         # Geometry/color effects with a free payload remain useful relations.
         # Only numerics have an independent pre-action solver for such a value.
-        has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
         scalar=body.name in ("count_shift","display_shift")
         joint=body.name=="pair"
-        !scalar && !joint && any(has_parameter,body.children[3:end]) && continue
+        value_is_open=!scalar && !joint && any(has_parameter,body.children[3:end])
         for (event,port) in zip(schema.sources,schema.ports)
             output=compiled[event]
-            step=only(k for (a,k) in pairs if k.event["event_id"]==event)
-            before=last(events[event].observation.frames)
-            after=last(step.observation.frames)
+            pre,post=events[event]
+            before=last(pre.observation.frames)
+            after=last(post.observation.frames)
+            register_source_roles!(knowledge.role_language,schema,output,port,before)
+            value_is_open && continue
             if port==0
                 # Numeric ports solve their output parameter prospectively.
                 # Other free writes stay executable for matching/verification.
@@ -1162,13 +1273,28 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
                 parts,output.residual,output.alternatives,output.public_delta,output.complete,output.candidate_roles,
                 output.live_meters,output.uncertain_meters)
             model=observed_joint_model(slice,before,after;references=[schema.ref])
-            id="constructed-"*semantic_hash([schema.ref,mechanism_key(model)])
-            id in owners && continue
-            rule=JointMechanism(id,model.action_id,model.effects,[schema.ref],event,model.anchors,
-                model.spacing,model.entry_colors,nothing,nothing,model.click)
-            active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
-            push!(knowledge.rules,rule);push!(knowledge.active,active)
-            push!(owners,id);push!(activated,id)
+            for world in (model,competing_count_domains(model,slice,before,after)...)
+                typed=world===model
+                id=typed ? "constructed-"*semantic_hash([schema.ref,mechanism_key(world)]) :
+                    "scoped-count-"*mechanism_key(world)
+                id in owners && continue
+                # The competing count is independently learned from pixels.
+                # The display definition is not an Integer/count coercion.
+                rule=JointMechanism(id,world.action_id,world.effects,typed ? [schema.ref] : String[],event,world.anchors,
+                    world.spacing,world.entry_colors,world.parent,nothing,world.click)
+                active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+                push!(knowledge.rules,rule);push!(knowledge.active,active)
+                push!(owners,id);push!(activated,id)
+            end
+        end
+    end
+    if length(knowledge.role_language)>language_size
+        for table in (knowledge.active,knowledge.observed_conditions), index in keys(table)
+            active=table[index]
+            any(e->!isnothing(e.numeric) && length(e.numeric.role_language)<length(knowledge.role_language),
+                active.rule.effects) || continue
+            table[index]=fit_joint_condition(active.rule,knowledge.trials,limits;
+                frontier=active.condition.frontier,knowledge)
         end
     end
     return activated
@@ -1194,17 +1320,39 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
     end
     learning = config.learning
     publication_dir = store_path(store,"publication")
-    initial=current_learning_library(publication_dir)
-    corpus=relation_corpus(pairs;previous_signature=initial.signature,library=initial.snapshot,prior_constructions=initial.evidence,
-        observations=knowledge.observations)
-    head=publish_constructed_definitions!(publication_dir,corpus.schemas,corpus.signature)
-    base=head.snapshot
-    activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config))
-    knowledge.definition_depths=definition_depths(base.entries)
-    atomic_json(joinpath(job,"observations.json"),Dict("scope_complete"=>corpus.complete,
-        "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
-        "dispositions"=>corpus.dispositions,"construction_head"=>head.ref,"activated"=>activated,
-        "scope"=>motion_guard_limits(config)))
+    input=joinpath(job,"input")
+    manifest_path=joinpath(input,"manifest.json")
+    provenance=joinpath(job,"construction-input.json")
+    historical=isfile(manifest_path) && !isfile(provenance)
+    if historical
+        # Older efforts keep their original term spelling and origin contract.
+        frozen=read_json(manifest_path)
+        signature=stitch_input(input,frozen,"signature")
+        corpus=relation_corpus(pairs;previous_signature=signature,observations=knowledge.observations)
+        base=LibrarySnapshot(frozen["library_base_version"],stitch_input(input,frozen,"initial_library"))
+        head=(;ref=nothing,snapshot=base)
+        activated=String[]
+    else
+        isfile(provenance) || atomic_json(provenance,learning_head(publication_dir))
+        initial=current_learning_library(publication_dir;head=read_json(provenance))
+        corpus=relation_corpus(pairs;previous_signature=initial.signature,library=initial.snapshot,prior_constructions=initial.evidence,
+            observations=knowledge.observations)
+        head=publish_constructed_definitions!(publication_dir,corpus.schemas,corpus.signature)
+        base=head.snapshot
+        activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config))
+        knowledge.definition_depths=definition_depths(base.entries)
+    end
+    observation_path=joinpath(job,"observations.json")
+    if isfile(observation_path)
+        saved=read_json(observation_path)
+        recorded=parse_json(JSON.json(public_effect_record.(corpus.observed)))
+        recorded==saved["events"] || error("Resumed effects differ from the frozen public evidence")
+    else
+        atomic_json(observation_path,Dict("scope_complete"=>corpus.complete,
+            "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
+            "dispositions"=>corpus.dispositions,"construction_head"=>head.ref,"activated"=>activated,
+            "scope"=>motion_guard_limits(config)))
+    end
     if isempty(corpus.programs)
         learning_assessment!(job,batch,"no_eligible_terms"; complete=true)
         return nothing
@@ -1212,8 +1360,6 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
     config_text = read(learning["policy_file"], String)
     supervision = read_json(store_path(store,"supervision.json"))
     content_hash(config_text) == supervision["policy_sha256"] || error("Session policy changed since launch")
-    input = joinpath(job,"input")
-    manifest_path = joinpath(input,"manifest.json")
     manifest = if isfile(manifest_path)
         read_json(manifest_path)
     else
@@ -1235,10 +1381,10 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
         return nothing
     end
     publication_dir = store_path(store,"publication")
-    current = read_published_stitch(publication_dir)
     checked = read_stitch_rounds(input,joinpath(job,"output"))
     checked.manifest["evidence_snapshot_id"] == evidence && checked.text == corpus.programs &&
-        checked.origins == corpus.origins && checked.signature == corpus.signature ||
+        (checked.origins == corpus.origins || checked.origins == exact_effect_origins(corpus,checked.entries)) &&
+        checked.signature == corpus.signature ||
         error("Verified learning job does not agree with replayed evidence")
     summary = checked.summary
     termination_reason = isnothing(summary) ? nothing : summary["termination_reason"]
@@ -1250,15 +1396,24 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
             termination_reason, fixed_point)
         return nothing
     end
-    digest = !isnothing(current) && current.bundle["input_sha256"] == checked.input_sha ?
-        current.publication : publish_stitch!(publication_dir,checked;current_evidence=evidence)
-    published = read_published_stitch(publication_dir;publication=digest)
-    knowledge.definition_depths = definition_depths(published.snapshot.entries)
-    incoming = read_joint_mechanisms(published,corpus,pairs)
+    incoming=JointMechanism[]
+    function qualify(published)
+        empty!(incoming)
+        append!(incoming,read_joint_mechanisms(published,corpus,pairs))
+        return !isempty(incoming)
+    end
+    digest=publish_stitch!(publication_dir,checked;current_evidence=evidence,validate_consumer=qualify)
+    if isnothing(digest)
+        learning_assessment!(job,batch,"unresolved_effect_consumer";complete=false,status,termination_reason,fixed_point)
+        return nothing
+    end
+    published=read_published_stitch(publication_dir;publication=digest)
+    knowledge.definition_depths=definition_depths(current_learning_library(publication_dir).snapshot.entries)
     composing = !isnothing(config.planning) && haskey(config.planning,"goal")
-    known = Dict(mechanism_key(rule;composing)=>rule for rule in knowledge.rules)
+    qualified_key(rule)=(mechanism_key(rule;composing),Tuple(sort(rule.references)))
+    known = Dict(qualified_key(rule)=>rule for rule in knowledge.rules)
     for rule in incoming
-        get!(known,mechanism_key(rule;composing),rule)
+        get!(known,qualified_key(rule),rule)
     end
     knowledge.rules = sort!(collect(values(known));by=rule->rule.id)
     limits = mechanism_limits(config)
@@ -1391,7 +1546,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     persist_effect_confirmation!(store,confirmation_feedback)
     register_evidence_obligation!(store,resulting;frozen)
     if relation_tasks
-        record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"])
+        record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"];cell=get(item,:state_history,nothing))
     end
     isnothing(experiment) || record_experiment_service!(experiments,store,experiment,event)
     sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
@@ -1475,6 +1630,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         end
         finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
         if !isnothing(exploration_frontier)
+            frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
             refined = frontier_observe!(exploration_frontier,relations)
             if !isnothing(refined)
                 observation = merge(observation,(history_refinement=refined,))
@@ -1518,7 +1674,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         relation_policy_cursor = feedback.cursor
         policy_experiment_after = feedback.experiment_after
         (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
-            definition=relation_policy.cursor.policy.definition)
+            feedback.claim_scope,feedback.preparation,definition=relation_policy.cursor.policy.definition)
     end
     if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
         relation_policy_cursor = nothing
@@ -1674,6 +1830,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         close_program_context!(program_frontier,program_refutations,sample.event_id)
     end
     new_scene = trial_domain(obs) != trial_domain(resulting.observation)
+    old_observed = frozen || new_scene ? empty(knowledge.observed_conditions) : copy(knowledge.observed_conditions)
     old = if frozen
         Dict()
     elseif new_scene
@@ -1694,8 +1851,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     frozen || persist_relation_certificates!(store,
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))))
     revisions = []
-    for model in knowledge.active
-        prior = get(old,model.rule.id,nothing)
+    pairs_to_check = Iterators.flatten((((get(old,m.rule.id,nothing),m) for m in knowledge.active),
+        ((get(old_observed,k,nothing),m) for (k,m) in knowledge.observed_conditions)))
+    for (prior,model) in pairs_to_check
         isnothing(prior) && continue
         active_id(prior) != active_id(model) || continue
         parent = active_id(prior)
@@ -1731,7 +1889,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         pending_policy = nothing
     end
     comparison_feedback = if !isnothing(effect_comparisons)
-        settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining,
+        settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining,response_window=confirmation_window(relation_proposal),
             context=comparison_context,conditional=conditional_response,
             allow_seed=!(!isnothing(certified_repeat) && isnothing(comparison)),
             confirmation_done=!isnothing(confirmation_feedback) && confirmation_feedback.status == "completed",
@@ -1744,7 +1902,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     transition_feedback = isnothing(relation_feedback) ? nothing : get(relation_feedback,:feedback,nothing)
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
-        observations=(;confirmation=confirmation_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
+        observations=(;confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing)))
     atomic_json(store_path(store,"checks",id * ".json"),
         Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
@@ -1757,6 +1915,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             "circuit_prediction_feedback"=>circuit_feedback,"history_prediction_feedback"=>history_feedback,
             "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment;checks=query_checks,
                 service=arbitration,confirmation=confirmation_feedback,public_input=obs,history,
+                context_coverage=get(decision_record,"context_coverage",nothing),
                 frames=[(;ordinal=i-1,blob=event["response_blob"],shape=size(frame))
                     for (i,frame) in enumerate(resulting.observation.frames)],program=program_note,
                 relation_task=get(decision_record,"public_relation_task",nothing),relation_result=relation_feedback),
@@ -1845,8 +2004,31 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
         policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,measurement)
 end
 
+function restore_online_job(store,name)
+    isnothing(name) && return nothing
+    occursin(r"^job-[0-9]+\z",name) || error("Unknown cognitive job identifier")
+    dir = store_path(store,"learning",name)
+    owner = load_learning_input(store,joinpath(dir,"frozen-consumer.json"))
+    content_hash(read(joinpath(dir,"input","manifest.json"))) == owner.manifest ||
+        error("Pending job input differs from its cognitive owner")
+    return (;owner.kind,job=dir,prepared=merge(owner.input,(;job=dir)))
+end
+
+function start_policy_synthesis(source,worker)
+    task = Threads.@spawn policy_corpus(source.agenda,source.entries;published=source.known,solver=worker,snapshot=source.snapshot)
+    return (;task,source...)
+end
+
 function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
-                     visual_state=nothing, backends=Dict{String,ComputeWorker}())
+                     visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
+    capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
+    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture) do
+        run_online_recorded!(rec,entry,config,repo_root;knowledge,frozen,visual_state,backends,restored)
+    end
+end
+
+function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
+                     visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
     attempts = Dict{Tuple{Int,Int,Int},Int}()
     history = [0]
     pairs = []
@@ -1854,7 +2036,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     service = ServiceRound()
     intervention_memory = InterventionMemory()
     relations = RelationAgenda()
-    confirmations = start_effect_confirmations!(rec.store)
+    confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
     effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
     exploration_frontier = PublicFrontier(history_widths)
@@ -1896,29 +2078,49 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     spatial_origin = isnothing(spatial) ? nothing : relation_context(rec.observation)
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
     relation_tasks = !frozen
-    goal = composing ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
+    goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
-    frozen || activate_trial_domain!(knowledge,rec.observation,limits)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
     consumed_depth = 0
+    if isnothing(restored)
+        frozen || activate_trial_domain!(knowledge,rec.observation,limits)
+        register_evidence_obligation!(rec.store,entry;frozen)
+        publish_receipt_regions!(knowledge,rec.store,entry)
+    else
+        (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
+          confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,contact_pending,
+          program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,measurement,
+          policy_needs_review,policy_refutations,pending_policy,policy_counterexample,relation_policy_cursor,
+          attempted_relation_policies,policy_experiment_after,spatial,spatial_origin,visual,consumed_depth,goal) = restored.state
+        jobs = restored.jobs
+        (;publications,submitted_programs,completed_cohorts,submitted_policies,last_sequence_check,
+          last_relation_policy_check,last_job,program_jobs) = jobs
+        inflight = restore_online_job(rec.store,jobs.inflight)
+        if !isnothing(jobs.synthesis_input)
+            source = load_learning_input(rec.store,store_path(rec.store,"learning","policy-inputs",jobs.synthesis_input))
+            !isnothing(get(backends,"policy_synthesis",nothing)) || error("Missing original policy backend")
+            pending_synthesis = start_policy_synthesis(source,backends["policy_synthesis"])
+        end
+        restore_response_artifacts!(responses,rec.store,relations,get(backends,"circuit_python",nothing);refs=restored.response_refs)
+        knowledge.receipt.event == entry.event["event_id"] == rec.before_ref || error("Restored observation watermark mismatch")
+    end
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
-    register_evidence_obligation!(rec.store,entry;frozen)
-    publish_receipt_regions!(knowledge,rec.store,entry)
     build = cognitive_build(rec.store,config)
     current_state() = (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
         confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
         relation_policy_cursor,attempted_relation_policies,policy_experiment_after,spatial,
-        spatial_origin,visual,consumed_depth)
+        spatial_origin,visual,consumed_depth,goal)
     current_jobs() = (;publications,submitted_programs,completed_cohorts,submitted_policies,
         last_sequence_check,last_relation_policy_check,last_job,program_jobs,
         inflight=isnothing(inflight) ? nothing : basename(inflight.job),
-        pending_synthesis=!isnothing(pending_synthesis))
+        synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
+    epoch = CognitiveEpoch()
     function checkpoint(entry,ticket=nothing)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state=current_state(),jobs=current_jobs(),ticket)),
-            build;response_refs=response_artifact_refs(responses))
+            build;response_refs=response_artifact_refs(responses),epoch)
     end
     checkpoint(entry)
     ready_at = time_ns()
@@ -1930,6 +2132,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             inflight = nothing
         end
         if relation_tasks
+            sync_support_language!(relations.transitions,knowledge.role_language)
             collect_response_model!(responses,rec.store,relations;service_open=true)
             collect_history_model!(responses,rec.store,relations)
         end
@@ -1983,7 +2186,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         suspended = (r.suspended for r in values(program_refutations) if
             hasproperty(r,:suspended) && !isnothing(r.suspended.repair))
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
-        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
+        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;sequence_by_event=rec.sequence_by_event,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
@@ -2190,33 +2393,35 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
         tasks_started = time_ns()
-        intervention = if object_probes
-            choose_intervention(intervention_memory,click_scene,obs,decision.ranked,attempts;
+        interventions = if object_probes
+            intervention_offers(intervention_memory,click_scene,obs,decision.ranked,attempts;
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view)
         end
-        experiment = if !frozen
-            prefix = object_probes ? mixed_prefix_experiment(experiments,obs.levels_completed,obs.available_actions,history) : nothing
-            isnothing(prefix) ? select_experiment!(experiments,rec.store,decision.ranked,obs.available_actions,rec.before_ref;
-                level=obs.levels_completed,history) : prefix
+        experiment_offers = if frozen
+            NamedTuple[]
+        else
+            offered = object_probes ? mixed_prefix_experiments(experiments,obs.levels_completed,obs.available_actions,history;cell=live_history) : NamedTuple[]
+            append!(offered,scheduled_experiments(experiments,decision.ranked,obs.available_actions,rec.before_ref;
+                level=obs.levels_completed,history,cell=live_history))
         end
         context = relation_tasks ? relation_context(obs) : nothing
         circuit_designs = relation_tasks && haskey(backends,"circuit_query") ?
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];before_ref=rec.before_ref) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
         circuit_offers = relation_tasks ? circuit_information_proposals(decision,circuit_scores,responses.scope;designs=circuit_designs) : NamedTuple[]
-        relation_choice = if relation_tasks
-            proposed = relation_experiment(relations,obs,decision,intervention,context;meters,
+        relation_offers = if relation_tasks
+            proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
                 uncertainty=circuit_scores,
                 circuit_ref=responses.scope,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed),
                 frontier=exploration_frontier)
-            isnothing(proposed) ? partition_experiment(relations,click_scene,obs,context,knowledge.receipt) : proposed
+            append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
-                relations,obs,decision;meters,relation=relation_choice)
+                relations,obs,decision;meters,relation=relation_offers)
         end
         policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
@@ -2225,7 +2430,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if !isnothing(policy_gap) && isnothing(relations.restart)
             alternatives = filter(p->p !== relation_policy_cursor.policy,knowledge.policies)
             relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
-                relations,obs,decision;meters,relation=relation_choice)
+                relations,obs,decision;meters,relation=relation_offers)
         end
         frontier = if relation_tasks && !isnothing(exploration_frontier)
             (;search=exploration_frontier,agenda=relations,observation=obs,decision,context)
@@ -2249,7 +2454,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
         contrast_rows = filter(row->row.separation>0,decision.ranked)
-        arbitration = task_arbitration(item,spatial_choice,intervention,relation_choice,experiment;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
+        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
             program=false,program_offers,goal_offers,continuing_contact,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
@@ -2280,11 +2485,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 end
             end
         end
-        if selected.source == :frontier
-            relation_choice = arbitration.frontier_task
-        elseif !isnothing(arbitration.relation_offer)
-            relation_choice = arbitration.relation_offer
-        end
+        relation_choice = selected.source == :frontier ? arbitration.frontier_task : arbitration.relation_offer
         if selected.action != item.action || (!program_selected && !goal_selected && selected.source != :base)
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
@@ -2301,8 +2502,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             policy_note = nothing
             goal_cursor = nothing
         end
-        (:experiment in arbitration.sources) || (experiment = nothing)
-        !isnothing(intervention) && selected.action == intervention.action || (intervention = nothing)
+        experiment = arbitration.experiment_offer
+        intervention = arbitration.intervention_offer
         object_probes && (intervention = executed_intervention(intervention,click_scene,item.action))
         intervention_goal = isnothing(intervention) ? nothing : intervention.goal
         (:relation_policy in arbitration.sources) || (relation_policy = nothing)
@@ -2394,11 +2595,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                     "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
                     "enumeration_complete"=>false,"assumptions"=>["unverified_competing_effects"]))
             end
-            for claim in claims
-                prediction.payload["predicted_values"]["claim-" * claim.query_ref] =
-                    (;claim.holds,claim.value,claim.channel,claim.guard,claim.semantics,claim.context,
-                    claim.definition_version,claim.semantic_digest,claim.port,claim.before_ref,claim.window,claim.phase)
-            end
+            freeze_effect_values!(prediction.payload["predicted_values"],item.forecasts)
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
@@ -2446,11 +2643,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             "confirmed_to_decision_seconds"=>(finished_decision-ready_at)/1e9,
             "timing_seconds"=>timing_seconds,
             "candidates"=>[Dict("action"=>x.action,"reason"=>x.reason,"rank"=>x.rank,
-                "relation_reads"=>x.relation_reads) for x in decision.ranked],
+                "relation_reads"=>x.relation_reads,"projection_conflicts"=>x.projection_conflicts) for x in decision.ranked],
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
         if relation_tasks
+            decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id)
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
         end
@@ -2458,6 +2656,22 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
                 backends["circuit_query"],rec.before_ref,id,circuit_designs)
             isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
+        end
+        if !isempty(shared_goals)
+            alternatives=NamedTuple[]
+            for offered in goal_offers
+                goal_info=get(offered.note,"goal",nothing)
+                goal_info isa AbstractDict && get(goal_info,"relation",nothing)=="public_advancement" || continue
+                push!(alternatives,(;definition=goal_info["definition"],kind=:atom,action=offered.item.action,
+                    operation=offered.note["operation"],reads=get(offered.note,"event_reads",String[])))
+            end
+            for offered in program_offers
+                goal_info=get(something(offered.forecast,(;)),:public_goal,nothing)
+                isnothing(goal_info) && continue
+                push!(alternatives,(;definition=goal_info.definition,kind=:program,action=offered.item.action,
+                    operation=offered.forecast.contract,program=offered.cursor.program.definition,reads=offered.forecast.regression.reads))
+            end
+            decision_record["goal_producers"]=(;before_ref=rec.before_ref,goals=goal_query_record.(shared_goals),alternatives)
         end
         if !isnothing(live_history)
             decision_record["state_definition"] = (;live_history.definition,live_history.value,live_history.reads)
@@ -2470,13 +2684,18 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
-        contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task)
+        contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
+            circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing))
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
                     "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
                     "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
                     "enumeration_complete"=>false,"assumptions"=>["open_public_question"]))
+            end
+            for key in ("circuit_prediction","history_prediction")
+                haskey(decision_record,key) || continue
+                prediction.payload["predicted_values"][key] = decision_record[key].digest
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
@@ -2563,7 +2782,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         # receipt reducer. Exclude live proof workers and ranking caches.
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;arbitration.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,contracts)
-        ticket = (;kind=:action,item,program_selected,program_attempt,relation_policy,decision_record,confirmation,
+        ticket = (;kind=:action,before=rec.before_ref,item,program_selected,program_attempt,relation_policy,decision_record,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
@@ -2609,9 +2828,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                         if haskey(policy.body,"tree"))
                     inputs = freeze_policy_inputs(relations,sequence_events)
                     snapshot = rec.before_ref
-                    task = Threads.@spawn policy_corpus(inputs.agenda,inputs.entries;
-                        published=known,solver=worker,snapshot)
-                    pending_synthesis = (;task,inputs...)
+                    source = (;inputs...,known,snapshot)
+                    save_learning_input(rec.store,store_path(rec.store,"learning","policy-inputs",snapshot*".json"),source)
+                    pending_synthesis = start_policy_synthesis(source,worker)
                 else
                     prepared = prepare_policy_learning!(knowledge,config,rec.store,repo_root,relations;
                         entries=sequence_events,completed=submitted_policies)
@@ -2652,10 +2871,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             if !isnothing(prepared)
                 job = (; kind=last_job, job=prepared.job, prepared)
                 if background
-                    if job.kind in (:relation,:policy)
-                        save_learning_input(rec.store,joinpath(job.job,"frozen-consumer.json"),
-                            (;job.kind,input=Base.structdiff(prepared,(;job=nothing))))
-                    end
+                    save_learning_input(rec.store,joinpath(job.job,"frozen-consumer.json"),
+                        (;job.kind,manifest=content_hash(read(joinpath(job.job,"input","manifest.json"))),
+                        input=Base.structdiff(prepared,(;job=nothing))))
                     inflight = job
                 else
                     status = wait_worker(job.job,store_path(rec.store))

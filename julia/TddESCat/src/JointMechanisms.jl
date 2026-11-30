@@ -106,22 +106,26 @@ function flatten_effect_terms(term)
     return [term]
 end
 
-function effect_paths(term, path=Int[])
+function effect_paths(term, definitions, path=Int[])
     if term["kind"] == "Call" && term["operator"] == "pair"
-        return reduce(vcat,[effect_paths(child,[path; i-1]) for (i,child) in enumerate(term["args"])])
+        return reduce(vcat,[effect_paths(child,definitions,[path; i-1]) for (i,child) in enumerate(term["args"])])
     end
-    return [path]
+    # A published macro can stand at one raw path while expanding to several
+    # local effects. Provenance of a projected port must cover this entire call.
+    packed=term["kind"]=="Call" && haskey(definitions,term["operator"])
+    count=packed ? length(flatten_effect_terms(expand_library_term(term,definitions))) : 1
+    return fill((;path,packed),count)
 end
 
-function projection_references(indices, original, calls, occurrences)
-    paths = effect_paths(original)
+function projection_references(indices, original, calls, occurrences,definitions)
+    paths = effect_paths(original,definitions)
     evidence = Set{String}()
-    for path in paths[indices]
+    for (path,packed) in paths[indices]
         refs = String[]
         for call in calls
             covered = any(call["source_occurrences"]) do ref
                 at = occurrences[ref]
-                length(at) >= length(path) && at[1:length(path)] == path
+                packed ? at==path : length(at) >= length(path) && at[1:length(path)] == path
             end
             covered && push!(refs,call["definition_ref"])
         end
@@ -147,7 +151,7 @@ function joint_model(compiled, program, original, definitions, calls, occurrence
     worlds=[joint;competing_count_domains(joint,compiled.output,before,after)]
     moved = findall(effect->effect.family == :translation,joint.effects)
     (isempty(moved) || length(moved) == length(joint.effects)) && return worlds
-    projected = projection_references(moved,original,calls,occurrences)
+    projected = projection_references(moved,original,calls,occurrences,definitions)
     isempty(projected) && return worlds
     subid = "joint-" * content_hash(JSON.json([id,moved,projected]))
     click = joint.click
@@ -250,7 +254,7 @@ function competing_count_domains(rule,output,before,after;groups=nothing)
             push!(model.readings,(before=x,after=y,event=output.event_id))
             id="observed-domain-"*semantic_hash([rule.id,definition])
             click=isnothing(rule.click) ? nothing : ClickBinding(rule.click.support,rule.click.point,false,[nothing])
-            push!(worlds,JointMechanism(id,rule.action_id,[model],copy(rule.references),rule.training_event,
+            push!(worlds,JointMechanism(id,rule.action_id,[model],String[],rule.training_event,
                 Pixel[],Pixel[],UInt8[],rule.id,nothing,click))
         end
     end
@@ -296,7 +300,21 @@ function numeric_operand(model,frame,groups,meters;visibility=model.visibility)
         members=[support],binding,value,capacity=meter_length(box))
 end
 
-function numeric_training_row(model,trial)
+"""Scope and symbol meanings frozen once per action/port for independent raw-frame replay."""
+function numeric_read_contract(model,part)
+    family=string(model.family)
+    input=part.operand
+    if model.family==:count
+        source=(;template=model.template,include_displays=model.count_domain.include_displays,
+            exclusions=count_exclusions(model.count_domain,model.template),input.visibility)
+    else
+        source=(;input.binding)
+    end
+    return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,
+        state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
+end
+
+function numeric_training_row(model,trial;language=model.numeric.role_language)
     output = trial.effects
     isnothing(output) && return nothing
     sample=trial.sample
@@ -306,7 +324,7 @@ function numeric_training_row(model,trial)
     isnothing(operand) && return (;before=nothing,after=nothing,state=numeric_state(nothing))
     x = operand.value
     state = bound_numeric_state(x,model.family,sample.before,groups,operand.members,trial.action;
-        meters,history=sample.previous_actions)
+        meters,history=sample.previous_actions,language)
     if haskey(output.public_delta,"levels_completed") || haskey(output.public_delta,"object_boundary")
         return (;before=x,after=nothing,state)
     end
@@ -329,13 +347,14 @@ function numeric_training_row(model,trial)
     return (;before=x,after=y,state)
 end
 
-function refine_measurement_scope(rule,trials;work=1)
+function refine_measurement_scope(rule,trials;work=1,language=nothing)
     any(e->!isnothing(e.numeric),rule.effects) || return rule
     source = findfirst(t->t.sample.event_id==rule.training_event,trials)
     isnothing(source) && return rule
     action=trials[source].action
     refined=map(rule.effects) do model
         isnothing(model.numeric) && return model
+        expanded=!isnothing(language) && any(id->!haskey(model.numeric.role_language,id),keys(language))
         pending=filter(trials) do trial
             trial.action["id"]==action["id"] || return false
             if rule.action_id==6 && trial.action!=action
@@ -345,15 +364,16 @@ function refine_measurement_scope(rule,trials;work=1)
             end
             event=trial.sample.event_id
             prior=get(model.numeric.rows,event,nothing)
-            return isnothing(prior) || event==rule.training_event && !haskey(prior.state.features,"previous-public-action") &&
+            return expanded || isnothing(prior) || event==rule.training_event && !haskey(prior.state.features,"previous-public-action") &&
                 !isempty(trial.sample.previous_actions)
         end
         isempty(pending) && return model
         f=deepcopy(model.numeric)
+        expanded && merge!(f.role_language,language)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
         for trial in pending
-            row=numeric_training_row(model,trial)
+            row=numeric_training_row(model,trial;language=f.role_language)
             isnothing(row) && continue
             event=trial.sample.event_id
             observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads=[trial.sample.before_id,event])
@@ -394,9 +414,10 @@ end
 
 function read_joint_mechanisms(published, corpus, pairs)
     bundle = published.bundle
-    bundle["source_programs"] == corpus.programs && bundle["origins"] == corpus.origins ||
+    bundle["source_programs"] == corpus.programs &&
+        (bundle["origins"] == corpus.origins || bundle["origins"] == exact_effect_origins(corpus,bundle["library"])) ||
         error("Released training sources differ from public evidence")
-    registry, definitions = registry_from(bundle["signature"], published.snapshot.entries)
+    registry, definitions = registry_from(bundle["signature"],bundle["library"])
     occurrences = Dict(row["occurrence_id"]=>row["expression_path"] for row in bundle["origins"])
     frames = Dict(post.event["event_id"]=>(last(pre.observation.frames),last(post.observation.frames))
         for (pre,post) in pairs)
@@ -563,11 +584,12 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         operand = numeric_operand(model,before,groups,meters;visibility)
         isnothing(operand) && return nothing
         n = operand.value
-        state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history)
+        state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
         images = numeric_images(model.numeric,state,n;upper=operand.capacity)
         expected = numeric_consensus(images)
         reads = sort!(unique!([r for image in images for r in image.reads]))
         common = (;family=model.family,basis=n,expected,value=n,operand,images,reads,operand.instance,
+            numeric_state=state,live_meters=meters,
             numeric_obligations=numeric_obligations(model.numeric))
         if model.family==:count
             support = sort!(reduce(vcat,operand.members;init=ColorCell[]))

@@ -86,10 +86,33 @@ function restore_type(row,variables=TypeVar[])
     return Core.apply_type(base,(restore_type(k,variables) for k in row[3])...)
 end
 
-Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing)
-    nodes,types = Any[],Any[]
-    objects = IdDict{Any,Int}()
-    type_ids = IdDict{Any,Int}()
+const COGNITIVE_PAGE_NODES = 128
+
+"""Writer-local identities. A disk root never relies on these process addresses."""
+mutable struct CognitiveEpoch
+    parent::Union{Nothing,String}
+    objects::IdDict{Any,Int}
+    nodes::Vector{Any}
+    edges::Vector{Vector{Int}}
+    free::Vector{Int}
+    types::Vector{Any}
+    type_ids::IdDict{Any,Int}
+    saved_types::Int
+    types_ref::Union{Nothing,String}
+    pages::Dict{Int,Any}
+    dirty::BitSet
+    metrics::Dict{String,Int}
+    lock::ReentrantLock
+end
+CognitiveEpoch() = CognitiveEpoch(nothing,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),-1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
+
+Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing)
+    nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
+    objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
+    type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
+    seen = BitSet()
+    enclosing = Int[]
+    sealed = Ref(0)
     function typeid(t)
         return get!(type_ids,t) do
             push!(types,state_type(t))
@@ -103,12 +126,36 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         x isa Symbol && return ["symbol",String(x)]
         x isa Enum && return ["enum",typeid(typeof(x)),Int(x)]
         x isa Number && return ["number",typeid(typeof(x)),string(x)]
-        if haskey(objects,x)
-            return ["ref",objects[x]]
+        slot = get(objects,x,0)
+        if isnothing(epoch)
+            slot != 0 && return ["ref",slot]
+            slot = length(nodes)+1
+            push!(nodes,nothing)
+            objects[x] = slot
+        else
+            if slot == 0
+                if isempty(epoch.free)
+                    slot = length(nodes)+1
+                    push!(nodes,nothing)
+                    push!(epoch.edges,Int[])
+                else
+                    slot = pop!(epoch.free)
+                end
+                objects[x] = slot
+            end
+            isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
+            slot in seen && return ["ref",slot]
+            # Confirmed observations and historical samples are append-only.
+            # Reinterpreting a local effect installs a new PublicEffects value.
+            # Mutable model/index holders are always examined independently.
+            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample}) && !isnothing(nodes[slot])
+                sealed[] += 1
+                return ["ref",slot]
+            end
+            push!(seen,slot)
+            empty!(epoch.edges[slot])
+            push!(enclosing,slot)
         end
-        slot = length(nodes)+1
-        push!(nodes,nothing)
-        objects[x] = slot
         kind = if x isa AssociationIndex
             # Derive process-local hash buckets and synchronization state again.
             # The frozen ranges and independent evidence bindings survive.
@@ -139,10 +186,39 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         else
             ["struct",typeid(typeof(x)),[pack(getfield(x,k)) for k in fieldnames(typeof(x))]]
         end
-        nodes[slot] = kind
+        if isnothing(epoch)
+            nodes[slot] = kind
+        else
+            pop!(enclosing)
+            if !isequal(nodes[slot],kind)
+                nodes[slot] = kind
+                push!(epoch.dirty,cld(slot,COGNITIVE_PAGE_NODES))
+            end
+        end
         return ["ref",slot]
     end
     root = pack(value)
+    if !isnothing(epoch)
+        # Trace stable edges, including sealed subgraphs, before recycling
+        # identities. Historical roots keep their original content addresses.
+        reachable = BitSet()
+        todo = root isa Vector && first(root)=="ref" ? [Int(root[2])] : Int[]
+        while !isempty(todo)
+            slot = pop!(todo)
+            slot in reachable && continue
+            push!(reachable,slot)
+            append!(todo,epoch.edges[slot])
+        end
+        for (x,slot) in collect(objects)
+            slot in reachable && continue
+            delete!(objects,x)
+            nodes[slot] = nothing
+            empty!(epoch.edges[slot])
+            push!(epoch.free,slot)
+            push!(epoch.dirty,cld(slot,COGNITIVE_PAGE_NODES))
+        end
+        return (;root,examined=length(seen),sealed=sealed[],reachable=length(reachable))
+    end
     return (;schema_version=1,types,nodes,root)
 end
 
@@ -237,7 +313,15 @@ const COGNITIVE_GEAR = ntuple(256) do i
     x ⊻ (x >> 31)
 end
 
-function write_cognitive_owner(store,bytes)
+function cognitive_duration(f,metrics,label)
+    isnothing(metrics) && return f()
+    start=time_ns()
+    value=f()
+    metrics[label]=get(metrics,label,0)+Int(time_ns()-start)
+    return value
+end
+
+function write_cognitive_owner(store,bytes;metrics=nothing)
     first = 1
     rolling = zero(UInt64)
     chunks = String[]
@@ -250,7 +334,7 @@ function write_cognitive_owner(store,bytes)
             source = Vector{UInt8}(@view bytes[first:i])
             # The raw receipt remains independently addressable. This choice
             # controls the physical representation read by cognitive recovery.
-            encoded = () -> transcode(CodecZlib.ZlibCompressor,source)
+            encoded = () -> cognitive_duration(()->transcode(CodecZlib.ZlibCompressor,source),metrics,"codec_ns")
             decision = if isnothing(COMPRESSION_RUN[])
                 (;value=encoded(),alternate=true)
             else
@@ -268,13 +352,14 @@ function write_cognitive_owner(store,bytes)
                     size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
                     setup_ns=compression_ns(built),setup_allocated=built.bytes)
             end
-            push!(chunks,write_blob(store,decision.value))
+            push!(chunks,cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns"))
             decision.alternate || push!(raw_chunks,length(chunks))
             first = i+1
             rolling = zero(UInt64)
         end
     end
-    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),sha256=content_hash(bytes))
+    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),
+        sha256=cognitive_duration(()->content_hash(bytes),metrics,"raw_hash_ns"))
     return isempty(raw_chunks) ? owner : merge(owner,(;codec="gear-v2",raw_chunks))
 end
 
@@ -293,18 +378,87 @@ function read_cognitive_owner(store,owner)
     return bytes
 end
 
-Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;response_refs=nothing)
-    refs = Dict(String(name)=>write_cognitive_owner(store,codeunits(JSON.json(pack_cognition(owners[name];store))))
-        for name in keys(owners))
-    manifest = (;schema_version=2,event=event["event_id"],sequence=event["sequence"],
-        response=event["response_blob"],build,owners=refs,response_refs)
-    digest = write_blob(store,codeunits(JSON.json(manifest)))
-    pointer = (;manifest=digest)
-    pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
-    phase = pending ? "dispatch" : "settled"
-    atomic_json(store_path(store,"learning","cognitive-journal",event["event_id"] * "-" * phase * ".json"),pointer)
-    atomic_json(store_path(store,"learning","cognitive-current.json"),pointer)
-    return digest
+Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
+        response_refs=nothing,epoch=CognitiveEpoch())
+    lock(epoch.lock) do
+        base = store_path(store,"learning")
+        mkpath(base)
+        open(joinpath(base,"cognitive-writer.lock"),"a") do gate
+            systemerror("Acquire cognitive writer",ccall(:flock,Cint,(Cint,Cint),fd(gate),2) != 0)
+            current = joinpath(base,"cognitive-current.json")
+            pointer() = isfile(current) ? read_json(current)["manifest"] : nothing
+            raw_event=read_json(store_path(store,"events",event["event_id"] * ".json"))
+            raw_event==event || error("Cognitive transaction does not match its persisted public receipt")
+            parent = pointer()
+            !isnothing(epoch.parent) && epoch.parent != parent && error("Cognitive epoch parent changed")
+            migrated = nothing
+            if !isnothing(parent)
+                previous = parse_json(String(read_blob(store,parent)))
+                previous["build"] == parse_json(JSON.json(build)) || error("Cognitive checkpoint build changed")
+                (previous["event"]==event["event_id"] && previous["response"]==event["response_blob"] ||
+                    previous["event"]==event["before_ref"] && previous["sequence"]<event["sequence"]) ||
+                    error("Cognitive checkpoint skips the confirmed event watermark")
+                if previous["schema_version"] in (1,2)
+                    # The old owner format is checked once at migration and is
+                    # retained with its original bytes and parent manifest.
+                    for ref in values(previous["owners"])
+                        unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
+                    end
+                    migrated = previous["schema_version"]
+                elseif previous["schema_version"] != 3
+                    error("Unsupported cognitive epoch parent")
+                end
+            end
+            metrics=Dict{String,Int}()
+            packed = cognitive_duration(()->pack_cognition(owners;store,epoch),metrics,"walk_and_evidence_refs_ns")
+            changed = copy(epoch.dirty)
+            pages = copy(epoch.pages)
+            for page in changed
+                start = 1+(page-1)*COGNITIVE_PAGE_NODES
+                stop = min(page*COGNITIVE_PAGE_NODES,length(epoch.nodes))
+                bytes = cognitive_duration(()->codeunits(JSON.json(@view epoch.nodes[start:stop])),metrics,"encode_nodes_ns")
+                pages[page] = write_cognitive_owner(store,bytes;metrics)
+            end
+            count = cld(length(epoch.nodes),COGNITIVE_PAGE_NODES)
+            all(i->haskey(pages,i),1:count) || error("Missing cognitive node page")
+            type_ref=length(epoch.types)==epoch.saved_types ? epoch.types_ref : write_blob(store,codeunits(JSON.json(epoch.types)))
+            graph = (;page_size=COGNITIVE_PAGE_NODES,nodes=length(epoch.nodes),root=packed.root,
+                types=type_ref,pages=[pages[i] for i in 1:count])
+            pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
+            phase = pending ? "dispatch" : "settled"
+            manifest = (;schema_version=3,parent,migrated_from=migrated,event=event["event_id"],
+                sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
+                changes=(;phase,examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
+                    changed_pages=collect(changed),reused_pages=count-length(changed)))
+            digest = write_blob(store,codeunits(JSON.json(manifest)))
+            pointer()==parent || error("Cognitive epoch changed during commit")
+            ref=(;manifest=digest)
+            cognitive_duration(metrics,"publish_and_sync_ns") do
+                atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),ref)
+                atomic_json(current,ref)
+            end
+            epoch.parent=digest
+            epoch.pages=pages
+            epoch.types_ref,epoch.saved_types=type_ref,length(epoch.types)
+            epoch.metrics=metrics
+            setdiff!(epoch.dirty,changed)
+            return digest
+        end
+    end
+end
+
+function unpack_epoch_graph(store,graph)
+    n,width = graph["nodes"],graph["page_size"]
+    width==COGNITIVE_PAGE_NODES && length(graph["pages"])==cld(n,width) || error("Invalid cognitive page directory")
+    nodes = Any[]
+    for page in graph["pages"]
+        rows = parse_json(String(read_cognitive_owner(store,page)))
+        length(rows)==min(width,n-length(nodes)) || error("Truncated cognitive object page")
+        append!(nodes,rows)
+    end
+    types = parse_json(String(read_blob(store,graph["types"])))
+    root = unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>nodes,"root"=>graph["root"]);store)
+    return Dict(String(name)=>root[name] for name in keys(root))
 end
 
 function recover_cognition(store,events;build=cognitive_build(store))
@@ -312,15 +466,16 @@ function recover_cognition(store,events;build=cognitive_build(store))
     isfile(file) || return nothing
     digest = read_json(file)["manifest"]
     manifest = parse_json(String(read_blob(store,digest)))
-    manifest["schema_version"] in (1,2) || error("Unsupported cognitive manifest")
+    manifest["schema_version"] in (1,2,3) || error("Unsupported cognitive manifest")
     manifest["build"] == parse_json(JSON.json(build)) || error("Cognitive checkpoint build differs")
     pos = findfirst(e->e.event["event_id"] == manifest["event"],events)
     isnothing(pos) && error("Cognitive checkpoint lacks its raw receipt")
     event = events[pos].event
     (manifest["sequence"],manifest["response"]) == (event["sequence"],event["response_blob"]) ||
         error("Cognitive checkpoint receipt changed")
-    owners = Dict(name=>unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
-        for (name,ref) in manifest["owners"])
+    owners = manifest["schema_version"] == 3 ? unpack_epoch_graph(store,manifest["graph"]) :
+        Dict(name=>unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
+            for (name,ref) in manifest["owners"])
     return (;manifest,digest,owners,remaining=events[pos+1:end])
 end
 
@@ -376,6 +531,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     unresolved_ticket = isempty(reprocessed) ? ticket : nothing
     report = (;watermark=entry.event["event_id"],reprocessed,model_status,awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
         outstanding=sort!(collect(state.service.remaining)),blocked=sort!(collect(keys(state.service.blocked))),
+        pending_questions=sort!(collect(keys(state.service.pending))),
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
         transport="offline",online_resume="unverified_public_session",sent=0)
     checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket)),build;response_refs)

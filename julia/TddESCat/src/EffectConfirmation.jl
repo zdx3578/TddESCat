@@ -75,7 +75,7 @@ function confirmation_response(before,after)
     changed=any(!isempty,phases) || !isempty(gained) || !isempty(lost) || boundary.advanced ||
         boundary.terminal || isnothing(ordered.pattern)
     return (;changed,ordered.pattern,ordered.origin,gained,lost,final,ordered,indexed,
-        public_result=(advanced=boundary.advanced,state=boundary.state)),footprint
+        public_result=(advanced=boundary.advanced,state=boundary.state,gained,lost,win_levels=after.win_levels)),footprint
 end
 
 function compare_response(expected,actual;window=get(expected,:window,:ordered))
@@ -85,10 +85,10 @@ function compare_response(expected,actual;window=get(expected,:window,:ordered))
     lhs=hasproperty(expected,window) ? getproperty(expected,window) : expected
     rhs=hasproperty(actual,window) ? getproperty(actual,window) : actual
     (isnothing(lhs.pattern) || isnothing(rhs.pattern)) && return :unresolved
-    if lhs.pattern!=rhs.pattern || expected.gained!=actual.gained || expected.lost!=actual.lost
+    if lhs.pattern!=rhs.pattern
         return get(rhs,:changed,actual.changed)===false && get(lhs,:changed,expected.changed)===true ? :no_change : :different
     end
-    get(rhs,:changed,actual.changed)===false && isempty(actual.gained) && isempty(actual.lost) && return :same_no_change
+    get(rhs,:changed,actual.changed)===false && return :same_no_change
     return lhs.origin==rhs.origin ? :same_at_origin : :same_displaced
 end
 
@@ -340,12 +340,14 @@ function add_response_prediction(rec,item,prediction,query,test)
 end
 
 function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
-                                   allow_seed=true,confirmation_done=nothing,local_checks=comparison_local_checks(nothing,nothing))
+                                   allow_seed=true,confirmation_done=nothing,local_checks=comparison_local_checks(nothing,nothing),response_window=:ordered)
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
     boundary = receipt_query_boundary(obs,next)
     actual,footprint = confirmation_response(obs,next)
+    window=isnothing(proposal) ? response_window : get(proposal.series.response,:window,:ordered)
+    actual=merge(actual,(;window))
     if boundary.reason!=:continuous
         prior = memory.pending
         empty!(memory.completed); empty!(memory.indexed); empty!(memory.tested)

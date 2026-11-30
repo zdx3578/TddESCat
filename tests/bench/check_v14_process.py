@@ -9,17 +9,13 @@ import sys
 
 from scripts.check_v13_process import public_response
 from scripts.v14_public_validation import audit_game
-from tddesc_tools.run import STATUS_EXIT, aggregate_status, append_status, write_json
-
-PROCESS_IDS = ("P02", "P08", "I11.constraint_protocol", "frozen_interventions", "public_effect_discrimination",
-               "restored_scientific_state")
-
+from tddesc_tools.run import M1_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_status, write_json
 
 def load(path):
     return json.loads(path.read_bytes())
 
 
-def partition(frame):
+def partition(frame, *, with_boundaries=False):
     width = len(frame[0])
     colors = bytes(x for row in frame for x in row)
     labels = bytearray(3*len(colors))
@@ -40,7 +36,21 @@ def partition(frame):
                     seen.add(q)
                     stack.append(q)
         sizes.append(size)
-    return hashlib.sha256(labels).hexdigest(), sizes
+    membership=hashlib.sha256(labels).hexdigest()
+    if not with_boundaries:
+        return membership,sizes
+    owners=[int.from_bytes(labels[i:i+2],"big") for i in range(0,len(labels),3)]
+    edges=Counter()
+    for i,root in enumerate(owners):
+        y,x=divmod(i,width)
+        perimeter=int(x==0)+int(x+1==width)+int(y==0)+int(y+1==len(frame))
+        if perimeter:
+            edges[-1,root]+=perimeter
+        for j in (i+1 if x+1<width else i,i+width if y+1<len(frame) else i):
+            if owners[j]!=root:
+                edges[tuple(sorted((root,owners[j])))]+=1
+    payload="".join(f"{a},{b},{n}\n" for (a,b),n in sorted(edges.items())).encode()
+    return membership,sizes,hashlib.sha256(payload).hexdigest(),sum(a!=-1 for a,_ in edges)
 
 
 def constraint_value(node, assignment):
@@ -115,15 +125,16 @@ def observe(public, log=None):
         file = public/"grounding"/(event["event_id"]+".json")
         grounding = load(file) if file.is_file() else {}
         frames = grounding.get("frames",[])
-        if len(frames)!=len(response["frame"]) or any("members_sha256" not in r for r in frames):
+        if len(frames)!=len(response["frame"]) or any("members_sha256" not in r or "boundary_sha256" not in r for r in frames):
             missing_regions.append(event["event_id"])
         else:
             if grounding["response_blob"]!=event["response_blob"]:
                 raise ValueError("Partition was computed for a different receipt")
             for i,(frame,stored) in enumerate(zip(response["frame"],frames,strict=True)):
-                observed, components = partition(frame)
+                observed, components, border, adjacent = partition(frame,with_boundaries=True)
                 if (stored["frame"]!=i or stored["shape"]!=[len(frame),len(frame[0])] or
-                        stored["members_sha256"]!=observed or stored["regions"]!=len(components)):
+                        stored["members_sha256"]!=observed or stored["regions"]!=len(components) or
+                        stored["boundary_sha256"]!=border or stored["shared_boundaries"]!=adjacent):
                     raise ValueError("Published membership differs from independent pixel flood fill")
                 palette.update(itertools.chain.from_iterable(frame))
                 sizes.add((len(frame),len(frame[0])))
@@ -146,7 +157,11 @@ def observe(public, log=None):
     routes = Counter()
     audit_log = log and log.is_file()
     if audit_log:
+        reads={m["route"] for file in (public/"learning/online-resumes").glob("*.json")
+               if (m:=load(file).get("transport"))}
         for verb,path in re.findall(r'"(GET|POST) ([^ ]+) HTTP/',log.read_text(errors="replace")):
+            if verb=="GET" and path!="/api/games" and path not in reads:
+                raise ValueError("Undeclared public read route")
             if verb=="POST":
                 if not re.fullmatch(r"/api/(scorecard/(open|close)|cmd/(RESET|ACTION[1-7]))",path):
                     raise ValueError("Undeclared public POST route")
@@ -162,7 +177,7 @@ def observe(public, log=None):
     reads = {r["event"]:r for r in report["obligation_ledger"]}
     exact_revisions=[r for r in report["P45_confirmed_revisions"] if r["counterexample"] in dict(contrasts)
                      and r["new_action"]!=reads[r["counterexample"]]["action"]]
-    return {
+    results = {
         "P02":(bool(audit_log and routes==transmitted and unknown and "explicit_rejection" in terminal),
                {"confirmed":report["ordinary_actions"],"lifecycle":dict(Counter(terminal)),"transport_counts":dict(routes)}),
         "P08":(bool(totals["frames"] and totals["single_pixels"] and not missing_regions),
@@ -172,8 +187,39 @@ def observe(public, log=None):
         "frozen_interventions":(bool(report["P46_current_ledger"] and report["assessed_queries"]),
                                 {"events":report["event_ids"],"assessed":report["assessed_queries"]}),
         "public_effect_discrimination":(bool(exact_revisions),{"contrasts":contrasts,"revision_and_next_use":exact_revisions}),
-        "restored_scientific_state":(bool(report["resumed_ledgers"]),{"confirmed_resumptions":report["resumed_ledgers"]}),
     }
+    from tests.bench.v14_evidence_process import original_claims
+    from tests.bench.v14_program_process import observe as program_observe, M1_IDS
+    results.update(original_claims(public,report,events))
+    if results["P07"][0] and not unknown:
+        results["P07"] = (False, {**results["P07"][1],"missing":"actual_ambiguous_transport_without_duplicate_send"})
+    details=program_observe(public,audited=report)
+    results.update((k,details[k]) for k in M1_IDS)
+    for name,requirements in (
+        ("competing_mechanisms",("P19","P20","P24","public_effect_discrimination")),
+        ("inherited_exact_computation",("P10","P11","I03","I05","I06")),
+        ("association_kernel",("P13","P14","P15","P16","P17"))):
+        missing=[k for k in requirements if not results[k][0]]
+        results[name]=(not missing,{"requires":list(requirements),"missing":missing})
+    feedback=[]
+    for e in events:
+        if not e["action"]["id"]:
+            continue
+        filename=e["command_ref"]+".json"
+        decision=load(public/"decisions"/filename)
+        checked=load(public/"checks"/filename)
+        program=checked.get("program") or {}
+        proofs=[p["query_ref"] for p in decision.get("adopted_proofs",()) if p["consumer"]=="program"]
+        facts={r["query_ref"]:r for r in checked.get("effect_query_checks",()) if r.get("query_ref")}
+        if proofs and program:
+            feedback.append({"event":e["event_id"],"outcomes":sorted({facts[q]["status"] for q in proofs}),
+                             "continued":bool(program.get("observation_obligation"))})
+    outcomes={r for e in feedback for r in e["outcomes"]}
+    results["program_query_feedback"]=({"refuted","supported","unknown"}<=outcomes and any(e["continued"] for e in feedback),
+                                       {"confirmed_use":feedback})
+    if set(results)!=set(M1_PROCESS_IDS):
+        raise ValueError("Registered M1 obligations differ from the active independent checks")
+    return results
 
 
 def main(config,run):
@@ -181,7 +227,14 @@ def main(config,run):
     code = capture(config,run)
     measured=lambda: {r["id"]:r["status"] for r in map(json.loads,(run/"grade/assertions.jsonl").read_text().splitlines())}
     if code in (0,4):
-        evidence=observe(run/"public",run/"grade/environment.log")
+        try:
+            evidence=observe(run/"public",run/"grade/environment.log")
+        except (ValueError, AssertionError, KeyError, OSError) as exc:
+            path="grade/process-verification-error.json"
+            write_json(run/path,{"type":type(exc).__name__,"message":str(exc)})
+            for key in M1_PROCESS_IDS:
+                append_status(run,key,"FAIL",[path],"independent_verifier_rejected_original_evidence")
+            return 1
         for key,(passed,witnesses) in evidence.items():
             path="grade/"+key+".json"
             write_json(run/path,witnesses)
@@ -189,7 +242,7 @@ def main(config,run):
                           None if passed else "missing_required_original_public_observations")
     else:
         existing=measured()
-        for key in PROCESS_IDS:
+        for key in ("P01","public_learning_loop",*M1_PROCESS_IDS):
             if key not in existing:
                 append_status(run,key,"NOT_RUN",[],"public_capture_did_not_complete")
     return STATUS_EXIT[aggregate_status(measured().values())]

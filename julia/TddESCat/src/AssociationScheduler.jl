@@ -97,15 +97,16 @@ ExperimentSchedule() = ExperimentSchedule(0,1,PublicActionKey[],PublicActionKey[
 concrete_action(key::PublicActionKey) = key[1] == 6 ?
     Dict("id"=>key[1],"x"=>key[2],"y"=>key[3]) : Dict("id"=>key[1])
 
-function experiment_prefix_key(level,available,history)
+function experiment_prefix_key(level,available,history,cell=nothing)
+    isnothing(cell) || return (level,Tuple(sort(available)),(cell.definition,cell.value))
     suffix = Tuple(last(history,min(2,length(history))))
     return (level,Tuple(sort(available)),suffix)
 end
 
-function record_experiment_prefix!(schedule,level,available,history,action,event)
+function record_experiment_prefix!(schedule,level,available,history,action,event;cell=nothing)
     id = action["id"]
     id == 6 && return nothing
-    key = experiment_prefix_key(level,available,history)
+    key = experiment_prefix_key(level,available,history,cell)
     past = get!(Dict{Int,Tuple{Int,String}},schedule.prefixes,key)
     count,first_seen = get(past,id,(0,event))
     past[id] = (count+1,first_seen)
@@ -121,21 +122,23 @@ function prefix_probe(schedule,prefix,past,baseline,preferred;independent=false)
         obligation,independent)
 end
 
-function mixed_prefix_experiment(schedule,level,available,history)
-    6 in available || return nothing
-    prefix = experiment_prefix_key(level,available,history)
+function mixed_prefix_experiments(schedule,level,available,history;cell=nothing)
+    6 in available || return NamedTuple[]
+    prefix = experiment_prefix_key(level,available,history,cell)
     past = get(schedule.prefixes,prefix,nothing)
-    isnothing(past) && return nothing
+    isnothing(past) && return NamedTuple[]
     tried = [id for id in available if id != 6 && haskey(past,id)]
-    isempty(tried) && return nothing
+    isempty(tried) && return NamedTuple[]
     untried = [id for id in available if id != 6 && !haskey(past,id)]
-    isempty(untried) && return nothing
+    isempty(untried) && return NamedTuple[]
     baseline = argmax(id->(first(past[id]),-id),tried)
-    return prefix_probe(schedule,prefix,past,baseline,minimum(untried);independent=true)
+    return [prefix_probe(schedule,prefix,past,baseline,id;independent=true) for id in sort(untried)]
 end
 
-function select_experiment!(schedule, store, ranked, available, before_ref;level=nothing,history=Int[])
-    isempty(available) && return nothing
+mixed_prefix_experiment(schedule,level,available,history) = first_offer(mixed_prefix_experiments(schedule,level,available,history))
+
+function scheduled_experiments(schedule, ranked, available, before_ref;level=nothing,history=Int[],cell=nothing)
+    isempty(available) && return NamedTuple[]
     queue,round,cursor = schedule.queue,schedule.round,schedule.cursor
     skipped = PublicActionKey[]
     while cursor <= length(queue) && first(queue[cursor]) ∉ available
@@ -154,18 +157,25 @@ function select_experiment!(schedule, store, ranked, available, before_ref;level
     end
     key = queue[cursor]
     preview = (;origin=before_ref,round,cursor,queue=fresh ? queue : nothing,skipped)
-    prefix = experiment_prefix_key(level,available,history)
+    prefix = experiment_prefix_key(level,available,history,cell)
+    offers = NamedTuple[]
     past = get(schedule.prefixes,prefix,nothing)
     if !schedule.deferred_once && first(key) != 6 && !isnothing(past)
         alternatives = [action for action in available if action != 6]
         visits(action) = first(get(past,action,(0,"")))
         preferred = argmin(action->(visits(action),action),alternatives)
         if visits(preferred) < visits(first(key))
-            return merge(prefix_probe(schedule,prefix,past,first(key),preferred),(;round,cursor,preview))
+            for id in alternatives
+                visits(id)<visits(first(key)) || continue
+                push!(offers,merge(prefix_probe(schedule,prefix,past,first(key),id),(;round,cursor,preview)))
+            end
         end
     end
-    return (;round,cursor,action=concrete_action(key),preview)
+    return push!(offers,(;round,cursor,action=concrete_action(key),preview))
 end
+
+select_experiment!(schedule, store, ranked, available, before_ref;kwargs...) =
+    first_offer(scheduled_experiments(schedule,ranked,available,before_ref;kwargs...))
 
 function record_experiment_service!(schedule, store, item, event)
     event["action"] == item.action || error("Experiment receipt differs from the selected obligation")
