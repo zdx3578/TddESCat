@@ -215,6 +215,8 @@ function read_published_stitch(directory; publication=nothing)
     return published_result(publication,bundle)
 end
 
+published_signature(current) = get(get(current.bundle,"global_library",Dict()),"signature",current.bundle["signature"])
+
 function published_result(publication,bundle)
     state = get(bundle,"global_library",nothing)
     snapshot = isnothing(state) ? LibrarySnapshot(bundle["library_version"],collect(Dict{String,Any},bundle["library"])) :
@@ -257,7 +259,7 @@ function verify_published_stitch(bundle)
         state = bundle["global_library"]
         state["version"] == library_version(state["entries"]) || error("Global library version differs")
         state["prelude_digest"] == semantic_hash(entries[1:older]) || error("Published prelude digest differs")
-        _,global_defs = registry_from(signature,state["entries"])
+        _,global_defs = registry_from(get(state,"signature",signature),state["entries"])
         all(entry->get(global_defs,entry["stable_id"],nothing) == entry["definition"],entries) ||
             error("Global library does not contain the verified job definitions")
         total = sum(entry->wire_cost(entry["definition"]["body"]),state["entries"];init=0)
@@ -271,17 +273,36 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         current = read_published_stitch(store.public_dir)
         global_base = isnothing(current) ? LibrarySnapshot() : current.snapshot
         isempty(checkpoint.verified) && error("No verified round to publish")
+        current_evidence == checkpoint.manifest["evidence_snapshot_id"] || error("Stale publication evidence")
+        job = compute_digest(parse_json(JSON.json([checkpoint.manifest,last(checkpoint.verified)])))
+        earlier = isnothing(current) ? Dict{String,String}() :
+            Dict{String,String}(get(current.bundle,"applied_jobs",Dict()))
+        if !isnothing(current) && haskey(current.bundle,"frozen_job_sha256")
+            earlier[current.bundle["frozen_job_sha256"]] = current.publication
+        end
         selected = Set(entry["stable_id"] for entry in checkpoint.entries)
         frozen = filter(entry->entry["stable_id"] in selected,global_base.entries)
         frozen == checkpoint.entries || error("Frozen library dependencies differ from the current version")
-        base = LibrarySnapshot(global_base.version,frozen)
+        if haskey(earlier,job)
+            original = read_published_stitch(store.public_dir;publication=earlier[job])
+            if !isnothing(validate_consumer) && validate_consumer(original) === false
+                return nothing
+            end
+            return original.publication
+        end
+        base = LibrarySnapshot(checkpoint.manifest["library_base_version"],frozen)
         result = last(checkpoint.verified)
         bundle = publication_from(base, checkpoint, result; current_version=base.version, current_evidence)
-        if frozen != global_base.entries
+        bundle["frozen_job_sha256"] = job
+        bundle["applied_jobs"] = earlier
+        if base.version != global_base.version || frozen != global_base.entries
             existing = Set(entry["stable_id"] for entry in global_base.entries)
             added = filter(entry->entry["stable_id"] ∉ existing,bundle["library"])
             entries = vcat(global_base.entries,added)
-            bundle["global_library"] = Dict("version"=>library_version(entries),"entries"=>entries,
+            combined = deepcopy(checkpoint.signature)
+            isnothing(current) || merge_semantic_signature!(combined,published_signature(current))
+            bundle["global_library"] = Dict("version"=>library_version(entries),"entries"=>entries,"signature"=>combined,
+                "parent_version"=>global_base.version,"frozen_version"=>base.version,
                 "prelude_digest"=>semantic_hash(frozen),"storage_cost"=>string(sum(
                     entry->wire_cost(entry["definition"]["body"]),entries;init=0)))
         end

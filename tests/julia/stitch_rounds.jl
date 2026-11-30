@@ -111,7 +111,7 @@ end
     @test restored.publication == digest
     @test all(c["definition_ref"] == lib for c in restored.bundle["calls"])
     @test all(occursin(lib, line) for line in restored.bundle["rewritten_programs"])
-    @test_throws ErrorException TC.publish_stitch!(directory, result; current_evidence="snapshot-positive")
+    @test TC.publish_stitch!(directory, result; current_evidence="snapshot-positive") == digest
     @test TC.read_published_stitch(directory).publication == digest
     missing = execute("missing", ["(f c32 c33)"], empty; tamper=("origins",[]))
     @test missing.code == 20 && isempty(filter(n->startswith(n,"round-"),readdir(missing.output)))

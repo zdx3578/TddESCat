@@ -109,19 +109,31 @@ end
     end
     prelude = TC.scoped_search_library(publication.snapshot,extended,texts,[])
     @test isempty(prelude.entries)
-    separate = execute_stitch(extended,"scoped",texts,prelude)
+    # This job genuinely froze the empty global parent before the first job
+    # published. Its consumed signature and definitions are still equivalent.
+    separate = execute_stitch(extended,"scoped",texts,empty)
     @test separate.code == 0
     scoped = read_stitch_rounds(separate.job,separate.output)
     @test !isempty(first(scoped.verified)["definitions"])
+    frozen_bytes = read(joinpath(separate.job,"manifest.json"))
+    @test TC.publish_stitch!(directory,scoped;current_evidence="snapshot-scoped",
+        validate_consumer=unused->false) === nothing
+    @test TC.read_published_stitch(directory).publication == digest
+    @test_throws ErrorException TC.publish_stitch!(directory,scoped;current_evidence="a-counterexample")
     scoped_digest = TC.publish_stitch!(directory,scoped;current_evidence="snapshot-scoped")
+    @test read(joinpath(separate.job,"manifest.json")) == frozen_bytes
     merged = TC.read_published_stitch(directory;publication=scoped_digest)
     @test merged.snapshot.entries[1:length(publication.snapshot.entries)] == publication.snapshot.entries
+    @test merged.bundle["global_library"]["frozen_version"] == empty.version
+    @test merged.bundle["global_library"]["parent_version"] == publication.snapshot.version
+    @test TC.publish_stitch!(directory,checked;current_evidence="snapshot-relations") == digest
+    @test TC.read_published_stitch(directory).publication == scoped_digest
     @test merged.bundle["initial_library_count"] == 0
     @test merged.bundle["cost"]["initial_library"] == "0"
     @test length(merged.snapshot.entries) > length(merged.bundle["library"])
     @test TC.scoped_search_library(merged.snapshot,extended,programs,slots).entries == publication.snapshot.entries
     @test TC.read_published_stitch(directory).snapshot.version == merged.snapshot.version
-    @test_throws ErrorException TC.publish_stitch!(directory,scoped;current_evidence="snapshot-scoped")
+    @test TC.publish_stitch!(directory,scoped;current_evidence="snapshot-scoped") == scoped_digest
     damaged = deepcopy(merged.bundle)
     empty!(damaged["global_library"]["entries"])
     @test_throws ErrorException TC.verify_published_stitch(damaged)

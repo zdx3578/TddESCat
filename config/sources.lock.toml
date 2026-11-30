@@ -129,7 +129,9 @@ tree_sha1 = "8fbb34ecb3d53975795381cb250101c722249214"
 archive = "egg-stitch-source.tar"
 archive_sha256 = "86fcd0579c481225f36a8669e9e9cf25af3750a364891a607a3d0fdf5afae585"
 local_path = "third_party/egg-stitch"
-build_sha256 = "971ef40e1f5d451e678d75d593a82d04eee30c251ced6a0e76839ddc9120fd40"
+# The distributed crate includes the searchable checkpoint implementation.
+local_patch_commit = "3db731a90e93f62bba226fe0b5505e0bd19f09d8"
+build_sha256 = "7310f191d61225afbaf1872b410c320992db387786ff578697d8350805802823"
 license = "GPL-3.0-or-later"
 license_path = "LICENSE"
 
