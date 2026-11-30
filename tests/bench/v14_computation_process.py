@@ -967,6 +967,7 @@ def independently_replay_proofs(public,rows):
 
 
 def observe(public):
+    from tests.bench.v14_program_process import circuit_dispatch_changed
     public=Path(public)
     ledger,blob=authenticated(public)
     values=lru_cache(maxsize=1024)(lambda eid:class_cells(public,ledger,eid))
@@ -986,13 +987,10 @@ def observe(public):
         row=circuit_observation(public,ledger,blob,eid,p,feedback,values,cache)
         circuits[eid]=row
         trial=d.get("circuit_experiment") or {}
-        if row["live"] and trial and trial["action"]==e["action"]!=trial["obligation"]["baseline"]:
+        if row["live"] and trial and trial["action"]==e["action"]:
             insist(trial["obligation"]["model_ref"]==p["model_ref"] and trial["obligation"]["weight_version"]==p["weight_version"]
                    and close(trial["information"],p["value"]), "Arbitration credited a different information calculation")
-            arb=d.get("task_arbitration") or {}
-            adopted=any(c["source"]=="circuit" and c["action"]==e["action"] and c["question"] in arb.get("served",[])
-                        and c["question"] in arb.get("ready",[]) for c in arb.get("candidates",[]))
-            if adopted and p["value"]>0:
+            if p["value"]>0 and circuit_dispatch_changed(d):
                 choices.append(eid)
     jobs=[v for k,v in cache.items() if type(k) is str]
     scopes={j["schema"] for j in jobs}

@@ -481,6 +481,16 @@ function recover_cognition(store,events;build=cognitive_build(store))
 end
 
 
+function verify_cognitive_decision(store,ticket)
+    if !isnothing(ticket) && hasproperty(ticket,:decision_sha256)
+        id = ticket.decision_record["command_id"]
+        occursin(r"^c[0-9]+\z",id) || error("Invalid cognitive dispatch command")
+        content_hash(read(store_path(store,"decisions",id * ".json"))) == ticket.decision_sha256 ||
+            error("Public decision differs from its frozen cognitive ticket")
+    end
+    return nothing
+end
+
 """Settle the confirmed tail against its original dispatch ticket without transport."""
 function recover_cognitive_watermarks!(store,sources,config;frozen)
     path = store_path(store,"learning","cognitive-current.json")
@@ -489,6 +499,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     saved = recover_cognition(store,sources;build)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
+    verify_cognitive_decision(store,ticket)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
     responses = ResponseLearning()

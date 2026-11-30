@@ -609,6 +609,12 @@ def inspect_construction_triggers(public,sequence,uses,state):
                         continue
                     if gap["consumer_event"]!=source:
                         continue
+                    proof_id=semantic_digest(row)
+                    # Equal syntax can have multiple source roles in the same
+                    # intervention. Require this particular derivation at reuse.
+                    if not any(a.get("source_proof")==proof_id and a["definition"]==definition
+                               for b in bindings[use["event"]] for a in b.get("definition_applications",())):
+                        continue
                     from tests.bench.v14_residual_process import verify_published_source
                     witness={tuple(p) for p in gap["points"]}
                     if verify_published_source(public,event,gap)=="supported" and witness<=changed:

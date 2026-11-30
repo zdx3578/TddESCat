@@ -1542,6 +1542,16 @@ function collect_online_job!(knowledge,config,rec,job,status,publications,progra
     end
 end
 
+"""Retain the decision fields consumed by settlement and bind them to the full public record."""
+function receipt_dispatch_inputs(record, bytes, before, prediction, choice)
+    keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
+                 "history_prediction", "context_coverage", "public_relation_task")
+    return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
+            decision_sha256=content_hash(bytes),
+            read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
+            choice=(;choice.action,choice.source,choice.question))
+end
+
 """Apply one frozen decision to its confirmed public receipt, including offline replay."""
 Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
                                         @nospecialize(state),@nospecialize(ticket),config,responses,backends;
@@ -1556,7 +1566,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         confirmation,certified_repeat,comparison,experiment,intervention,spatial_choice,
         visual_ticket,relation_proposal,policy_gap,projected,projection_choice,program_note,
         program_forecast,contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,prediction,task) = ticket
+        conditional_response,task) = ticket
     decision = ticket.decision
     entry,obs,event = before,before.observation,resulting.event
     id = event["command_ref"]
@@ -1954,7 +1964,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     atomic_json(store_path(store,"checks",id * ".json"),
         Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
-            "read_events"=>isnothing(prediction) ? [sample.before_id] : prediction.payload["event_reads"],
+            "read_events"=>hasproperty(ticket,:read_events) ? ticket.read_events :
+                isnothing(ticket.prediction) ? [sample.before_id] : ticket.prediction.payload["event_reads"],
             "expected"=>isnothing(item.chosen) ? Dict() : item.chosen.expected,
             "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,"count_domain_refinements"=>count_refinements,
             "public_outcome_facts"=>public_results,"effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
@@ -2770,7 +2781,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["grounding_read"] = (event=knowledge.receipt.event,
                 response_blob=entry.event["response_blob"])
             if served_circuit
-                decision_record["circuit_experiment"] = (;circuit_offer.action,circuit_offer.information,circuit_offer.obligation)
+                decision_record["circuit_experiment"] = (;circuit_offer.action,circuit_offer.information,circuit_offer.obligation,
+                    without_circuit=arbitration.without_circuit.action)
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.service_index)
@@ -2829,17 +2841,18 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
-        atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record)
+        decision_bytes = codeunits(JSON.json(decision_record) * "\n")
+        atomic_write(store_path(rec.store,"decisions",id * ".json"),decision_bytes)
         state = current_state()
-        # Only the declared action and observable groups are read by the
-        # receipt reducer. Exclude live proof workers and ranking caches.
+        receipt = receipt_dispatch_inputs(decision_record,decision_bytes,rec.before_ref,prediction,arbitration.choice)
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
-        service_ticket = (;arbitration.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,contracts)
-        ticket = (;kind=:action,before=rec.before_ref,item,program_selected,program_attempt,relation_policy,decision_record,confirmation,
+        service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,contracts)
+        ticket = (;kind=:action,before=rec.before_ref,item,program_selected,program_attempt,relation_policy,
+        receipt.decision_record,receipt.decision_sha256,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,prediction,task,decision=decision_input,
+        conditional_response,receipt.read_events,task,decision=decision_input,
             arbitration=service_ticket)
         checkpoint(entry,ticket)
         args = item.action["id"] == 6 ? (x=item.action["x"],y=item.action["y"]) : (;)

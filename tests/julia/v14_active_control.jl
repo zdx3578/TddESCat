@@ -10,17 +10,27 @@ const T = TddESCat
     confirmation = (;action=act(2),origin="previous",ordinal=1)
     choose() = T.task_arbitration(base,nothing,nothing,candidate,nothing;
         confirmation,program=false,continuing_contact=false,conditional=false,object_probes=false,service=state)
-    ticket = choose()
     @test state.number == 0 && isempty(state.remaining)
-    @test ticket.choice.action == act(2)
-    @test Set(ticket.sources) == Set([:relation,:repeat_confirmation])
-    @test_throws ErrorException T.settle_service!(state,ticket,Dict("event_id"=>"x","action"=>act(1),"completion"=>"confirmed"))
-    event = Dict("event_id"=>"e","action"=>act(2),"completion"=>"confirmed")
-    T.settle_service!(state,ticket,event)
-    remaining = copy(state.remaining)
-    @test !isempty(remaining) && choose().choice.action == act(1)
-    T.settle_service!(state,ticket,event)
-    @test state.remaining == remaining && state.number == 1
+    seen = Set{Int}()
+    for i in 1:2
+        ticket = choose()
+        action = ticket.choice.action
+        id = action["id"]
+        @test id ∉ seen && ticket.round == 1
+        push!(seen,id)
+        @test Set(ticket.sources) == (id == 2 ? Set([:relation,:repeat_confirmation]) : Set([:base]))
+        event = Dict("event_id"=>"e$i","before_ref"=>"prefix$i","action"=>action,"completion"=>"confirmed")
+        @test_throws ErrorException T.settle_service!(state,ticket,merge(event,Dict("action"=>act(3-id))))
+        contracts = T.freeze_question_contracts(ticket,(;action),event["before_ref"],[],nothing)
+        frozen = merge(ticket,(;contracts))
+        result = T.settle_service!(state,frozen,event)
+        @test Set(r.question for r in result.questions) == Set(ticket.served)
+        @test all(r->r.attempted && r.status==:pending,result.questions)
+        remaining = copy(state.remaining)
+        @test isempty(T.settle_service!(state,frozen,event).questions) && state.remaining == remaining
+    end
+    @test seen == Set([1,2]) && isempty(state.remaining) && length(state.receipts)==2
+    @test length(state.pending)==3
 end
 
 @testset "Irreducible noise and unknown predictions earn no separation" begin
@@ -30,6 +40,29 @@ end
     claim(v,h) = (;channel="effect",value=v,holds=h)
     @test T.query_disagreement([claim(1,true),claim(1,false),claim(1,nothing)]) == 1
     @test T.query_disagreement([claim(1,true),claim(1,nothing)]) == 0
+end
+
+@testset "Circuit credit uses the other ready sources on the same round" begin
+    act(i) = Dict("id"=>i)
+    base = (;action=act(1),reason="coverage")
+    for proposed in (1,2)
+        service = T.ServiceRound()
+        seen = false
+        for i in 1:2
+            circuit = (;action=act(proposed),intent=:test_model,information=0.5,
+                obligation=(;comparison_scope="structure",question_scope="observed_members"))
+            a = T.task_arbitration(base,nothing,nothing,nothing,nothing;
+                circuit,program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+            @test a.without_circuit.action == base.action
+            if :circuit in a.sources
+                @test a.choice.action == act(proposed)
+                @test (a.without_circuit.action != a.choice.action) == (proposed != 1)
+                seen = true
+            end
+            T.settle_service!(service,a,Dict("event_id"=>string(i),"action"=>a.choice.action,"completion"=>"confirmed"))
+        end
+        @test seen
+    end
 end
 
 @testset "False sufficient guard abstains, total negative is scoped and independently tested" begin
@@ -45,7 +78,8 @@ end
     @test only(q for q in queries if q.semantics == :sufficient).holds === nothing
     @test only(q for q in queries if q.semantics == :total).holds === false
     choice = (;model=rule,fragments=selected.fragments)
-    effects = (;effects=T.LocalEffect[],event_id="e1")
+    effects = T.PublicEffects("e1","e0",Dict("id"=>1),1,1,T.LocalEffect[],T.Pixel[],
+        String[],Dict{String,Any}(),true,1,T.MeterBinding[],String[])
     k = T.OnlineKnowledge()
     result = T.settle_effect_queries!(k,[(;choice,claims=queries)],before,effects,[motion])
     @test Set(row.status for row in result) == Set([:inapplicable,:supported])

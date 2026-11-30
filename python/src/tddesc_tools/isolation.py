@@ -17,7 +17,7 @@ from time import monotonic, sleep
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from .toolchain import native_python_path
+from .toolchain import julia_depot_path, native_python_path
 
 
 class NativeAccessUnavailable(RuntimeError):
@@ -86,15 +86,16 @@ def host_public(runtime, path):
 
 
 def role_environment(runtime, role):
-    account = host_policy(runtime)[role]
+    policy = host_policy(runtime)
+    account = policy[role]
     env = {"LANG": "C.UTF-8", "PATH": "/usr/bin:/bin", "HOME": account["home"],
            "USER": account["name"], "LOGNAME": account["name"], "PYTHONDONTWRITEBYTECODE": "1",
            "XDG_RUNTIME_DIR": f"/run/user/{account['uid']}"}
     if role == "solver":
         env["JULIA_LOAD_PATH"] = "@:@stdlib"
-        env["JULIA_DEPOT_PATH"] = os.pathsep.join((str(Path(account["home"]) / ".julia"),
-                                                   runtime["julia_cache"]["depot"],
-                                                   *runtime["julia_cache"].get("read_depots", []), ""))
+        # The default host process uses the same writable cache as prepare_online.jl.
+        writable = None if policy.get("mode") == "current_user" else Path(account["home"]) / ".julia"
+        env["JULIA_DEPOT_PATH"] = julia_depot_path(runtime, writable)
     return env
 
 

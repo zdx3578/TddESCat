@@ -99,6 +99,21 @@ def backend_receipts(public):
             artifact["applicable"] and artifact["calibration"]["accepted"]
         )
         counts["history_candidates"] += artifact.get("history") is not None
+    for path in (public / "learning/circuit-jobs").glob("*.json"):
+        pointer = json.loads(path.read_bytes())
+        ref = pointer["ref"]
+        if not re.fullmatch("[0-9a-f]{64}", ref):
+            raise ValueError("Invalid circuit job reference")
+        data = (public / "blobs" / ref).read_bytes()
+        report = json.loads(data)
+        if (sha256(data).hexdigest() != ref or report.get("format") != "circuit-job/v3"
+                or pointer["id"] != path.stem or report["id"] != path.stem):
+            raise ValueError("Circuit job does not match its published identity")
+        counts["circuit_jobs"] += 1
+        for member in report["members"].values():
+            counts["circuit_fitted_members"] += member["status"] == "fitted"
+            counts["circuit_unfinished_members"] += member["status"] == "unfinished"
+            counts["circuit_conflicting_members"] += member["status"] == "conflict"
     for path in (public / "learning/histories").glob("*.json"):
         artifact = json.loads(path.read_bytes())
         counts["history_candidates"] += artifact["model"] is not None
@@ -112,9 +127,17 @@ def backend_receipts(public):
             )
         task = decision.get("public_relation_task") or {}
         obligation = task.get("obligation") or {}
-        counts["statistical_dispatch_changes"] += (
-            isinstance(obligation, dict) and obligation.get("circuit") is not None
-        )
+        if decision.get("circuit_experiment"):
+            command_file = public / "commands" / path.name
+            command = json.loads(command_file.read_bytes()) if command_file.is_file() else {}
+            if command.get("kind") == "action" and command.get("completion") == "confirmed":
+                event = json.loads((public / "events" / (command["event_id"] + ".json")).read_bytes())
+                if (event["command_ref"] != decision["command_id"] or event["action"] != decision["action"]
+                        or event["before_ref"] != decision["before_ref"]):
+                    raise ValueError("Circuit experiment and original intervention differ")
+                from tests.bench.v14_program_process import circuit_dispatch_changed
+                counts["circuit_confirmed_experiments"] += 1
+                counts["statistical_dispatch_changes"] += circuit_dispatch_changed(decision)
         history = obligation.get("history") if isinstance(obligation, dict) else None
         # Concrete experiments also quote their observed action prefix under "history".
         if isinstance(history, dict) and isinstance(history.get("changed_action"), bool):

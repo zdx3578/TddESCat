@@ -27,7 +27,7 @@ class PublicCoverageTest(TestCase):
                 (case / "agent.toml").write_text(f"[execution]\nmax_ordinary_actions = {limit}\n")
                 (case / "task.toml").write_text("")
                 with patch.object(evaluate_public25, "unconfirmed_transport", return_value={"stage": "request"}), patch.object(
-                    evaluate_public25, "evaluate_isolated", side_effect=[{"started": True}, {"verified": True}]
+                    evaluate_public25, "evaluate_native_case", side_effect=[{"started": True}, {"verified": True}]
                 ) as evaluate:
                     result = evaluate_public25.evaluate_game(case, "test-game", {})
                 self.assertEqual(evaluate.call_count, expected_calls)
@@ -69,6 +69,23 @@ class PublicCoverageTest(TestCase):
                 (decisions / f"{i}.json").write_text(json.dumps({"public_relation_task": task}))
             counts = evaluate_public25.backend_receipts(public)
         self.assertEqual((counts["history_dispatches"], counts["history_dispatch_changes"]), (2, 1))
+
+    def test_removing_the_circuit_checks_the_winning_command(self):
+        from tests.bench.v14_program_process import circuit_dispatch_changed
+
+        for baseline in (1, 2):
+            circuit = dict(source="circuit", action={"id": 1}, ready=True, question="model",
+                           unit="nats", comparison_scope="a", information=0.5)
+            other = dict(source="program", action={"id": baseline}, ready=True, question="step",
+                         unit="control", comparison_scope="b")
+            award = dict(candidates=[circuit, other], choice=circuit, service_index=0, ready=["model","step"],
+                         served=["model","step"] if baseline == 1 else ["model"])
+            trial = dict(action=circuit["action"], without_circuit=other["action"])
+            decision = dict(action=circuit["action"], task_arbitration=award, circuit_experiment=trial)
+            self.assertEqual(circuit_dispatch_changed(decision), baseline == 2)
+            trial["without_circuit"] = {"id": 3}
+            with self.assertRaises(ValueError):
+                circuit_dispatch_changed(decision)
 
     def test_competing_predictions_report_a_distinguished_effect(self):
         coverage = PublicCoverage()
@@ -171,6 +188,7 @@ class PublicCoverageTest(TestCase):
                 ref = f"event-{sequence}"
                 command = f"command-{sequence}"
                 response = {
+                    "game_id": "fixture",
                     "state": state,
                     "frame": [[[sequence]]],
                     "levels_completed": levels,
@@ -199,22 +217,15 @@ class PublicCoverageTest(TestCase):
                 '{"action": {"id": 1}, "definition_refs": [],'
                 ' "assessments": {}, "evidence": {"residual": []}}'
             )
-            with (
-                patch.multiple(
-                    evaluate_public24,
-                    offline_capture=Mock(return_value=0),
-                    read_task=Mock(return_value={"agent_config": config}),
-                    runtime_paths=Mock(return_value={}),
-                    julia_command=Mock(return_value=[]),
-                    solver_sandbox=Mock(return_value=[]),
-                    public_scorecard_win=Mock(return_value=(True, "verified")),
-                    write_artifact_index=Mock(),
-                ),
-                patch.object(
-                    evaluate_public24.subprocess,
-                    "run",
-                    return_value=CompletedProcess([], 0),
-                ),
+            with patch.multiple(
+                evaluate_public24,
+                offline_capture=Mock(return_value=0),
+                read_task=Mock(return_value={"agent_config": config}),
+                runtime_paths=Mock(return_value={}),
+                julia_command=Mock(return_value=[]),
+                run_native_solver=Mock(return_value=CompletedProcess([], 0)),
+                public_scorecard_win=Mock(return_value=(True, "verified")),
+                write_artifact_index=Mock(),
             ):
                 result = evaluate_public24.evaluate_one(case)
             self.assertFalse(result["verified"])

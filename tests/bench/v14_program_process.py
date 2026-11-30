@@ -874,6 +874,47 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
 
 
+def select_frozen_offer(offers, frozen, index):
+    groups=defaultdict(list)
+    for row in offers:
+        action=row["action"]
+        groups[(action["id"],action.get("x",-1),action.get("y",-1))].append(row)
+    scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in frozen})
+    scope=scopes[index%len(scopes)]
+    def merit(row):
+        return row["information"] if row["unit"]=="nats" else row["separation"] if row["unit"]=="excluded_models" else 0
+    def allowed(row):
+        return row["question"] in frozen and row["comparison_scope"]==scope
+    def score(action):
+        rows=groups[action]
+        return (max((merit(r) for r in rows if allowed(r)),default=float("-inf")),
+                len({r["question"] for r in rows}&frozen))
+    winner=max(sorted(groups),key=score)
+    return max((r for r in groups[winner] if allowed(r)),key=merit)
+
+
+def circuit_dispatch_changed(decision):
+    """Recompute the actual winning command and the one after removing only circuit proposals."""
+    arb = decision.get("task_arbitration") or {}
+    trial = decision.get("circuit_experiment") or {}
+    if not trial or "service_index" not in arb:
+        return False
+    offers = [p for p in arb["candidates"] if p["ready"]]
+    frozen = set(arb["ready"])
+    choice = select_frozen_offer(offers, frozen, arb["service_index"])
+    verify(choice == arb["choice"] and choice["action"] == decision["action"] == trial["action"],
+           "Circuit experiment does not match the actual arbitration winner")
+    if not any(p["source"] == "circuit" and p["action"] == choice["action"] and
+               p["question"] in frozen and p["question"] in arb["served"] for p in offers):
+        return False
+    remaining = [p for p in offers if p["source"] != "circuit"]
+    questions = {p["question"] for p in remaining}
+    alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"])
+    if "without_circuit" in trial:
+        verify(alternate["action"] == trial["without_circuit"], "Removing the circuit reproduces a different recorded alternative")
+    return alternate["action"] != choice["action"]
+
+
 class Fairness:
     def __init__(self):
         self.remaining={}
@@ -892,22 +933,7 @@ class Fairness:
         expected=(active | (self.blocked.keys() & current.keys())) if active else set(current)
         verify(parked==self.remaining.keys()-current.keys() and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
-        groups=defaultdict(list)
-        for row in offers:
-            action=row["action"]
-            groups[(action["id"],action.get("x",-1),action.get("y",-1))].append(row)
-        scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in frozen})
-        scope=scopes[arb["service_index"]%len(scopes)]
-        def merit(row):
-            return row["information"] if row["unit"]=="nats" else row["separation"] if row["unit"]=="excluded_models" else 0
-        def allowed(row):
-            return row["question"] in frozen and row["comparison_scope"]==scope
-        def score(action):
-            rows=groups[action]
-            return (max((merit(r) for r in rows if allowed(r)),default=float("-inf")),
-                    len({r["question"] for r in rows}&frozen))
-        winner=max(sorted(groups),key=score)
-        choice=max((r for r in groups[winner] if allowed(r)),key=merit)
+        choice = select_frozen_offer(offers,frozen,arb["service_index"])
         verify(choice==arb["choice"] and choice["action"]==event["action"],
                "The stored eligible alternatives select another public command")
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}

@@ -1317,7 +1317,6 @@ ServiceRound(n,remaining,blocked,receipts) = ServiceRound(n,remaining,blocked,re
 ServiceRound() = ServiceRound(0,Set{String}(),Dict{String,NamedTuple}(),Set{String}())
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing)
-    declarations = [q for f in get(item,:forecasts,()) for q in f.claims]
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     result = NamedTuple[]
     for id in arbitration.served
@@ -1337,9 +1336,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             end
         end
         references = if p.source == :effect_discrimination
-            [q.query_ref for q in declarations if !isnothing(q.holds) && q.definition in p.subject]
+            definitions = Set(p.subject)
+            [q.query_ref for f in get(item,:forecasts,()) for q in f.claims
+                if !isnothing(q.holds) && q.definition in definitions]
         elseif p.source == :endpoint
-            ids = p.subject[3]
+            ids = Set(p.subject[3])
             [q.query_ref for t in endpoints if t.key in ids for q in get(t,:query_refs,())]
         elseif p.source==:relation && !isnothing(relation_task) && relation_task.intent==Symbol(p.reason)
             [q.query_ref for t in endpoints for q in get(t,:query_refs,())]
@@ -1395,12 +1396,19 @@ function question_result(contract,checks,observations)
     elseif source == :effect_discrimination || source == :endpoint
         # Two outcomes on different ports can coexist. Only opposing forecasts
         # of the same observable can witness this particular discrimination.
-        channels = unique(get(r,:channel,get(r,:operand,nothing)) for r in rows)
-        for channel in channels
+        supported = Set{Any}()
+        refuted = Set{Any}()
+        for r in rows
+            channel = get(r,:channel,get(r,:operand,nothing))
             isnothing(channel) && continue
-            same = [r for r in rows if get(r,:channel,get(r,:operand,nothing))==channel]
-            any(r->verdict(r)==:supported,same) && any(r->verdict(r)==:refuted,same) &&
-                return (:resolved,:distinguished_predictions)
+            status = verdict(r)
+            if status == :supported
+                channel in refuted && return (:resolved,:distinguished_predictions)
+                push!(supported,channel)
+            elseif status == :refuted
+                channel in supported && return (:resolved,:distinguished_predictions)
+                push!(refuted,channel)
+            end
         end
     elseif source == :repeat_confirmation
         c = observations.confirmation
@@ -1615,12 +1623,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     group,choice = select_group(available,ready)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
-    without = filter(p->p.source != :effect_comparison,available)
-    available_without = intersect(ready,Set(p.question for p in without))
-    # If the removed proposal was the last ready question, the remaining
-    # producers start their next round under the same rule as live arbitration.
-    isempty(available_without) && union!(available_without,(p.question for p in without))
-    alternate = length(without)==length(available) ? choice : last(select_group(without,available_without))
+    function without_source(source)
+        any(p->p.source==source,available) || return choice
+        remaining = filter(p->p.source!=source,available)
+        questions = Set(p.question for p in remaining)
+        eligible = intersect(ready,questions)
+        # If the removed source owned every ready question, open the next round.
+        return last(select_group(remaining,isempty(eligible) ? questions : eligible))
+    end
     function ticket_for(source)
         options = filter(p->p.source == source && p.question in ready && haskey(tickets,ticket_key(p)),group)
         isempty(options) && return nothing
@@ -1658,7 +1668,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     frontier_task = same_action_ticket(frontier_tickets)
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
-        ready=sort!(collect(ready)),blocked,served,without_comparison=alternate)
+        ready=sort!(collect(ready)),blocked,served,without_comparison=without_source(:effect_comparison),
+        without_circuit=without_source(:circuit))
 end
 
 function changed_context_probes(agenda,obs,scene)

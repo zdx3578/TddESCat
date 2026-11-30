@@ -101,7 +101,7 @@ end
 end
 
 @testset "A synthesized branch reads the role established by the preparation" begin
-    python = joinpath(@__DIR__,"..","..","python","compute",".venv","bin","python")
+    python = TC.configured_host_python("compute_python")
     if isfile(python)
         agenda,entries = TC.RelationAgenda(),Any[]
         function scene(selected=nothing;origins=(8,24),signals=(0x03,0x08))
@@ -209,7 +209,12 @@ end
         nothing,NamedTuple[],picked.proposal)
     @test feedback.feedback.result == :established
     checked = TC.confirm_relation_policy!(picked,agenda,feedback,absent)
-    @test isnothing(checked.cursor) && checked.result == :withdrawn
+    @test checked.result == :waiting_for_preparation && checked.cursor.observed == [feedback.event]
+    @test checked.preparation.reason == :next_action_unavailable && checked.preparation.action == 7
+    @test haskey(agenda.policy_obligations,(policy.definition,feedback.event))
+    @test TC.peek_relation_instruction(checked.cursor,absent.observation).status == :next_action_unavailable
+    resumed = TC.peek_relation_instruction(checked.cursor,prepared.observation)
+    @test resumed.status == :task && resumed.instruction.node["layout"]["id"] == 7
     TC.begin_relation_attempt!(agenda,nothing)
     @test isnothing(choose())
 end
@@ -269,7 +274,7 @@ end
         nothing,NamedTuple[],nothing)
     @test TC.trajectory_counterexamples(reads,cutoff,agenda) == ["changed-response"]
 
-    python = joinpath(@__DIR__,"..","..","python","compute",".venv","bin","python")
+    python = TC.configured_host_python("compute_python")
     if isfile(python)
         worker = TC.ComputeWorker(`$python -m tddesc_compute.worker`)
         try
