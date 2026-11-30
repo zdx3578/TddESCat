@@ -210,6 +210,12 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
 
     index = arbitration.get("service_index")
     if index is not None:
+        from tests.bench.v14_computation_process import digest as typed_digest
+        for p in eligible:
+            if "comparison_domain" in p:
+                domain=p["comparison_domain"]
+                if domain["unit"]!=p["unit"] or typed_digest(domain)!=p["comparison_scope"]:
+                    return None
         scopes = sorted({p["comparison_scope"] for p in eligible})
         scope = scopes[index % len(scopes)]
         if choice["comparison_scope"] != scope:

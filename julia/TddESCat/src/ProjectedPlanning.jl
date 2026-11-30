@@ -357,7 +357,23 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
         end
         index += 1
     end
-    observations = Dict(i=>Set([frame_key(state.frame)]) for (i,state) in enumerate(states))
+    # Equal digest and pixel count can describe different two-dimensional views.
+    # Keep the original observation token for ordinary frames and distinguish
+    # an actual content collision without splitting histories of the same image.
+    observations=Dict{Int,Set{String}}()
+    exemplars=Dict{String,Vector{Int}}()
+    for (i,state) in enumerate(states)
+        digest=frame_key(state.frame)
+        bucket=get!(Vector{Int},exemplars,digest)
+        hit=findfirst(other->states[other].frame==state.frame,bucket)
+        if isnothing(hit)
+            push!(bucket,i)
+            label=length(bucket)==1 ? digest : string(digest,"/",length(bucket))
+        else
+            label=only(observations[bucket[hit]])
+        end
+        observations[i]=Set([label])
+    end
     model = PlanningModel(Set(1:length(states)),enabled,effects,observations,model_versions)
     for state in setdiff(model.states,union(expanded,goals))
         push!(gaps,(;state,action=nothing,reason="unexpanded_task_frontier"))
@@ -383,8 +399,8 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
         goal,history_width,max_action_coordinates;meters)
     role_maps = Dict{String,NamedTuple}()
-    for state in projection.states
-        label = frame_key(state.frame)
+    for (i,state) in enumerate(projection.states)
+        label = only(projection.model.observations[i])
         get!(() -> projected_roles(state.frame),role_maps,label)
     end
     function failed_mapping(w)
@@ -392,8 +408,8 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         for command in sort!(collect(w.actions);by=repr)
             push!(projection.gaps,(state=w.source,action=command,reason="abstract_intervention_disagreement",
                 other=peer,history=projection.states[w.source].history,other_history=projection.states[peer].history,
-                query=w.query,roles=role_maps[frame_key(projection.states[w.source].frame)].roles,
-                other_roles=role_maps[frame_key(projection.states[peer].frame)].roles))
+                query=w.query,roles=role_maps[only(projection.model.observations[w.source])].roles,
+                other_roles=role_maps[only(projection.model.observations[peer])].roles))
         end
     end
     learned = abstraction_queries(knowledge.projections,obs,projection.states)
@@ -469,7 +485,7 @@ function confirm_goal_step(cursor::GoalCursor, obs, assessment)
         return (status="withdrawn_public_transition",next=nothing,
             invalidation=goal_invalidation!(cursor,"condition"))
     end
-    live = continue_policy(p.model,cursor.node,frame_key(after.frame),Set([edge.target]))
+    live = continue_policy(p.model,cursor.node,only(p.model.observations[edge.target]),Set([edge.target]))
     live.status == "ready" || return (status=live.status,next=nothing,
         invalidation=live.status == "achieved" ? nothing : goal_invalidation!(cursor,"condition"))
     return (status="supported",invalidation=nothing,
@@ -492,27 +508,35 @@ function projected_trace(cursor::GoalCursor)
     return trace
 end
 
-function public_projection_record(result)
-    p = result.projection
-    view = get(result,:abstraction,nothing)
-    mapping = if !isnothing(view)
-        Dict("alpha"=>[Dict("state"=>s,"class"=>c) for (s,c) in sort!(collect(view.alpha);by=first)],
+function public_mapping_record(view,role_maps,learned;observation_query="public_component_color_and_size")
+    return Dict("alpha"=>[Dict("state"=>s,"class"=>c) for (s,c) in sort!(collect(view.alpha);by=first)],
             "rho"=>[Dict("state"=>s,"operation"=>op,"commands"=>sort!(collect(actions)))
                 for ((s,op),actions) in sort!(collect(view.rho);by=first)],
-            "claimed_queries"=>["goal_membership","public_component_color_and_size","intervention_image"],
+            "claimed_queries"=>["goal_membership",observation_query,"intervention_image"],
             "candidate_omissions"=>["absolute_positions","component_identity","history"],
-            "refined_with"=>get(result,:learned,String[]),
+            "refined_with"=>learned,
             "proof_scope"=>"declared_task_model","certificate"=>get(view,:task_scope,nothing),"definition_reads"=>sort!(collect(view.reads)),
-            "role_refinements"=>get(result,:role_maps,Dict()))
-    end
+            "role_refinements"=>role_maps,
+            "quotient"=>[(;class=c,observations=view.quotient.observations[c],
+                operations=[(;operation=op,targets=transition_view(view.quotient,c,op).states)
+                    for op in sort!(collect(view.quotient.enabled[c]))])
+                for c in sort!(collect(view.quotient.states))])
+end
+
+function public_projection_record(result)
+    p=result.projection
+    view=get(result,:abstraction,nothing)
+    mapping=isnothing(view) ? nothing : public_mapping_record(view,get(result,:role_maps,Dict()),get(result,:learned,String[]))
     return Dict("status"=>result.status,"scope"=>"observed_frame_patches","abstraction"=>mapping,
         "projection_work"=>p.work,"search_work"=>result.search_work,"gaps"=>p.gaps,
         "expanded_states"=>sort!(collect(setdiff(keys(p.model.enabled),p.goals))),
         "frontier_states"=>sort!(collect(setdiff(p.model.states,keys(p.model.enabled)))),
         "states"=>[Dict("id"=>i,"frame_sha256"=>frame_key(state.frame),
-            "actions"=>state.actions,"goal"=>(i in p.goals)) for (i,state) in enumerate(p.states)],
+            "actions"=>state.actions,"goal"=>(i in p.goals),"shape"=>size(state.frame),"history"=>state.history,
+            "observation"=>only(p.model.observations[i])) for (i,state) in enumerate(p.states)],
         "edges"=>[Dict("before"=>index,"action"=>action,"after"=>edge.target,
-            "rule"=>edge.rule,"expected"=>edge.expected)
+            "rule"=>edge.rule,"expected"=>edge.expected,
+            "reads"=>sort!(collect(transition_view(p.model,index,action).dependencies)))
             for ((index,action),edge) in sort!(collect(p.edges);by=first)],
         "steps"=>isnothing(result.cursor) ? [] : projected_trace(result.cursor),
         "readers"=>isnothing(result.cursor) ? Dict() :

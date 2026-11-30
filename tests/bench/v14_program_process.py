@@ -36,7 +36,7 @@ REQUIRED = {
     "P25": "new_set repeated_expression co_change conflict residual distinction typed_reverse_binding",
     "P33": "query_equivalence nonempty empty_scope history_similarity heldout_counterexample index_revision",
     "P34": "two_task_families sequence branch repeat source_ast public_guard loop_exit ports",
-    "P36": "corpus native_search published adopted binding local_variable step_control qualified_output revision subsequent_use",
+    "P36": "corpus native_search published adopted binding local_variable step_control qualified_output revision subsequent_use same_program_chain",
     "I01": "locked_json locked_compose request_roundtrip worker_roundtrip canonical null false zero unicode absent",
     "I02": "installed_pins locks source binary license internal_finch actual_consumer",
     "I03": "galley_join projection boolean_or distinct_count repeated_path consumer",
@@ -174,6 +174,10 @@ def geometry(state, public, event, prior, response, previous, replay):
             if prior_ground and stage and (changes or not same):
                 expected = topology(prior_frame,frame,prior_ground,right)
                 verify(stage.get("topology")==expected,"Component overlap differs from the raw chronological frames")
+                if same and changes and digest:
+                    altered={(x,y) for x,y,_,_ in changes}
+                    if any(cells&altered and cells-altered for cells in prior_ground[1].values()):
+                        state.record("P18","internal_response",point)
                 if not same and digest:
                     state.record("P09","resize",point)
                 for area,tag in (("splits","split"),("merges","merge")):
@@ -325,8 +329,18 @@ def order_read(info,state,ref,sequence,cutoff):
     if missing or unknown:
         state.record("P13","unknowns",ref)
         state.record("P14","unknowns",ref)
-    if any(len(set(ids))>1 for ids in materials.values()):
-        state.record("P15","canonical_hit",ref)
+    rows_by_id={row["id"]:row for row in checkpoint["rows"]}
+    for hit in info.get("postings",()):
+        atom,sha=hit["atom"],hit["digest"]
+        verify(sha256(atom.encode()).hexdigest()==sha,"Posting uses a different canonical digest")
+        for id_ in hit["records"]:
+            value=rows_by_id[id_]["value"]
+            verify((value["axis"],value["domain"])==(hit["axis"],hit["domain"]),"Posting escaped its declared order scope")
+            members=[m for m in value["known"] if sha256(m.encode()).hexdigest()==sha]
+            verify(members,"Canonical posting contains no matching digest")
+            state.record("P15","canonical_hit",ref)
+            if any(m!=atom for m in members):
+                state.record("P15","content_collision",dict(ref,atom=atom,others=members,sha256=sha))
     return (info["query_event"],checkpoint,ranked)
 
 
@@ -391,6 +405,7 @@ def bool_formula(node,bits):
 def compute_transactions(rows,state,sequence):
     handles, released, seen_leases, sessions = {}, set(), defaultdict(set), defaultdict(set)
     facts = defaultdict(set)
+    large_handles={}
     for ref,outer in sorted(rows,key=lambda x:(sequence[x[1]["cutoff"]],x[1]["body"]["response"]["requested_scope"].get("request_id") or -1)):
         body = outer["body"]
         op, inp, response = body["operation"],body["input"],body["response"]
@@ -435,10 +450,26 @@ def compute_transactions(rows,state,sequence):
             facts["caps"].add(body["backend"])
         if op=="compile_bool":
             order = inp["layout"]["order"]
+            peak,elapsed=body.get("worker_peak_bytes"),body.get("elapsed_ns")
+            if type(peak) is int and peak>0 and type(elapsed) is int and elapsed>0 and len(order)>16:
+                dense_min=(2**len(order)+7)//8
+                measured=dict(ref,variables=len(order),dense_min_bytes=dense_min,peak_bytes=peak,elapsed_ns=elapsed)
+                large_handles[key(value)]=measured
+                state.record("P17","large_relation",measured)
+                if len(compute_wire(inp))<dense_min:
+                    state.record("P17","compressed_input",measured)
+                if peak<dense_min:
+                    state.record("P17","no_dense_expansion",measured)
+                state.record("P17","peak_bytes",measured); state.record("P17","cost",measured)
             if len(order)<=16:
                 table = {row for row in product((False,True),repeat=len(order))
                          if bool_formula(inp["formula"], dict(zip(order,row)))}
                 handles[key(value)]=(order,table)
+        elif op in ("condition_bool","project_bool","rotate_bool","apply_bool") and any(
+                key(inp.get(k)) in large_handles for k in ("value","left","right")):
+            source=next(large_handles[key(inp[k])] for k in ("value","left","right") if key(inp.get(k)) in large_handles)
+            large_handles[key(value)]=source
+            state.record("P17","actual_update",dict(ref,source=source["operation_sha256"]))
         elif op=="condition_bool" and key(inp["value"]) in handles:
             order, rows = handles[key(inp["value"])]
             mask = {inp["bit"]:inp["selected"]}
@@ -575,8 +606,11 @@ def transition(info,state,ref):
         return
     verify(closed and weights is not None,"Open successor distribution produced a probability")
     dist={key(k):exact_number(p) for k,p in weights}
-    verify(set(dist)==states and sum(dist.values())==1 and min(dist.values())>=0,"Invalid categorical domain")
-    correct=sum((p for k,p in dist.items() if k in goal),Fraction(0))
+    total=sum(dist.values())
+    numerical=any(isinstance(p,float) for _,p in weights)
+    verify(set(dist)==states and abs(total-1)<=(Fraction(1,10**6) if numerical else 0)
+           and all(0<=p<=1 for p in dist.values()),"Invalid categorical domain")
+    correct=sum((p for k,p in dist.items() if k in goal),Fraction(0))/total
     verify(abs(correct-exact_number(mass))<=Fraction(1,10**12),"Wrong goal probability for successor contract")
     state.record("P12","probability",ref); state.record("P11","marginal",ref)
 
@@ -597,6 +631,24 @@ def operation_evidence(public,state,sequence):
             rows.append((identity,item))
         elif family=="relations" and public_read_set(info["sources"],cutoff,sequence):
             finite_relation(info,op,state,identity)
+        elif family=="publications":
+            from tests.bench.v14_evidence_process import checked_publication
+            checked=checked_publication(info,op,public)
+            for key_,dimension in (("changed_dependency","relevant_change"),("unrelated_preserved","unrelated_preserved"),
+                    ("consumer_rechecked","late_requalified"),("atomic_versions","atomic_versions")):
+                if key_ in checked:
+                    state.record("I15",dimension,identity)
+            for path in (public/"learning").glob("job-*/input/manifest.json"):
+                manifest=read(path)
+                if manifest!=info["acquired"] or wire_hash([manifest,info["round"]])!=info["job"]:
+                    continue
+                inputs=[v for k,v in manifest.items() if k.endswith("_file")]
+                if not inputs or not all((path.parent/v["path"]).is_file() and sha256(
+                        (path.parent/v["path"]).read_bytes()).hexdigest()==v["sha256"] for v in inputs):
+                    continue
+                if any(read(round_path)==info["round"] for round_path in (path.parent.parent/"output").glob("round-*/result.json")):
+                    state.record("I15","original_preserved",identity)
+                    break
         elif family=="frontier" and op=="reachability":
             start,goal=key(info["start"]),key(info["goal"])
             graph=defaultdict(set); edge_by_event=defaultdict(set)
@@ -621,6 +673,11 @@ def operation_evidence(public,state,sequence):
                 state.record("P10","recursive_closure",identity)
                 if len(route)>1:
                     state.record("P12","cross_time",identity)
+        elif family=="planning" and op=="empty_abstraction":
+            verify(not info["states"] and info["truth"]=="unknown_truth" and info["consumer"]=="verify_control_map",
+                   "An empty abstraction acquired a truth or control qualification")
+            if info["query_count"]>0:
+                state.record("P33","empty_scope",identity)
         elif family=="planning" and op=="state_content" and public_read_set([info["training"]],cutoff,sequence):
             q=info["query"]; contents=bytes.fromhex(q["pixels"])
             verify(sha256(contents).hexdigest()==info["digest"],"State lookup used a foreign content digest")
@@ -646,7 +703,15 @@ def operation_evidence(public,state,sequence):
                 state.record("I14","enumerated_states",identity)
                 if owed-ready:
                     state.record("I14","open_edge",identity)
-        elif family=="orders":
+        elif family=="orders" and op=="resumed_scan":
+            old={(a,d):n for a,d,n in info["previous"]}
+            current={(a,d):n for a,d,n in info["current"]}
+            frozen=set(map(tuple,info["scope"]))
+            verify(info["actual_reads"]==info["frozen_reads"] and
+                   all(old.get(k)==current.get(k) for k in frozen),"Resumed a changed order scope")
+            if any(old.get(k)!=current.get(k) for k in (old.keys()|current.keys())-frozen):
+                state.record("P15","scoped_concurrent",identity)
+        elif family=="orders" and op=="recall":
             event,checkpoint,ranked=order_read(info,state,identity,sequence,cutoff)
             order_versions[tuple((r["axis"],r["domain"]) for r in info["requests"])].append(
                 (sequence[cutoff],event,checkpoint,ranked,identity))
@@ -700,6 +765,10 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 if not any((x+dx,y+dy) in selected for x,y in footprint for dx,dy in ((1,0),(-1,0),(0,1),(0,-1))):
                     state.record("P19","nonadjacent",dict(point,query=fact["ref"]))
     classes={q["version"] for q in facts}
+    if any(left["version"]!=right["version"] and left["status"]!=right["status"]
+           and declarations[left["ref"]]["channel"]==declarations[right["ref"]]["channel"]
+           for i,left in enumerate(facts) for right in facts[i+1:]):
+        state.record("P19","competition",point)
     if len(classes)>1 and len({key(f["support"]) for f in facts})>1:
         state.record("P20","rival_roles",point)
     if facts and any(f["status"]=="refuted" for f in facts):
@@ -724,7 +793,15 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         if cells and len({first[y][x] for x,y in cells})>1 and facts:
             state.record("P19","multicolor",point)
     if facts and current.get("residual"):
-        state.record("P19","residual",point)
+        claimed={tuple(c[:2]) for q in current.get("effects",()) for c in q["changed"]}
+        src=current.get("frames",[]); pair=[first,*frames]
+        if len(src)==2 and all(isinstance(i,int) and -1<=i<len(frames) for i in src):
+            a,b=(pair[i+1] for i in src)
+            if len(a)==len(b) and len(a[0])==len(b[0]):
+                changed={(x,y) for y,r in enumerate(a) for x,v in enumerate(r) if v!=b[y][x]}
+                remaining=set(map(tuple,current["residual"]))
+                if remaining and remaining<=changed and not remaining&claimed:
+                    state.record("P19","residual",point)
     arb=dec.get("task_arbitration") or {}
     choice=arb.get("choice",{})
     settled=check.get("question_settlement") or {}
@@ -736,9 +813,12 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         rankings=arb.get("candidates",arb.get("ranking",[]))
         if any(p.get("source") in ("public_frontier","frontier","open_exploration") for p in rankings):
             state.record("P23","frontier",point)
-        if any("experiment" in p.get("source","") for p in rankings):
+        if any(p.get("ready") and (p.get("contrast") or p.get("separation",0)>0) for p in rankings):
             state.record("P23","experiment",point)
-        if len({p.get("source") for p in rankings})>=3 and contracts[choice["question"]].get("action")==action:
+        ready=[p for p in rankings if p.get("ready") and p.get("question") in arb.get("ready",())]
+        if (any(p["source"]=="frontier" for p in ready) and any(p["control"] for p in ready)
+                and any(p.get("contrast") or p.get("separation",0)>0 for p in ready)
+                and len({p["source"] for p in ready})>=3 and contracts[choice["question"]].get("action")==action):
             state.record("P23","competing_ready",point)
         answers=settled.get("questions",[])
         if len(contracts)>1 and set(contracts)=={q["question"] for q in answers}:
@@ -758,8 +838,9 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
             state.record("I11","empty_premise",point)
         if any(results) and dec.get("public_relation_task"):
             state.record("I04","live_consumer",point)
-    if proof:=dec.get("role_factor_proof"):
-        if proof.get("source_reads") and public_read_set(proof["source_reads"],event["before_ref"],seen):
+    if proof:=(dec.get("factor_role_proof") or dec.get("role_factor_proof")):
+        reads=proof.get("source_reads") or [proof.get("receipt")]
+        if public_read_set(reads,event["before_ref"],seen):
             if proof.get("domain_status") in ("empty_scope","nonempty"):
                 state.record("I05","legal_domain",point)
             if proof.get("domain_status")=="empty_scope" and proof.get("value") is None:
@@ -791,6 +872,60 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
             state.record("P24","frozen_old_use",dict(point,query=fact["ref"]))
             state.record("P24","original_counterexample",dict(point,query=fact["ref"]))
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
+
+
+class Fairness:
+    def __init__(self):
+        self.remaining={}
+        self.blocked={}
+
+    def consume(self,event,decision,check,state):
+        arb=decision.get("task_arbitration") or {}
+        claims=decision.get("question_contracts")
+        if claims is None or "service_index" not in arb or "comparison_scope" not in arb["choice"]:
+            return
+        candidates=arb.get("candidates",arb.get("ranking",[]))
+        offers=[p for p in candidates if p["ready"]]
+        current={p["question"]:p for p in offers}
+        frozen=set(arb["ready"]); parked=set(arb["blocked"])
+        active=self.remaining.keys() & current.keys()
+        expected=(active | (self.blocked.keys() & current.keys())) if active else set(current)
+        verify(parked==self.remaining.keys()-current.keys() and expected==frozen,
+               "A ready scientific question or a parked obligation disappeared")
+        groups=defaultdict(list)
+        for row in offers:
+            action=row["action"]
+            groups[(action["id"],action.get("x",-1),action.get("y",-1))].append(row)
+        scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in frozen})
+        scope=scopes[arb["service_index"]%len(scopes)]
+        def merit(row):
+            return row["information"] if row["unit"]=="nats" else row["separation"] if row["unit"]=="excluded_models" else 0
+        def allowed(row):
+            return row["question"] in frozen and row["comparison_scope"]==scope
+        def score(action):
+            rows=groups[action]
+            return (max((merit(r) for r in rows if allowed(r)),default=float("-inf")),
+                    len({r["question"] for r in rows}&frozen))
+        winner=max(sorted(groups),key=score)
+        choice=max((r for r in groups[winner] if allowed(r)),key=merit)
+        verify(choice==arb["choice"] and choice["action"]==event["action"],
+               "The stored eligible alternatives select another public command")
+        point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}
+        for q,row in self.remaining.items():
+            if q in parked:
+                self.blocked[q]=row
+                if row["source"]=="frontier" and row["reason"]=="distinguish_public_frontier":
+                    state.record("P22","blocked",dict(point,question=q))
+            elif q in frozen and current[q]["subject"]==row["subject"] and current[q]["source"]==row["source"]:
+                state.record("P23","unchosen_retained",dict(point,unchosen=q))
+        for q in frozen:
+            self.blocked.pop(q,None)
+        settled=check.get("question_settlement") or {}
+        serve=set(arb["served"])
+        if claims and {r["question"] for r in claims}==serve and {r["question"] for r in settled.get("questions",())}==serve:
+            verify(all(r["action"]==event["action"] and r["before_ref"]==event["before_ref"] for r in claims),
+                   "A served question substituted its public command or prefix")
+        self.remaining={q:current[q] for q in frozen-serve}
 
 
 def public_context(response):
@@ -876,8 +1011,7 @@ class CoverageHistory:
                     state.record("P22","initial_frontier",ref)
                 if 6 in available:
                     state.record("P22","legal_points",ref)
-                if (dec.get("task_arbitration") or {}).get("blocked"):
-                    state.record("P22","blocked",ref)
+
         self.rows[ref]=(self.previous,action_key,public_receipt(after))
         self.contexts[context].append(ref)
         self.previous=None if after["levels_completed"]>prior["levels_completed"] else ref
@@ -900,11 +1034,11 @@ def build_evidence(public,state):
             matched=deps.get(package,[])
             verify(len(matched)==1 and matched[0]["version"]==pin["version"] and
                    matched[0]["git-tree-sha1"]==pin["tree_sha1"],"Julia manifest differs from pinned source "+package)
-        if pin["kind"]=="rust-vendored" and package=="atddc":
+        if pin["kind"]=="vendored" and package=="atddc":
             from scripts.check_sources import rust_build_digest
             path=root/pin["local_path"]
             if rust_build_digest(path)==pin["build_sha256"] and (path/pin["license_path"]).is_file():
-                state.record("I05","author_source",{"revision":pin["revision"],"build":pin["build_sha256"]})
+                state.record("I05","author_source",{"archive":pin["archive_sha256"],"build":pin["build_sha256"]})
     if len(deps.get("Galley",[]))==1 and "Finch" not in direct and "Finch" not in deps:
         galley_pin=next(p for p in pins if p["name"]=="Galley")
         state.record("I02","internal_finch",{"tree":galley_pin["tree_sha1"],"standalone_finch_in_manifest":False})
@@ -922,7 +1056,7 @@ def build_evidence(public,state):
         from scripts.check_sources import build_digest, rust_build_digest
         vendored=[pin for pin in pins if "local_path" in pin]
         if vendored and all((root/pin["local_path"]/pin["license_path"]).is_file() and
-                (rust_build_digest(root/pin["local_path"]) if "rust" in pin["kind"] else
+                (rust_build_digest(root/pin["local_path"]) if pin["kind"]=="vendored" else
                  build_digest(root/pin["local_path"],"Project.toml",pin["license_path"]))==pin["build_sha256"]
                 for pin in vendored):
             state.record("I02","license",{p["name"]:p["license"] for p in vendored})
@@ -951,6 +1085,7 @@ def observe(public, *, audited=None):
     seq={}; state=Evidence(); previous=None; prior=None; prior_ref=None
     contexts=CoverageHistory()
     observed_actions=set(); available_actions=set()
+    fairness=Fairness()
     for ref in report["event_ids"]:
         event=read(public/"events"/(ref+".json")); check_command_binding(public,event,game)
         verify(event["event_id"]==ref and event["before_ref"]==prior_ref,"Public chain identity mismatch")
@@ -968,6 +1103,7 @@ def observe(public, *, audited=None):
                    "Policy evidence belongs to another command")
             original_decision(public,state,event,prior,raw,seq,dec,check,pred,report)
             contexts.consume(event,dec,check,prior,raw,state)
+            fairness.consume(event,dec,check,state)
             visible=set(prior["available_actions"]); available_actions.update(visible)
             subset={p["action"]["id"] for p in dec["candidates"]}
             if visible==subset:
@@ -990,11 +1126,15 @@ def observe(public, *, audited=None):
                 for dim in ("scope_withdrawal","revised_binding","changed_next","confirmed_next"):
                     state.record("P24",dim,change)
     operation_evidence(public,state,seq)
-    from tests.bench.v14_policy_evidence import inspect_programs
+    from tests.bench.v14_policy_evidence import inspect_programs,inspect_plans,inspect_macros
     inspect_programs(public,seq,state)
+    inspect_plans(public,seq,state)
+    inspect_macros(public,seq,state)
     build_evidence(public,state)
     from tests.bench.v14_numeric_process import observe as numeric_read
     numbers=numeric_read(public)
+    from tests.bench.v14_policy_evidence import inspect_construction_triggers
+    inspect_construction_triggers(public,seq,numbers["P25.constructed_definition"][1]["prospective_uses"],state)
     for subkey,(gate,dim) in {
         "P18.joint_support":("P18","proposed_parts"), "P20.numeric_domain":("P20","numeric_domain"),
         "P21.numeric_phase":("P21","numeric_phase"), "P25.constructed_definition":("P25","typed_reverse_binding")
@@ -1002,7 +1142,41 @@ def observe(public, *, audited=None):
         matched,record=numbers[subkey]
         if matched:
             state.record(gate,dim,record)
+    for witness in numbers["P18.joint_support"][1]["joint_writes"]:
+        if witness["source"] and all(r in seq and seq[r]<seq[witness["event"]] for r in witness["source"]):
+            state.record("P18","consumed_parts",witness)
+            state.record("P19","joint_role",witness)
     result=state.result(game,len(seq))
     for alias,keys in (("abstract_control",("P33","I14")),("public_program_revision",("P36",))):
         result[alias]=(all(result[k][0] for k in keys),{"requires":keys,"missing":{k:result[k][1]["missing"] for k in keys}})
     return result
+
+
+def grade_recorded_operations(directory,originals):
+    """Standalone diagnostics for a native replay, with every cutoff bound to an original receipt."""
+    catalog=read(Path(__file__).resolve().parents[2]/"config/official-public25-sources.json")
+    events={}
+    items=[read(p) for p in (directory/"learning/operations").glob("*.json")]
+    cutoffs={r["cutoff"] for r in items}
+    for public in originals:
+        source=read(public/"arc-source.json"); game=source["game_id"]; pin=catalog["games"][game]
+        verify(source["environment"]=="official_offline_http" and source["catalog_sha256"]==catalog["catalog_sha256"] and
+               source["game_source_sha256"]==pin["source_sha256"] and source["metadata_sha256"]==pin["metadata_sha256"],
+               "Unrecognized original public operation source")
+        for path in (public/"events").glob("*.json"):
+            e=read(path); events[e["event_id"]]=e["sequence"]
+            if e["event_id"] in cutoffs:
+                check_command_binding(public,e,game)
+                verify(public_response(public,e)["game_id"]==game,"Operation cutoff belongs to another original game")
+    verify(cutoffs and cutoffs<=events.keys(),"Operation receipts lack original public cutoffs")
+    result=Evidence(); operation_evidence(directory,result,events)
+    return {"sources":list(map(str,originals)),"captures":len(items),"observed":dict(result.counts),"omitted":result.omitted}
+
+
+if __name__=="__main__":
+    import argparse
+    parser=argparse.ArgumentParser(description="Independently verify a native operation replay against its original SDK inputs")
+    parser.add_argument("replay_dir",type=Path)
+    parser.add_argument("original_public",type=Path,nargs="+")
+    args=parser.parse_args()
+    print(json.dumps(grade_recorded_operations(args.replay_dir,args.original_public),ensure_ascii=False))

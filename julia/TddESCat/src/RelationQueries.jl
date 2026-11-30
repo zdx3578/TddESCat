@@ -336,7 +336,13 @@ function record_relation_operation!(evaluation,operation,tables,layout,result,ba
 end
 
 function exact_relation_join(evaluation, left, right, layout)
-    scope_identity(left.scope) == scope_identity(right.scope) || error("Cannot join different relation scopes")
+    domains=(scope_identity(evaluation.scope),scope_identity(left.scope),scope_identity(right.scope))
+    if !(domains[1]==domains[2]==domains[3])
+        record_operation!("relation_contract","different_join_domains",length(left.rows)+length(right.rows)) do
+            (;domains,events=unique([left.scope.frame_ref,right.scope.frame_ref]),left=left.columns,right=right.columns)
+        end
+        error("Cannot join different relation scopes")
+    end
     shared, output, distinct = (layout[key] for key in ("shared","output","distinct"))
     header = joined_columns(left.columns,right.columns,shared,output,distinct)
     key(row,side) = Tuple(row[pair[side]+1] for pair in shared)

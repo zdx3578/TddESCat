@@ -1,7 +1,7 @@
 # Replay a verified program publication against its recorded original SDK sources.
 include("v14_recorded_click_programs.jl")
 
-function audit_program_scope(directory)
+function audit_program_scope(directory;store=nothing)
     report=T.read_json(joinpath(directory,"readback.json"))
     catalog=T.read_json(normpath(joinpath(@__DIR__,"../../config/official-public25-sources.json")))
     public=report["sources"]
@@ -19,6 +19,23 @@ function audit_program_scope(directory)
     library=T.read_published_stitch(joinpath(directory,"publication");publication=report["publication"])
     programs=T.read_program_macros(library,corpus)
     @assert !isempty(programs)
+    if !isnothing(store)
+        # Republish both independently frozen, original search results against
+        # the current library. These read-only links retain the acquisition bytes.
+        job=T.store_path(store,"learning","job-"*library.publication)
+        mkpath(job)
+        for key in ("input","output")
+            symlink(abspath(joinpath(directory,key)),joinpath(job,key))
+        end
+        checked=T.read_stitch_rounds(abspath(joinpath(directory,"input")),abspath(joinpath(directory,"output")))
+        capture=T.OperationReceipts((;store,before_ref=report["before"]),ReentrantLock(),Dict(),Set())
+        Base.ScopedValues.with(T.OPERATION_RECEIPTS=>capture) do
+            id=T.publish_stitch!(T.store_path(store,"publication"),checked;
+                current_evidence=checked.manifest["evidence_snapshot_id"],
+                validate_consumer=released->!isempty(T.read_program_macros(released,corpus)))
+            @assert !isnothing(id)
+        end
+    end
     @assert all(s->haskey(s,"interface_observation") && s["event_ref"] in wanted,Iterators.flatten(p.steps for p in programs))
     key=report["before"]
     hold=last(prefixes)
@@ -75,8 +92,15 @@ function audit_program_scope(directory)
 end
 
 length(ARGS)>0 || error("Supply original public program publication directories")
-for path in ARGS
-    row=audit_program_scope(path)
+position=findfirst(==("--publish-to"),ARGS)
+store = if !isnothing(position)
+    position==1 && length(ARGS)>=4 || error("Use --publish-to FRESH_DIR followed by original publication directories")
+    dest=abspath(ARGS[2]);(isdir(dest) && !isempty(readdir(dest))) && error("Fresh output directory required")
+    mkpath(dest)
+    T.RunStore(dest)
+end
+for path in (isnothing(position) ? ARGS : ARGS[3:end])
+    row=audit_program_scope(path;store)
     println(T.JSON.json(row));flush(stdout)
     isempty(row.command_bindings) && exit(2)
 end

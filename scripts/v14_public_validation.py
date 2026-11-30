@@ -46,10 +46,20 @@ def diagnostic(root, args):
     cfg.write_text("\n".join(lines) + "\n")
     result = evaluate_game(case, args.game, runtime)
     public = case / result.get("selected_attempt", "") / "public"
-    actual = audit_game(public, args.game) if (public / "events").is_dir() else {"error": "no_confirmed_trace"}
+    try:
+        actual = audit_game(public, args.game) if (public / "events").is_dir() else {"error": "no_confirmed_trace"}
+    except (OSError, KeyError, AssertionError, ValueError) as exc:
+        actual = {"error": type(exc).__name__, "detail": str(exc)}
+    source_at_end = worktree_digest(root, sources_only=True)
+    actions = actual.get("ordinary_actions", 0)
+    finished = (
+        result.get("worker_exit") == 0 and result.get("capture_exit") == 0 and result.get("verified") is True
+        and 0 < actions <= args.budget and (actions == args.budget or actual.get("WIN") is True)
+        and source_at_end == identity["solver_sources"]
+    )
     write_json(out / "diagnostic.json", {"environment_run": result, "independent_verification": actual,
-        "solver_sources_at_end": worktree_digest(root, sources_only=True), "P44": "single-game diagnostic"})
-    return 0 if actual.get("ordinary_actions", 0) > 0 else 1
+        "solver_sources_at_end": source_at_end, "budget_completed_or_won": finished, "P44": "single-game diagnostic"})
+    return 0 if finished else 1
 
 
 def selected_public_supports(frame, point, previous):
@@ -155,7 +165,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if model:
             name=model["kind"]+"_prediction"
             forecast=decision.get(name) or {}
-            if (forecast.get("digest")!=model["digest"] or forecast.get("model_ref")!=model["model_ref"] or
+            target=forecast.get("model_ref")
+            if model.get("ticket"):
+                matches=[t for t in forecast.get("future_tests",()) if t["id"]==model["ticket"]]
+                if len(matches)!=1:
+                    raise ValueError("The frozen history request lacks its multi-step forecast")
+                target=matches[0]["model_ref"]
+            if (forecast.get("digest")!=model["digest"] or target!=model["model_ref"] or
                     frozen.get(name)!=model["digest"] or forecast.get("before_ref")!=event["before_ref"] or
                     forecast.get("action")!=event["action"]):
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
@@ -336,8 +352,26 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                 manifest["event"]!=watermark or manifest["response"]!=cut["response_blob"] or manifest["sequence"]!=cut["sequence"] or
                 receipt["pending"]!=ledger_events[watermark] or receipt["command"]!=first["command"]):
             raise ValueError("Restored ledger, scorecard and next confirmed command disagree")
+        if not native.get("cognitive_before") or "confirmed_before" not in native:
+            continue
+        earlier=blob(native["cognitive_before"])
+        committed=native["confirmed_before"]
+        prior_index=next((i for i,(ev,_) in enumerate(before) if ev["event_id"]==earlier["event"]),None)
+        if prior_index is None or earlier["build"]!=manifest["build"] or earlier["sequence"]!=before[prior_index][0]["sequence"]:
+            raise ValueError("Original cognitive cutoff is not on the recovered event chain")
+        source_descriptors={e["event_id"]:sha256_file(p) for (e,_),p in zip(before,paths)}
+        original=[dict(sequence=e["sequence"],event=e["event_id"],command=e["command_ref"],response=e["response_blob"],
+                       descriptor_sha256=source_descriptors[e["event_id"]]) for e,_ in before]
+        reprocessed=[e["event_id"] for e,_ in before[prior_index+1:]]
+        if (not committed or original[:len(committed)]!=committed or len(original)-len(committed) not in (0,1)
+                or reprocessed!=receipt["reprocessed"] or len(reprocessed)>1 or
+                not any(t["kind"] in ("action","reset") and t["completion"]=="confirmed" and
+                        t["command_id"]==first["command"] for t in opens)):
+            raise ValueError("Pre-interruption receipts or exactly-once tail settlement changed")
         result.append(dict(watermark=watermark,next_confirmed=first["event"],command=first["command"],
-                           resume_id=token,pending=receipt["pending"],manifest=receipt["cognitive_manifest"]))
+                           resume_id=token,pending=receipt["pending"],manifest=receipt["cognitive_manifest"],
+                           original_manifest=native["cognitive_before"],reprocessed=reprocessed,
+                           confirmed_before=len(committed),confirmed_restored=len(before)))
     return result
 
 
@@ -390,10 +424,13 @@ def audit_game(public, game):
         receipt_hashes.append(dict(event=ref, descriptor_sha256=hashlib.sha256(raw).hexdigest(),command=command,
                                    request_sha256=event["request_sha256"], response_sha256=event["response_blob"],frames=event["frame_count"]))
         assert event["before_ref"] == (previous[0]["event_id"] if previous else None)
-        if session is None:
+        if session is None or (action["id"] == 0 and response.get("full_reset") is True):
             assert action["id"] == 0 and response["levels_completed"] == 0
             session = response["guid"]
-        assert session == response["guid"]
+        else:
+            assert session == response["guid"]
+            if action["id"] == 0:
+                assert response.get("full_reset") is False
         if action["id"] != 0:
             prior = previous[1]
             assert action["id"] in prior["available_actions"]

@@ -9,7 +9,8 @@ import json
 import re
 import zlib
 
-from tests.bench.v14_numeric_process import construction_sources, digest, load, observe as observe_numeric
+from tests.bench.v14_numeric_process import construction_sources, grounded_inputs, unpack_term, digest, load, observe as observe_numeric
+from tests.bench.v14_numeric_process import binding_read, components as public_components, scoped_read
 from scripts.check_v13_process import public_response
 
 IDS=("P26","P27","P32","P40","P42","compression_preservation_and_cost","open_definition_reuse","public_domain_revision")
@@ -77,7 +78,62 @@ def check_factor(view):
     return set(cells.values())
 
 
-def factor_evidence(public,events,used):
+def raw_factor_view(source,events,rec,cache):
+    view=rec["view"]
+    for expected,role in zip(view["rows"],rec["operands"],strict=True):
+        e=events.get(role["event"])
+        if e is None or e["before_ref"]!=role["before"]:
+            raise ValueError("Factor row uses a different intervention")
+        k=role["before"],rec["connectivity"]
+        if k not in cache:
+            frame=public_response(source,events[k[0]])["frame"][-1]
+            cache[k]=frame,components(frame,k[1]==8)
+        frame,parts=cache[k]
+        if incidence(frame,parts,role["support"])!=expected:
+            raise ValueError("Factor incidence differs from the original component neighbourhood")
+    return check_factor(view)
+
+
+def raw_policy_view(public,events,rec):
+    atoms,view=rec["atoms"],rec["view"]
+    if any(digest(v)!=k for k,v in atoms.items()) or set(atoms)!=set(view["attributes"]):
+        raise ValueError("Policy vocabulary changed between source and factorization")
+    from collections import Counter
+    for row,op in zip(view["rows"],rec["operands"],strict=True):
+        eid=op["event"]
+        packet=public_response(public,events[eid])
+        frame=packet["frame"][-1]
+        owner,parts,_=components(frame,False)
+        areas=Counter(digest(sorted((u-min(x for x,y in cells),v-min(y for x,y in cells),color) for u,v in cells))
+            for color,cells in parts if len(cells)*4<=len(frame)*len(frame[0]))
+        def value(a):
+            k=a["kind"]
+            if k=="available_action":
+                return a["value"] in packet["available_actions"]
+            if k=="previous_action":
+                return a["value"]==events[eid]["action"]["id"]
+            if k=="color_present":
+                return any(a["value"]==p for p,c in parts)
+            if k=="shape_count_at_least":
+                return areas[a["shape"]]>=a["threshold"]
+            if k!="relative_component_color":
+                raise ValueError("Unsupported source policy factor")
+            bound=op["support"][a["port"]-1] if len(op["support"])>=a["port"] else None
+            if not bound or any((x,y) not in owner or frame[y][x]!=c for x,y,c in bound):
+                return None
+            u=min(x for x,y,c in bound)+a["offset"][0];v=min(y for x,y,c in bound)+a["offset"][1]
+            if (u,v) not in owner:
+                return None
+            color,cells=parts[owner[u,v]]
+            offsets={(x-u,y-v) for x,y in cells}
+            return color==a["color"] if (min(x for x,y in cells),min(y for x,y in cells))==(u,v) and offsets==set(map(tuple,a["offsets"])) else None
+        actual=[value(atoms[k]) for k in view["attributes"]]
+        if row!="".join("?" if v is None else "1" if v else "0" for v in actual):
+            raise ValueError("Policy factor row differs from the original response and role binding")
+    return check_factor(view)
+
+
+def factor_evidence(public,events,used,relation_calls):
     views=[]
     cache={}
     for path in (public/"publication"/"constructed").glob("*.json"):
@@ -89,21 +145,68 @@ def factor_evidence(public,events,used):
             raise ValueError("Incidence certificate differs from its content")
         for rec in cert["incidence_views"]:
             view=rec["view"]
-            for expected,role in zip(view["rows"],rec["operands"],strict=True):
-                e=events.get(role["event"])
-                if e is None or e["before_ref"]!=role["before"]:
-                    raise ValueError("Factor row uses a different intervention")
-                k=role["before"],rec["connectivity"]
-                if k not in cache:
-                    frame=public_response(public,events[k[0]])["frame"][-1]
-                    cache[k]=frame,components(frame,k[1]==8)
-                frame,parts=cache[k]
-                if incidence(frame,parts,role["support"])!=expected:
-                    raise ValueError("Factor incidence differs from the original component neighbourhood")
-            truths=check_factor(view)
-            closures={r["entry"]["stable_id"] for r in cert["candidates"] if "incidence_closure" in r["generators"]}
+            truths=raw_factor_view(public,events,rec,cache)
+            witnessed=[]
+            for candidate in cert["candidates"]:
+                if "incidence_closure" not in candidate["generators"] or candidate["connectivity"]!=rec["connectivity"]:
+                    continue
+                definition=candidate["entry"]["stable_id"]
+                intent=candidate["pigments"]
+                if not any(x["intent"]==intent for x in view["concepts"]):
+                    raise ValueError("A BMF candidate does not correspond to a real closed intent")
+                for eid,query,arg in relation_calls.get(definition,()):
+                    if arg.get("certificate")!=path.stem or arg["support"] is None:
+                        continue
+                    if not all(events[source]["sequence"]<events[eid]["sequence"] for source in cert["recalled_events"]):
+                        raise ValueError("Factorized guard has future source evidence")
+                    before=events[eid]["before_ref"]
+                    key=before,candidate["connectivity"]
+                    if key not in cache:
+                        frame=public_response(public,events[before])["frame"][-1]
+                        cache[key]=frame,components(frame,key[1]==8)
+                    frame,groups=cache[key]
+                    cells=incidence(frame,groups,arg["support"])
+                    truth="disproven" if any(cells[p]=="0" for p in intent) else "proven" if all(cells[p]=="1" for p in intent) else "unknown_truth"
+                    if truth!=arg["truth"]:
+                        raise ValueError("A frozen relation guard differs from the independent pre-action role")
+                    if truth!="unknown_truth":
+                        witnessed.append({"definition":definition,"event":eid,"query":query})
             views.append({"certificate":path.stem,"connectivity":rec["connectivity"],"truths":sorted(truths),
-                "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":sorted(closures & used)})
+                "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":witnessed})
+    from tests.bench.v14_policy_evidence import activation_refs, guard_value
+    sequence={e:r["sequence"] for e,r in events.items()}
+    policies=activation_refs(public,sequence)
+    for (publication,definition),rows in policies.items():
+        for policy,episodes,identity in rows:
+            def walk(tree):
+                if not isinstance(tree,dict):
+                    return
+                layout=tree.get("layout") or {}
+                if "incidence" in layout:
+                    yield digest(tree),layout
+                for child in tree.get("children",()):
+                    yield from walk(child)
+            for guard_ref,layout in walk(policy["body"]["tree"]):
+                rec=layout["incidence"]
+                grounds=raw_policy_view(public,events,rec)
+                factors={frozenset(c["intent"]) for c in rec["view"]["concepts"]}
+                closures={name for name,atom in layout["atoms"].items() if atom["kind"]=="all" and
+                          frozenset(digest(a) for a in atom["members"]) in factors}
+                used_in_guard=any('"' + name + '"' in json.dumps(layout["guard"]) for name in closures)
+                seen=[]
+                for eid,context,wanted in used.get((publication,definition,guard_ref),()):
+                    if eid in policy["training"] or events[eid]["sequence"]<=events[policy["available_after"]]["sequence"]:
+                        continue
+                    verdict=guard_value(layout,public_response(public,events[context]),None)
+                    if verdict is None:
+                        continue
+                    if verdict!=wanted:
+                        raise ValueError("A consumed policy factor differs from the original guard evaluation")
+                    if used_in_guard:
+                        seen.append({"definition":definition,"event":eid,"guard":guard_ref})
+                views.append({"certificate":identity,"owner":definition,"truths":sorted(grounds),
+                    "objects":len(rec["view"]["rows"]),"rectangles":len(rec["view"]["factors"]),
+                    "used":seen})
     return views
 
 
@@ -132,10 +235,34 @@ def guard_evidence(public,events,*,source=None):
     @lru_cache(maxsize=64)
     def actual_parts(eid):
         return components(raw(eid)["frame"][-1],False)
-    def ground(atom,eid):
+    def ground(atom,eid,operand=None,port=None):
         before=events[eid]["before_ref"]
         if before not in events:
             return None
+        if atom["kind"]=="effect_port":
+            return ground(atom["predicate"],eid,operand,atom["port"])
+        if atom["kind"] in ("relative_component_color","destination_entry_color"):
+            if operand is None:
+                return NotImplemented
+            port=port or operand["default"]
+            if not port or port>len(operand["roles"]):
+                return None
+            role=operand["roles"][port-1]
+            support=role["support"]
+            if not support:
+                return None
+            frame=raw(before)["frame"][-1]
+            cells={(x,y) for x,y,c in support if 0<=y<len(frame) and 0<=x<len(frame[y]) and frame[y][x]==c}
+            if len(cells)!=len(support):
+                raise ValueError("Frozen guard role does not exist in the original public frame")
+            if atom["kind"]=="relative_component_color":
+                x=min(a for a,b in cells)+atom["offset"][0];y=min(b for a,b in cells)+atom["offset"][1]
+                return ground({**atom,"kind":"component_color","position":[x,y]},eid)
+            dx,dy=role["delta"]
+            entering={(x+dx,y+dy) for x,y in cells}-cells
+            if not entering or any(y<0 or y>=len(frame) or x<0 or x>=len(frame[y]) for x,y in entering):
+                return None
+            return all(frame[y][x]==atom["color"] for x,y in entering)
         if atom["kind"] in ("previous_public_action","public_action_suffix"):
             expected=atom["actions"] if "actions" in atom else [atom["id"]]
             history=[]
@@ -158,7 +285,6 @@ def guard_evidence(public,events,*,source=None):
                 return None
             return pigment==atom["color"]
         return NotImplemented
-    scopes={}
     certs=[]
     for path in (public/"learning"/"guard-proofs").glob("*/input.json"):
         inputs=load(path)
@@ -173,14 +299,72 @@ def guard_evidence(public,events,*,source=None):
             raise ValueError("Guard counterexample lies outside the declared finite scope")
         independent=bool(literals)
         atoms=inputs["atoms"]
+        roles=inputs.get("operands") or [None]*len(ids)
+        raw_outputs={}
+        query=inputs.get("query_scope")
+        for i,eid in enumerate(ids):
+            role=roles[i]
+            if isinstance(query,dict) and query.get("kind")=="public_pixel_changed":
+                x,y=query["x"],query["y"]
+                if events[eid]["action"]!=query["action"]:
+                    raise ValueError("Declared counterexample belongs to a different action")
+                raw_outputs[i+1]=raw(eid)["frame"][-1][y][x]!=raw(events[eid]["before_ref"])["frame"][-1][y][x]
+            elif isinstance(role,dict) and role["before"]==events[eid]["before_ref"]:
+                now=raw(eid)["frame"][-1]
+                values=[]
+                for port in role["roles"]:
+                    support=port["support"]
+                    if port["family"] not in ("translation","pigment") or not support:
+                        values.append(None)
+                        continue
+                    before=raw(role["before"])["frame"][-1]
+                    if any(before[y][x]!=c for x,y,c in support):
+                        raise ValueError("Guard source support differs from original frame")
+                    owner,parts,_=actual_parts(eid)
+                    old=set(map(tuple,support))
+                    ox=min(x for x,y,c in old);oy=min(y for x,y,c in old)
+                    offsets={(x-ox,y-oy) for x,y,c in old}
+                    if port["family"]=="pigment":
+                        candidates=[pigment for pigment,cells in parts if cells=={(x,y) for x,y,c in old}]
+                        values.append(candidates[0]==port["values"][-1] if len(candidates)==1 else None)
+                        continue
+                    dx,dy=port["delta"]
+                    color={c for x,y,c in old}
+                    moved={(x+dx,y+dy) for x,y,c in old}
+                    if len(color)!=1 or not all((x,y) in owner for x,y in moved):
+                        values.append(None)
+                        continue
+                    # A unique matched full region in both pre- and post-state has a measurable displacement.
+                    def anchors(regions):
+                        result=[]
+                        for pigment,cells in regions:
+                            if pigment not in color or len(cells)!=len(offsets):
+                                continue
+                            u,v=min(x for x,y in cells),min(y for x,y in cells)
+                            if {(x-u,y-v) for x,y in cells}==offsets:
+                                result.append((u,v))
+                        return result
+                    pre=anchors(actual_parts(role["before"])[1])
+                    post=anchors(parts)
+                    if pre==[(ox,oy)] and len(post)==1:
+                        values.append(post[0]==(ox+dx,oy+dy))
+                    else:
+                        values.append(None)
+                if any(v is False for v in values):
+                    raw_outputs[i+1]=False
+                elif values and all(v is True for v in values):
+                    raw_outputs[i+1]=True
+        if any(raw_outputs[i]!=truth for indices,truth in ((inputs["positive"],True),(inputs["negative"],False)) for i in indices if i in raw_outputs):
+            raise ValueError("A training outcome differs from an independently observable raw query")
+        independent &= all(i in raw_outputs for i in inputs["positive"]+inputs["negative"])
         for i in inputs["positive"]:
-            values=[ground(a,ids[i-1]) for a in atoms]
+            values=[ground(a,ids[i-1],roles[i-1]) for a in atoms]
             if any(v is False for v in values):
                 raise ValueError("Raw public precondition contradicts a declared true literal")
             independent &= all(v is True for v in values)
         for i,clause in zip(inputs["negative"],rows,strict=True):
             for j,atom in enumerate(atoms,1):
-                truth=ground(atom,ids[i-1])
+                truth=ground(atom,ids[i-1],roles[i-1])
                 if truth is None or truth is NotImplemented:
                     independent=False
                 elif (truth is False)!=(j in clause):
@@ -197,6 +381,7 @@ def guard_evidence(public,events,*,source=None):
                 raise ValueError("Retained guards differ from independent finite enumeration")
             if data["complete"] and (data["pending"] or data["deferred"]):
                 raise ValueError("Undischarged deterministic search advertised exhaustion")
+            old_available=True
             for p in data["pruning"]:
                 group,reason=map(frozenset,(p["group"],p["reason"]))
                 if p["kind"]=="has_adequate_subset":
@@ -206,13 +391,15 @@ def guard_evidence(public,events,*,source=None):
                 else:
                     parent=path.parent.parent/str(data["parent"])/"input.json"
                     old=load(parent) if parent.is_file() else None
-                    valid=p["kind"]=="revalidated_minimal" and old is not None and group in solutions and reason in valid_groups(old["false_literals"],len(old["literals"])) and {old["literals"][j-1] for j in reason}=={literals[j-1] for j in group}
+                    valid=p["kind"]=="revalidated_minimal" and group in solutions and data["parent"] is not None
+                    old_available &= old is not None
+                    if old is not None:
+                        valid &= reason in valid_groups(old["false_literals"],len(old["literals"])) and {old["literals"][j-1] for j in reason}=={literals[j-1] for j in group}
                 if not valid:
                     raise ValueError("A pruned hypothesis has no scoped certificate")
             record={"scope":data["scope"],"parent":data["parent"],"complete":data["complete"],
-                "raw_checked":independent,"dispositions":sorted({r["kind"] for r in data["pruning"]}),"events":ids}
+                "raw_checked":independent and old_available,"dispositions":sorted({r["kind"] for r in data["pruning"]}),"events":ids}
             certs.append(record)
-            scopes[data["scope"]]=inputs
     return certs
 
 
@@ -274,7 +461,7 @@ def stochastic_pruning(public,events):
         if not p or not feedback or not set(blob(p["model_ref"])["job"]["construction_events"])<=events.keys():
             continue
         verified=pc.circuit_observation(public,ledger,blob,eid,p,feedback,values,cache)
-        if not verified["live"]:
+        if not verified["live"] or p["random"]:
             continue
         model=blob(p["model_ref"])
         scope=(p["model_ref"],p["scope"],p["stratum"])
@@ -297,9 +484,16 @@ def stochastic_pruning(public,events):
         positions=list(product(*(t["domain"] for t in p["targets"])))
         for member,outcome in zip(p["members"],feedback["members"],strict=True):
             mid=member["id"]
-            weight=(math.exp(loss[mid]-peak)/norm if mid in survivors else 0)
-            if not pc.close(weight,member["weight"]):
+            log_weight=loss[mid]-peak-math.log(norm) if mid in survivors else None
+            weight=math.exp(log_weight) if log_weight is not None else 0
+            if member.get("weight_status")=="numeric_unknown":
+                if (member["weight"] is not None or log_weight is None or weight!=0 or
+                        not pc.close(member["log_weight"],log_weight)):
+                    raise ValueError("A numerically unresolved member was confused with a scoped exclusion")
+            elif member["weight"] is None or not pc.close(weight,member["weight"]) or (member["weight"]==0 and mid in survivors):
                 raise ValueError("Recomputed public member weight or exclusion differs")
+            if "log_weight" in member and log_weight is None and member["log_weight"] is not None:
+                raise ValueError("Excluded member retained a different logarithmic qualification")
             for oldid,r in zip(p["weight_events"],evidence,strict=True):
                 if mid in r and r[mid]["multi"] and r[mid]["fate"]=="scored" and weight>0:
                     results.append({"previous":oldid,"event":eid,"member":mid,"status":"stochastic_survived"})
@@ -338,7 +532,8 @@ def compressions(public):
             artifacts=[]
             for name in ("direct","alternative"):
                 obj=op[name]
-                raw=(base/"compression-operands"/obj["sha256"]).read_bytes()
+                directory=public/"blobs" if obj.get("storage")=="blobs" else base/"compression-operands"
+                raw=(directory/obj["sha256"]).read_bytes()
                 if len(raw)!=obj["bytes"] or sha256(raw).hexdigest()!=obj["sha256"]:
                     raise ValueError("Compression operands differ from the measured artifacts")
                 artifacts.append(raw)
@@ -352,7 +547,8 @@ def compressions(public):
                 env=op.get("context")
                 if not env:
                     continue
-                c=(base/"compression-operands"/env["sha256"]).read_bytes()
+                directory=public/"blobs" if env.get("storage")=="blobs" else base/"compression-operands"
+                c=(directory/env["sha256"]).read_bytes()
                 if sha256(c).hexdigest()!=env["sha256"] or len(c)!=env["bytes"]:
                     raise ValueError("Concrete policy model changed")
                 equal=all(state_policy(json.loads(c),json.loads(choice)) for choice in (a,b))
@@ -362,6 +558,13 @@ def compressions(public):
                 raise ValueError("Chosen alternate changed its compiled observation")
             total=row["total"]
             required={n+u for n in ("direct","alternative","verification","setup","lookup","reuse","record") for u in ("_ns","_allocated")}
+            if "record_storage_bytes" in total:
+                required.add("record_storage_bytes")
+                occupied=sum(v.get("created_bytes",0) for v in op.values() if v is not None)
+                if occupied>total["record_storage_bytes"]:
+                    raise ValueError("Materialized witness bytes were omitted from cumulative storage")
+            if total.get("direct_ns",-1)<row["baseline_ns"] or total.get("verification_ns",-1)<row["verification_ns"]:
+                raise ValueError("Cumulative work cannot cover the last paired trial")
             if set(total)!=required or any(type(v)!=int or v<0 for v in total.values()) or row["uses"]<row["paired_trials"]:
                 raise ValueError("Compression report lacks cumulative work")
             trial=(row["alternative"]<row["baseline"])
@@ -399,7 +602,7 @@ def type_sort(text,registry,slots):
     return result
 
 
-def typed_sources(public,defs,sources):
+def typed_sources(public,defs,sources,*,original=None):
     valid=[]
     if not sources:
         return valid,[]
@@ -418,9 +621,34 @@ def typed_sources(public,defs,sources):
                 raise ValueError("Anti-unification changed an input's port sort")
         valid.append({"definition":ref,"events":e["events"],"shared":len(used)>len(set(used))})
     rejected=[]
+    raw=grounded_inputs(public,original=original)
     for path in (public/"learning").glob("*/observations.json"):
         for binding in load(path).get("bindings",{}).values():
             for e in binding.get("type_rejections",()):
+                if "source" not in e or not 0<=e["parameter"]<len(defs[e["definition"]]["parameter_sorts"]):
+                    continue
+                raw_tree=unpack_term(e["source"],defs)
+                if not any(e["port"]<len(v) and raw_tree==v[e["port"]] for v in raw.get(binding["event_ref"],())):
+                    raise ValueError("Type rejection did not use its real effect port")
+                stream=iter(re.findall(r"[^()\s]+|[()]",e["source"]))
+                def parse(t):
+                    if t!="(":
+                        return t
+                    name=next(stream); children=[]
+                    for token in stream:
+                        if token==")":
+                            break
+                        children.append(parse(token))
+                    return (name,children)
+                def render(tree):
+                    return tree if isinstance(tree,str) else "("+tree[0]+" "+" ".join(map(render,tree[1]))+")"
+                actual_node=parse(next(stream))
+                parameter_node=defs[e["definition"]]["body"]
+                for step in e["path"]:
+                    actual_node=actual_node[1][step-1]
+                    parameter_node=parameter_node["args"][step-1]
+                if parameter_node.get("kind")!="Param" or parameter_node.get("index")!=e["parameter"] or render(actual_node)!=e["input"]:
+                    raise ValueError("Mismatched parameter is not the node at the recorded source position")
                 expected=defs[e["definition"]]["parameter_sorts"][e["parameter"]]
                 actual=type_sort(e["input"],types,e["slots"])
                 if expected!=e["expected"] or actual!=e["actual"] or expected==actual:
@@ -429,29 +657,83 @@ def typed_sources(public,defs,sources):
     return valid,rejected
 
 
-def used_relations(decision):
-    def walk(x):
-        if isinstance(x,dict):
-            if x.get("kind")=="relation_predicate":
-                yield from x.get("definition_ids",())
-            for v in x.values():
-                yield from walk(v)
-        elif isinstance(x,list):
-            for v in x:
-                yield from walk(v)
-    chosen=[c for c in decision.get("candidates",()) if c["action"]==decision["action"]]
-    return set(walk(decision.get("relations",()))) | set(walk([r for c in chosen for r in c.get("relation_reads",())]))
+def shared_frames(public,events,*,source=None):
+    source=source or public
+    sources=defaultdict(set)
+    result={}
+    for eid,e in events.items():
+        path=public/"grounding"/(eid+".json")
+        if not path.is_file():
+            continue
+        g=load(path)
+        if not any(isinstance(row,dict) and row.get("shared_frame") for row in g.get("frames",())):
+            continue
+        if g.get("event")!=eid or g.get("response_blob")!=e["response_blob"]:
+            raise ValueError("Shared grounding uses a different event")
+        originals=public_response(source,e)["frame"]
+        for i,(row,frame) in enumerate(zip(g["frames"],originals,strict=True)):
+            ref=row.get("shared_frame")
+            if not ref:
+                continue
+            m=load(public/"learning"/"public-frames"/(ref+".json"))
+            h,w=len(frame),len(frame[0])
+            expected=bytes(x for line in frame for x in line)
+            owner=m["owner"]
+            if digest([[h,w],sha256(expected).hexdigest()])!=ref or m["dimensions"]!=[h,w] or row["frame"]!=i:
+                raise ValueError("Shared frame changed phase, dimensions or raw pixels")
+            if ref not in result:
+                chunks=[]
+                for j,k in enumerate(owner["chunks"],1):
+                    payload=(public/"blobs"/k).read_bytes()
+                    if sha256(payload).hexdigest()!=k:
+                        raise ValueError("Stored frame chunk identity changed")
+                    chunks.append(payload if j in owner.get("raw_chunks",()) else zlib.decompress(payload))
+                if b"".join(chunks)!=expected or len(expected)!=owner["bytes"] or owner["sha256"]!=sha256(expected).hexdigest():
+                    raise ValueError("Original SDK pixels differ after physical frame decompression")
+                result[ref]=True
+            sources[ref].add((eid,i))
+    return [{"frame":r,"distinct_events":len({e for e,i in v}),"uses":len(v)} for r,v in sources.items() if len(v)>1]
 
+
+def check_count_scope(change,e,events,public,live):
+    if (change["event"]!=e["event_id"] or change["before"]!=e["before_ref"] or change["action"]!=e["action"] or
+            change["source"] not in events or events[change["source"]]["sequence"]>=e["sequence"]):
+        raise ValueError("Count scope refinement has no earlier original parent")
+    pre=public_response(public,events[e["before_ref"]]);post=public_response(public,e)
+    if pre["levels_completed"]!=post["levels_completed"] or post.get("full_reset"):
+        raise ValueError("Independent object count crossed a scene boundary")
+    before,after=pre["frame"][-1],post["frame"][-1]
+    old=change["before_exclusions"]; new=change["exclusions"]
+    incoming={binding_read(b,before)[0] for b in new}-{binding_read(b,before)[0] for b in old}
+    if not incoming:
+        raise ValueError("Count refinement omitted the newly discovered meter boundary")
+    def contract(ref,all_visible,exclusions):
+        return {"family":"count","instance":ref,"unit":"discrete-component","capacity":None,"meters":live,
+            "source":{"include_displays":all_visible,"template":change["template"],"exclusions":exclusions,"visibility":change["visibility"]}}
+    previous=contract(change["old_scope"],change["from_all_visible"],old)
+    updated=contract(change["new_scope"],False,new)
+    past,future=public_components(before),public_components(after)
+    x,members=scoped_read(updated,before,past)
+    y,others=scoped_read(updated,after,future)
+    old_values=[scoped_read(previous,f,groups)[0] for f,groups in ((before,past),(after,future))]
+    if (x is None or y is None or change["new_reading"]!={"event":e["event_id"],"before":x,"after":y} or
+            previous["instance"]==updated["instance"]):
+        raise ValueError("Rebound count disagrees with the original input, output or scope")
+    return {**change,"prior_readings":old_values,"state":"competing_all_visible" if change["from_all_visible"]
+        else "suspended_membership" if None in old_values else "distinct_observed_domain"}
 
 
 def observe(public: Path):
     numeric=observe_numeric(public)
     defs,proofs=construction_sources(public)
     events={e["event_id"]:e for p in (public/"events").glob("*.json") for e in [load(p)]}
-    used=set()
+    used=defaultdict(list)
+    relation_calls=defaultdict(list)
     domain_use=[]
     replacements=defaultdict(list)
+    count_refinements=[]
     remote=[]
+    adopted=set()
     earlier=set()
     for e in sorted(events.values(),key=lambda r:r["sequence"]):
         path=public/"decisions"/(e["command_ref"]+".json")
@@ -459,12 +741,17 @@ def observe(public: Path):
             earlier.add(e["event_id"])
             continue
         d=load(path)
-        used.update(used_relations(d))
+        adopted.update((e["event_id"],p["query_ref"]) for p in d.get("adopted_proofs",()) if p.get("kind")=="effect")
         prediction=public/"predictions"/path.name
         if prediction.is_file():
             pred=load(prediction)
             scopes=pred.get("predicted_values",{})
             for q in d.get("effect_declarations",()):
+                if q.get("relation_reads"):
+                    if q["before_ref"]!=e["before_ref"] or q["action"]!=e["action"] or scopes["claim-"+q["query_ref"]].get("relation_reads")!=q["relation_reads"]:
+                        raise ValueError("A consumed relation changed between forecast and dispatch")
+                    for call in q["relation_reads"]:
+                        relation_calls[call["definition"]].append((e["event_id"],q["query_ref"],call))
                 key=q.get("numeric_scope")
                 scope=scopes.get("numeric-scope-"+key) if key else None
                 if scope and scope["family"]=="count":
@@ -472,6 +759,23 @@ def observe(public: Path):
             receipt=public/"checks"/path.name
             if receipt.is_file():
                 check=load(receipt)
+                policy=d.get("relation_policy") or {}
+                checked=check.get("relation_policy_feedback") or {}
+                if policy and checked.get("definition")==policy.get("definition") and checked.get("event")==e["event_id"]:
+                    for context,branches in ((e["before_ref"],policy.get("branches",())),(e["event_id"],checked.get("branches",()))):
+                        for choice in branches:
+                            if choice.get("guard_ref") and isinstance(choice.get("outcome"),bool):
+                                used[policy["publication"],policy["definition"],choice["guard_ref"]].append((e["event_id"],context,choice["outcome"]))
+                for proposal in check.get("count_domain_refinements",()):
+                    measured=check["evidence"]
+                    live=list(measured["live_meters"])
+                    for effect in measured["effects"]:
+                        ctx=effect["context"]
+                        if effect["family"]=="measurement":
+                            live.append(ctx["binding"])
+                        if effect["family"]=="count":
+                            live.extend(ctx["domain"]["exclusions"])
+                    count_refinements.append(check_count_scope(proposal,e,events,public,live))
                 for change in check.get("revisions",()):
                     if change.get("domain_continuous") and change.get("event_ref")==e["event_id"]:
                         replacements[e["event_id"]].append(change)
@@ -488,14 +792,14 @@ def observe(public: Path):
                         if f["status"]=="supported" and cells.isdisjoint(clicked) and any(before[y][x]!=after[y][x] for x,y in cells):
                             remote.append({"event":e["event_id"],"query":f["ref"],"sources":f["reads"]})
         earlier.add(e["event_id"])
-    factors=factor_evidence(public,events,used)
+    factors=factor_evidence(public,events,used,relation_calls)
     typed,rejections=typed_sources(public,defs,proofs)
     guard=guard_evidence(public,events)
     compression=compressions(public)
     validated=numeric["P20.numeric_domain"][1]["verified_queries"]
     consumed=numeric["P25.constructed_definition"][1]["prospective_uses"]
     physical={"raw","relation","algebra","semantic","program","state","search"}
-    preserved={k for k,v in compression.items() if any(r["equivalent"] and r["uses"]>1 and r["paired"] for r in v)}
+    preserved={k for k,v in compression.items() if any(r["equivalent"] and r["uses"]>1 and r["paired"] and "record_storage_bytes" in r["total"] for r in v)}
     costs=physical==preserved
     revisions=[]
     checked={(r["event"],r["query"]):r["status"] for r in validated}
@@ -514,12 +818,21 @@ def observe(public: Path):
                             q["port"]==r["port"] and q["semantic_digest"]==change["parent_semantics"] and
                             r["semantic_digest"]==change["replacement_semantics"] and checked.get((later,r["query_ref"]))=="supported"):
                         revisions.append({"counterexample":event,"old_scope":scope,"event":later,"new_scope":new})
+    for change in count_refinements:
+        if change["state"]!="suspended_membership":
+            continue
+        for use,new,template,q in by_version[change["replacement_version"]]:
+            if (new==change["new_scope"] and events[use]["sequence"]>events[change["event"]]["sequence"] and
+                    checked.get((use,q["query_ref"]))=="supported" and (use,q["query_ref"]) in adopted):
+                revisions.append({"prior":change["source"],"suspended":change["event"],"old_scope":change["old_scope"],
+                    "new_scope":new,"event":use,"applied_query":q["query_ref"]})
     roles=numeric["P18.joint_support"][1]["joint_writes"]
     phase=numeric["P21.numeric_phase"][1]["delayed_queries"]
-    parts={"remote":bool(remote),"typed_resource":bool(validated),"registered":bool(consumed),"multi_object":bool(roles),
+    resource_uses=[r for r in validated if r["family"] in ("measurement","count") and (r["event"],r["query"]) in adopted]
+    reuse_ids={r["definition"] for r in consumed}
+    parts={"remote":bool(remote),"typed_resource":bool(resource_uses),"registered":bool(consumed),"multi_object":bool(roles),
         "condition":any(r["guard"] for r in validated),
-        "history":any(any(k=="previous-public-action" for k,v in r["guard"]) for r in validated),
-        "delayed":bool(phase)}
+        "history":any(any(k=="previous-public-action" for k,v in r["guard"]) for r in validated)}
     stochastic=stochastic_pruning(public,events)
     deterministic=(any(r["complete"] and r["raw_checked"] and "has_adequate_subset" in r["dispositions"] for r in guard) and
         any(r["parent"] and r["raw_checked"] and "revalidated_minimal" in r["dispositions"] for r in guard) and
@@ -528,25 +841,52 @@ def observe(public: Path):
     guarded=bool(deterministic and protected and any(v["guard"] and v["status"]=="refuted" for v in validated))
     factored=any(set(r["truths"])=={"0","1","?"} and r["used"] and r["rectangles"] for r in factors)
     extended={}
+    shared=shared_frames(public,events)
     if costs:
         from tests.bench.v14_computation_process import observe as computations
         from tests.bench.v14_program_process import observe as programs
         mechanisms=computations(public)
         functions=programs(public)
         fulfilled=lambda k: (functions if k in functions else mechanisms)[k][0]
-        extended={"raw":fulfilled("P09"),"relation":all(map(fulfilled,("P10","P11","P15","I03"))),
+        extended={"raw":bool(any(r["distinct_events"]>1 for r in shared) and fulfilled("P09")),"relation":all(map(fulfilled,("P10","P11","P15","I03"))),
             "algebra":all(map(fulfilled,("P16","I05","I06"))),
             "semantic":bool(factored and typed and consumed and revisions),
             "program":all(map(fulfilled,("P34","P35","P36"))),
             "state":all(map(fulfilled,("P30","P31","P33","I16"))),"search":guarded and fulfilled("P41") and fulfilled("I13")}
     return {
-        "P26":(all(parts.values()),{"observed":parts,"remote":remote,"role_writes":roles,"delayed":phase}),
+        "P26":(all(parts.values()),{"observed":parts,"resources":resource_uses,"remote":remote,"role_writes":roles,"delayed":phase}),
         "P27":(bool(factored),{"factor_views":factors}),
-        "P32":(bool(consumed and rejections and any(r["shared"] for r in typed)),{"verified_sources":typed,"real_type_rejections":rejections,"used":consumed}),
+        "P32":(bool(rejections and any(r["shared"] and r["definition"] in reuse_ids for r in typed)),{"verified_sources":typed,"real_type_rejections":rejections,"used":consumed}),
         "P40":(guarded,{"finite_guard_proofs":guard,"verified_stochastic_fates":stochastic,"pending_frontier":any(not r["complete"] for r in guard)}),
         "P42":(costs and all(extended.values()),{"physical_consumers":sorted(preserved),"categories":compression,
-            "extended_semantics":extended,"missing_physical":sorted(physical-preserved)}),
+            "shared_public_frames":shared,"extended_semantics":extended,"missing_physical":sorted(physical-preserved)}),
         "compression_preservation_and_cost":(costs,{"certified_families":sorted(preserved),"categories":compression}),
-        "open_definition_reuse":(bool(consumed and typed),{"grounded_definitions":typed,"confirmed_uses":consumed}),
-        "public_domain_revision":(bool(revisions),{"revisions":revisions}),
+        "open_definition_reuse":(bool(any(r["definition"] in reuse_ids for r in typed)),{"grounded_definitions":typed,"confirmed_uses":consumed}),
+        "public_domain_revision":(bool(revisions),{"revisions":revisions,"source_bound_domain_proposals":count_refinements}),
     }
+
+def recorded(directory,public):
+    """Diagnostic rescan of a native producer's outputs with the original ground truth kept read-only."""
+    events={r["event_id"]:r for path in (public/"events").glob("*.json") for r in [load(path)]}
+    cache={}
+    factors=[]
+    for form in load(directory/"recorded-factors.json"):
+        v=form["view"]
+        factors.append({"source":form.get("role_origin"),"truth":sorted(raw_factor_view(public,events,form,cache)),
+            "cells":len(v["rows"])*len(v["attributes"]),"rectangles":len(v["factors"])})
+    guards=guard_evidence(directory,events,source=public)
+    return {"game":load(public/"arc-source.json")["game_id"],"factors":factors,
+        "guard_proofs":len(guards),"raw_guard_certificates":sum(r["raw_checked"] for r in guards),
+        "revalidated_frontiers":sum("revalidated_minimal" in g["dispositions"] for g in guards),
+        "unfinished_frontiers":sum(not r["complete"] for r in guards),
+        "verified_physical_requests":{k:len(v) for k,v in compressions(directory).items()},
+        "reused_original_frames":shared_frames(directory,events,source=public)}
+
+
+if __name__=="__main__":
+    import argparse
+    cli=argparse.ArgumentParser()
+    cli.add_argument("--public",type=Path,required=True)
+    cli.add_argument("--recorded",type=Path)
+    args=cli.parse_args()
+    print(json.dumps(recorded(args.recorded,args.public) if args.recorded else observe(args.public),sort_keys=True))

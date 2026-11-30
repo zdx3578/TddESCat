@@ -206,7 +206,11 @@ def query(payload):
         if not target.dimension:
             forecast=conditional(target.model,row,payload["target"])
             if forecast["status"]=="supported":
-                forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=design_conditioning(target.model,row,columns))
+                log_evidence=design_conditioning(target.model,row,columns)
+                if log_evidence is None:
+                    forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
+                else:
+                    forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=log_evidence)
             output.append(forecast)
             continue
         chains=[]

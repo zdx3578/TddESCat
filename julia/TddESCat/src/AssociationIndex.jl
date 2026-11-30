@@ -71,7 +71,8 @@ mutable struct AssociationOrders
     digest::Function
     lock::ReentrantLock
 end
-association_bucket(value) = string(hash(value))
+association_bucket(value) = bytes2hex(sha256(codeunits(value)))
+order_epochs(index) = [(String(axis),domain,n) for ((axis,domain),n) in sort!(collect(index.generations);by=first)]
 AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
 
 function withdraw_order_record!(index,id,existing)
@@ -214,6 +215,15 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
             if cursor["stamp"]!=semantic_hash(c) || c["reads"]!=readset
                 return (;status=:invalidated,rows=Dict[],unknown=Dict[],complete=false,cursor=nothing,work=0)
             end
+            if haskey(c,"epochs") && !isnothing(OPERATION_RECEIPTS[])
+                epochs=order_epochs(index)
+                if semantic_hash(epochs)!=semantic_hash(c["epochs"])
+                    record_operation!("orders","resumed_scan",length(epochs)+length(c["epochs"])) do
+                        (;previous=c["epochs"],current=epochs,scope=[(String(a),d) for (a,d) in groups],
+                            actual_reads=readset,frozen_reads=c["reads"],cursor=cursor["stamp"])
+                    end
+                end
+            end
             i0,j0 = c["request"],c["candidate"]
             matches = [Dict{String,String}(r) for r in c["matches"]]
         end
@@ -231,6 +241,7 @@ function query_orders(index,requests;indexed=true,compressed=true,max_work=typem
                 if isnothing(truth)
                     if work==max_work
                         c = Dict("request"=>i,"candidate"=>j,"matches"=>matches,"reads"=>readset)
+                        isnothing(OPERATION_RECEIPTS[]) || (c["epochs"]=order_epochs(index))
                         result = summarize_order_matches(index,matches,groups)
                         return (;result...,status=:partial,complete=false,work,
                             cursor=Dict("state"=>c,"stamp"=>semantic_hash(c)))
@@ -470,7 +481,15 @@ function recall_associations(index,current)
         sort!(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
             checkpoint = order_checkpoint(index.orders)
-            (;input=checkpoint,requests=[order_material(v) for v in r],known=all_axes.rows,
+            postings=NamedTuple[]
+            for request in r, atom in request.known
+                digest=index.orders.digest(atom)
+                posting_ids=get(index.orders.postings,(request.axis,request.domain,digest),Set{String}())
+                isempty(posting_ids) && continue
+                push!(postings,(;axis=String(request.axis),request.domain,atom,digest,
+                    records=sort!(collect(posting_ids))))
+            end
+            (;input=checkpoint,postings,requests=[order_material(v) for v in r],known=all_axes.rows,
                 unknown=all_axes.unknown,missing=all_axes.missing,reads=sort!(all_axes.reads),
                 ranked=ids,eligible=Dict(id=>index.entries[id].sample.event_id for id in ids),
                 query_event=current.sample.event_id,consumer="recall_associations")

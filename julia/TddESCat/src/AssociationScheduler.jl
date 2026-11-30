@@ -184,7 +184,13 @@ function record_experiment_service!(schedule, store, item, event)
         read_json(path)["action"] == item.action || error("Conflicting experiment replay")
     end
     event["event_id"] in schedule.receipts && return nothing
-    preview = get(item,:preview,nothing)
+    duties = get(item,:duties,[(;question=nothing,proposal=item)])
+    candidates = [d.proposal for d in duties]
+    all(p->p.action==item.action,candidates) || error("A shared experiment belongs to another command")
+    queued=findfirst(p->!get(p,:independent,false) && isnothing(get(p,:obligation,nothing)),candidates)
+    deferred=findfirst(p->!get(p,:independent,false),candidates)
+    owner=!isnothing(queued) ? candidates[queued] : isnothing(deferred) ? item : candidates[deferred]
+    preview = get(owner,:preview,nothing)
     if !isnothing(preview)
         event["before_ref"] == preview.origin || error("Experiment preview is stale")
         if !isnothing(preview.queue)
@@ -200,11 +206,16 @@ function record_experiment_service!(schedule, store, item, event)
                 Dict("before_ref"=>preview.origin,"round"=>preview.round,"obligations"=>preview.skipped,"reason"=>"action_unavailable"))
         end
     end
-    obligation = get(item,:obligation,nothing)
-    independent = get(item,:independent,false)
-    atomic_json(store_path(store,"experiments","service-" * event["event_id"] * ".json"),
-        Dict("event_ref"=>event["event_id"],"before_ref"=>event["before_ref"],"action"=>item.action,
-            "round"=>item.round,"cursor"=>item.cursor,"prefix_obligation"=>obligation,"independent"=>independent))
+    obligation = get(owner,:obligation,nothing)
+    independent = get(owner,:independent,false)
+    settlement=Dict("event_ref"=>event["event_id"],"before_ref"=>event["before_ref"],"action"=>item.action,
+        "round"=>owner.round,"cursor"=>owner.cursor,"prefix_obligation"=>obligation,"independent"=>independent,
+        "questions"=>[(;d.question,obligation=get(d.proposal,:obligation,nothing)) for d in duties])
+    if isfile(path)
+        stored=read_json(path)
+        haskey(stored,"questions") && stored!=parse_json(JSON.json(settlement)) && error("Conflicting shared experiment receipt")
+    end
+    atomic_json(path,settlement)
     push!(schedule.receipts,event["event_id"])
     independent && return nothing
     if isnothing(obligation)

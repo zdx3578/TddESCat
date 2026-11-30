@@ -8,10 +8,21 @@ function original_construction(public,directory,total,catalog)
         T.receipt_query_boundary(a.observation,b.observation).reason==:continuous]
     examples=T.AssociationExample[]
     history=Int[]
+    public_roles=T.AssociationExample[]
     for (a,b) in pairs
         outcome=T.observed_effects(a,b)
         sample=T.motion_example(a,b;history)
         push!(history,b.observation.action["id"])
+        groups=T.color_components(sample.before)
+        # Only roles identified by the actual command or a change inside their source support.
+        for shape in groups.groups
+            length(shape)*4<=length(sample.before) || continue
+            selected=b.observation.action["id"]==6 && any(c->c[1:2]==(b.observation.action["x"],b.observation.action["y"]),shape)
+            changed=any(c->sample.after[c[2]+1,c[1]+1]!=c[3],shape)
+            selected || changed || continue
+            push!(public_roles,T.AssociationExample(sample,T.MotionBinding(shape,T.anchor(shape)),
+                changed ? T.proven : T.disproven))
+        end
         isempty(outcome.effects) && continue
         model=T.observed_joint_model(outcome,sample.before,sample.after)
         isnothing(model) && continue
@@ -25,16 +36,16 @@ function original_construction(public,directory,total,catalog)
     retained=0
     T.with_run(directory) do store
         views=NamedTuple[]
-        for connectivity in (4,8)
+        for (role_origin,role_rows) in ((:mechanism,examples),(:public_selection_or_changed_support,public_roles)), connectivity in (4,8)
             counts=[T.observed_neighbor_counts(T.observed_relation_context(e.sample.before,e.binding,e.sample.before_id),
-                connectivity) for e in examples]
+                connectivity) for e in role_rows]
             incidence=Dict((i,c)=>(isnothing(row) ? T.unknown_truth : row[c+1]>0 ? T.proven : T.disproven)
-                for (i,row) in pairs_with_index(counts) for c in 0:15)
-            seeds=[[i] for (i,e) in pairs_with_index(examples) if e.verdict==T.proven]
-            view=T.relational_factors(eachindex(examples),0:15,incidence,seeds)
-            @assert all(T.factor_incidence(view,i,c)==incidence[i,c] for i in eachindex(examples) for c in 0:15)
-            operands=[(;event=e.sample.event_id,before=e.sample.before_id,support=e.binding.support) for e in examples]
-            push!(views,(;connectivity,operands,view=T.factor_certificate(view,incidence,seeds)))
+                for (i,row) in enumerate(counts) for c in 0:15)
+            seeds=[[i] for (i,e) in enumerate(role_rows) if e.verdict==T.proven]
+            view=T.relational_factors(eachindex(role_rows),0:15,incidence,seeds)
+            @assert all(T.factor_incidence(view,i,c)==incidence[i,c] for i in eachindex(role_rows) for c in 0:15)
+            operands=[(;event=e.sample.event_id,before=e.sample.before_id,support=e.binding.support) for e in role_rows]
+            push!(views,(;role_origin,connectivity,operands,view=T.factor_certificate(view,incidence,seeds)))
         end
         T.atomic_json(joinpath(directory,"recorded-factors.json"),views)
         for action in unique(b.observation.action for (a,b) in pairs)
@@ -70,7 +81,15 @@ function original_construction(public,directory,total,catalog)
                 end
             end
         end
+        previous=nothing
+        prior_regions=nothing
+        knowledge=T.OnlineKnowledge()
         for (i,e) in enumerate(entries)
+            view=T.receipt_regions(e;previous,previous_regions=prior_regions)
+            T.publish_receipt_regions!(knowledge,store,e,view)
+            written=T.read_json(joinpath(directory,"grounding",e.event["event_id"]*".json"))
+            @assert all(T.recover_public_frame(store,g["shared_frame"])==f for (f,g) in zip(e.observation.frames,written["frames"]))
+            previous=e;prior_regions=view
             body=T.read_blob(T.RunStore(public),e.event["response_blob"])
             for _ in 1:2
                 encoded=T.write_cognitive_owner(store,body)
@@ -81,7 +100,6 @@ function original_construction(public,directory,total,catalog)
     return (;game,receipts=length(entries),roles=length(examples),guards,retained)
 end
 
-pairs_with_index(v)=enumerate(v)
 if abspath(PROGRAM_FILE)==@__FILE__
     length(ARGS)>=3 || error("Expected audit root, prefix length and original public receipt directories")
     out=abspath(ARGS[1]); total=parse(Int,ARGS[2])

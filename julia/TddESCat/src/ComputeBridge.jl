@@ -100,6 +100,8 @@ function bounded_wire_size(value)
 end
 
 function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing;evidence_cutoff=snapshot)
+    sampled=!isnothing(OPERATION_RECEIPTS[])
+    started=sampled ? time_ns() : UInt64(0)
     response = lock(worker.lock) do
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
@@ -135,12 +137,24 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             return unavailable_computation("failed",scope,sprint(showerror,e))
         end
     end
-    if !isnothing(OPERATION_RECEIPTS[])
+    if sampled
+        elapsed_ns=time_ns()-started
         # The live adapter still returns the exact original response. The
         # recorder samples completed and failed transactions separately.
         work = () -> bounded_wire_size((payload,response.value))
         record_operation!("compute",operation * "-" * response.execution_status,work) do
-            (;operation,input=isnothing(payload) ? Dict{String,Any}() : payload,response,backend=worker.pin)
+            peak_bytes = if Sys.islinux() && process_running(worker.process)
+                try
+                    status=read("/proc/$(getpid(worker.process))/status",String)
+                    peak=match(r"(?m)^VmHWM:\s+(\d+) kB$",status)
+                    isnothing(peak) ? nothing : parse(Int,peak.captures[1])*1024
+                catch e
+                    e isa Base.IOError || e isa SystemError || rethrow()
+                    nothing
+                end
+            end
+            (;operation,input=isnothing(payload) ? Dict{String,Any}() : payload,response,backend=worker.pin,
+                elapsed_ns,worker_peak_bytes=peak_bytes)
         end
     end
     return response

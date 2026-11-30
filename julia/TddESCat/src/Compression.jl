@@ -133,14 +133,26 @@ function compression_operand(store,kind,value)
     end
     data=result isa AbstractString ? codeunits(result) : result
     key=content_hash(data)
+    raw_path=store_path(store,"blobs",key)
+    if isfile(raw_path)
+        read(raw_path)==data || error("Source compression operand no longer matches its content")
+        return (;sha256=key,bytes=length(data),storage="blobs",created_bytes=0)
+    end
     path=store_path(store,"learning","compression-operands",key)
-    isfile(path) || atomic_write(path,data)
-    return (;sha256=key,bytes=length(data))
+    created_bytes=if isfile(path)
+        read(path)==data || error("Compression witness content changed")
+        0
+    else
+        atomic_write(path,data)
+        length(data)
+    end
+    return (;sha256=key,bytes=length(data),storage="compression-operands",created_bytes)
+
 end
 
 const EMPTY_COMPRESSION_COSTS = (direct_ns=0,alternative_ns=0,verification_ns=0,setup_ns=0,lookup_ns=0,
     reuse_ns=0,direct_allocated=0,alternative_allocated=0,verification_allocated=0,
-    setup_allocated=0,lookup_allocated=0,reuse_allocated=0,record_ns=0,record_allocated=0)
+    setup_allocated=0,lookup_allocated=0,reuse_allocated=0,record_ns=0,record_allocated=0,record_storage_bytes=0)
 function charge_costs(prior;charges...)
     totals=isnothing(prior) ? EMPTY_COMPRESSION_COSTS : prior.total
     return (;(k=>v+get(charges,k,0) for (k,v) in pairs(totals))...)
@@ -213,7 +225,8 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         context=isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context()))
     total=charge_costs(prior;direct_ns=bs,direct_allocated=base.bytes,alternative_ns=compression_ns(opt),
         alternative_allocated=opt.bytes,verification_ns=verification,verification_allocated=check.bytes+measured_cost.bytes,
-        setup_ns,setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes)
+        setup_ns,setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes,
+        record_storage_bytes=sum(x.created_bytes for x in record.value if !isnothing(x)))
     row = (;kind=String(kind),consumer,scope=scope_id,dependency,reads,objective=String(objective),history,
         total,operands=record.value,baseline=base_cost,alternative=opt_cost,status=decision,baseline_ns=bs,alternative_ns=os,
         verification_ns=verification,setup_ns,lookup_ns,baseline_allocated=base.bytes,

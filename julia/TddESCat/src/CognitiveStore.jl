@@ -25,6 +25,7 @@ const COGNITIVE_TYPES = let
         LearnedPolicy RelationPolicyCursor ObservedGoal ProjectedState ProjectedEdge GoalProjection GoalCursor
         FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
         RelationScope RelationRead RelationEvaluation RelationTable RelationPostings AssociationIndex AssociationExample
+        ConceptTerm Literal Slot Parameter Call Primitive ProgramInterfacePredicate ProgramTemplateMembership
         GuardQueryFrame EndpointView SupportCorrespondence MotionClaim
     """)
         table[name] = getfield(@__MODULE__,Symbol(name))

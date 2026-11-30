@@ -171,12 +171,14 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
             slot = atom isa EffectPortPredicate ? atom.port : default
             binding = isnothing(slot) || !checkbounds(Bool,roles,slot) ? nothing : roles[slot].binding
             answers = relation_predictions(expression,frame,binding,source)
-            return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict) for id in sort!(collect(keys(answers)))]
+            return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,
+                read=(;port=slot,definition=id,certificate=expression.certificate_sha,truth=string(answers[id].verdict),
+                    support=isnothing(binding) ? nothing : binding.support)) for id in sort!(collect(keys(answers)))]
         end
         return [(;tree=predicate_record(atom),
             truth=effect_condition_value(atom,roles,default,frame,history,parts,transients,source;available))]
     end
-    return ((;guard=[r.tree for r in binding],
+    return ((;guard=[r.tree for r in binding],relations=[r.read for r in binding if hasproperty(r,:read)],
         truth=any(r->r.truth==disproven,binding) ? disproven :
             any(r->r.truth==unknown_truth,binding) ? unknown_truth : proven)
         for binding in Iterators.product(options...))

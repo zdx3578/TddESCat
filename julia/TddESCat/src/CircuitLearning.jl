@@ -6,9 +6,10 @@ mutable struct HistoryLearning
     model::Union{Nothing,Dict{String,Any}}
     pending::Any
     counterexamples::Set{String}
+    future_tests::Dict{String,Any}
 end
 
-HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set())
+HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict())
 
 response_digest(value) = compute_digest(parse_json(JSON.json(value)))
 
@@ -406,8 +407,10 @@ function response_structures(schema,cursor,budget;training=(),target=length(sche
     dims = length.(getproperty.(schema,:domain))
     full = circuit_product(circuit_leaf.(eachindex(schema)))
     structures = NamedTuple[]
-    function admit(tree,source,prior)
-        any(s->s.tree==tree,structures) || push!(structures,(;tree,source,prior))
+    function admit(tree,source,prior;log_prior=nothing)
+        any(s->s.tree==tree,structures) && return
+        row=(;tree,source,prior)
+        push!(structures,prior==0 && !isnothing(log_prior) ? merge(row,(;log_prior)) : row)
     end
     # Each named family has explicit prior mass; additional frontier candidates
     # draw from a separate prefix-code prior, independent of how many are ready.
@@ -416,7 +419,8 @@ function response_structures(schema,cursor,budget;training=(),target=length(sche
     # The work page bounds search effort. Shared latent arity increases without
     # prescribing a maximum number of mechanisms or an application-specific class.
     arity = 2+ndigits(cursor÷budget+1;base=2)-1
-    arity>2 && admit(circuit_mixture(fill(full,arity)),"latent-split-"*string(arity),exp2(-arity-3))
+    arity>2 && admit(circuit_mixture(fill(full,arity)),"latent-split-"*string(arity),exp2(-arity-3);
+        log_prior=(-arity-3)*log(2.0))
     pre = findall(v->v.kind in ("predicate","role","public_history"),schema)
     if !isempty(pre)
         active = pre[1+Int(mod(cursor÷budget,length(pre)))]
@@ -454,7 +458,10 @@ function response_structures(schema,cursor,budget;training=(),target=length(sche
     scope = Set(0:length(schema)-1)
     for rank in cursor:cursor+budget-1
         tree = decode_circuit(rank,dims)
-        isnothing(tree) || circuit_scope(tree) != scope || admit(tree,"grammar-"*string(rank),exp2(-2log2(Float64(rank+2))-4))
+        if !isnothing(tree) && circuit_scope(tree)==scope
+            log_prior=-2*Float64(log(big(rank+2)))-4*log(2.0)
+            admit(tree,"grammar-"*string(rank),exp2(-2log2(Float64(rank+2))-4);log_prior)
+        end
     end
     return structures,cursor+budget
 end
@@ -664,7 +671,7 @@ function activate_circuit!(memory,store,report,ref,agenda,worker)
             (length(sources),parse(BigInt,job["cursor"]))
         return false
     end
-    fitted = [(;id=s["identity"],prior=s["prior"],parameters=m["parameters"],
+    fitted = [(;id=s["identity"],prior=s["prior"],log_prior=get(s,"log_prior",log(s["prior"])),parameters=m["parameters"],
         model=circuit_blob(store,m["artifact"]),posterior=get(m,"parameter_status",nothing)=="qualified" ? circuit_blob(store,m["posterior"]) : nothing,
         posterior_ref=get(m,"parameter_status",nothing)=="qualified" ? m["posterior"] : nothing) for s in job["structures"]
         for m in [get(report["members"],s["identity"],Dict())] if get(m,"status",nothing)=="fitted"]
@@ -738,8 +745,8 @@ function model_information(prior,predictions)
     width = length(first(predictions))
     all(p->length(p)==width && !isnothing(normalized_probability_total(p)),predictions) ||
         throw(ArgumentError("Incomparable response distributions"))
-    mixture = [sum(w*p[j] for (w,p) in zip(prior,predictions)) for j in 1:width]
-    return max(0.0,sum(w*p[j]*log(p[j]/mixture[j]) for (w,p) in zip(prior,predictions)
+    log_mixture = [circuit_logsumexp([log(w)+log(p[j]) for (w,p) in zip(prior,predictions) if w>0 && p[j]>0]) for j in 1:width]
+    return max(0.0,sum(w*p[j]*(log(p[j])-log_mixture[j]) for (w,p) in zip(prior,predictions)
         for j in eachindex(p) if w>0 && p[j]>0;init=0.0))
 end
 
@@ -790,8 +797,16 @@ function circuit_logsumexp(xs)
     return peak+log(sum(exp(v-peak) for v in xs))
 end
 
+function normalized_log_weights(losses)
+    finite=[v for v in values(losses) if isfinite(v)]
+    isempty(finite) && return Dict(k=>NaN for k in keys(losses))
+    peak=maximum(finite)
+    center=log(sum(exp(v-peak) for v in finite))
+    return Dict(k=>(v-peak)-center for (k,v) in losses)
+end
+
 function circuit_member_weights(memory,scope,stratum,models)
-    losses = Dict(m.id=>log(m.prior) for m in models)
+    losses = Dict(m.id=>get(m,:log_prior,log(m.prior)) for m in models)
     excluded = Set{String}()
     prior_events = String[]
     # Scores belong to the parameter generation that froze the prediction. A
@@ -808,10 +823,16 @@ function circuit_member_weights(memory,scope,stratum,models)
             end
         end
     end
-    active = [m.id for m in models if m.id ∉ excluded]
-    normalizer = circuit_logsumexp([losses[id] for id in active])
-    weights = Dict(id=>exp(losses[id]-normalizer) for id in active)
-    return (;weights,prior_events,excluded)
+    logs=normalized_log_weights(Dict(m.id=>losses[m.id] for m in models if m.id ∉ excluded))
+    weights = Dict(id=>circuit_weight(value).weight for (id,value) in logs)
+    return (;weights,logs,prior_events,excluded)
+end
+
+function circuit_weight(log_weight)
+    isnothing(log_weight) && return (;log_weight,weight=0.0,weight_status="excluded")
+    probability=exp(log_weight)
+    isfinite(log_weight) && probability>0 && return (;log_weight,weight=probability,weight_status="supported")
+    return (;log_weight=isfinite(log_weight) ? log_weight : nothing,weight=nothing,weight_status="numeric_unknown")
 end
 
 function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=())
@@ -852,20 +873,28 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             else
                 memory.design_cache[(ensemble.read_scope,m.id,(Tuple(inpt.conditions),Tuple(inpt.random)))]
             end
-            push!(members,(;m.id,m.parameters,weight=get(basis.weights,m.id,0.0),forecast))
+            push!(members,merge((;m.id,m.parameters,forecast),circuit_weight(get(basis.logs,m.id,nothing))))
         end
         if !isempty(inpt.random)
-            resolved = all(m->m.weight==0 || m.forecast["status"] in ("supported","excluded_by_evidence"),members)
+            resolved = all(m->m.weight_status=="excluded" || !isnothing(m.log_weight) &&
+                m.forecast["status"] in ("supported","excluded_by_evidence"),members)
             if resolved
-                positive = [log(m.weight)+m.forecast["log_evidence"] for m in members if m.weight>0 && m.forecast["status"]=="supported"]
-                normalizer = circuit_logsumexp(positive)
-                members = [merge(m,(weight=m.weight>0 && m.forecast["status"]=="supported" ?
-                    exp(log(m.weight)+m.forecast["log_evidence"]-normalizer) : 0.0,)) for m in members]
+                terms=Dict(m.id=>m.log_weight+m.forecast["log_evidence"] for m in members if
+                    m.weight_status!="excluded" && m.forecast["status"]=="supported")
+                weighted=normalized_log_weights(terms)
+                members=[merge(m,circuit_weight(get(weighted,m.id,nothing))) for m in members]
+            else
+                members=[m.weight_status=="excluded" || m.forecast["status"]=="excluded_by_evidence" ?
+                    merge(m,circuit_weight(nothing)) : merge(m,(prior_log_weight=m.log_weight,log_weight=nothing,
+                        weight=nothing,weight_status="conditioning_unknown")) for m in members]
             end
         end
-        active = filter(m->m.weight>0,members)
-        available=filter(m->m.forecast["status"]=="supported",active)
-        unresolved=[(;m.id,status=m.forecast["status"],reason=get(m.forecast,"reason",nothing)) for m in active if m.forecast["status"]!="supported"]
+        active = filter(m->m.weight_status!="excluded",members)
+        available=filter(m->m.weight_status=="supported" && m.forecast["status"]=="supported",active)
+        unresolved=[(;m.id,status=m.weight_status!="supported" ? m.weight_status : m.forecast["status"],
+            reason=m.weight_status=="numeric_unknown" ? "unrepresentable_model_weight" : m.weight_status=="conditioning_unknown" ?
+                "additional_random_evidence_mass_unresolved" : get(m.forecast,"reason",nothing))
+            for m in active if m.weight_status!="supported" || m.forecast["status"]!="supported"]
         covered_weight=sum((m.weight for m in available);init=0.0)
         relative=[m.weight/covered_weight for m in available]
         info=isempty(available) ? nothing : model_information(relative,[m.forecast["probabilities"] for m in available])
@@ -875,7 +904,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         total=isempty(unresolved) ? subtotal : nothing
         metric=ensemble.integrated ? "structure_and_parameter_information" : "point_fit_structure_information"
         qualification=isnothing(info) ? "unresolved" : isempty(unresolved) ? "model_domain_estimate" : "supported_subset_with_unresolved_members"
-        weight_version=response_digest((;generation=ensemble.read_scope,weights=[(m.id,m.weight) for m in members],basis.prior_events))
+        weight_version=response_digest((;generation=ensemble.read_scope,weights=[(m.id,m.log_weight,m.weight_status) for m in members],basis.prior_events))
         comparison_domain=response_digest((;scope=ensemble.read_scope,metric,targets,weights=[(m.id,w) for (m,w) in zip(available,relative)]))
         prior_live=[memory.evaluations[event] for event in basis.prior_events if
             memory.evaluations[event]["qualification"]=="frozen_forecast_on_confirmed_intervention"]
@@ -965,7 +994,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             admitted = filter(i->f["structural_support"][i],matches)
             if isempty(admitted)
                 ("structural_conflict",nothing)
-            elseif any(i->!isfinite(f["log_probabilities"][i]),admitted)
+            elseif any(i->!(f["log_probabilities"][i] isa Real) || !isfinite(f["log_probabilities"][i]),admitted)
                 ("numeric_unknown",nothing)
             else
                 ("scored",circuit_logsumexp(Float64[f["log_probabilities"][i] for i in admitted]))
@@ -973,9 +1002,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         end
         push!(outcomes,(id=m["id"],status,log_probability=logp,reason=get(f,"reason",nothing)))
     end
-    active=[(m,o) for (m,o) in zip(p["members"],outcomes) if m["weight"]>0]
-    closed=!isempty(active) && all(pair->last(pair).status in ("scored","structural_conflict"),active)
-    scores=[log(m["weight"])+o.log_probability for (m,o) in active if o.status=="scored"]
+    active=[(m,o) for (m,o) in zip(p["members"],outcomes) if isnothing(m["weight"]) || m["weight"]>0]
+    closed=!isempty(active) && all(pair->!isnothing(first(pair)["weight"]) && last(pair).status in ("scored","structural_conflict"),active)
+    scores=[get(m,"log_weight",log(m["weight"]))+o.log_probability for (m,o) in active if o.status=="scored" && !isnothing(m["weight"])]
     mixture=closed ? circuit_logsumexp(scores) : nothing
     baseline_probability=sum(p["baseline"][matches])
     accuracy=if closed && length(matches)==1
@@ -1015,7 +1044,7 @@ function circuit_information_proposals(decision,scores,scope;designs=Dict())
             design.schema_digest,design.targets,design.parameter,design.metric,design.parameter_information,design.structure_information,
             design.declared_model_information,design.unresolved,design.covered_weight,design.intervention_control,design.comparison_domain,
             design.question_scope,comparison_scope=design.comparison_domain)
-        reads=isnothing(design) ? [scope] : unique([scope;design.model_ref;design.reads])
+        reads=isnothing(design) ? String[] : unique([design.before_ref;design.reads;design.weight_events])
         push!(offers,(;row.action,intent=:test_circuit_structure,tests=NamedTuple[],reads,information=info,
             obligation=(;circuit=scope,baseline,unit="nats",target="declared-structure-ensemble",certificate...)))
     end
@@ -1063,9 +1092,11 @@ function current_history_state(model,agenda,context)
     return history_walk(model,prefix.steps)
 end
 
-function spectral_history_state(model,prefix)
+function spectral_history_state(model,prefix;scopes=nothing)
     isnothing(model) && return nothing
     get(model,"origin",nothing)==prefix.origin || return nothing
+    encoding=get(model,"output_scope_digest",nothing)
+    !isnothing(scopes) && !isnothing(encoding) && encoding!=response_digest(scopes) && return nothing
     if model["status"]!="validated_observed_tests"
         node=foldl((parent,s)->response_digest([parent,s.input,s.output]),prefix.steps;init=model["prefix_root"])
         ix=findfirst(row->row["prefix_id"]==node,model["matrix"])
@@ -1082,6 +1113,8 @@ function spectral_history_state(model,prefix)
     ops=Dict(Tuple(row["test"])=>reduce(vcat,permutedims(Float64.(v)) for v in row["matrix"]) for row in model["operators"])
     for s in prefix.steps
         haskey(ops,(s.input,s.output)) || return nothing
+        masses=[sum((transpose(op)*current).*omega) for ((action,_),op) in ops if action==s.input]
+        isnothing(normalized_probability_total(masses)) && return nothing
         projected=transpose(ops[(s.input,s.output)])*current
         mass=sum(projected.*omega)
         isfinite(mass) && mass>0 || return nothing
@@ -1096,9 +1129,53 @@ function spectral_history_state(model,prefix)
         reads=[s.event for s in prefix.steps],qualification="independent_recorded_episode_observational")
 end
 
+function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
+    tickets=collect(values(memory.history.future_tests))
+    spec=memory.spectral
+    isnothing(spec) && return tickets
+    spec["origin"]==prefix.origin || return tickets
+    any(t->haskey(t["source"],"prefix"),spec["tests"]) || return tickets
+    encoding=get(spec,"output_scope_digest",nothing)
+    !isnothing(encoding) && encoding!=response_digest(scopes) && return tickets
+    root=spec["prefix_root"]
+    for s in prefix.steps
+        root=response_digest([root,s.input,s.output])
+    end
+    # The construction and its original holdout have already been inspected.
+    # Reuse on a distinct public prefix keeps the full test fixed from its first command.
+    occupied=Set([spec["training_events"];spec["validation_events"]])
+    any(s->s.event in occupied,prefix.steps) && return tickets
+    for (i,test) in enumerate(spec["tests"])
+        source=test["source"]
+        get(source,"prefix",nothing)==root && haskey(source,"counterexample") &&
+            (isnothing(symbol) || test["steps"][1][1]==symbol) || continue
+        ref=memory.spectral_ref
+        isnothing(ref) && continue
+        id=response_digest((;model_ref=ref,column=i-1,before_ref))
+        push!(tickets,(;id,model_ref=ref,column=i-1,start=before_ref,prefix=root,next_before=before_ref,
+            scopes,steps=test["steps"],events=String[],matches=true,source=source["counterexample"]))
+    end
+    return sort!(tickets;by=t->response_field(t,:id))
+end
+
+function checked_future_test(ticket,record,constructed)
+    record["format"]=="response-history/v3" || error("Future test requires a frozen history model")
+    spec=record["spectral"]
+    test=spec["tests"][ticket["column"]+1]
+    encoding=get(spec,"output_scope_digest",nothing)
+    ticket["id"]==response_digest((;model_ref=ticket["model_ref"],column=ticket["column"],before_ref=ticket["start"])) &&
+        ticket["steps"]==test["steps"] && ticket["source"]==test["source"]["counterexample"] &&
+        (isnothing(encoding) || encoding==response_digest(ticket["scopes"])) &&
+        ticket["prefix"]==test["source"]["prefix"] && ticket["source"] in constructed &&
+        0<=length(ticket["events"])<length(test["steps"]) && allunique(ticket["events"]) &&
+        all(e->e ∉ constructed,ticket["events"]) &&
+        ticket["next_before"]==(isempty(ticket["events"]) ? ticket["start"] : last(ticket["events"])) ||
+        error("Future test lost its frozen source, scope or continuation")
+end
+
 function freeze_history_prediction(memory,agenda,context,action,before_ref,command;provenance="live_decision")
     fit=memory.history
-    isnothing(memory.history_ref) && isnothing(memory.spectral_ref) && return nothing
+    isnothing(memory.history_ref) && isnothing(memory.spectral_ref) && isempty(fit.future_tests) && return nothing
     prefix=recorded_history_prefix(agenda,context)
     symbol=history_action(action)
     point=nothing
@@ -1112,13 +1189,15 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
             end
         end
     end
-    spectral=spectral_history_state(memory.spectral,prefix)
-    distribution=isnothing(spectral) || spectral.kind!="observed_predictive_state" ? nothing : get(spectral.edges,symbol,nothing)
-    isnothing(point) && isnothing(distribution) && return nothing
-    provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
     scopes=Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
+    spectral=spectral_history_state(memory.spectral,prefix;scopes)
+    distribution=isnothing(spectral) || spectral.kind!="observed_predictive_state" ? nothing : get(spectral.edges,symbol,nothing)
+    tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
+    isnothing(point) && isnothing(distribution) && isempty(tests) && return nothing
+    provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
     body=(;format="history-prediction/v3",command,before_ref,action,origin=prefix.origin,model_ref=isnothing(point) ? nothing : memory.history_ref,
         spectral_ref=isnothing(distribution) ? nothing : memory.spectral_ref,point,distribution,scopes,reads=[s.event for s in prefix.steps],provenance)
+    isempty(tests) || (body=merge(body,(future_tests=tests,)))
     return (;body...,digest=response_digest(body))
 end
 
@@ -1146,15 +1225,54 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     verdict=isnothing(point) ? "unknown" : point["output"]==measured ? "supported" : "refuted"
     dist=p["distribution"]
     weight=isnothing(dist) ? nothing : get(dist,measured,nothing)
+    tested=NamedTuple[]
+    continuing=Dict{String,Any}()
+    models=Dict{String,Any}()
+    for t in get(p,"future_tests",())
+        record,constructed=get!(models,t["model_ref"]) do
+            record=circuit_blob(store,t["model_ref"])
+            (record,Set(s["event"] for ep in record["episodes"] for s in ep["steps"]))
+        end
+        checked_future_test(t,record,constructed)
+        id in constructed && error("Future test would reuse an event inspected by the frozen model")
+        idx=length(t["events"])+1
+        steps=t["steps"]
+        status = if t["next_before"]!=p["before_ref"] || steps[idx][1]!=history_action(p["action"])
+            :outside_action_protocol
+        else
+            definition=get(t["scopes"],row.next_context,nothing)
+            frozen_scope=isnothing(definition) ? RelationHistoryScope(1,false) :
+                RelationHistoryScope(definition["width"],definition["receipts"])
+            output=history_step(agenda,index;scope=frozen_scope).output
+            matches=t["matches"] && output==steps[idx][2]
+            if idx<length(steps)
+                continuing[t["id"]]=merge(t,Dict("events"=>[t["events"];id],"matches"=>matches,"next_before"=>id))
+                :continuation
+            else
+                matches ? :matched : :mismatched
+            end
+        end
+        push!(tested,(;ticket=t["id"],model_ref=t["model_ref"],column=t["column"],source=t["source"],
+            start=t["start"],prefix=t["prefix"],events=[t["events"];id],status=string(status)))
+    end
     feedback=(;format="history-feedback/v3",snapshot=id,model_ref=p["model_ref"],spectral_ref=p["spectral_ref"],prediction=checksum,verdict,
         actual=measured,log_probability=!isnothing(weight) && weight>0 ? log(weight) : nothing,provenance=p["provenance"])
+    isempty(tested) || (feedback=merge(feedback,(future_tests=tested,)))
+    spectral_status=isnothing(dist) ? nothing : isnothing(weight) ? "outside_observed_outputs" : weight==0 ? "zero_observed_mass" : "scored"
+    isnothing(spectral_status) || (feedback=merge(feedback,(;spectral_status)))
     path=store_path(store,"learning","history-feedback",id*".json")
     if isfile(path)
         read_json(path)==parse_json(JSON.json(feedback)) || error("Conflicting history feedback for a single event")
     else
         store_response_record(store,"history-feedback",feedback)
     end
-    if verdict=="refuted"
+    if !isempty(tested)
+        for r in tested
+            delete!(memory.history.future_tests,r.ticket)
+        end
+        merge!(memory.history.future_tests,continuing)
+    end
+    if verdict=="refuted" || spectral_status in ("outside_observed_outputs","zero_observed_mass")
         push!(memory.history.counterexamples,id)
         memory.history.needed=true
     end
@@ -1199,6 +1317,7 @@ function collect_history_model!(memory,store,agenda)
         false
     end
     spectral = reply.value isa AbstractDict ? get(reply.value,"spectral_research",nothing) : nothing
+    isnothing(spectral) || (spectral=merge(spectral,Dict("output_scope_digest"=>response_digest(result.scopes))))
     record = (;format="response-history/v3",result.snapshot,result.level,result.worker_pin,result.config_digest,
         corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,
         scopes=result.scopes,model,applicable,spectral,
@@ -1217,11 +1336,22 @@ function collect_history_model!(memory,store,agenda)
     return nothing
 end
 
-function history_experiment(memory,agenda,context,level)
+function history_experiment(memory,agenda,context,level;before_ref=nothing)
     level==memory.level || return nothing
     fit=memory.history
     prefix=recorded_history_prefix(agenda,context)
-    spectral=spectral_history_state(memory.spectral,prefix)
+    scopes=Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
+    spectral=spectral_history_state(memory.spectral,prefix;scopes)
+    tickets=isnothing(before_ref) ? () : frozen_future_tests(memory,prefix,nothing,before_ref,scopes)
+    next_tests=NamedTuple[]
+    for ticket in tickets
+        response_field(ticket,:next_before)==before_ref || continue
+        steps=response_field(ticket,:steps)
+        events=response_field(ticket,:events)
+        push!(next_tests,(ticket=response_field(ticket,:id),scope=response_field(ticket,:model_ref),before_ref,
+            action=steps[length(events)+1][1],source=response_field(ticket,:source),column=response_field(ticket,:column),
+            prefix=response_field(ticket,:prefix),events,window=length(steps)))
+    end
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
         if binding.status==:supported
@@ -1231,16 +1361,34 @@ function history_experiment(memory,agenda,context,level)
                     delete!(edges,action)
                 end
             end
-            return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),edges)
+            return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),edges,next_tests)
         end
     end
-    return isnothing(spectral) ? nothing : (;scope=memory.spectral_ref,state=spectral,edges=spectral.edges)
+    isnothing(spectral) && isempty(next_tests) && return nothing
+    return (;scope=memory.spectral_ref,state=spectral,edges=isnothing(spectral) ? Dict() : spectral.edges,next_tests)
+end
+
+function history_test_proposals(model,decision)
+    offers=NamedTuple[]
+    isnothing(model) && return offers
+    for t in get(model,:next_tests,())
+        i=findfirst(row->history_action(row.action)==t.action,decision.ranked)
+        isnothing(i) && continue
+        action=decision.ranked[i].action
+        history=(;t.scope,t.ticket,t.column,t.source,t.prefix,t.window,answer="unknown",
+            state=get(model,:state,nothing),changed_action=action!=first(decision.ranked).action)
+        reads=unique!([t.source,t.before_ref,t.events...])
+        push!(offers,(;action,intent=:test_history_response,tests=NamedTuple[],reads,
+            obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))
+    end
+    return offers
 end
 
 function response_artifact_refs(memory)
     return (;format="response-refs/v3",circuit=memory.circuit_ref,history=memory.history_ref,spectral=memory.spectral_ref,
         schema=response_digest(memory.schema),frontier=string(memory.frontier),level=memory.level,checkpoint=memory.checkpoint_ref,
-        history_counterexamples=sort!(collect(memory.history.counterexamples)),evaluation_refs=copy(memory.evaluation_refs),unfinished=copy(memory.unfinished),submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
+        history_counterexamples=sort!(collect(memory.history.counterexamples)),history_future_tests=copy(memory.history.future_tests),
+        evaluation_refs=copy(memory.evaluation_refs),unfinished=copy(memory.unfinished),submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
 end
 
 function recover_response_observations!(memory,store,agenda)
@@ -1283,6 +1431,29 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     union!(memory.history.counterexamples,response_field(refs,:history_counterexamples,[]))
     memory.unfinished = String.(response_field(refs,:unfinished,[]))
     observed = Set(relation_ref.(agenda.samples))
+    continuations=response_field(refs,:history_future_tests,Dict())
+    indices=isempty(continuations) ? Dict() : Dict(relation_ref(r)=>i for (i,r) in enumerate(agenda.samples))
+    for (id,test) in pairs(continuations)
+        t=parse_json(JSON.json(test))
+        record=circuit_blob(store,t["model_ref"])
+        constructed=Set(s["event"] for ep in record["episodes"] for s in ep["steps"])
+        checked_future_test(t,record,constructed)
+        id==t["id"] && all(in(observed),t["events"]) || error("Missing real history test continuation")
+        before=t["start"]
+        matches=true
+        for (i,event) in enumerate(t["events"])
+            pos=indices[event]
+            row=agenda.samples[pos]
+            frozen=get(t["scopes"],row.next_context,nothing)
+            scope=isnothing(frozen) ? RelationHistoryScope(1,false) : RelationHistoryScope(frozen["width"],frozen["receipts"])
+            step=history_step(agenda,pos;scope)
+            row.effects.before_id==before && step.input==t["steps"][i][1] || error("Future test crossed actual command protocols")
+            matches &= step.output==t["steps"][i][2]
+            before=event
+        end
+        matches==t["matches"] || error("Future test changed its partial response")
+        validate(record,"response-history/v3") && (memory.history.future_tests[id]=t)
+    end
     for (event,ref) in pairs(response_field(refs,:evaluation_refs,Dict()))
         recovered = circuit_blob(store,ref)
         recovered["format"]=="circuit-feedback/v3" && recovered["event"]==event && event in observed ||
@@ -1302,8 +1473,9 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
                 job["schema_digest"]==response_digest(memory.schema) && !isnothing(worker) &&
                 job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest
             memory.checkpoint_ref = checkpoint
-            memory.catalogue = NamedTuple[(tree=s["tree"],source=s["source"],prior=s["prior"],identity=s["identity"],
-                generated_at=s["generated_at"],source_events=s["source_events"]) for s in job["structures"]]
+            memory.catalogue = NamedTuple[merge((tree=s["tree"],source=s["source"],prior=s["prior"],identity=s["identity"],
+                generated_at=s["generated_at"],source_events=s["source_events"]),haskey(s,"log_prior") ? (log_prior=s["log_prior"],) : (;))
+                for s in job["structures"]]
         end
     end
     circuit,history = :absent,:absent

@@ -269,7 +269,7 @@ end
 function read_program_macros(published, corpus; available_after=nothing)
     bundle = published.bundle
     bundle["source_programs"] == corpus.programs || error("Program source changed after learning")
-    registry,definitions = registry_from(bundle["signature"],published.snapshot.entries)
+    registry,definitions = registry_from(published_signature(published),published.snapshot.entries)
     selected = LearnedProgram[]
     expansions = Dict{Tuple{Int,String},Any}()
     interfaces = Dict{String,Dict{String,NamedTuple}}()

@@ -126,6 +126,10 @@ def clicked_role(frame,a):
     return canonical([6,[[i-left,j-top,pigment] for i,j in sorted(filled)], [[(x-left)//divisor,(y-top)//divisor],unit//divisor]])
 
 
+def frozen_claims(decision):
+    return [claim for entry in decision.get("effect_declarations",[]) for claim in entry.get("claims",[entry])]
+
+
 def class_cells(public, ledger, eid):
     e = ledger[eid][0]
     name = e["command_ref"] + ".json"
@@ -133,7 +137,7 @@ def class_cells(public, ledger, eid):
     cpath = public / "checks" / name
     decision = load(dpath) if dpath.is_file() else {}
     check = load(cpath) if cpath.is_file() else {}
-    claims = [c for group in decision.get("effect_declarations", []) for c in group["claims"]]
+    claims = frozen_claims(decision)
     allowed = {(c["definition"], c["channel"]) for c in claims}
     pre, post = {}, {}
     for c in claims:
@@ -218,10 +222,18 @@ def training(public, ledger, report, values):
             "variables":[v["kind"] for v in job["schema"]]}
 
 
+def log_sum(values):
+    xs=[v for v in values if v!=-math.inf]
+    if not xs:
+        return -math.inf
+    high=max(xs)
+    return high+math.log(sum(math.exp(v-high) for v in xs))
+
+
 def information(weights, rows):
-    mean = [sum(w * r[k] for w, r in zip(weights, rows, strict=True)) for k in range(len(rows[0]))]
-    return sum(w * sum(p * math.log(p / m) for p, m in zip(r, mean, strict=True) if p)
-               for w, r in zip(weights, rows, strict=True))
+    logs=[log_sum(math.log(w)+math.log(r[k]) for w,r in zip(weights,rows,strict=True) if w and r[k])
+          for k in range(len(rows[0]))]
+    return sum(w*p*(math.log(p)-logs[k]) for w,r in zip(weights,rows,strict=True) if w for k,p in enumerate(r) if p)
 
 
 def admitted(node, assignment):
@@ -249,7 +261,8 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     fixed = [None if i in random_columns else v for i, v in enumerate(evidence)]
     shape = [dims[i] for i in targets]
     draws = [d for c in chain["chains"] for d in c["draws"]] if chain and chain["chains"] else [None]
-    means, weights = [], []
+    log_means, log_weights = [], []
+    supported=[False]*math.prod(shape)
     params = dict(model.compiled.named_parameters()) if model.compiled is not None else {}
     for draw in draws:
         with torch.no_grad():
@@ -263,35 +276,40 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
                     dest[..., -1] = 0
                     at += size
                 insist(at == len(draw), "A shared parameter was counted twice")
-            cells, base, all_mass = [0.0] * math.prod(shape), 0.0, 0.0
+            cells, base, all_mass = [-math.inf]*len(supported), -math.inf, 0.0
             domain = itertools.product(*(range(d) if verify_full_mass or v is None else (v,) for d, v in zip(dims, fixed, strict=True)))
             for batch in itertools.batched(domain, 256):
-                mass = model.log_mass([list(row) for row in batch]).double().exp().tolist()
-                for row, val in zip(batch, mass, strict=True):
+                mass = model.log_mass([list(row) for row in batch]).double().tolist()
+                for row, lp in zip(batch, mass, strict=True):
                     if not admitted(artifact["structure"],row):
                         # The stored point-mass indicator is exact. Native log
                         # backends can give its zero the floating-point floor.
-                        insist(val<1e-12,"Impossible indicator assignment has non-negligible native mass")
-                        val=0.0
-                    all_mass+=val
+                        insist(lp<math.log(1e-12),"Impossible indicator assignment has non-negligible native mass")
+                        continue
+                    insist(math.isfinite(lp),"Structurally admissible assignment lacks a finite native log mass")
+                    if verify_full_mass:
+                        all_mass+=math.exp(lp)
                     if verify_full_mass and any(v is not None and row[i]!=v for i,v in enumerate(fixed)):
                         continue
-                    base += val
+                    base = log_sum((base,lp))
                     if all(v is None or row[i] == v for i, v in enumerate(evidence)):
                         index = 0
                         for i in targets:
                             index = index*dims[i] + row[i]
-                        cells[index] += val
+                        supported[index]=True
+                        cells[index]=log_sum((cells[index],lp))
             if verify_full_mass:
                 insist(close(all_mass,1.0),"Complete circuit assignments do not normalize")
-        total = sum(cells)
-        if total <= 0 or base <= 0:
+        total=log_sum(cells)
+        if total==-math.inf or base==-math.inf:
             return None
-        weights.append(total/base)
-        means.append([v/total for v in cells])
-    norm = sum(weights)
-    weights = [p/norm for p in weights]
-    return [sum(p*r[i] for p,r in zip(weights,means,strict=True)) for i in range(len(means[0]))], information(weights,means)
+        log_weights.append(total-base)
+        log_means.append([v-total for v in cells])
+    norm=log_sum(log_weights)
+    logs=[log_sum(w+row[i] for w,row in zip(log_weights,log_means,strict=True))-norm for i in range(len(supported))]
+    weights=[math.exp(w-norm) for w in log_weights]
+    return ([math.exp(v) for v in logs],information(weights,[[math.exp(v) for v in row] for row in log_means]),
+            norm-math.log(len(weights)),logs,supported)
 
 
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
@@ -313,13 +331,27 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     targets = [i-1 for i in job["targets"]]
     evidence = p["conditions"] + [None]*(len(job["dimensions"])-len(p["conditions"]))
     posterior_used = False
+    weight_unknown=[]
+    conditioning={}
     for member, outcome in zip(p["members"],feedback["members"],strict=True):
         m = report["members"][member["id"]]
         stored = blob(m["artifact"])
         insist(stored["events"] == [s["event"] for s in job["samples"]] and member["parameters"] == m["parameters"] ==
                stored["parameter_sha256"] and member["id"]==outcome["id"], "Foreign circuit member")
-        if not member["weight"]:
+        mass_status=member.get("weight_status","supported" if member["weight"] else "excluded")
+        if mass_status=="excluded" and member["forecast"]["status"]=="revoked_in_scope":
             continue
+        if mass_status=="conditioning_unknown":
+            insist(member["weight"] is None and member["log_weight"] is None and p["random"]
+                   and any(x["id"]==member["id"] and x["status"]=="conditioning_unknown" for x in p["unresolved"]),
+                   "Unevaluated random evidence gave a precise member weight")
+            partial=True
+        elif mass_status=="numeric_unknown":
+            insist(member["weight"] is None and (member["log_weight"] is None or math.exp(member["log_weight"])==0.0)
+                   and any(x["id"]==member["id"] and x["status"]=="numeric_unknown" for x in p["unresolved"]),
+                   "Unrepresentable positive posterior mass was credited as a zero")
+            weight_unknown.append(member["id"])
+            partial=True
         forecast = member["forecast"]
         if forecast["status"]!="supported":
             if forecast.get("reason")=="structurally_unsupported_input":
@@ -348,17 +380,61 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                "Finite-domain circuit distribution differs")
         if post:
             insist(close(base[1],forecast["parameter_information"]), "Posterior parameter information differs")
+        if p["random"]:
+            insist(close(base[2],forecast["log_evidence"]), "Additional evidence mass differs from full enumeration")
+        conditioning[member["id"]]=base[2]
         positions = list(itertools.product(*(x["domain"] for x in p["targets"])))
         matching = [i for i,r in enumerate(positions) if all(a is None or v==a for a,v in zip(actual,r,strict=True))]
-        probability = sum(base[0][i] for i in matching)
+        insist(base[4]==forecast["structural_support"],"Frozen support differs from the actual structure")
+        probability = log_sum(base[3][i] for i in matching)
         if outcome["status"]=="scored":
-            insist(probability>0 and close(math.log(probability),outcome["log_probability"]), "Public held-out likelihood differs")
+            insist(math.isfinite(probability) and close(probability,outcome["log_probability"]), "Public held-out likelihood differs")
         elif outcome["status"]=="structural_conflict":
-            insist(not any(forecast["structural_support"][i] for i in matching) and probability==0,
+            insist(not any(base[4][i] for i in matching) and probability==-math.inf,
                    "Numerical zero was promoted to a structural conflict")
-        w.append(member["weight"])
-        rows.append(base[0])
+        if mass_status=="supported":
+            w.append(member["weight"])
+            rows.append(base[0])
         verified.append(member["id"])
+    if all("weight_status" in m for m in p["members"]):
+        loss={s["identity"]:s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
+              if s["identity"] in {m["id"] for m in p["members"]}}
+        for earlier in p["weight_events"]:
+            saved=public/"learning/circuit-feedback"/(earlier+".json")
+            old=load(saved) if saved.is_file() else values(earlier)[1]["circuit_prediction_feedback"]
+            insist((old["event"],old["scope"],old["stratum"])==(earlier,p["scope"],p["stratum"]),
+                   "Weights used a different frozen population")
+            for term in old["members"]:
+                if term["status"]=="structural_conflict":
+                    loss.pop(term["id"],None)
+                elif term["status"]=="scored" and term["id"] in loss:
+                    loss[term["id"]]+=term["log_probability"]
+        pending_normalizer=False
+        if p["random"]:
+            pending_normalizer=any(m["id"] in loss and m["forecast"]["status"] not in ("supported","excluded_by_evidence")
+                                   for m in p["members"])
+            if not pending_normalizer:
+                loss={k:v+conditioning[k] for k,v in loss.items() if k in conditioning}
+        if loss:
+            peak=max(loss.values())
+            norm=math.log(sum(math.exp(x-peak) for x in loss.values()))
+        for m in p["members"]:
+            if m["id"] not in loss or pending_normalizer and m["forecast"]["status"]=="excluded_by_evidence":
+                insist((m["weight"],m["log_weight"],m["weight_status"])==(0.0,None,"excluded"),
+                       "Proven exclusion disagrees with reported posterior weight")
+                continue
+            log_weight=(loss[m["id"]]-peak)-norm
+            if pending_normalizer:
+                insist(m["weight_status"]=="conditioning_unknown" and m["weight"] is None and close(m["prior_log_weight"],log_weight),
+                       "An unfinished random-evidence integral was replaced by a prior")
+                continue
+            mass=math.exp(log_weight)
+            insist(close(m["log_weight"],log_weight) and (m["weight_status"]=="supported" and mass>0 and close(m["weight"],mass)
+                   or m["weight_status"]=="numeric_unknown" and mass==0.0 and m["weight"] is None),
+                   "Prospective log weight or numeric qualification differs")
+        if weight_unknown:
+            insist(feedback["accuracy"] is None and feedback["log_probability"] is None and not feedback["structure_growth"]
+                   and p["declared_model_information"] is None,"An incomplete weight distribution was scored as a complete model")
     if w:
         insist(close(information([v/sum(w) for v in w],rows),p["structure_information"]), "Between-model information differs")
     a = feedback.get("accuracy")
@@ -369,7 +445,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                close(max(mixture),a["confidence"]), "Frozen calibration differs")
     live = p["provenance"]=="live_decision" and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention"
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
-            "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"live":live,"accuracy":a,"partial":partial,"unit":p["unit"],
+            "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
+            "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 
@@ -429,6 +506,10 @@ def history_matrix(model):
         else:
             insist(ids <= valid,"A predictive-state episode crossed the construction split")
             remaining.append(episode)
+    if "construction_episode_count" in spec:
+        cut=spec["construction_episode_count"]
+        insist(selected==model["episodes"][:cut] and remaining==model["episodes"][cut:]
+               and set(model["counterexamples"])<=train,"PSR evaluated an episode preceding its frozen construction")
     visits = defaultdict(list)
     root = digest(["controlled-history-prefix",spec["origin"]])
     for episode in selected:
@@ -436,6 +517,32 @@ def history_matrix(model):
         for i, s in enumerate(episode["steps"]):
             visits[prefix].append((episode["steps"],i))
             prefix = digest([prefix,s["input"],s["output"]])
+    future_sets={}
+    for j,t in enumerate(spec["tests"]):
+        src=t["source"]
+        if "prefix" not in src or "counterexample" not in src:
+            continue
+        q=tests[j]
+        source_rows=[seq[i:i+len(q)] for seq,i in visits[src["prefix"]]
+                     if seq[i]["event"]==src["events"][0]]
+        insist(len(source_rows)==1 and [s["event"] for s in source_rows[0]]==src["events"] and
+               [tuple((s["input"],s["output"])) for s in source_rows[0]]==list(q)
+               and src["events"][-1]==src["counterexample"],"Invented history test changed its original counterexample")
+        outcome={"column":j,"prefix":src["prefix"],"matched":[],"mismatched":[],"incomplete":[]}
+        for ep in remaining:
+            past=root
+            for i,s in enumerate(ep["steps"]):
+                if past==src["prefix"]:
+                    window=ep["steps"][i:i+len(q)]
+                    if all(w["input"]==pair[0] for w,pair in zip(window,q)):
+                        key="incomplete" if len(window)<len(q) else "matched" if all(w["output"]==pair[1]
+                            for w,pair in zip(window,q)) else "mismatched"
+                        outcome[key].append([w["event"] for w in window])
+                past=digest([past,s["input"],s["output"]])
+        future_sets[j]=outcome
+    if "future_test_followups" in spec:
+        insist(future_sets=={s["column"]:s for s in spec["future_test_followups"]},
+               "Reused future test lost a later original opportunity")
     def cell(prefix,q):
         ran, hits, gaps = [], [], []
         for seq,i in visits[prefix]:
@@ -450,6 +557,7 @@ def history_matrix(model):
                 if [v["output"] for v in trial] == [s[1] for s in q]:
                     hits.append(eid)
         return ran,hits,gaps
+    @lru_cache(maxsize=100000)
     def mass(prefix,q):
         ran,hits,gaps=cell(prefix,q)
         return len(hits)/len(ran) if ran and not gaps else None
@@ -480,20 +588,54 @@ def history_matrix(model):
         u,s,v=np.linalg.svd(h,full_matrices=False)
         rank=int((s>np.finfo(float).eps*max(h.shape)*s[0]).sum())
         insist(rank==spec["rank"] and np.allclose(s,spec["singular_values"]),"Measured Hankel rank differs")
+    checked_shifts=[]
+    if "shifted_support" in spec:
+        basis=np.asarray(spec["observation_basis"])
+        insist(basis.shape==(rank,len(eligible)+1) and np.allclose(basis@basis.T,np.eye(rank))
+               and np.allclose(h@basis.T@basis,h),"Declared spectral coordinates lost a measured test")
+        coords=h@basis.T
+        data={tuple(row["symbol"]):row for row in spec["shifted_support"]}
+        insist(set(data)=={q[0] for q in tests if len(q)==1},"Missing shifted response blocks")
+        blocked=set()
+        for pair,row in data.items():
+            possible=[];targets=[];unknown=[]
+            for i,p in enumerate(hs):
+                obs=[mass(p,(pair,)),*[mass(p,(pair,)+q) for q in eligible]]
+                absent=[col for col,x in enumerate(obs) if x is None]
+                if absent:
+                    unknown.append({"prefix":p,"missing":absent})
+                else:
+                    possible.append(i);targets.append(obs)
+            srank=int(np.linalg.matrix_rank(coords[possible])) if possible else 0
+            insist(row["prefixes"]==[hs[i] for i in possible] and row["missing"]==unknown and
+                   row["rank"]==srank,"Shifted block changed its raw opportunity mask")
+            if srank<rank:
+                blocked.add(pair[0])
+            else:
+                raw=np.asarray(targets)
+                op=np.linalg.lstsq(coords[possible],raw@basis.T,rcond=None)[0]
+                fitted=coords[possible]@op@basis
+                residual=float(np.max(np.abs(fitted-raw)))
+                insist(close(residual,row["closure_residual"]),"Shift closure masked an observed-space residual")
+                if not np.allclose(fitted,raw,atol=1e-8,rtol=1e-8):
+                    blocked.add(pair[0])
+            checked_shifts.append({"symbol":list(pair),"observation_rank":srank,"missing_rows":len(unknown)})
+        insist(blocked==set(spec["blocked_operations"]),"Missing or unclosed action was granted a spectral update")
     validated = spec["status"]=="validated_observed_tests"
     tested = []
     if validated:
         initial=np.asarray(spec["initial"])
         omega=np.asarray(spec["termination"])
         ops={tuple(o["test"]):np.asarray(o["matrix"]) for o in spec["operators"]}
-        coords=h@v[:rank].T
+        basis=np.asarray(spec.get("observation_basis",v[:rank]))
+        coords=h@basis.T
         # Signs/basis choices can differ across LAPACK builds. Compare the observable equations.
         insist(close(float(initial@omega),1.0),"Invalid spectral start mass")
         for pair, op in ops.items():
             for i,prefix in enumerate(hs):
                 shifted=[mass(prefix,(pair,)),*[mass(prefix,(pair,)+q) for q in eligible]]
                 if None not in shifted:
-                    insist(np.allclose(coords[i]@op@v[:rank],shifted,atol=1e-7),"PSR shift does not reproduce its measured row")
+                    insist(np.allclose(coords[i]@op@basis,shifted,atol=1e-7),"PSR shift does not reproduce its measured row")
         losses=[]
         for ep in remaining:
             state=initial.copy()
@@ -511,11 +653,60 @@ def history_matrix(model):
                "PSR holdout loss differs")
     return {"status":spec["status"],"reason":spec.get("reason"),"rank":rank,"independent":tested,
             "multi_step":sum(len(t)>1 for t in tests),"measured":measured,"unknown":missing,
-            "counterexample_tests":sum("counterexample" in t["source"] for t in spec["tests"])}
+            "counterexample_tests":sum("counterexample" in t["source"] for t in spec["tests"]),
+            "actual_test_followups":list(future_sets.values()),"checked_shifts":checked_shifts}
+
+
+def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction):
+    future=decision.get("future_tests",[])
+    rows=feedback.get("future_tests",[])
+    insist(len(rows)==len(future) and len({r["ticket"] for r in rows})==len(rows),"Lost a selected frozen future test")
+    actual=[]
+    for t,r in zip(future,rows,strict=True):
+        case=blob(t["model_ref"])
+        spec=case["spectral"]
+        q=spec["tests"][t["column"]]
+        epochs={s["event"] for ep in case["episodes"] for s in ep["steps"]}
+        window=[*t["events"],eid]
+        insist(t["id"]==r["ticket"]==digest({"model_ref":t["model_ref"],"column":t["column"],"before_ref":t["start"]})
+               and t["steps"]==q["steps"] and t["source"]==q["source"]["counterexample"] in epochs
+               and r["prefix"]==q["source"]["prefix"]
+               and window==r["events"] and not epochs.intersection(window),"Future-test artifact or later interventions changed")
+        previous=t["start"]
+        matched=True
+        status="continuation"
+        for i,k in enumerate(window):
+            event=ledger[k][0]
+            frozen=decision if k==eid else prior_prediction(k)
+            active=next((z for z in frozen["future_tests"] if z["id"]==t["id"]),None)
+            insist(active and active["events"]==window[:i] and active["start"]==t["start"] and
+                   frozen["command"]==event["command_ref"] and frozen["before_ref"]==event["before_ref"]
+                   and frozen["digest"]==digest({kk:vv for kk,vv in frozen.items() if kk!="digest"}),
+                   "Future test was declared after observing a tested transition")
+            if i==0:
+                insist(spec["origin"]==frozen["origin"],"Future test started outside its frozen public origin")
+                h=spec["prefix_root"]
+                for ref in frozen["reads"]:
+                    h=digest([h,":".join(map(str,action_key(ledger[ref][0]["action"]))),historical_output(ledger,ref,active["scopes"])])
+                insist(h==t["prefix"],"Future test was moved to an unrelated initial history")
+            symbol=":".join(map(str,action_key(event["action"])))
+            if event["before_ref"]!=previous or symbol!=q["steps"][i][0]:
+                insist(k==eid,"Abandoned action protocol supplied a later test point")
+                status="outside_action_protocol"
+                break
+            measured=historical_output(ledger,k,t["scopes"])
+            matched &= measured==q["steps"][i][1]
+            previous=k
+            if i+1==len(q["steps"]):
+                status="matched" if matched else "mismatched"
+        insist(status==r["status"],"Prospective multi-step test verdict differs from its original receipts")
+        actual.append({"model":t["model_ref"],"test":t["column"],"witness":t["source"],"selection":q["source"]["selection"],
+                       "events":window,"status":status,"qualification":decision["provenance"]})
+    return actual
 
 
 def history_checks(public, ledger, blob, values):
-    artifacts, frozen, probes, contrasts = {}, [], [], defaultdict(list)
+    artifacts, frozen, probes, contrasts, future = {}, [], [], defaultdict(list), []
     for path in sorted((public/"learning/histories").glob("*.json")):
         model=load(path)
         if model.get("format")!="response-history/v3":
@@ -555,17 +746,23 @@ def history_checks(public, ledger, blob, values):
         obligation=task.get("obligation") or {}
         question=obligation.get("history") if isinstance(obligation,dict) else None
         actual_probe=False
-        if isinstance(question,dict) and question.get("answer")=="unknown" and question.get("scope") in artifacts:
+        if (isinstance(question,dict) and question.get("answer")=="unknown" and not question.get("ticket")
+                and isinstance(question.get("scope"),str) and re.fullmatch(r"[0-9a-f]{64}",question["scope"])):
             scope=question["scope"]
-            model=load(public/"learning/histories"/(scope+".json"))["model"]
+            source=blob(scope)
+            if source.get("format")!="response-history/v3":
+                raise ValueError("History probe lacks its frozen source model")
+            model=source["model"]
             symbol=":".join(map(str,action_key(e["action"])))
-            if (model and task.get("action")==e["action"] and question["state"] is not None
-                    and scope in task["reads"] and str(question["state"]) in model["edges"]
-                    and symbol not in model["edges"][str(question["state"])] and question.get("changed_action")):
+            state=question["state"]
+            mealy=state.get("mealy") if isinstance(state,dict) else state
+            if (model and task.get("action")==e["action"] and mealy is not None
+                    and all(ref in ledger for ref in task["reads"]) and str(mealy) in model["edges"]
+                    and symbol not in model["edges"][str(mealy)] and question.get("changed_action")):
                 old={s for s in model["read_events"]}
                 actual_probe=all(s in ledger and ledger[s][0]["sequence"]<e["sequence"] for s in old)
                 if actual_probe:
-                    probes.append({"event":eid,"scope":scope,"state":question["state"],"missing_input":symbol,
+                    probes.append({"event":eid,"scope":scope,"state":mealy,"missing_input":symbol,
                                    "public_outcome":raw_class(ledger,eid)})
         hist=d.get("history_prediction")
         fb=check.get("history_prediction_feedback")
@@ -576,6 +773,7 @@ def history_checks(public, ledger, blob, values):
                "History prediction does not bind to the current intervention")
         actual=historical_output(ledger,eid,hist["scopes"])
         insist(actual==fb["actual"],"History forecast used a different real response")
+        future.extend(check_frozen_future_tests(ledger,eid,hist,fb,blob,lambda k:values(k)[0]["history_prediction"]))
         model=blob(hist["model_ref"]) if hist["model_ref"] else None
         if not model or not hist["point"] or hist["provenance"]!="live_decision":
             continue
@@ -595,7 +793,7 @@ def history_checks(public, ledger, blob, values):
         contrasts[(response_context(before),before["state"],tuple(action_key(e["action"])))].append((actual,r))
     pairs=[(x,y) for rows in contrasts.values() for (a,x),(b,y) in itertools.combinations(rows,2)
            if a!=b and x["model"]==y["model"] and x["history_symbols"]!=y["history_symbols"] and x["state"]!=y["state"] and y["consumer"]]
-    return artifacts,frozen,pairs,probes
+    return artifacts,frozen,pairs,probes,future
 
 
 def numerical_journal(public, blob, ledger):
@@ -805,9 +1003,8 @@ def observe(public):
     missing=any(None in s["values"] for job in jobs for p in (public/"learning/circuit-jobs").glob(job["id"]+".json")
                 for s in blob(load(p)["ref"])["job"]["samples"])
     posterior=[r for r in live if r["posterior"]]
-    histories,hist_preds,pairs,probes=history_checks(public,ledger,blob,values)
+    histories,hist_preds,pairs,probes,future_tests=history_checks(public,ledger,blob,values)
     exact=[h for h in histories.values() if h["source_cells"]]
-    spectral=[h["matrix"] for h in exact if h["matrix"]]
     experiments=[r for r in hist_preds if r["consumer"]]
     continued=numerical_journal(public,blob,ledger)
     stitch=original_searches(public,ledger)
@@ -831,7 +1028,7 @@ def observe(public):
             if eid not in ledger or not ledger[eid][0]["action"]["id"]:
                 continue
             decl,checks,_,_=values(eid)
-            called={claim.get("definition") for group in decl.get("effect_declarations",[]) for claim in group.get("claims",[])}
+            called={claim["definition"] for claim in frozen_claims(decl)}
             rejected={q.get("definition") for q in checks.get("effect_query_checks",[]) if
                       q.get("event")==eid and q.get("verdict",q.get("status"))=="refuted"}
             if called & rejected & old_ids:
@@ -840,7 +1037,8 @@ def observe(public):
     repaired=[h for h in exact if set(h["counterexamples"]) & set(history_refuted)]
     posterior_evidence={"members":list(circuits.values()),"jobs":jobs,"later_member_conflict":later_conflict,
                         "reencoded_schemas":sorted(scopes),"unknown_variable_encoders":sorted({v for j in jobs for v in j["unknown_encoders"]})}
-    history_evidence={"artifacts":histories,"frozen_feedback":hist_preds,"distinguishing_pairs":pairs,"confirmed_missing_edge_probes":probes}
+    history_evidence={"artifacts":histories,"frozen_feedback":hist_preds,"distinguishing_pairs":pairs,
+                      "confirmed_missing_edge_probes":probes,"future_test_feedback":future_tests}
     search_evidence={"jobs":stitch,"library_lineage":[x["job"] for x in lineage],"stale_inputs":[x["job"] for x in stale],
                      "independent_proof_replays":proofs,"reopened_after_public_counterexample":reopened}
     interactions=[r for j in jobs for r in j["interactions"]]
@@ -849,14 +1047,19 @@ def observe(public):
     joint=any(r["member"] in evaluated and max(r["single"])<1e-12 and r["joint"]>1e-8 for r in interactions)
     rare=any(r["member"] in evaluated and r["min_count"]<r["max_count"] for r in interactions)
     consumed_families={j["member_families"][m] for j in jobs for r in live if j["id"]==r["model"] for m in r["verified"]}
-    qualified_matrix=any(x["status"]=="validated_observed_tests" and x["independent"] and x["multi_step"] and x["rank"] for x in spectral)
+    validated_histories={cut for cut,h in histories.items() if h["source_cells"] and (x:=h["matrix"])
+                         and x["status"]=="validated_observed_tests" and x["independent"] and x["multi_step"]
+                         and x["rank"] and x["checked_shifts"]}
+    refined_future=any(t["qualification"]=="live_decision" and t["status"] in ("matched","mismatched")
+                       and t["selection"]=="frozen_history_conflict" and t["witness"] in history_refuted
+                       and blob(t["model"])["snapshot"] in validated_histories for t in future_tests)
     identified=any(r["event"] in choices and r["posterior"] and any(j["id"]==r["model"] and "public_history" in j["variables"] for j in jobs) for r in live)
     return {
         "P28":(bool(joint and independent and rare),posterior_evidence),
         "P29":(bool(schema_reencoded and missing and later_conflict and "latent-split" in consumed_families and
                     "shared-response-factors" in consumed_families),posterior_evidence),
         "P30":(bool(pairs and repaired and experiments),history_evidence),
-        "P31":(bool(qualified_matrix),history_evidence),
+        "P31":(bool(refined_future),history_evidence),
         "P35":(bool(lineage and stale and proofs),search_evidence),
         "P41":(bool(reopened),search_evidence),
         "I08":(bool(posterior and any(r["random_evidence"] for r in posterior) and any(not r["random_evidence"] for r in posterior)

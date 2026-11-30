@@ -186,3 +186,456 @@ def inspect_programs(public,sequence,state):
             if q and any(any(v=="supported" for v in port["queries"].values()) for port in q):
                 if any(v for v in scope["outputs"]):
                     state.record("P34","ports",proof)
+
+
+def frame_digest(frame):
+    return sha256(bytes(row[x] for x in range(len(frame[0])) for row in frame)).hexdigest()
+
+
+def check_task_mapping(plan, before, sequence, cutoff):
+    """Enumerate both sides of the exact state and action square on its declared scope."""
+    from tests.bench.v14_program_process import verify
+    mapping=plan.get("abstraction")
+    if not mapping or "quotient" not in mapping or not mapping.get("certificate"):
+        return None
+    domain=mapping["certificate"]
+    actual={s["id"]:s for s in plan["states"]}
+    alpha={r["state"]:r["class"] for r in mapping["alpha"]}
+    rho={(r["state"],r["operation"]):{tuple(a) for a in r["commands"]} for r in mapping["rho"]}
+    ids={str(s):s for s in actual}
+    enabled={ids[str(s)]:{tuple(a) for a in acts} for s,acts in domain["intervention_scope"].items()}
+    scope=set(domain["state_scope"])
+    verify(set(alpha)==set(enabled)==scope and set(domain["outside"])==set(actual)-scope
+           and set(domain["starts"])<=scope and set(domain["goals"])=={s for s in scope if actual[s]["goal"]},
+           "Preserved map has a different concrete query scope")
+    if not scope:
+        return None
+    root=actual[plan.get("root",1)]
+    verify(frame_digest(before["frame"][-1])==root["frame_sha256"] and
+           sorted(before["available_actions"])==root["actions"],"Abstract model has another original root")
+    if "public_component_color_and_size" in mapping["claimed_queries"]:
+        from tests.bench.v14_numeric_process import components
+        frame=before["frame"][-1]
+        readings=sorted([c,len(g)] for c,g in components(frame))
+        verify(mapping["role_refinements"][root["observation"]]["observation"]==
+               semantic_digest([[len(frame),len(frame[0])],readings]),
+               "Projected role observation differs from the original pixels")
+    physical={(e["before"],tuple(e["action"])):e for e in plan["edges"]}
+    high={r["class"]:r for r in mapping["quotient"]}
+    verify(set(alpha.values())==set(high),"Abstract quotient contains unrepresented states")
+    evidence=set()
+    high_queries={}
+    for s,c in alpha.items():
+        row=actual[s]
+        low_labels={mapping["role_refinements"][row["observation"]]["observation"]}
+        verify(low_labels==set(high[c]["observations"]),"Abstract observation changed for a concrete representative")
+        values=tuple(q[str(s)] for q in domain["query_scope"])
+        verify(values and values[0]==row["goal"] and None not in values and high_queries.setdefault(c,values)==values,
+               "A declared query differs inside an abstract class")
+        lifted=set()
+        for k in high[c]["operations"]:
+            actions=rho.get((s,k["operation"]),set())
+            verify(actions and actions<=enabled[s],"Abstract action lacks an available refinement")
+            lifted.update(actions)
+            for a in actions:
+                edge=physical[s,a]
+                verify(edge["after"] in scope and {alpha[edge["after"]]}==set(k["targets"]),
+                       "Intervention successor image differs from the recorded quotient")
+                # Each concrete edge has both a model and confirmed event dependencies.
+                reads={x for x in edge.get("reads",()) if x in sequence and sequence[x]<=sequence[cutoff]}
+                if not reads:
+                    return None
+                evidence.update(reads)
+        verify(lifted==enabled[s] and not any(a[0] not in row["actions"] for a in lifted),
+               "Abstract action coverage lost a concrete refinement")
+    return {"states":len(scope),"classes":len(high),"outside":len(domain["outside"]),
+            "open_edges":sum(r.get("reason")=="open_successor" for r in domain["boundary"]),
+            "reads":sorted(evidence),"versions":domain["versions"]}
+
+
+def inspect_plans(public, sequence, state):
+    from tests.bench.v14_program_process import read,verify
+    from scripts.check_v13_process import public_response
+    failed={}
+    for ref in sequence:
+        event=read(public/"events"/(ref+".json"))
+        action=event["action"]
+        if not action["id"]:
+            continue
+        name=event["command_ref"]+".json"
+        decision=read(public/"decisions"/name)
+        note=decision.get("policy") or {}
+        path=public/"plans"/name
+        if not path.is_file() and note.get("operation") not in ("test_control_abstraction","test_joint_interface"):
+            continue
+        before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))
+        after=public_response(public,event)
+        result=read(public/"checks"/name)
+        if path.is_file():
+            plan=read(path)
+            verify(plan["before_ref"]==event["before_ref"],"Plan uses another public prefix")
+            proof=check_task_mapping(plan,before,sequence,event["before_ref"])
+            if proof and proof["reads"]:
+                point=dict(event=ref,**proof)
+                state.record("P33","nonempty",point); state.record("P33","query_equivalence",point)
+                state.record("I14","enumerated_states",point)
+                if proof["open_edges"]:
+                    state.record("I14","open_edge",point)
+                for prior in plan["abstraction"]["refined_with"]:
+                    if prior in failed and prior in proof["versions"] and failed[prior]["separator"]:
+                        state.record("P33","index_revision",dict(point,change=prior))
+                steps=plan["steps"]
+                if steps and note.get("operation")=="freeze_observed_goal_policy" and note["status"]=="ready":
+                    cmd=[action["id"],action.get("x",-1),action.get("y",-1)]
+                    if steps[0]["action"]==cmd and steps[0]["before"]==1:
+                        state.record("I14","guarded_plan",point)
+                        snapshots={s["id"]:s for s in plan["states"]}
+                        target=snapshots[steps[0]["after"]]
+                        feedback=result.get("policy") or {}
+                        if feedback.get("feedback") in ("supported","achieved") and target["frame_sha256"]==frame_digest(after["frame"][-1]):
+                            state.record("I14","rebound",point);state.record("I14","confirmed_steps",point)
+        row=result.get("abstraction_feedback") or {}
+        if note.get("operation")!="test_control_abstraction" or note.get("phase")!="intervention" or not row:
+            continue
+        comparisons=note["comparisons"]
+        verify(row["comparisons"]==comparisons and row["question"]==note["question"] and row["event"]==ref
+               and row["before"]==frame_digest(before["frame"][-1]) and row["after"]==frame_digest(after["frame"][-1])
+               and row["command"]==[action["id"],action.get("x",-1),action.get("y",-1)],
+               "Abstract experiment was graded under a different intervention")
+        source=comparisons[0]; history=[]; cursor=event["before_ref"]
+        while cursor and len(history)<len(source["history"]):
+            previous=read(public/"events"/(cursor+".json"))
+            if not previous["action"]["id"]:
+                break
+            history.append(previous["action"]["id"]); cursor=previous["before_ref"]
+        matched=source["before"]==row["before"] and list(reversed(history))==source["history"]
+        expect=["unknown" if not matched or r["domain"]!="proven" else "compatible" if row["after"] in r["frames"]
+                else "counterexample" if r["complete"] else "unknown" for r in comparisons]
+        verify(row["verdicts"]==expect,"Held-out public observation disagrees with abstraction feedback")
+        events=note.get("event_reads") or []
+        if not events or not all(e in sequence and sequence[e]<sequence[ref] for e in events):
+            continue
+        point={"event":ref,"question":note["question"],"sources":events,"verdicts":expect}
+        if matched and len(comparisons)>=2 and comparisons[0]["history"]!=comparisons[1]["history"] and set(comparisons[0]["frames"])!=set(comparisons[1]["frames"]):
+            state.record("P33","history_similarity",point)
+        if row["status"]=="resolved" and "counterexample" in expect and "unknown" not in expect:
+            state.record("P33","heldout_counterexample",point); failed[ref]=row
+
+
+def macro_publications(public,sequence):
+    from tests.bench.v14_program_process import read,verify
+    activations={}
+    identity=public/"source-identity.json"
+    worker=(read(identity).get("learning_build") or {}).get("worker") if identity.is_file() else None
+    for path in (public/"learning").glob("job-*/program-publication.json"):
+        item=read(path); job=path.parent; pub=item["publication"]
+        bundle_file=public/"publication"/(pub+".json")
+        manifest_file=job/"input/manifest.json"
+        sources=job/"sequence-corpus.json"
+        if not bundle_file.is_file() or not sources.is_file() or not manifest_file.is_file():
+            continue
+        bundle,manifest,corpus=read(bundle_file),read(manifest_file),read(sources)
+        verify(sha256(bundle_file.read_bytes()).hexdigest()==pub and
+               sha256(manifest_file.read_bytes()).hexdigest()==item["input_sha256"]==bundle["input_sha256"]
+               and bundle["source_programs"]==corpus["programs"],"Program publication lost its frozen corpus")
+        engine=manifest["engine_pin"]
+        native=False
+        summary_file=job/"output/learning-summary.json"
+        round_path=job/"output"/f'round-{bundle["round_index"]:06d}'/"result.json"
+        if worker and summary_file.is_file() and round_path.is_file():
+            summary=read(summary_file); round_=read(round_path)
+            native=(engine==bundle["engine_pin"] and summary["input_sha256"]==item["input_sha256"] and
+                    all(engine[k]==worker[k]==summary["scope_refs"][k.removesuffix("_sha256")]
+                        for k in ("binary_sha256","build_sha256")) and
+                    round_.get("round_index")==bundle["round_index"] and
+                    read(job/"input"/manifest["programs_file"]["path"])==corpus["programs"])
+        calls={(c["definition_ref"],c["program_index"]) for c in bundle["calls"]}
+        for row in item.get("relation_contracts",()):
+            c=row["contract"]; key_=(pub,row["definition"],tuple(c["source_events"]))
+            if not set(key_[2])<=sequence.keys() or item["available_after"] not in sequence:
+                continue
+            for i,scope in enumerate(corpus["scopes"]):
+                if (row["definition"],i) not in calls:
+                    continue
+                tokens=scope["events"]
+                if not any(tuple(tokens[k:k+len(key_[2])])==key_[2] for k in range(len(tokens))):
+                    continue
+                for source in scope["steps"]:
+                    if source["event_ref"] not in key_[2]:
+                        continue
+                    original=read(public/"events"/(source["event_ref"]+".json"))
+                    verify(original["action"]==source["action"] and original["before_ref"]==source["before_ref"],
+                           "Parameter source interval refers to a different original command")
+                activations[key_]=(c,item["available_after"],native,item["input_sha256"])
+                break
+    return activations
+
+
+def macro_port_witness(domain,claim,before,after,pred,action):
+    from scripts.v14_public_validation import has_public_component
+    from tests.bench.v14_numeric_process import components,scoped_read
+    name=domain["effect"]; kind=name.split("-",1)[0]
+    raw=claim["raw_value"]
+    if raw is None or claim["binding"]!="observed" or claim["result"] not in ("supported","refuted"):
+        return None
+    role=domain["role"]
+    if kind in ("translation","pigment") and isinstance(role,list):
+        cells={tuple(x) for x in role}
+        if not cells or not has_public_component(before,cells):
+            return None
+        if kind=="translation" and isinstance(raw,list) and len(raw)==2:
+            new={(x+raw[0],y+raw[1],color) for x,y,color in cells}
+        elif kind=="pigment" and type(raw) is int:
+            new={(x,y,raw) for x,y,color in cells}
+        else:
+            return None
+        if not has_public_component(after,new) or new!=cells and (
+                has_public_component(before,new) or has_public_component(after,cells)):
+            return None
+        return sorted(map(list,new))
+    if kind in ("count","measurement") and isinstance(role,dict):
+        scopes=[v for k,v in pred["predicted_values"].items() if k.startswith("numeric-scope-") and
+                v["family"]==kind and v["instance"]==role["instance"]]
+        if not scopes:
+            return None
+        value,members=scoped_read(scopes[0],before,components(before))
+        result,groups=scoped_read(scopes[0],after,components(after))
+        field="count" if kind=="count" else "value"
+        if result!=raw or value!=role[field]:
+            return None
+        out={"instance":role["instance"],field:result}
+        if kind=="count":
+            out["support"]=sorted([[x,y,after[y][x]] for group in groups for x,y in group])
+        return out
+    return None
+
+
+def inspect_macros(public,sequence,state):
+    from tests.bench.v14_program_process import read, verify
+    from scripts.check_v13_process import public_response
+    programs=macro_publications(public,sequence)
+    if not programs:
+        return
+    closures=defaultdict(dict); repairs={}; observations={}
+    for ref in sequence:
+        event=read(public/"events"/(ref+".json"))
+        if not event["action"]["id"]:
+            continue
+        name=event["command_ref"]+".json"
+        dec=read(public/"decisions"/name); call=dec.get("program") or {}
+        identity=(call.get("publication"),call.get("definition"),tuple(call.get("training_events",())))
+        if identity not in programs:
+            continue
+        contract,cutoff,native,input_sha=programs[identity]
+        if cutoff!=call.get("available_after") or any(sequence[r]>=sequence[ref] for r in (*identity[2],cutoff)):
+            continue
+        check=read(public/"checks"/name); settled=check.get("program") or {}
+        verify(all(settled.get(k)==call[k] for k in ("publication","definition","index","training_events"))
+               and event["action"]==dec["action"],"Confirmed program refers to another application")
+        proof={"publication":identity[0],"definition":identity[1],"event":ref,"input_sha256":input_sha}
+        for tag in ("corpus","published","adopted"):
+            state.record("P36",tag,proof)
+        if native:
+            state.record("P36","native_search",proof)
+        params=call.get("parameter_binding"); binding=settled.get("confirmed_bindings")
+        if not params or not binding or not contract.get("parameters"):
+            continue
+        stage=call["index"]
+        verify(binding["step"]==params["stage"]==stage and binding["event"]==ref and
+               binding["before"]==event["before_ref"] and binding["interface"]==params["interface"],
+               "Program cursor settled another local interface")
+        token=call["service_question"]
+        verify(token[:2]==list(identity[:2]) and token[3]==stage,"Mixed program use identity")
+        invocation=token[2] or semantic_digest([identity[0],identity[1],ref])
+        previous=closures.get(invocation,{})
+        paramspec=contract["parameters"][stage-1]
+        symbol=paramspec["action"]["variable"]
+        cmd=event["action"]
+        verify((params["inputs"][symbol]["value"] if symbol else paramspec["action"]["literal"])==cmd["id"],
+               "Published action binding differs from the dispatched command")
+        for variable,row in params["inputs"].items():
+            if row.get("kind")=="step_output":
+                verify(variable in previous and previous[variable]==row and row["event"] in sequence and
+                       sequence[row["event"]]<sequence[ref],"A local output escaped its confirmed invocation")
+        if previous and any(row.get("kind")=="step_output" for row in params["inputs"].values()):
+            state.record("P36","local_variable",dict(proof,invocation=invocation))
+        before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
+        after=public_response(public,event)["frame"][-1]
+        pred=read(public/"predictions"/name)
+        claims={c["port"]:c for c in settled["query_judgments"]}
+        known={}; contradictions=set(); fresh=set()
+        verify(set(claims)=={d["port"] for d in params["domains"]},"A program port disappeared in feedback")
+        for domain in params["domains"]:
+            n=domain["port"]; claim=claims[n]
+            verify(claim["before"]==binding["before"] and claim["event"]==ref and
+                   (claim["query"]==domain["effect"] or claim["query"].endswith("-"+domain["effect"])),
+                   "Program port ceased to refer to its scoped query")
+            raw=macro_port_witness(domain,claim,before,after,pred,cmd)
+            syntax=paramspec["ports"][n-1]
+            for token,value in zip(syntax,domain["reading"],strict=True):
+                var=token["variable"]; bound=(params["inputs"]|params["outputs"]).get(var)
+                verify((bound and (bound["sort"],bound["value"])==(token["sort"],value)) if var else
+                       value==token["literal"],"A shared formal parameter changed type or operand")
+            if raw is None:
+                continue
+            verify((claim["result"]=="supported")==(claim["raw_value"]==claim["expected"]),"Misgraded program postcondition")
+            if claim["result"]=="supported":
+                known[n]=raw
+            else:
+                contradictions.add(claim["query"])
+        if known:
+            state.record("P36","binding",proof)
+            state.record("P36","step_control",proof)
+        for var,row in binding["substitution"].items():
+            if row.get("kind")=="step_output" and row["event"]==ref:
+                port=row["port"]
+                verify(str(port) in binding["verified_outputs"] and claims[port]["result"]=="supported"
+                       and claims[port]["binding"]=="observed","Step output bound without its observed port")
+                if port not in known:
+                    continue
+                verify(binding["verified_outputs"][str(port)]==known[port],"Assigned role differs from original poststate")
+                if var in params["outputs"]:
+                    verify(row["value"]==claims[port]["raw_value"],"Assigned scalar differs from its public output")
+                else:
+                    verify(row["value"]==known[port],"Assigned role differs from its public output")
+                fresh.add(var)
+        closures[invocation]=dict(binding["substitution"])
+        if fresh:
+            state.record("P36","qualified_output",proof)
+        evidence=observations.setdefault(identity[:2],set())
+        if native and fresh and known:
+            evidence.add("qualified")
+        if call.get("interface_read") and (repair:=settled.get("repaired_interface")):
+            inherited=call["interface_read"]; key_=(identity[:2],repair["interface"],repair["version"])
+            if (key_ in repairs and repairs[key_]!=invocation and ref not in inherited["reads"] and
+                    repair["interface"]==inherited["interface"] and repair["version"]==inherited["version"] and
+                    repair["event"]==ref and inherited["ready"] and all(n in known for n in claims)):
+                state.record("P36","subsequent_use",proof)
+                if native and "qualified" in evidence and previous and fresh:
+                    state.record("P36","same_program_chain",dict(proof,revision=key_[2],invocation=invocation))
+        gap=settled.get("interface_revision")
+        if gap and contradictions and set(gap["rejected_queries"])>=contradictions and ref in gap["failures"]:
+            verify(gap["step"]==stage and ref in gap["reads"],"Revised interface lacks its original failed outcome")
+            repairs[identity[:2],gap["interface"],gap["version"]]=invocation
+            state.record("P36","revision",dict(proof,rejected=sorted(contradictions)))
+
+
+def inspect_construction_triggers(public,sequence,uses,state):
+    """Link each prospective definition use to the source port that its body reconstructs."""
+    from tests.bench.v14_program_process import read,verify
+    from scripts.check_v13_process import public_response
+    from tests.bench.v14_numeric_process import construction_sources,unpack_term
+    if not uses:
+        return
+    lib=public/"publication"
+    defs,known=construction_sources(public)
+    record=read(lib/("construction-"+read(lib/"current.json")["construction"]+".json"))
+    for use in uses:
+        definition=use["definition"]; sources=use["sources"]
+        if sources not in known.get(definition,()) or any(sequence[s]>=sequence[use["event"]] for s in sources):
+            continue
+        for row in record["evidence"]:
+            if row["stable_id"]!=definition or row["events"]!=sources:
+                continue
+            expanded=[unpack_term(term,defs) for term in row["inputs"]]
+            ops={t.split(" ",1)[0] for t in expanded}
+            proof=dict(use,origin_ports=row["ports"])
+            if len(expanded)>1 and len(ops)==1:
+                state.record("P25","repeated_expression",proof)
+            for source,port in zip(sources,row["ports"],strict=True):
+                event=read(public/"events"/(source+".json"))
+                before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
+                after=public_response(public,event)["frame"][-1]
+                cmd=event["command_ref"]+".json"
+                check=read(public/"checks"/cmd); decision=read(public/"decisions"/cmd)
+                observed=check.get("evidence") or {}
+                if not observed or len(before)!=len(after) or len(before[0])!=len(after[0]):
+                    continue
+                source_effects=observed["effects"]
+                effects=source_effects if port==0 else source_effects[port-1:port]
+                if not effects:
+                    continue
+                footprints=[]
+                for effect in effects:
+                    loci={tuple(c[:2]) for c in effect["changed"]}
+                    footprints.append({(x,y) for x,y in loci if 0<=y<len(before) and 0<=x<len(before[0])
+                                       and before[y][x]!=after[y][x]})
+                changed=set().union(*footprints)
+                if not changed:
+                    continue
+                if port==0 and len(footprints)>1 and all(footprints) and len({frozenset(f) for f in footprints})>1:
+                    state.record("P25","co_change",dict(proof,source=source))
+                if not port:
+                    continue
+                effect=effects[0]
+                if effect["family"]=="count" and effect["context"].get("before_count")!=effect["context"].get("after_count"):
+                    coords={tuple(c[:2]) for c in effect["before"]}^{tuple(c[:2]) for c in effect["after"]}
+                    if coords&changed:
+                        state.record("P25","new_set",dict(proof,source=source))
+                # A conflict or designed experiment must concern this port. An
+                # incidental remote residual in the same action is insufficient.
+                declarations={q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("query_ref")}
+                answers=check.get("effect_query_checks",())
+                source_ports={r["query_ref"] for r in answers if r.get("query_ref") in declarations
+                    and declarations[r["query_ref"]]["channel"].startswith(effect["family"]+"-")
+                    and declarations[r["query_ref"]].get("operand")==effect["before"] and r.get("observable")}
+                for r in answers:
+                    if r.get("query_ref") in source_ports and r.get("status")=="refuted":
+                        state.record("P25","conflict",dict(proof,source=source,failed_source_query=r["query_ref"]))
+                settled=(check.get("question_settlement") or {}).get("questions",())
+                if any(r.get("reason")=="distinguished_predictions" and source_ports.intersection(r.get("queries",())) for r in settled):
+                    state.record("P25","distinction",dict(proof,source=source))
+                # A former unexplained region must specifically appear as a
+                # construction source, then become explained by the selected port.
+                for gap in row.get("residual_sources",()):
+                    evt=gap.get("event")
+                    if evt not in sequence or sequence[evt]>=sequence[source] or gap.get("port")!=port:
+                        continue
+                    earlier=read(public/"events"/(evt+".json"))
+                    old=read(public/"checks"/(earlier["command_ref"]+".json"))
+                    old_residual={tuple(x) for x in old["evidence"]["residual"]}
+                    witness={tuple(x) for x in gap["points"]}
+                    verify(witness and witness<=old_residual,"Residual-triggered expression refers to another region")
+                    if witness<=changed:
+                        state.record("P25","residual",dict(proof,source=source,residual=evt))
+
+
+def replay_recorded_task(path):
+    """Grade an offline finite observation map using the original input trees in its receipt."""
+    from pathlib import Path
+    from tests.bench.v14_program_process import read,verify
+    from scripts.check_v13_process import public_response,check_command_binding
+    report=read(path); model=report["model"]; events={}; visible={}
+    states={s["id"]:s for s in model["states"]}
+    for original in map(Path,report["inputs"]):
+        source=read(original/"arc-source.json")
+        catalog=read(Path(__file__).resolve().parents[2]/"config/official-public25-sources.json")
+        pin=catalog["games"][source["game_id"]]
+        verify(source["catalog_sha256"]==catalog["catalog_sha256"] and source["environment"]=="official_offline_http"
+               and source["game_source_sha256"]==pin["source_sha256"] and source["metadata_sha256"]==pin["metadata_sha256"],
+               "The task replay does not come from the original public edition")
+        for ref,row in states.items():
+            file=original/"events"/(ref+".json")
+            if not file.is_file():
+                continue
+            e=read(file); check_command_binding(original,e,source["game_id"]); obs=public_response(original,e)
+            label=semantic_digest([obs["game_id"],obs["levels_completed"],obs["state"],sorted(obs["available_actions"])])
+            verify(row["frame_sha256"]==frame_digest(obs["frame"][-1]) and row["observation"]==label
+                   and row["actions"]==sorted(obs["available_actions"]),"Wrong original state in finite quotient")
+            events[ref]=e; visible[ref]=obs
+    verify(events.keys()==states.keys(),"A finite observation state lacks an original receipt")
+    for row in model["edges"]:
+        a,b=row["before"],row["after"]; action=events[b]["action"]
+        verify(events[b]["before_ref"]==a and row["action"]==[action["id"],action.get("x",-1),action.get("y",-1)] and
+               row["reads"]==[a,b],"Finite model contains an unconfirmed intervention or destination")
+    seq={k:v["sequence"] for k,v in events.items()}
+    return check_task_mapping(model,visible[model["root"]],seq,max(seq,key=seq.get))
+
+
+if __name__=="__main__":
+    import argparse
+    from pathlib import Path
+    parser=argparse.ArgumentParser(description="Independently check a recorded original finite task abstraction")
+    parser.add_argument("finite_task_receipt", type=Path)
+    args=parser.parse_args()
+    print(json.dumps(replay_recorded_task(args.finite_task_receipt),ensure_ascii=False))

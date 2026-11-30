@@ -10,6 +10,8 @@ function audit_recorded_history(paths,destination,host,limit)
     worker=T.ComputeWorker(Cmd([host,"-I","-m","tddesc_compute.worker"]))
     scores=NamedTuple[]
     artifacts=NamedTuple[]
+    proposals=NamedTuple[]
+    resumed=String[]
     try
         T.declare_compute_backend!(worker,"history","cvc5",["learn_history"])
         for (attempt,ep) in enumerate(prefixes)
@@ -20,8 +22,22 @@ function audit_recorded_history(paths,destination,host,limit)
                     continue
                 end
                 context=T.relation_context(before.observation)
+                view=T.history_experiment(memory,agenda,context,before.observation.levels_completed;before_ref=before.event["event_id"])
+                if !isnothing(view) && !isempty(view.next_tests)
+                    decision=T.read_json(joinpath(paths[attempt],"decisions",after.event["command_ref"]*".json"))
+                    ranked=[(;action=c["action"]) for c in get(decision,"candidates",[]) if haskey(c,"action")]
+                    for offer in T.history_test_proposals(view,(;ranked))
+                        @assert all(r->startswith(r,"e-"),offer.reads) && offer.obligation.history.scope ∉ offer.reads
+                        push!(proposals,(;before=before.event["event_id"],actual=after.observation.action,offer.action,
+                            offer.obligation.history.ticket,offer.obligation.baseline))
+                    end
+                end
                 p=T.freeze_history_prediction(memory,agenda,context,after.observation.action,before.event["event_id"],
                     after.event["command_ref"];provenance="ordered_recorded_recomputation")
+                if !isnothing(p)
+                    T.atomic_json(T.store_path(store,"decisions",after.event["command_ref"]*"-"*after.event["event_id"]*".json"),
+                        (;format="recorded-history-before/v1",history_prediction=p))
+                end
                 T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
                 score=T.settle_history_prediction!(memory,store,p,agenda;event=after.event)
                 if !isnothing(score)
@@ -29,6 +45,12 @@ function audit_recorded_history(paths,destination,host,limit)
                     push!(scores,score)
                 end
                 T.observe_response!(memory,agenda)
+                if isempty(resumed) && !isempty(memory.history.future_tests)
+                    restored=T.ResponseLearning()
+                    T.restore_response_artifacts!(restored,store,agenda,worker;refs=T.response_artifact_refs(memory))
+                    @assert restored.history.future_tests==memory.history.future_tests
+                    append!(resumed,keys(restored.history.future_tests))
+                end
             end
             cut=T.relation_ref(last(agenda.samples))
             T.request_history_model!(memory,worker,agenda,cut,4;priority=true)
@@ -54,7 +76,7 @@ function audit_recorded_history(paths,destination,host,limit)
             end
         end
         @assert !isempty(artifacts)
-        report=(;sources=paths,games=length(paths),ordinary=length(agenda.samples),artifacts,scores,
+        report=(;sources=paths,games=length(paths),ordinary=length(agenda.samples),artifacts,scores,proposals,resumed,
             provenance="ordered_recorded_recomputation")
         T.atomic_json(T.store_path(store,"readback.json"),report)
         return report

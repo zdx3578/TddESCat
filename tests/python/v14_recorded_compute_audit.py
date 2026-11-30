@@ -9,7 +9,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/"python/src")]
 from tests.bench.v14_computation_process import (
-    authenticated, circuit_observation, class_cells, close, enumerated, historical_output,
+    authenticated, check_frozen_future_tests, circuit_observation, class_cells, close, enumerated, historical_output,
     history_matrix, load, numerical_journal, raw_class,
 )
 
@@ -58,11 +58,25 @@ def audit(path,histories):
             if extra:
                 break
     history=[]
+    measured_future=[]
     for archive in histories:
         ref=load(archive/"readback.json")
         rows={}
         for source in ref["sources"]:
             rows.update(authenticated(Path(source))[0])
+        def model_blob(key):
+            raw=(archive/"blobs"/key).read_bytes()
+            assert hashlib.sha256(raw).hexdigest()==key
+            return json.loads(raw)
+        def decision(eid):
+            return load(archive/"decisions"/(rows[eid][0]["command_ref"]+"-"+eid+".json"))["history_prediction"]
+        for feedback in ref["scores"]:
+            if not feedback.get("future_tests"):
+                continue
+            eid=feedback["snapshot"]
+            frozen=decision(eid)
+            assert frozen["provenance"]=="ordered_recorded_recomputation" and feedback["prediction"]==frozen["digest"]
+            measured_future.extend(check_frozen_future_tests(rows,eid,frozen,feedback,model_blob,decision))
         for f in sorted((archive/"learning/histories").glob("*.json")):
             h=load(f)
             assert all(s["event"] in rows for ep in h["episodes"] for s in ep["steps"])
@@ -75,7 +89,8 @@ def audit(path,histories):
                         assert "scopes" not in h
             history.append({"source":str(archive),"cutoff":h["snapshot"],"raw_outputs_reproduced":verified,"spectrum":history_matrix(h)})
     return {"source":str(public),"qualification":"ordered_recorded_recomputation","forecasts":forecasts,
-            "posterior_enumerated":extra,"real_journal":numerical_journal(path,blob,ledger),"histories":history}
+            "posterior_enumerated":extra,"real_journal":numerical_journal(path,blob,ledger),"histories":history,
+            "future_test_feedback":measured_future}
 
 
 if __name__=="__main__":

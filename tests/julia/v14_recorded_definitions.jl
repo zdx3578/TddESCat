@@ -2,7 +2,7 @@
 # content, then use them on a disjoint later part of the same original prefix.
 include("v14_recorded_click_programs.jl")
 
-function recorded_definitions(public,train_count,total,catalog;native=false,log=nothing)
+function recorded_definitions(public,train_count,total,catalog;native=false,log=nothing,output=nothing)
     game,entries=confirmed_prefix(public,total,catalog)
     pairs=[(a,b) for (a,b) in zip(entries,Iterators.drop(entries,1)) if b.observation.action["id"]!=0]
     train=pairs[1:train_count]
@@ -148,15 +148,15 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
             one=T.relation_corpus([pair];library=restored.snapshot,previous_signature=restored.signature,
                 prior_constructions=restored.evidence,observations=knowledge.observations)
             input=joinpath(directory,"input")
-            output=mkdir(joinpath(directory,"output"))
+            worker_output=mkdir(joinpath(directory,"output"))
             repo=normpath(joinpath(@__DIR__,"../.."))
             manifest=T.freeze_stitch_job(input,"original-definition-reuse",event,restored.snapshot,one.signature,
                 one.programs,one.origins,one.slots;repo_root=repo,config_path=joinpath(repo,"config/stitch.toml"),
                 input_scope_complete=one.complete,intent="effect",consumer="joint-mechanisms",obligation_refs=[event])
             @assert T.stitch_input(input,manifest,"origins")==one.origins
             tool=joinpath(repo,"target/release/tddesc-stitch")
-            run(pipeline(Cmd([tool,"--manifest",joinpath(input,"manifest.json"),"--output",output]);stdout=devnull))
-            verified=T.read_stitch_rounds(input,output)
+            run(pipeline(Cmd([tool,"--manifest",joinpath(input,"manifest.json") ,"--output",worker_output]);stdout=devnull))
+            verified=T.read_stitch_rounds(input,worker_output)
             @assert verified.origins==one.origins && verified.text==one.programs
             native_rounds=length(verified.verified)
             @assert native_rounds>0
@@ -164,6 +164,16 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
             published=T.read_published_stitch(directory;publication=id)
             @assert published.bundle["source_programs"]==one.programs && T.current_learning_library(directory).ref==reopened.ref
             T.read_joint_mechanisms(published,one,[pair])
+        end
+        if !isnothing(output)
+            root=joinpath(output,game)
+            publication=mkpath(joinpath(root,"publication"))
+            for name in ["current.json","construction-"*reopened.ref*".json"]
+                cp(joinpath(directory,name),joinpath(publication,name);force=true)
+            end
+            for (name,batch) in (("train",firstbatch),("heldout",later))
+                T.atomic_json(joinpath(root,"learning",name,"observations.json"),(;batch.bindings))
+            end
         end
         return (;game,receipts=length(pairs),train=train_count,registered=length(earlier),activated=length(activated),
             heldout_calls=length(calls),called_events=length(unique(r.event for r in calls)),
@@ -179,11 +189,12 @@ if abspath(PROGRAM_FILE)==@__FILE__
     native=!isempty(ARGS) && first(ARGS)=="--native-worker"
     native && popfirst!(ARGS)
     file=!isempty(ARGS) && first(ARGS)=="--query-log" ? (popfirst!(ARGS); popfirst!(ARGS)) : nothing
+    output=!isempty(ARGS) && first(ARGS)=="--output" ? (popfirst!(ARGS); abspath(popfirst!(ARGS))) : nothing
     log=isnothing(file) ? nothing : open(file,"w")
     length(ARGS)>=3 || error("Provide a training size, total size and original public session directories")
     catalog=T.read_json(normpath(joinpath(@__DIR__,"../../config/official-public25-sources.json")))
     for path in ARGS[3:end]
-        println(T.JSON.json(recorded_definitions(abspath(path),parse(Int,ARGS[1]),parse(Int,ARGS[2]),catalog;native,log)))
+        println(T.JSON.json(recorded_definitions(abspath(path),parse(Int,ARGS[1]),parse(Int,ARGS[2]),catalog;native,log,output)))
         flush(stdout)
     end
     isnothing(log) || close(log)

@@ -1054,7 +1054,7 @@ end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing)
-    offers = NamedTuple[]
+    offers = history_test_proposals(history_model,decision)
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous
@@ -1319,12 +1319,20 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     result = NamedTuple[]
     for id in arbitration.served
-        p = only(unique((;p.question,p.source,p.subject,p.reason) for p in arbitration.candidates
-            if p.question==id && p.action==item.action && get(p,:ready,true)))
+        p = arbitration.choice.question==id ? arbitration.choice : first(p for p in arbitration.candidates
+            if p.question==id && p.action==item.action && get(p,:ready,true))
         model = if p.source==:circuit && !isnothing(circuit)
             (;kind=:circuit,digest=circuit.digest,model_ref=circuit.model_ref)
         elseif p.reason=="test_history_response" && !isnothing(history)
-            (;kind=:history,digest=history.digest,model_ref=history.model_ref)
+            target=get(something(p.subject[5],(;)),:history,nothing)
+            ticket=isnothing(target) ? nothing : get(target,:ticket,nothing)
+            found=isnothing(ticket) ? nothing : findfirst(t->response_field(t,:id)==ticket,get(history,:future_tests,()))
+            if !isnothing(found)
+                forecast=history.future_tests[found]
+                (;kind=:history,digest=history.digest,model_ref=response_field(forecast,:model_ref),ticket)
+            elseif isnothing(ticket)
+                (;kind=:history,digest=history.digest,model_ref=history.model_ref)
+            end
         end
         references = if p.source == :effect_discrimination
             [q.query_ref for q in declarations if !isnothing(q.holds) && q.definition in p.subject]
@@ -1348,6 +1356,8 @@ function question_result(contract,checks,observations)
     verdicts = Set(verdict(r) for r in rows)
     if source == :frontier && contract.reason == "distinguish_public_frontier"
         return (:resolved,:visited_public_action)
+    elseif source==:experiment && first(first(contract.subject))==:public_parameters
+        return (:resolved,:visited_scheduled_public_binding)
     elseif source==:intervention && contract.reason in ("sample_action_alternative","probe_visible_object","distinguish_uncovered_coordinate")
         return (:resolved,:visited_declared_public_binding)
     elseif source==:circuit
@@ -1366,8 +1376,19 @@ function question_result(contract,checks,observations)
         frozen=get(contract,:model,nothing)
         feedback=get(observations,:history,nothing)
         if !isnothing(frozen) && !isnothing(feedback) && response_field(feedback,:prediction)==frozen.digest
-            history_verdict=response_field(feedback,:verdict)
-            history_verdict in ("supported","refuted") && return (:resolved,:history_prediction_checked)
+            if hasproperty(frozen,:ticket)
+                answers=filter(r->response_field(r,:ticket)==frozen.ticket,
+                    response_field(feedback,:future_tests,()))
+                if !isempty(answers)
+                    answer=only(answers)
+                    status=response_field(answer,:status)
+                    status in ("matched","mismatched") && return (:resolved,:future_test_observed)
+                    return (:pending,status=="continuation" ? :awaiting_next_input : :requires_declared_future_sequence)
+                end
+            else
+                history_verdict=response_field(feedback,:verdict)
+                history_verdict in ("supported","refuted") && return (:resolved,:history_prediction_checked)
+            end
         end
     elseif source == :effect_discrimination || source == :endpoint
         # Two outcomes on different ports can coexist. Only opposing forecasts
@@ -1445,13 +1466,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,service=ServiceRound(),qualify=_->true)
     proposals = NamedTuple[]
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
-                 measure=nothing)
-        q = content_hash(JSON.json([string(source),question]))
+                 measure=nothing,identity=question)
+        q = content_hash(JSON.json([string(source),identity]))
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
-        comparison_scope = frozen_query_ref(string(unit),measure, nothing,nothing,nothing,nothing,:design,-1)
+        comparison_domain=(;unit=string(unit),target=measure)
+        comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
         push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
-            information,unit,comparison_scope,ready=source!=:circuit || information>0))
+            information,unit,comparison_domain,comparison_scope,ready=source!=:circuit || information>0))
     end
     for c in as_offers(circuit)
         isfinite(c.information) && c.information>=0 || continue
@@ -1518,7 +1540,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         ids = sort!(unique(t.key for t in get(task,:transitions,())))
         subject = (task.intent,action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
             get(task,:obligation,nothing))
-        add(source,task.action,string(task.intent),subject;measure=isempty(ids) ? subject : ids,
+        obligation=something(get(task,:obligation,nothing),(;))
+        observed_history=get(obligation,:history,nothing)
+        continuation=isnothing(observed_history) ? nothing : get(observed_history,:ticket,nothing)
+        domain=if !isnothing(continuation)
+            (:future_sequence,continuation)
+        else
+            (task.intent,action_key(task.action),ids,subject[4],
+                [(k,get(obligation,k,nothing)) for k in (:context,:previous_context,:target,:producer,:producers,
+                    :scope,:sought,:relation,:expected,:binding,:region,:step,:first,:next,:action,:failure) if haskey(obligation,k)],
+                isnothing(observed_history) ? nothing : (observed_history.scope,observed_history.state),
+                task.intent in (:probe_partition_binding,:test_delayed_effect) ? get(obligation,:source,get(obligation,:prefix,nothing)) : nothing)
+        end
+        add(source,task.action,string(task.intent),subject;identity=domain,measure=isempty(ids) ? domain : ids,
             control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=get(task,:information,0.0)>0 ||
@@ -1578,7 +1612,6 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     group,choice = select_group(available,ready)
     # These references describe every proposal served by the one public command.
-    sources = unique(p.source for p in group)
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
     without = filter(p->p.source != :effect_comparison,available)
     available_without = intersect(ready,Set(p.question for p in without))
@@ -1602,6 +1635,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
     selected_tickets = Set(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
+    sources = unique(p.source for p in group if p.question in served)
     function lookup(p)
         return isnothing(p) ? nothing : tickets[ticket_key(p)]
     end
@@ -1614,6 +1648,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     intervention_offer = same_action_ticket(intervention_tickets)
     relation_offer = same_action_ticket(relation_tickets)
     experiment_offer = same_action_ticket(experiment_tickets)
+    if !isnothing(experiment_offer)
+        duties=[(;question=q,proposal=experiment_tickets[(q,action_key(choice.action))]) for q in served
+            if haskey(experiment_tickets,(q,action_key(choice.action)))]
+        experiment_offer=merge(experiment_offer,(;duties))
+    end
     frontier_task = same_action_ticket(frontier_tickets)
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,

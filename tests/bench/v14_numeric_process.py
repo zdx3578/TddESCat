@@ -202,7 +202,8 @@ def joint_term(terms):
     return f"(pair {joint_term(terms[:middle])} {joint_term(terms[middle:])})"
 
 
-def grounded_inputs(public):
+def grounded_inputs(public,*,original=None):
+    source=original or public
     by_event=defaultdict(list)
     for path in (public/"learning").glob("*/observations.json"):
         a=load(path)
@@ -210,8 +211,8 @@ def grounded_inputs(public):
             if "role_slots" not in b:
                 continue
             event=b["event_ref"]
-            original=load(public/"events"/(event+".json"))
-            checked=public/"checks"/(original["command_ref"]+".json")
+            original=load(source/"events"/(event+".json"))
+            checked=source/"checks"/(original["command_ref"]+".json")
             if not checked.is_file():
                 continue
             captured=load(checked).get("evidence",{})
@@ -227,7 +228,7 @@ def grounded_inputs(public):
     return by_event
 
 
-def construction_sources(public):
+def construction_sources(public,*,original=None):
     source = public / "publication"
     pointer = source / "current.json"
     if not pointer.is_file() or "construction" not in (head := load(pointer)):
@@ -247,7 +248,7 @@ def construction_sources(public):
             raise ValueError("Definition or its dependencies changed")
         defs[ref] = d
     sources = defaultdict(list)
-    paths = grounded_inputs(public)
+    paths = grounded_inputs(public,original=original)
     for e in record["evidence"]:
         events, ref = e["events"], e["stable_id"]
         if len(events) < 2 or len(set(events)) != len(events):

@@ -261,6 +261,60 @@ function competing_count_domains(rule,output,before,after;groups=nothing)
     return worlds
 end
 
+function numeric_calibration_reads(model)
+    bindings=model.family==:count ? count_exclusions(model.count_domain,model.template) :
+        isnothing(model.measurement) ? () : (model.measurement,)
+    return String[ref for b in bindings for ref in (b.face.source,b.calibrated_at)]
+end
+
+"""Propose the observable discrete count under a newly witnessed display boundary."""
+function revised_count_scopes(rule,trial,meters,pre,post;known=(),witnesses=Dict())
+    rule.action_id==trial.action["id"] && !isempty(meters) || return JointMechanism[]
+    output=trial.effects
+    isnothing(output) && return JointMechanism[]
+    any(k->haskey(output.public_delta,k),("object_boundary","levels_completed")) && return JointMechanism[]
+    if rule.action_id==6
+        binding=transition_binding(trial.action,pre)
+        (isnothing(rule.click) || isnothing(binding) || binding.profile!=click_profile(rule.click.support,rule.click.point)) &&
+            return JointMechanism[]
+    end
+    sample=trial.sample
+    worlds=JointMechanism[]
+    for (slot,model) in enumerate(rule.effects)
+        model.family==:count || continue
+        template=model.template
+        existing=count_exclusions(model.count_domain,template)
+        prior=Set(meter_identity.(existing))
+        observed=get!(witnesses,Tuple(template)) do
+            filter(count_exclusions(CountDomain(meters),template)) do binding
+                meter_identity(binding) ∉ output.uncertain_meters &&
+                    !isnothing(read_meter(sample.before,binding)) && !isnothing(read_meter(sample.after,binding)) &&
+                    any(s->shape_template(s)==template && in_display(s,binding),Iterators.flatten((pre,post)))
+            end
+        end
+        introduced=filter(b->meter_identity(b) ∉ prior,observed)
+        isempty(introduced) && continue
+        domain=CountDomain(sort!([existing;introduced];by=meter_identity))
+        identity=count_domain_ref(domain,template)
+        id="domain-refinement-"*semantic_hash([rule.id,slot,identity])
+        id in known && continue
+        next=EffectModel(:count,template,nothing,Int[],model.visibility,false,nothing,domain)
+        a=numeric_operand(next,sample.before,pre,meters)
+        b=numeric_operand(next,sample.after,post,meters)
+        (isnothing(a) || isnothing(b)) && continue
+        push!(next.values,b.value-a.value)
+        push!(next.readings,(before=a.value,after=b.value,event=sample.event_id))
+        state=bound_numeric_state(a.value,:count,sample.before,pre,a.members,trial.action;
+            meters,history=sample.previous_actions)
+        observe_numeric!(next.numeric,sample.event_id,a.value,b.value,state;
+            reads=unique([rule.training_event;sample.before_id;sample.event_id;numeric_calibration_reads(next)]))
+        click=isnothing(rule.click) ? nothing : ClickBinding(rule.click.support,rule.click.point,false,[nothing])
+        push!(worlds,JointMechanism(id,rule.action_id,[next],String[],sample.event_id,
+            Pixel[],Pixel[],UInt8[],rule.id,nothing,click))
+    end
+    return worlds
+end
+
 # The action may leave a calibrated display unchanged. Such an endpoint is
 # evidence only when the same binding is readable over the recorded receipt.
 function observed_meter_transition(trial, instance)
@@ -314,7 +368,7 @@ function numeric_read_contract(model,part)
         state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
 end
 
-function numeric_training_row(model,trial;language=model.numeric.role_language)
+function numeric_training_row(model,trial;language=model.numeric.role_language,scope_witness=false)
     output = trial.effects
     isnothing(output) && return nothing
     sample=trial.sample
@@ -339,7 +393,7 @@ function numeric_training_row(model,trial;language=model.numeric.role_language)
         if length(changed)==1 && local_output_observed(output,only(changed))
             c = only(changed).context
             c.before_count==x ? c.after_count : nothing
-        elseif model.count_domain.include_displays || isempty(changed) && isempty(output.residual) && isempty(output.alternatives) && output.complete
+        elseif model.count_domain.include_displays || scope_witness || isempty(changed) && isempty(output.residual) && isempty(output.alternatives) && output.complete
             post = numeric_operand(model,sample.after,public_components(sample.after),meters)
             isnothing(post) ? nothing : post.value
         end
@@ -373,10 +427,16 @@ function refine_measurement_scope(rule,trials;work=1,language=nothing)
         readings=copy(model.readings)
         capacity=isnothing(model.measurement) ? nothing : meter_length(model.measurement.face.box)
         for trial in pending
-            row=numeric_training_row(model,trial;language=f.role_language)
+            row=numeric_training_row(model,trial;language=f.role_language,
+                scope_witness=startswith(rule.id,"domain-refinement-") && trial.sample.event_id==rule.training_event)
             isnothing(row) && continue
             event=trial.sample.event_id
-            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads=[trial.sample.before_id,event])
+            reads=unique([trial.sample.before_id;event;numeric_calibration_reads(model)])
+            if startswith(rule.id,"domain-refinement-") && event==rule.training_event
+                old=get(model.numeric.rows,event,nothing)
+                isnothing(old) || union!(reads,old.reads)
+            end
+            observe_numeric!(f,event,row.before,row.after,row.state;capacity,reads)
             idx=findfirst(r->r.event==event,readings)
             if !isnothing(row.before) && !isnothing(row.after)
                 measured=(before=row.before,after=row.after,event)

@@ -370,7 +370,17 @@ def supervisor_liveness(public, state, *, recovery):
             directory.mkdir(mode=0o700, exist_ok=True)
             commands = sorted((public / "commands").glob("*.json"))
             last = json.loads(public_bytes(public,commands[-1])) if commands else {}
+            original_events=[]
+            for path in sorted((public/"events").glob("*.json")):
+                raw=public_bytes(public,path)
+                e=json.loads(raw)
+                original_events.append({"sequence":e["sequence"],"event":e["event_id"],"command":e["command_ref"],
+                                        "response":e["response_blob"],"descriptor_sha256":sha256(raw).hexdigest()})
+            original_events.sort(key=lambda r:r["sequence"])
+            head=public/"learning/cognitive-current.json"
+            parent=json.loads(public_bytes(public,head))["manifest"] if head.exists() else None
             record = {"resume_id":stamp,"interrupted":state["interrupted_supervision"],
+                      "cognitive_before":parent,"confirmed_before":original_events,
                       "supervisor":state["supervisor_pid"],"config_sha256":frozen["config_sha256"],
                       "native_access_sha256":sha256(public_bytes(public,public/"native-access.json")).hexdigest(),
                       "last_command":last.get("command_id"),"last_completion":last.get("completion")}

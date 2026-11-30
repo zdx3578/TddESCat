@@ -66,7 +66,15 @@ function audit_task_scope(paths,limit)
     @assert !isnothing(solved.policy) && T.finite_policy_certificate(model,solved.policy,roots,goals)
     @assert solved.backend=="validated_quotient"
     @assert all(s->solved.policy.action in enabled[s],roots)
-    return (;inputs=paths,events=length(states),roots=sort!(collect(roots)),goals=sort!(collect(goals)),
+    entries=Dict(key(e)=>e for episode in episodes for e in episode)
+    labels=Dict(o=>(;observation=o) for values in Base.values(obs) for o in values)
+    record=(;abstraction=T.public_mapping_record(view,labels,String[];observation_query="game_level_status_legal_actions"),
+        states=[(;id=s,frame_sha256=T.frame_key(last(entries[s].observation.frames)),
+            actions=sort(entries[s].observation.available_actions),goal=s in goals,
+            observation=only(obs[s])) for s in sort!(collect(states))],
+        edges=[(;before=s,action,after=only(e.states),reads=[s,only(e.states)])
+            for ((s,action),e) in effects],root=first(sort!(collect(roots))))
+    return (;inputs=paths,model=record,events=length(states),roots=sort!(collect(roots)),goals=sort!(collect(goals)),
         defined_actions=[(;state=s,action=only(domain.intervention_scope[s])) for s in roots],
         local_states=length(domain.state_scope),classes=length(view.quotient.states),
         external_states=length(domain.outside),open_edges=count(b->b.reason==:open_successor,domain.boundary),

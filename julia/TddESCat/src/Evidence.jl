@@ -463,6 +463,33 @@ function recover_run(store; read_only=false)
     return replayable
 end
 
+"""Store each original frame once while every observation retains its own event and ordered phase."""
+function shared_public_frame!(store,frame)
+    bytes=vec(permutedims(frame))
+    sha=content_hash(bytes)
+    id=semantic_hash([size(frame),sha])
+    path=store_path(store,"learning","public-frames",id*".json")
+    if isfile(path)
+        artifact=read_json(path)
+        Tuple(artifact["dimensions"])==size(frame) && artifact["owner"]["sha256"]==sha ||
+            error("Public frame identity differs from the current raw receipt")
+    else
+        artifact=(;dimensions=size(frame),owner=write_cognitive_owner(store,bytes))
+        atomic_json(path,artifact)
+    end
+    return id
+end
+
+function recover_public_frame(store,id)
+    occursin(r"^[0-9a-f]{64}$",id) || error("Invalid public frame reference")
+    record=read_json(store_path(store,"learning","public-frames",id*".json"))
+    dimensions=Tuple(record["dimensions"])
+    bytes=read_cognitive_owner(store,record["owner"])
+    length(dimensions)==2 && all(>(0),dimensions) && prod(dimensions)==length(bytes) &&
+        semantic_hash([dimensions,content_hash(bytes)])==id || error("Incomplete original frame content")
+    return permutedims(reshape(bytes,reverse(dimensions)))
+end
+
 function frame_difference(before, after)
     if size(before) != size(after)
         return Dict("before_shape" => collect(size(before)), "after_shape" => collect(size(after)))
@@ -490,7 +517,15 @@ function replay_run!(store)
     for entry in @view events[count + 1:end]
         event, observation = entry.event, entry.observation
         transitions = Any[]
-        for frame in observation.frames
+        grounding_path=store_path(store,"grounding",event["event_id"]*".json")
+        info=isfile(grounding_path) ? get(read_json(grounding_path),"frames",()) : ()
+        stored=[row isa AbstractDict ? get(row,"shared_frame",nothing) : nothing for row in info]
+        shared=any(!isnothing,stored)
+        shared && length(stored)!=length(observation.frames) && error("Shared public frame sequence is incomplete")
+        for (stage,frame) in enumerate(observation.frames)
+            if shared && !isnothing(stored[stage])
+                recover_public_frame(store,stored[stage])==frame || error("Restored public frame differs from the SDK receipt")
+            end
             if !isnothing(previous)
                 push!(transitions, frame_difference(previous, frame))
             end

@@ -223,7 +223,7 @@ end
 function validate_policy_bodies!(selected,released,prepared,available_after)
     corpus = prepared.corpus
     id = released.publication
-    registry,definitions = registry_from(corpus.signature,released.snapshot.entries)
+    registry,definitions = registry_from(published_signature(released),released.snapshot.entries)
     validation = if !isnothing(prepared.agenda)
         (;by_ref=Dict(entry.event["event_id"]=>entry.observation for entry in prepared.entries),
             source_producer=Dict(i=>p for p in values(prepared.agenda.producers) for i in p.support),

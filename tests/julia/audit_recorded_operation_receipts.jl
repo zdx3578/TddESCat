@@ -2,7 +2,7 @@
 # belongs to the named replay directory and cannot qualify a live dispatch.
 include("audit_partial_public_queries.jl")
 
-function replay_operations(public,out,limit)
+function replay_operations(public,out,limit;worker=nothing)
     game=pinned_source(public)
     isdir(out) && !isempty(readdir(out)) && error("A fresh replay output directory is required")
     mkpath(out)
@@ -41,6 +41,15 @@ function replay_operations(public,out,limit)
                     condition=T.relation_condition!(signature,4,Int(c))
                     T.relation_truth(condition.term,signature,input,4)
                 end
+                if !isnothing(worker)
+                    colors=unique(vec(sample.before))
+                    affected=unique(c for (_,_,c) in part.before)
+                    domain=T.finite_encoding((colors,))
+                    result=T.factor_membership_proof!(worker,sample.event_id,domain,
+                        [(c,) for c in affected],[(c,) for c in colors])
+                    T.compute_has_value(result) && result.value["entailed"] ||
+                        error("Bound public pigments disappeared from the complete pre-action frame")
+                end
                 push!(query_events,sample.event_id)
                 break
             end
@@ -58,5 +67,10 @@ function replay_operations(public,out,limit)
     return (;game,receipts=query_events,operations=report.operations)
 end
 
-length(ARGS)==3 || error("MAX_COMMANDS ORIGINAL_PUBLIC FRESH_REPLAY_DIRECTORY")
-println(T.JSON.json(replay_operations(abspath(ARGS[2]),abspath(ARGS[3]),parse(Int,ARGS[1]))))
+length(ARGS) in (3,4) || error("MAX_COMMANDS ORIGINAL_PUBLIC FRESH_REPLAY_DIRECTORY [NATIVE_FACTOR_KERNEL]")
+worker=length(ARGS)==4 ? T.ComputeWorker(Cmd([abspath(ARGS[4])])) : nothing
+try
+    println(T.JSON.json(replay_operations(abspath(ARGS[2]),abspath(ARGS[3]),parse(Int,ARGS[1]);worker)))
+finally
+    isnothing(worker) || close(worker)
+end

@@ -70,7 +70,8 @@ end
 function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry))
     event = entry.event
     view.event == event["event_id"] || error("Grounding belongs to a different public receipt")
-    frames = [(frame=index-1,shape=size(regions.owner),regions=length(regions.groups),
+    frames = [(frame=index-1,shared_frame=shared_public_frame!(store,entry.observation.frames[index]),
+        shape=size(regions.owner),regions=length(regions.groups),
         shared_boundaries=length(regions.boundaries),boundary_sha256=region_boundary_digest(regions),
         members_sha256=region_membership_digest(regions),changed_pixels=view.differences[index],
         topology=view.topology[index])
@@ -390,6 +391,19 @@ function archive_trial!(knowledge, trial, limits)
     push!(knowledge.trials,trial)
     updated = ActiveMechanism[]
     old = Dict(model.rule.id=>model for model in knowledge.active)
+    meters=isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
+    counts=!isempty(meters) && any(r->r.action_id==trial.action["id"] && any(m->m.family==:count,r.effects),knowledge.rules)
+    if counts
+        pre,post=public_components(trial.sample.before),public_components(trial.sample.after)
+        known=Set(r.id for r in knowledge.rules)
+        work=JointMechanism[]
+        witnesses=Dict{Tuple,Vector{MeterBinding}}()
+        for rule in knowledge.rules, candidate in revised_count_scopes(rule,trial,meters,pre,post;known,witnesses)
+            candidate.id in known && continue
+            push!(known,candidate.id);push!(work,candidate)
+        end
+        append!(knowledge.rules,work)
+    end
     for rule in knowledge.rules
         current = get(old,rule.id,nothing)
         if !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
@@ -401,6 +415,31 @@ function archive_trial!(knowledge, trial, limits)
     end
     knowledge.active = updated
     return old
+end
+
+function count_scope_changes(old,models,sample,action)
+    count_refinements=NamedTuple[]
+    for model in models
+        r=model.rule
+        startswith(r.id,"domain-refinement-") && r.training_event==sample.event_id && !haskey(old,r.id) || continue
+        prior=get(old,r.parent,nothing)
+        isnothing(prior) && continue
+        new=only(r.effects)
+        key=count_domain_ref(new.count_domain,new.template)
+        for (slot,m) in enumerate(prior.rule.effects)
+            m.family==:count && m.template==new.template &&
+                r.id=="domain-refinement-"*semantic_hash([prior.rule.id,slot,key]) || continue
+            source=findfirst(v->v.event==sample.event_id,new.readings)
+            isnothing(source) && continue
+            old_scope=count_domain_ref(m.count_domain,m.template)
+            push!(count_refinements,(;event=sample.event_id,before=sample.before_id,action,
+                source=prior.rule.training_event,prior_version=active_id(prior),replacement_version=active_id(model),
+                old_scope,new_scope=key,template=new.template,visibility=new.visibility,from_all_visible=m.count_domain.include_displays,
+                before_exclusions=count_exclusions(m.count_domain,m.template),
+                exclusions=count_exclusions(new.count_domain,new.template),new_reading=new.readings[source]))
+        end
+    end
+    return count_refinements
 end
 
 function mechanism_key(rule; composing=false)
@@ -504,7 +543,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
                     action,operand,window=:final,phase=-1,predicate,semantics,channel,context,guard=string(combined),holds,
                     value=outcome.value,reads=all_reads,port=slot,source_slice=slice,binding=witness,numeric_scope,
-                    expression=outcome.expression,definition_reads=union(rule.references,get(outcome,:definitions,())))
+                    expression=outcome.expression,relation_reads=get(branch,:relations,()),
+                    definition_reads=union(rule.references,get(outcome,:definitions,())))
                 if revoked
                     push!(retired,(;query,cause=previous.event))
                 else
@@ -526,7 +566,7 @@ function freeze_effect_values!(values,forecasts)
         for q in group.claims
             values["claim-"*q.query_ref]=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
                 q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
-                q.numeric_scope,q.expression,q.definition_reads)
+                q.numeric_scope,q.expression,q.definition_reads,relation_reads=get(q,:relation_reads,()))
         end
     end
     return values
@@ -1698,6 +1738,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
         settled = program_receipt!(program_cursor,item,program_assessment,effects)
         program_note["query_judgments"] = settled.checks
+        program_note["confirmed_bindings"] = (;settled.step,settled.before,settled.event,settled.interface,
+            settled.verified_outputs,settled.substitution)
         response = settled.response
         read_interface=get(item,:program_interface,nothing)
         if !isnothing(read_interface) && response in ("advance","completed")
@@ -1867,6 +1909,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             "event_ref"=>sample.event_id,"counterexamples"=>model.counterexamples,
             "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
     end
+    count_refinements=count_scope_changes(old,knowledge.active,sample,item.action)
     monitored_policy = isnothing(pending_policy) ? policy_task : merge(pending_policy,(recheck=false,))
     policy_result = policy_task_feedback(monitored_policy,contact_feedback,entry,resulting,site_transitions,visual)
     if !isnothing(policy_result) && policy_result.result == :awaiting_visible_result
@@ -1909,7 +1952,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
             "read_events"=>isnothing(prediction) ? [sample.before_id] : prediction.payload["event_reads"],
             "expected"=>isnothing(item.chosen) ? Dict() : item.chosen.expected,
-            "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,
+            "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,"count_domain_refinements"=>count_refinements,
             "public_outcome_facts"=>public_results,"effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
             "question_settlement"=>service_result,
             "circuit_prediction_feedback"=>circuit_feedback,"history_prediction_feedback"=>history_feedback,
@@ -2415,7 +2458,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
                 uncertainty=circuit_scores,
                 circuit_ref=responses.scope,
-                history_model=history_experiment(responses,relations,context,obs.levels_completed),
+                history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
@@ -2542,8 +2585,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         isnothing(task) || append!(plan_reads,task.reads)
         isnothing(policy_task) || append!(plan_reads,policy_task.reads)
         isnothing(intervention_goal) || append!(plan_reads,intervention_goal.reads)
-        if !isnothing(experiment) && hasproperty(experiment,:obligation)
-            push!(plan_reads,experiment.obligation.baseline_event)
+        if !isnothing(experiment)
+            for d in experiment.duties
+                purpose=get(d.proposal,:obligation,nothing)
+                isnothing(purpose) || push!(plan_reads,purpose.baseline_event)
+            end
         end
         isnothing(policy_counterexample) || push!(plan_reads,policy_counterexample.event)
         isnothing(policy_note) || append!(plan_reads,get(policy_note,"event_reads",String[]))
@@ -2745,7 +2791,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["spatial_baseline"] = spatial_baseline
         end
         isnothing(item.experiment) || (decision_record["experiment"] = item.experiment)
-        isnothing(experiment) || (decision_record["experiment_obligation"] = Base.structdiff(experiment,(;preview=nothing)))
+        if !isnothing(experiment)
+            decision_record["experiment_obligation"] = merge(Base.structdiff(experiment,(;preview=nothing,duties=nothing)),
+                (;duties=[(;d.question,obligation=get(d.proposal,:obligation,nothing)) for d in experiment.duties]))
+        end
         isnothing(visual) || (decision_record["site_surveys"] = take_site_surveys!(visual))
         isnothing(program_note) || (decision_record["program"] = program_note)
         if !isnothing(projected)

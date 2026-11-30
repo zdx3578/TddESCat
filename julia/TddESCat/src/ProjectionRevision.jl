@@ -200,6 +200,10 @@ function projection_patch(choice,before;conflicts=nothing)
         end
         return nothing
     end
+    patch = rule.patch
+    (isnothing(patch) || !choice.model.condition.complete) && return nothing
+    size(before) == patch.shape || return nothing
+    isempty(choice.fragments) && return gap(:missing_roles;detail=Int[],unknown=true)
     missing=findall(isnothing,choice.fragments)
     isempty(missing) || return gap(:missing_roles;detail=missing,unknown=true)
     # All conditions and final values within this single explanation must
@@ -207,15 +211,10 @@ function projection_patch(choice,before;conflicts=nothing)
     factors = [(;ref=string(i),complete=!isnothing(part.expected),
         rows=isnothing(part.expected) ? Dict{String,Any}[] : [Dict(scope_key(part)=>part.expected)])
         for (i,part) in enumerate(choice.fragments)]
-    if !isempty(factors)
-        bindings=joint_bindings(factors)
-        if isempty(bindings.rows)
-            return gap(:incompatible_effect_ports;detail=bindings.conflict,unknown=!bindings.complete)
-        end
+    bindings=joint_bindings(factors)
+    if isempty(bindings.rows)
+        return gap(:incompatible_effect_ports;detail=bindings.conflict,unknown=!bindings.complete)
     end
-    patch = rule.patch
-    (isnothing(patch) || !choice.model.condition.complete) && return nothing
-    size(before) == patch.shape || return nothing
     moved = filter(part -> part.family == :translation, choice.fragments)
     shift = (0,0)
     if relative_effect_roles(rule.click)
@@ -255,16 +254,19 @@ function projection_patch(choice,before;conflicts=nothing)
                 push!(binding_reads,(x,y))
             end
             affected = meter_pixels(part.binding,part.basis,part.expected)
-            candidate=copy(target)
-            render_meter!(candidate,part.binding,part.expected) || return gap(:unbound_measurement;detail=part.instance,unknown=true)
-            for point in affected
+            # The reading commits to every stripe cell. Check its unchanged cells
+            # against other writers as well, and keep physical write counts separate.
+            0<=part.expected<=meter_length(box) && !isnothing(read_meter(before,part.binding)) ||
+                return gap(:unbound_measurement;detail=part.instance,unknown=true)
+            for u in 0:meter_length(box)-1, v in 0:meter_thickness(box)-1
+                point=meter_point(box,u,v)
                 x,y=point
-                value=Int(candidate[y+1,x+1])
+                value=Int(meter_ink(part.binding,part.expected,u))
                 if haskey(writers,point) && writers[point][2]!=value
                     return gap(:contradictory_pixel_writes;detail=(;point,first=writers[point],other=(part.instance,value)))
                 end
                 writers[point]=(string(part.instance),value)
-                target[y+1,x+1]=candidate[y+1,x+1]
+                target[y+1,x+1]=value
             end
             union!(touched,affected)
             push!(quantities,part.basis)

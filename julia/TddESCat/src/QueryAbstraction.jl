@@ -163,7 +163,12 @@ function verify_control_map(model,quotient,alpha,rho,labels,queries;max_work=typ
     facts = NamedTuple[]
     pending = nothing
     answer(truth,witness) = (;truth,facts,witness,work)
-    isempty(states) && return answer(unknown_truth,:empty_scope)
+    if isempty(states)
+        record_operation!("planning","empty_abstraction",1) do
+            (;states,query_count=length(queries),truth=string(unknown_truth),consumer="verify_control_map")
+        end
+        return answer(unknown_truth,:empty_scope)
+    end
     for (index,query) in enumerate(queries)
         work == max_work && return answer(unknown_truth,:work_limit)
         fact = factor_query(classes,query;max_work=max_work-work)

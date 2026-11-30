@@ -198,7 +198,7 @@ def spectral_history(episodes, counterexamples=()):
             mass={o:float(state@op@omega) for (a,o),op in ops.items() if a==action}
             if actual not in mass:
                 return {**result,"reason":"new_output_in_heldout_action_scope","event":s["event"]}
-            if min(mass.values())<0 or not np.isclose(sum(mass.values()),1,atol=1e-8):
+            if not all(np.isfinite(v) and 0<=v<=1 for v in mass.values()) or not np.isclose(sum(mass.values()),1,atol=1e-8,rtol=0):
                 return {**result,"reason":"invalid_heldout_distribution","event":s["event"]}
             if mass[actual]<=0:
                 return {**result,"reason":"heldout_zero_likelihood","event":s["event"]}

@@ -716,7 +716,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             for schema in available
                 schema.pattern isa Call && schema.pattern.name==term.name || continue
                 arguments=match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts,
-                    on_type_mismatch=w->push!(type_rejections,merge(w,(;definition=schema.ref,port,slots=slot_sorts))))
+                    on_type_mismatch=w->push!(type_rejections,merge(w,(;definition=schema.ref,port,slots=slot_sorts,source=render_term(term)))))
                 isnothing(arguments) && continue
                 push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments)))
                 push!(compiled_schema,schema.ref)
