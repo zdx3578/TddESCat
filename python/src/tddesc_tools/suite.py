@@ -12,48 +12,34 @@ from .stitch import LEARNING_PROTOCOL, build_identity
 
 
 def learning_source_digest(root):
-    runtime_paths = (
-        "config/acceptance",
-        "config/experiments",
-        "config/offline_public.toml",
-        "config/real_public.toml",
-        "config/toolchains.toml",
-        "julia/TddESCat/src",
-        "julia/TddESCat/Project.toml",
-        "julia/TddESCat/Manifest.toml",
-        "protocol",
-        "python/src",
-        "python/pyproject.toml",
-        "python/uv.lock",
-        "scripts",
-        "tests",
-    )
-    names = subprocess.check_output(
-        [
-            "git",
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-            "--",
-            *runtime_paths,
-        ],
-        cwd=root,
-    )
-    digest = sha256()
-    for name in sorted(set(names.split(b"\0")) - {b""}):
-        path = root / name.decode()
-        if path.suffix in {".jl", ".py", ".toml", ".json", ".lock"} and path.is_file():
-            digest.update(name + b"\0")
-            digest.update(sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
+    return worktree_digest(root, sources_only=True)
 
 
-def learning_build_identity(root, runtime):
+def learning_build_identity(root, runtime, *, compute_paths=None):
+    python = root / "python/compute/.venv/bin/python"
+    backends = {"factor_kernel": root / "target/release/factor-kernel", "solver_python": python, "circuit_python": python}
+    if compute_paths:
+        backends.update(compute_paths)
+    pins = {}
+    known = {}
+    for name, path in sorted(backends.items()):
+        if not path.is_file():
+            pins[name] = None
+            continue
+        command = (str(path), "-m", "tddesc_compute.worker") if name.endswith("_python") else (str(path),)
+        if command not in known:
+            pin = subprocess.check_output([*command, "--identity"], text=True).strip()
+            if not re.fullmatch(r"[0-9a-f]{64}", pin):
+                raise ValueError(f"Invalid backend identity for {name}")
+            known[command] = pin
+        pins[name] = known[command]
     return {
+        "compute_backends": pins,
         "source_sha256": learning_source_digest(root),
-        "worker": build_identity(root, root / "target/release/tddesc-stitch"),
+        "worker": build_identity(root, root / "target/release/tddesc-stitch")
+        if (root / "target/release/tddesc-stitch").is_file() else None,
+        "factor_kernel": sha256((root / "target/release/factor-kernel").read_bytes()).hexdigest()
+        if (root / "target/release/factor-kernel").is_file() else None,
         "policy_sha256": sha256((root / "config/stitch.toml").read_bytes()).hexdigest(),
         "protocol_version": LEARNING_PROTOCOL,
         "toolchains": {
@@ -62,7 +48,7 @@ def learning_build_identity(root, runtime):
         },
         "locks": {
             name: sha256((root / name).read_bytes()).hexdigest()
-            for name in ("Cargo.lock", "python/uv.lock", "julia/TddESCat/Manifest.toml")
+            for name in ("Cargo.lock", "python/uv.lock", "python/compute/uv.lock", "julia/TddESCat/Manifest.toml")
         },
     }
 
@@ -175,11 +161,7 @@ def run_suite(root, path, run, runtime, prerequisite=None):
     suite, ordered = parse_suite(path)
     contracts = Contracts(root / "protocol/v1")
     required_previous = suite.get("prerequisite_suite")
-    active_build = (
-        learning_build_identity(root, runtime)
-        if suite["suite_id"] == "phase1" or required_previous is not None
-        else None
-    )
+    active_build = learning_build_identity(root, runtime)
     upstream_pass = required_previous is None or verified_prerequisite(
         contracts, path, prerequisite, required_previous, active_build
     )

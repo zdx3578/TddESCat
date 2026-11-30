@@ -283,8 +283,20 @@ impl Session {
 fn backend_pin() -> &'static str {
     static PIN: OnceLock<String> = OnceLock::new();
     PIN.get_or_init(|| {
-        let bytes = std::fs::read(std::env::current_exe().expect("executable path"))
-            .expect("executable bytes");
+        // The namespace may expose a bind-mounted executable under a different
+        // pathname, or a build may replace the path while this process is live.
+        #[cfg(target_os = "linux")]
+        let image = std::fs::read("/proc/self/exe");
+        #[cfg(not(target_os = "linux"))]
+        let image = std::env::current_exe().and_then(std::fs::read);
+        let bytes = image
+            .or_else(|err| {
+                std::env::args_os()
+                    .next()
+                    .ok_or(err)
+                    .and_then(std::fs::read)
+            })
+            .expect("running executable bytes");
         format!("{:x}", Sha256::digest(bytes))
     })
 }

@@ -41,13 +41,20 @@ def digest(value):
 def backend_pin():
     directory = Path(__file__).resolve().parent
     files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.glob("*.py"))}
-    for name in ("cvc5", "libcirkit", "aalpy", "torch"):
+    for name in ("cvc5", "libcirkit", "aalpy", "torch", "numpy"):
         try:
             package = distribution(name)
         except PackageNotFoundError:
             continue
-        files[name] = [package.version, hashlib.sha256((package.read_text("RECORD") or "").encode()).hexdigest()]
-    files["interpreter"] = hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()
+        members = {"version": package.version}
+        for item in package.files or ():
+            if item.suffix not in {".py", ".so", ".pyd", ".dylib", ".dll"} and ".so." not in item.name:
+                continue
+            with package.locate_file(item).open("rb") as stream:
+                members[str(item)] = hashlib.file_digest(stream, "sha256").hexdigest()
+        files[name] = digest(members)
+    with Path(sys.executable).open("rb") as interpreter:
+        files["interpreter"] = hashlib.file_digest(interpreter, "sha256").hexdigest()
     return digest(files)
 
 

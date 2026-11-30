@@ -279,26 +279,9 @@ def worktree_digest(root, *, sources_only=False):
     digest = sha256()
     for name in sorted(set(files.split(b"\0")) - {b""}):
         if sources_only and not (
-            name.startswith(
-                (
-                    b"julia/TddESCat/",
-                    b"python/src/",
-                    b"python/compute/",
-                    b"protocol/",
-                    b"rust/factor-kernel/",
-                )
-            )
-            or name
-            in (
-                b"scripts/run.jl",
-                b"config/autonomous_public.toml",
-                b"config/v13_public25.toml",
-                b"config/sources.lock.toml",
-                b"config/stitch.toml",
-                b"config/bench_server.toml",
-                b"python/uv.lock",
-                b"Cargo.lock",
-            )
+            name.startswith((b"config/", b"julia/", b"python/", b"protocol/", b"rust/",
+                             b"scripts/", b"tests/", b"third_party/"))
+            or name in (b"Cargo.lock", b"Cargo.toml", b"rust-toolchain.toml")
         ):
             continue
         path = root / os.fsdecode(name)
@@ -394,10 +377,12 @@ def run_task(root, config_path, task, run_dir, runtime):
     }
     contracts.validate(schema_id("v1", "manifest"), manifest)
     write_json(run_dir / "public/manifest.json", manifest)
-    write_json(
-        run_dir / "public/source-identity.json",
-        {"solver_source_sha256": worktree_digest(root, sources_only=True)},
-    )
+    from .suite import learning_build_identity
+
+    build = learning_build_identity(root, runtime)
+    write_json(run_dir / "public/source-identity.json", {
+        "solver_source_sha256": build["source_sha256"], "learning_build": build,
+    })
     (run_dir / "grade").mkdir()
     command = [
         runtime["python"]["executable"],
@@ -478,6 +463,9 @@ def run_task(root, config_path, task, run_dir, runtime):
         }
         for member in expected
     ]
+    if build != learning_build_identity(root, runtime):
+        for verdict in verdicts:
+            verdict.update(status="FAIL", reason="build_changed_during_run")
     passed = (
         exit_code == 0
         and set(measurements) == set(expected)

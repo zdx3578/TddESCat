@@ -199,7 +199,7 @@ def process_jobs(
                 summary_path = output / "learning-summary.json"
                 if summary_path.is_file():
                     summary = json.loads(summary_path.read_bytes())
-                    Contracts(root / "protocol").validate(schema_id("v1", "learn_summary"), summary)
+                    Contracts(root / "protocol").validate(schema_id("v3", "learn_summary"), summary)
                     if (
                         summary["scope_refs"]["binary"] != worker_sha
                         or summary["scope_refs"]["policy"] != policy_sha
@@ -263,7 +263,7 @@ def supervisor_liveness(public, state, *, recovery):
             previous = json.loads((public / "supervision.json").read_bytes())
             if any(
                 previous[key] != state[key]
-                for key in ("config_sha256", "engine_identity", "policy_sha256")
+                for key in ("config_sha256", "engine_identity", "policy_sha256", "learning_build")
             ):
                 raise ValueError(
                     "Recovery must use the original run configuration and worker"
@@ -321,6 +321,10 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, nati
             raise ValueError("No recorded learning session to recover")
     elif (public / "commands").exists() or (public / "supervision.json").exists():
         raise ValueError("A supervised session needs a fresh public directory")
+    from .suite import learning_build_identity
+
+    compute = {name: Path(os.path.abspath(config.parent / value)) for name, value in data.get("compute", {}).items()}
+    build = learning_build_identity(root, runtime, compute_paths=compute)
     identity = build_identity(root, binary)
     worker_sha = identity["binary_sha256"]
     policy = (config.parent / data["learning"]["policy_file"]).resolve()
@@ -331,6 +335,8 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, nati
         "scope": unit,
         "binary_sha256": worker_sha,
         "engine_identity": identity,
+        "solver_source_sha256": build["source_sha256"],
+        "learning_build": build,
         "solver_memory_bytes": solver_memory,
         "learning_memory_bytes": hard_memory,
         "config_sha256": sha256(config.read_bytes()).hexdigest(),
