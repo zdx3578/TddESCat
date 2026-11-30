@@ -323,7 +323,7 @@ as the joint-effect decoder and the resource program.
 function measurement_trials(rule,fragments)
     trials = NamedTuple[]
     for part in fragments
-        part.family==:measurement && hasproperty(part,:images) || continue
+        !isnothing(part) && part.family==:measurement && hasproperty(part,:images) || continue
         alternatives = [(definition=semantic_hash([part.instance,x.expression.coefficient,x.expression.offset]),
             value=x.value) for x in part.images]
         isempty(alternatives) && continue

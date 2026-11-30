@@ -197,33 +197,44 @@ function observed_joint_model(output,before,after;id="observed-" * output.event_
     return JointMechanism(id,action,models,references,event,anchors,spacing,entry_colors,nothing,patch,click)
 end
 
+# The action may leave a calibrated display unchanged. Such an endpoint is
+# evidence only when the same binding is readable over the recorded receipt.
+function observed_meter_transition(trial, instance)
+    output = trial.effects
+    isnothing(output) && return nothing
+    instance in output.uncertain_meters && return nothing
+    matching = filter(e -> e.family == :measurement && e.context.instance == instance, output.effects)
+    if !isempty(matching)
+        length(matching) == 1 && local_output_observed(output, only(matching)) || return nothing
+        reading = only(matching).context
+        return (before=reading.before_value, after=reading.after_value, event=trial.sample.event_id)
+    end
+    live = findfirst(b -> meter_identity(b) == instance, output.live_meters)
+    isnothing(live) && return nothing
+    binding = output.live_meters[live]
+    before = read_meter(trial.sample.before, binding)
+    after = read_meter(trial.sample.after, binding)
+    isnothing(before) || before != after ? nothing : (;before, after, event=trial.sample.event_id)
+end
+
 function refine_measurement_scope(rule,trials)
     any(e->!isempty(e.readings),rule.effects) || return rule
+    source = findfirst(t -> t.sample.event_id == rule.training_event, trials)
+    (isnothing(source) || isnothing(trials[source].effects)) && return rule
+    action = trials[source].action
     refined = map(rule.effects) do model
         isempty(model.readings) && return model
+        instance = meter_identity(model.measurement)
         rows = copy(model.readings)
         seen = Set(r.event for r in rows)
         for trial in trials
-            trial.action["id"] == rule.action_id || continue
-            isnothing(trial.effects) && continue
-            trial.sample.event_id in seen && continue
-            # A reading belongs to the same concrete intervention, instrument
-            # and observed endpoint. An unrelated count or remote effect can
-            # differ without changing this local measurement query.
-            source = findfirst(t->t.sample.event_id == rule.training_event,trials)
-            isnothing(source) && continue
-            trial.action == trials[source].action || continue
-            source_output = trials[source].effects
-            isnothing(source_output) && continue
-            matching = filter(e -> e.family==:measurement && e.context.instance==meter_identity(model.measurement) &&
-                local_output_observed(trial.effects,e),trial.effects.effects)
-            length(matching)==1 || continue
-            row = only(matching).context
-            push!(rows,(before=row.before_value,after=row.after_value,event=trial.sample.event_id))
-            push!(seen,trial.sample.event_id)
+            trial.action == action && trial.sample.event_id ∉ seen || continue
+            row = observed_meter_transition(trial, instance)
+            isnothing(row) && continue
+            push!(rows, row)
+            push!(seen, row.event)
         end
         length(rows) == length(model.readings) && return model
-        # Conflicting populations cannot certify one total transition.
         return EffectModel(model.family,model.template,model.position,model.values,model.visibility,
             model.enclosed,model.measurement,model.count_domain,rows)
     end
@@ -650,7 +661,8 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
         end
         name = scope_key(part)
         actual[name] = value
-        assessments[name] = isnothing(value) ? "unknown" : value == part.expected ? "supported" : "refuted"
+        assessments[name] = isnothing(value) || isnothing(part.expected) ? "unknown" :
+            value == part.expected ? "supported" : "refuted"
     end
     if !isnothing(effects)
         for part in choice.fragments
