@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "planning_public"
-output_name = "planning-public"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "planning-public"
+artifact_root = "../../runs"
+uncovered = [
+  "public_revalidated_policy",
+]
+tasks = []

@@ -1,15 +1,30 @@
-"""Linux namespaces for the local, public-only acceptance workers."""
+"""Host process credentials and measured access to official public games."""
 
+import fcntl
 import json
 import os
+import pwd
 import shutil
 import signal
+import stat
 import subprocess
+import tempfile
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic, sleep
+from uuid import uuid4
+from urllib.parse import urlsplit
 
-from .run import clean_environment
+from .toolchain import native_python_path
+
+
+class NativeAccessUnavailable(RuntimeError):
+    """The explicitly configured host accounts or resources are not provisioned."""
+
+
+class NativeAccessViolation(RuntimeError):
+    """The actual host credentials or accessible data violate the public boundary."""
 
 
 class EnvironmentStartupError(RuntimeError):
@@ -19,237 +34,527 @@ class EnvironmentStartupError(RuntimeError):
         super().__init__(f"Official HTTP server {self.reason}; see {log}")
 
 
-def bubblewrap():
-    executable = shutil.which("bwrap")
-    if executable is None:
-        raise RuntimeError("Linux namespace verification requires bubblewrap")
-    return executable
+def absolute(path):
+    value = Path(path)
+    if not value.is_absolute():
+        raise NativeAccessViolation(f"Expected an absolute host path: {value}")
+    return value.resolve()
 
 
-def private_network(command, writable):
-    prefix = [
-        bubblewrap(),
-        "--die-with-parent",
-        "--unshare-net",
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-    ]
-    for directory in writable:
-        prefix += ["--bind", str(directory), str(directory)]
-    return [*prefix, "--", *command]
+def host_policy(runtime):
+    settings = runtime.get("host_access")
+    if not isinstance(settings, dict) or not all(settings.get(key) for key in
+            ("solver_user", "service_user", "public_root", "private_paths")):
+        raise NativeAccessUnavailable("Configure host_access.solver_user, service_user, public_root and private_paths")
+    accounts = {}
+    for role in ("solver", "service"):
+        name = settings[role + "_user"]
+        try:
+            entry = pwd.getpwnam(name)
+        except (KeyError, TypeError) as exc:
+            raise NativeAccessUnavailable(f"Missing configured host {role} account: {name}") from exc
+        groups = sorted(set(os.getgrouplist(name, entry.pw_gid)))
+        if min(entry.pw_uid, entry.pw_gid, *groups) <= 0:
+            raise NativeAccessViolation(f"The {role} account must be unprivileged")
+        accounts[role] = {"name": name, "uid": entry.pw_uid, "gid": entry.pw_gid,
+                          "groups": groups, "home": entry.pw_dir}
+    if accounts["service"]["uid"] == accounts["solver"]["uid"]:
+        raise NativeAccessViolation("The service and solver require different host accounts")
+    private = settings["private_paths"]
+    if not isinstance(private, list) or any(not isinstance(item, str) for item in private):
+        raise NativeAccessViolation("host_access.private_paths must list absolute host paths")
+    public = absolute(settings["public_root"])
+    private = sorted({str(absolute(path)) for path in private})
+    if not public.is_dir() or not all(Path(path).exists() for path in private):
+        raise NativeAccessUnavailable("A configured public or private host root is missing")
+    return {**accounts, "public_root": str(public), "private_paths": private}
 
 
-def sandbox(command, *, read=(), write=(), variables=None, offline=False):
-    prefix = [
-        bubblewrap(),
-        "--die-with-parent",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-        "--clearenv",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--ro-bind",
-        "/usr",
-        "/usr",
-    ]
-    if offline:
-        prefix += ["--unshare-net"]
-    for path in map(Path, ("/bin", "/sbin", "/lib", "/lib64", "/etc/ld.so.cache")):
-        if path.is_symlink():
-            prefix += ["--symlink", os.readlink(path), str(path)]
-        elif path.exists():
-            prefix += ["--ro-bind", str(path), str(path)]
-    for flag, paths in (("--ro-bind", read), ("--bind", write)):
-        for path in paths:
-            prefix += [flag, str(path), str(path)]
-    settings = {**clean_environment(), "HOME": "/tmp", **(variables or {})}
-    for key, value in settings.items():
-        prefix += ["--setenv", key, str(value)]
-    return [*prefix, "--chdir", "/tmp", "--", *command]
+def host_public(runtime, path):
+    policy = host_policy(runtime)
+    path = absolute(path)
+    if not path.is_relative_to(policy["public_root"]):
+        raise NativeAccessViolation(f"Run directory is outside host_access.public_root: {path}")
+    return path
 
 
-def solver_sandbox(
-    root, runtime, command, public, *, script, extra_read=(), offline=False
-):
-    julia = Path(runtime["julia"]["executable"]).resolve().parents[1]
-    cache = Path(runtime["julia_cache"]["depot"])
-    global_depot = Path.home() / ".julia"
-    installed = tuple(
-        path
-        for name in ("packages", "artifacts", "compiled")
-        if (path := global_depot / name).is_dir()
-    )
-    local_packages = tuple(
-        path for path in (root / "third_party/symbolic-planners",) if path.is_dir()
-    )
-    return sandbox(
-        command,
-        read=(
-            julia,
-            root / "julia/TddESCat",
-            script,
-            cache,
-            *installed,
-            *local_packages,
-            *extra_read,
-        ),
-        write=(public,),
-        variables={
-            "JULIA_LOAD_PATH": "@:@stdlib",
-            "JULIA_DEPOT_PATH": f"/tmp/julia:{cache}:{global_depot}:",
-        },
-        offline=offline,
-    )
+def role_environment(runtime, role):
+    account = host_policy(runtime)[role]
+    env = {"LANG": "C.UTF-8", "PATH": "/usr/bin:/bin", "HOME": account["home"],
+           "USER": account["name"], "LOGNAME": account["name"], "PYTHONDONTWRITEBYTECODE": "1",
+           "XDG_RUNTIME_DIR": f"/run/user/{account['uid']}"}
+    if role == "solver":
+        env["JULIA_LOAD_PATH"] = "@:@stdlib"
+        env["JULIA_DEPOT_PATH"] = os.pathsep.join((str(Path(account["home"]) / ".julia"),
+                                                   runtime["julia_cache"]["depot"],
+                                                   *runtime["julia_cache"].get("read_depots", []), ""))
+    return env
 
 
-def limit_address_space(limit):
-    return ["/usr/bin/prlimit", f"--as={limit}", "--"] if limit is not None else []
+def credential_options(runtime, role):
+    account = host_policy(runtime)[role]
+    if os.geteuid() == 0:
+        return {"user": account["uid"], "group": account["gid"], "extra_groups": account["groups"]}
+    if (os.getresuid() != (account["uid"],) * 3 or os.getresgid() != (account["gid"],) * 3
+            or sorted(os.getgroups()) != account["groups"]):
+        raise NativeAccessUnavailable(f"Current host process cannot start the configured {role} account")
+    return {}
+
+
+def role_command(runtime, role, operation, args):
+    account = host_policy(runtime)[role]
+    python = native_python_path(runtime["python"]["executable"])
+    return [str(python), "-I", "-B", "-S", str(Path(__file__).with_name("native_child.py")),
+            str(account["uid"]), str(account["gid"]), json.dumps(account["groups"]), "022" if role == "solver" else "077",
+            operation, *map(str, args)]
+
+
+def native_process(runtime, role, command, *, memory=None, cgroup_command=None, **options):
+    args = role_command(runtime, role, "exec", ["none" if memory is None else memory, *command])
+    if cgroup_command:
+        args = [*cgroup_command, *args]
+    return subprocess.Popen(args, env=role_environment(runtime, role), **credential_options(runtime, role),
+                            start_new_session=True, **options)
 
 
 def optional_time(output=None):
-    if (executable := shutil.which("time")) is None:
-        return []
+    executable = shutil.which("time", path="/usr/bin:/bin")
+    if executable is None:
+        raise NativeAccessUnavailable("GNU time is required for native process resource accounting")
     return [executable, "-v", *(["-o", str(output)] if output is not None else []), "--"]
 
 
+def stop_native_unit(runtime, unit):
+    settings = {"env": role_environment(runtime, "solver"), **credential_options(runtime, "solver")}
+    try:
+        subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit], timeout=8, check=False, **settings)
+    except subprocess.TimeoutExpired:
+        subprocess.run(["/usr/bin/systemctl", "--user", "kill", "--signal=KILL", unit],
+                       timeout=5, check=False, **settings)
+
+
 def stop_native_process(process):
+    # A launcher may have exited before workers in its process group.
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
+        process.wait()
         return
-    try:
-        process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
+    deadline = monotonic() + 3
+    while monotonic() < deadline:
+        process.poll()
+        try:
+            os.killpg(process.pid, 0)
+        except ProcessLookupError:
+            break
+        sleep(0.05)
+    else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        process.wait()
+    process.wait()
+
+
+def prepare_native_case(root, runtime, case):
+    """Create new role-owned run directories without changing existing permissions."""
+    policy = host_policy(runtime)
+    case = host_public(runtime, case)
+    case.mkdir(mode=0o755, parents=True, exist_ok=True)
+    # Test the coordinator-owned case path before opening anything under it.
+    private = _checked_paths(policy["private_paths"])
+    request = {"private": private, "public": None, "trusted": [str(case)],
+               "protected_names": list(map(str, (case, *case.parents)))}
+    probe = subprocess.run(role_command(runtime, "solver", "inspect", []), input=json.dumps(request),
+                           env=role_environment(runtime, "solver"), **credential_options(runtime, "solver"),
+                           cwd="/", capture_output=True, text=True, timeout=10)
+    if probe.returncode:
+        raise NativeAccessUnavailable("Unable to verify native case ownership")
+    measured = json.loads(probe.stdout)
+    if not all(measured["trusted_read_only"].values()) or not all(measured["protected_names"].values()):
+        raise NativeAccessViolation(f"The solver can replace the coordinator's case directory: {case}")
+    with (case / ".native-layout.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for name, role in (("public", "solver"), ("private", "service"), ("grade", None)):
+            target = case / name
+            if target.is_symlink() or target.exists() and not target.is_dir():
+                raise NativeAccessViolation(f"Unexpected native case directory: {target}")
+            if target.is_dir():
+                continue
+            if role is None:
+                target.mkdir(mode=0o700)
+                continue
+            account = policy[role]
+            staging = absolute(runtime["host_access"].get(role + "_staging", account["home"]))
+            if not staging.is_dir() or staging.stat().st_dev != case.stat().st_dev or staging.stat().st_uid != account["uid"]:
+                raise NativeAccessUnavailable(f"Configure a preprovisioned {role}_staging directory on the native run filesystem")
+            # mktemp creates a fresh 0700 directory as the actual role. The trusted
+            # coordinator transfers only this new object into the new run, without chown.
+            cmd = ["/usr/bin/mktemp", "-d", "--", str(staging / ".tddesc-run-XXXXXXXXXX")]
+            proc = subprocess.run(role_command(runtime, role, "exec", ["none", *cmd]),
+                                  env=role_environment(runtime, role), **credential_options(runtime, role),
+                                  cwd="/", check=False, capture_output=True, text=True, timeout=8)
+            if proc.returncode:
+                raise NativeAccessUnavailable(f"The configured {role} cannot create new run data under {staging}")
+            fresh = Path(proc.stdout.strip())
+            if fresh.parent != staging or not fresh.name.startswith(".tddesc-run-") or fresh.is_symlink():
+                raise NativeAccessViolation("Unexpected native staging result")
+            try:
+                os.rename(fresh, target)
+                if not target.is_dir() or target.is_symlink() or target.stat().st_uid != account["uid"]:
+                    raise NativeAccessViolation("Native run directory owner changed during creation")
+            finally:
+                if fresh.exists() and not fresh.is_symlink():
+                    fresh.rmdir()
+    _inspect(root, runtime, case / "public", (case / "private", case / "grade"))
+    return case
+
+
+def _checked_paths(paths):
+    result = {}
+    for raw in paths:
+        path = absolute(raw)
+        try:
+            mode = path.stat().st_mode
+        except OSError as exc:
+            raise NativeAccessUnavailable(f"The coordinator cannot inspect protected path {path}") from exc
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
+            raise NativeAccessViolation(f"Private path must be a regular file or directory: {path}")
+        result[str(path)] = stat.S_ISDIR(mode)
+    if not result:
+        raise NativeAccessUnavailable("No private host paths were configured")
+    return result
+
+
+def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, trusted_paths=(), readable=()):
+    policy = host_policy(runtime)
+    private = _checked_paths([*policy["private_paths"], *private_paths])
+    if public is not None:
+        public = host_public(runtime, public)
+        if not public.is_dir():
+            raise NativeAccessUnavailable(f"Missing public run directory: {public}")
+        if any(Path(path).is_relative_to(public) or public.is_relative_to(path) for path in private):
+            raise NativeAccessViolation("Public run directory overlaps a protected path")
+    root = absolute(root)
+    trusted = [root, root / "scripts/run.jl", root / "python/src/tddesc_env/serve.py",
+               root / "config/runtime.local.toml", root / "config/toolchains.toml", root / "config/official-public25-sources.json",
+               absolute(runtime["python"]["executable"]), Path(__file__).resolve(), Path(__file__).with_name("native_child.py").resolve()]
+    for raw in trusted_paths:
+        path = Path(raw)
+        if not path.is_absolute():
+            raise NativeAccessViolation(f"Trusted build inputs must use absolute paths: {path}")
+        trusted.extend((path, path.resolve()))
+    trusted = list(dict.fromkeys(trusted))
+    # Replacement through a writable ancestor would invalidate read denial and let
+    # the solver substitute its own independent coordinator receipt.
+    protected = {str(parent) for path in (*private, *trusted) for parent in (Path(path), *Path(path).parents)}
+    request = {"private": private, "public": str(public) if public is not None else None,
+               "trusted": list(map(str, trusted)), "protected_names": sorted(protected), "readable": list(map(str, readable)),
+               "server_pid": pid, "url": url}
+    result = subprocess.run(role_command(runtime, "solver", "inspect", []), input=json.dumps(request),
+                            env=role_environment(runtime, "solver"), **credential_options(runtime, "solver"),
+                            cwd="/", capture_output=True, text=True, timeout=35)
+    if result.returncode:
+        raise NativeAccessUnavailable(f"Unable to measure actual solver access: {result.stderr.strip()}")
+    measured = json.loads(result.stdout)
+    if any(not row["denied_read"] or not row["denied_traverse"] for row in measured["private"].values()):
+        raise NativeAccessViolation("The actual solver can read or traverse a protected host path")
+    unreadable = [path for path, allowed in measured["required_readable"].items() if not allowed]
+    if unreadable:
+        raise NativeAccessUnavailable(f"Configured solver lacks read access to the declared public inputs: {unreadable}")
+    if public is not None and not measured["writable_public"]:
+        raise NativeAccessUnavailable(f"Configured solver requires read/write/traverse access to {public}")
+    if not all(measured["trusted_read_only"].values()) or not all(measured["protected_names"].values()):
+        raise NativeAccessViolation("Solver can modify trusted source or host launcher")
+    if pid is not None and not all(measured["protected_process"].values()):
+        raise NativeAccessViolation("Solver has access to private service process state")
+    return measured
+
+
+def _service_record(root, runtime, url, pid):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port or parsed.username
+            or parsed.password or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+        raise NativeAccessViolation("The verified official host service needs its exact loopback origin")
+    if type(pid) is not int or pid <= 1:
+        raise NativeAccessUnavailable("The official service PID is required for native attestation")
+    proc = Path("/proc") / str(pid)
+    try:
+        fields = dict(row.split(":", 1) for row in (proc / "status").read_text().splitlines())
+        argv = os.fsdecode((proc / "cmdline").read_bytes()).rstrip("\0").split("\0")
+        start_ticks = int((proc / "stat").read_text().rsplit(")", 1)[1].split()[19])
+        exe = (proc / "exe").resolve(strict=True)
+        sockets = set()
+        for fd in (proc / "fd").iterdir():
+            try:
+                sockets.add(os.readlink(fd))
+            except FileNotFoundError:
+                continue
+        listeners = (proc / "net/tcp").read_text().splitlines()[1:]
+    except (OSError, ValueError) as exc:
+        raise NativeAccessUnavailable("The coordinator cannot verify the real service process and socket") from exc
+    service = host_policy(runtime)["service"]
+    uids, gids = ([int(item) for item in fields[key].split()] for key in ("Uid", "Gid"))
+    if (uids != [service["uid"]] * 4 or gids != [service["gid"]] * 4 or
+            sorted(map(int, fields["Groups"].split())) != service["groups"] or int(fields["NoNewPrivs"]) != 1
+            or any(int(fields[name], 16) for name in ("CapEff", "CapPrm"))):
+        raise NativeAccessViolation("Official service process credentials differ from the configured host identity")
+    script = absolute(root) / "python/src/tddesc_env/serve.py"
+    if (len(argv) != 12 or argv[1:4] != ["-I", "-B", "-X"] or argv[5] != str(script)
+            or argv[6::2] != ["--config", "--games", "--work"]
+            or argv[4] != "pycache_prefix=" + str(absolute(argv[11]) / "pycache")
+            or exe != absolute(runtime["python"]["executable"])):
+        raise NativeAccessViolation("Unexpected official service executable or source")
+    target = f"0100007F:{parsed.port:04X}"
+    if not any(len(row) > 9 and row[1] == target and row[3] == "0A"
+               and int(row[7]) == service["uid"] and f"socket:[{row[9]}]" in sockets
+               for row in (line.split() for line in listeners)):
+        raise NativeAccessViolation("The measured service does not own the public listening socket")
+    return {"pid": pid, "start_ticks": start_ticks, "uid": service["uid"], "gid": service["gid"],
+            "executable": str(exe), "source": str(script), "source_sha256": sha256(script.read_bytes()).hexdigest(),
+            "games": str(absolute(argv[9])), "work": str(absolute(argv[11])), "url": url.rstrip("/")}
 
 
 @contextmanager
-def environment_server(
-    root, runtime, server_config, games, work, log, *, startup_timeout=20, native_docker=False
-):
-    python = Path(runtime["python"]["executable"])
-    work.mkdir(parents=True)
-    cmd = [
-        str(python),
-        "-m",
-        "tddesc_env.serve",
-        "--config",
-        str(server_config),
-        "--games",
-        str(games),
-        "--work",
-        str(work),
-    ]
-    if not native_docker:
-        cmd = sandbox(
-            cmd,
-            read=(
-                python.parent.parent,
-                python.resolve().parents[1],
-                root / "python/src/tddesc_env",
-                server_config,
-                games,
-            ),
-            write=(work,),
-        )
-    with log.open("wb") as output:
-        server = subprocess.Popen(
-            cmd, cwd=root, stdout=output, stderr=output,
-            env=clean_environment() if native_docker else None,
-        )
+def public_parent(public, path):
+    # Hold each directory by fd. A solver-owned symlink or concurrent rename
+    # must never turn the coordinator into a reader/writer of private files.
+    parts = Path(path).relative_to(public).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise NativeAccessViolation("Invalid public artifact path")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(public, flags)
+    try:
+        for component in parts[:-1]:
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd, parts[-1]
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def public_stream(public, path, mode):
+    flags = {"rb": os.O_RDONLY, "ab": os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+             "xb": os.O_WRONLY | os.O_CREAT | os.O_EXCL}
+    with public_parent(public, path) as (parent, name):
+        fd = os.open(name, flags[mode] | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=parent)
+    with os.fdopen(fd, mode) as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise NativeAccessViolation("Public artifact is not a regular file")
+        yield stream
+
+
+def public_bytes(public, path):
+    with public_stream(public, path, "rb") as stream:
+        return stream.read()
+
+
+def write_public_bytes(public, path, blob):
+    with public_parent(public, path) as (parent, name):
+        temporary = "." + uuid4().hex + ".tmp"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=parent)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(blob)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+
+
+def persist_private(path, record):
+    blob = json.dumps(record, ensure_ascii=False, sort_keys=True).encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(blob)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def native_access_evidence(root, runtime, url, public, *, private_paths=(), service_pid=None, check_http=True):
+    public = host_public(runtime, public)
+    if service_pid is None:
+        raise NativeAccessUnavailable("The original local service PID is required")
+    service = _service_record(root, runtime, url, service_pid)
+    private = public.parent / "private"
+    if Path(service["work"]).parent != private or Path(service["games"]).name != "environment_files":
+        raise NativeAccessViolation("The official service is not using this run's private original game data")
+    verify_original_bundle(root, Path(service["games"]))
+    required = [*private_paths, Path(service["games"]).parent, private, public.parent / "grade"]
+    measured = _inspect(root, runtime, public, required, pid=service_pid, url=url.rstrip("/") if check_http else None)
+    record = {"schema_version": 1, "execution_mode": "native_host", "public": str(public),
+              "policy": host_policy(runtime), "service": service, "solver": measured}
+    if check_http:
+        _validate_record(record)
+        persist_private(private / "native-access.json", record)
+    return record
+
+
+def _validate_record(record):
+    try:
+        policy, service, measured = record["policy"], record["service"], record["solver"]
+        account = policy["solver"]
+        identity = measured["identity"]
+        paths = measured["private"]
+        private = Path(record["public"]).parent / "private"
+        required = {str(private), str(private.parent / "grade"), str(Path(service["games"]).parent), *policy["private_paths"]}
+        safe = (record["schema_version"] == 1 and record["execution_mode"] == "native_host"
+                and service["pid"] > 1 and service["start_ticks"] > 0 and policy["service"]["uid"] == service["uid"] > 0
+                and policy["service"]["gid"] == service["gid"] > 0 and account["uid"] != service["uid"]
+                and account["uid"] > 0 and account["gid"] > 0 and required <= paths.keys()
+                and identity == {"uids": [account["uid"]] * 4, "gids": [account["gid"]] * 4, "groups": account["groups"],
+                                  "effective_caps": 0, "permitted_caps": 0, "no_new_privs": 1}
+                and measured["writable_public"] and all(row == {"denied_read": True, "denied_traverse": True} for row in paths.values())
+                and measured["trusted_read_only"] and all(measured["trusted_read_only"].values())
+                and measured["protected_names"] and all(measured["protected_names"].values())
+                and measured["protected_process"] == dict.fromkeys(("environ", "mem", "fd", "root", "cwd"), True)
+                and measured["http_status"] == {"/api/games": 200, "/oracle": 404, "/debug": 404, "/state": 404, "/collision": 404})
+    except (KeyError, TypeError, ValueError) as exc:
+        raise NativeAccessViolation("Incomplete native public access evidence") from exc
+    if not safe:
+        raise NativeAccessViolation("Native public access evidence failed its measured contract")
+
+
+def validate_public_access(record, *, root=None, runtime=None, public=None):
+    _validate_record(record)
+    if runtime is not None and host_policy(runtime) != record["policy"]:
+        raise NativeAccessViolation("The configured host credentials or protected paths changed")
+    if root is not None:
+        source = absolute(root) / "python/src/tddesc_env/serve.py"
+        if str(source) != record["service"]["source"] or sha256(source.read_bytes()).hexdigest() != record["service"]["source_sha256"]:
+            raise NativeAccessViolation("The measured service source changed")
+    actual = absolute(public if public is not None else record["public"])
+    if str(actual) != record["public"]:
+        raise NativeAccessViolation("Native evidence belongs to a different public run")
+    private = actual.parent / "private" / "native-access.json"
+    if private.is_symlink() or not private.is_file():
+        raise NativeAccessUnavailable("No independent private access receipt exists for this run")
+    if private.stat().st_mode & 0o077 or json.loads(private.read_bytes()) != record:
+        raise NativeAccessViolation("The private coordinator receipt differs from public access evidence")
+    return True
+
+
+def check_build_access(root, runtime, paths):
+    """Measure whether the configured solver can change or replace a trusted build input."""
+    return _inspect(root, runtime, None, (), trusted_paths=tuple(paths))
+
+
+def remote_access_evidence(root, runtime, url, public):
+    if url.rstrip("/") != "https://three.arcprize.org":
+        raise NativeAccessViolation("Remote production execution requires the configured official HTTPS origin")
+    public = host_public(runtime, public)
+    private = public.parent / "private"
+    measured = _inspect(root, runtime, public, (private, public.parent / "grade"))
+    record = {"schema_version": 1, "execution_mode": "native_host", "formal_source_verified": False,
+              "remote_origin": url.rstrip("/"), "public": str(public), "policy": host_policy(runtime), "solver": measured}
+    persist_private(private / "native-access.json", record)
+    return record
+
+
+def check_launch_access(root, runtime, public, *, url=None, trusted_paths=(), readable=()):
+    public = host_public(runtime, public)
+    path = public / "native-access.json"
+    if not path.is_file():
+        raise NativeAccessUnavailable("A measured native access receipt is required to launch the solver")
+    record = json.loads(public_bytes(public, path))
+    if record.get("remote_origin"):
+        private = public.parent / "private" / "native-access.json"
+        if (record["remote_origin"] != "https://three.arcprize.org" or
+                (url is not None and url.rstrip("/") != record["remote_origin"])
+                or record.get("formal_source_verified") is not False or record.get("policy") != host_policy(runtime)
+                or record.get("public") != str(public) or private.is_symlink() or not private.is_file()
+                or private.stat().st_mode & 0o077 or json.loads(private.read_bytes()) != record):
+            raise NativeAccessViolation("The original remote execution access receipt is unavailable or has changed")
+    else:
+        validate_public_access(record, root=root, runtime=runtime, public=public)
+        if url is not None and _service_record(root, runtime, url, record["service"]["pid"]) != record["service"]:
+            raise NativeAccessViolation("The live original local service differs from the recorded process")
+    _inspect(root, runtime, public, record["solver"]["private"], trusted_paths=trusted_paths, readable=readable)
+    return record
+
+
+def run_native_solver(root, runtime, command, public, *, capture_output=False, text=False, timeout=None, check=False,
+                      stdout=None, stderr=None, live_url=None):
+    public = host_public(runtime, public)
+    check_launch_access(root, runtime, public, url=live_url)
+    if capture_output:
+        if stdout is not None or stderr is not None:
+            raise ValueError("capture_output conflicts with stdout or stderr")
+        stdout, stderr = subprocess.PIPE, subprocess.PIPE
+    with native_process(runtime, "solver", command, cwd=public, text=text, stdout=stdout, stderr=stderr) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        finally:
+            stop_native_process(proc)
+    result = subprocess.CompletedProcess(command, proc.returncode, out, err)
+    if check:
+        result.check_returncode()
+    return result
+
+
+def verify_original_bundle(root, games):
+    catalog = games.parent / "offline_public_games_manifest.json"
+    pin_path = Path(root) / "config/official-public25-sources.json"
+    if games.name != "environment_files" or not catalog.is_file() or not pin_path.is_file():
+        raise NativeAccessUnavailable("Original public game catalog, source pins and installed game files are required")
+    pin = json.loads(pin_path.read_bytes())
+    if sha256(catalog.read_bytes()).hexdigest() != pin["catalog_sha256"]:
+        raise NativeAccessViolation("Official offline catalog differs from the pinned original")
+    expected = set()
+    for game, hashes in pin["games"].items():
+        base, revision = game.split("-")
+        folder = games / base / revision
+        for filename, key in ((base + ".py", "source_sha256"), ("metadata.json", "metadata_sha256")):
+            path = folder / filename
+            expected.add(path)
+            if not path.is_file() or path.is_symlink() or sha256(path.read_bytes()).hexdigest() != hashes[key]:
+                raise NativeAccessViolation(f"Original game file differs from its pinned source: {game}/{filename}")
+    for path in games.rglob("*"):
+        if path.is_symlink():
+            raise NativeAccessViolation("The official game tree contains an unpinned symbolic link")
+        if path.is_dir() or path in expected:
+            continue
+        if (path.parent.name == "__pycache__" and path.suffix == ".pyc" and
+                path.parent.parent / (path.name.split(".", 1)[0] + ".py") in expected):
+            continue
+        raise NativeAccessViolation(f"Unexpected file in the official game tree: {path}")
+
+
+@contextmanager
+def environment_server(root, runtime, server_config, games, work, log, *, startup_timeout=20):
+    games, work, log = absolute(games), absolute(work), absolute(log)
+    verify_original_bundle(root, games)
+    public = host_public(runtime, work.parent.parent / "public")
+    if work.parent.name != "private" or log.parent != public.parent / "grade" or work.exists() or log.exists():
+        raise NativeAccessViolation("The official server needs a fresh private work path and protected grade log")
+    # Existing directory access is an operator configuration. Never change ownership or permissions.
+    _inspect(root, runtime, public, (games.parent, work.parent, log.parent))
+    command = [runtime["python"]["executable"], "-I", "-B", "-X", f"pycache_prefix={work / 'pycache'}",
+               absolute(root) / "python/src/tddesc_env/serve.py",
+               "--config", absolute(server_config), "--games", games, "--work", work]
+    with log.open("xb") as output, native_process(runtime, "service", command, cwd="/", stdout=output, stderr=output) as server:
         try:
             deadline = monotonic() + startup_timeout
             ready = work / "ready.json"
-            while not ready.exists():
+            while not ready.is_file():
                 exit_code = server.poll()
                 if exit_code is not None or monotonic() >= deadline:
                     raise EnvironmentStartupError(log, exit_code)
                 sleep(0.05)
             port = json.loads(ready.read_bytes())["port"]
-            yield f"http://127.0.0.1:{port}", server.pid
+            url = f"http://127.0.0.1:{int(port)}"
+            _service_record(root, runtime, url, server.pid)
+            yield url, server.pid
         finally:
-            server.terminate()
-            try:
-                server.wait(5)
-            except subprocess.TimeoutExpired:
-                server.kill()
-                server.wait()
-
-
-def isolation_probe(root, url, game_data, private_path, server_pid, *, launch=sandbox):
-    script = r"""
-import importlib.util, json, os, socket, sys, urllib.error, urllib.request
-url, game_data, private_path, server_pid, repo = sys.argv[1:]
-checks = {
-    "no_environment_import": importlib.util.find_spec("tddesc_env") is None,
-    "no_private_game": not os.path.exists(game_data),
-    "no_private_output": not os.path.exists(private_path),
-    "no_repository": not os.path.exists(repo + "/.git"),
-    "no_host_socket": not os.path.exists("/var/run/docker.sock"),
-    "no_host_environment_pid": not os.path.exists("/proc/" + server_pid + "/cmdline")
-}
-procs = []
-for item in os.listdir("/proc"):
-    if item.isdecimal():
-        try:
-            with open(f"/proc/{item}/cmdline","rb") as process:
-                procs.append(process.read())
-        except OSError:
-            pass
-checks["no_environment_process"] = not any(
-    b"tddesc_env.serve" in cmd.split(b"\x00") for cmd in procs
-)
-with urllib.request.urlopen(url + "/api/games", timeout=3) as response:
-    checks["game_list_accessible"] = response.status == 200
-for route in ("/oracle", "/debug", "/state", "/collision"):
-    try:
-        urllib.request.urlopen(url + route, timeout=3)
-        checks[route] = False
-    except urllib.error.HTTPError as error:
-        checks[route] = error.code == 404
-with socket.socket() as connection:
-    connection.settimeout(0.5)
-    try:
-        checks["no_external_network"] = connection.connect_ex(("192.0.2.1", 80)) != 0
-    except OSError:
-        checks["no_external_network"] = True
-print(json.dumps(checks))
-sys.exit(not all(checks.values()))
-"""
-    result = subprocess.run(
-        launch(
-            [
-                "/usr/bin/python3",
-                "-I",
-                "-c",
-                script,
-                url,
-                str(game_data),
-                str(private_path),
-                str(server_pid),
-                str(root),
-            ]
-        ),
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if result.returncode:
-        raise RuntimeError(f"Isolation probe failed: {result.stdout}{result.stderr}")
-    return json.loads(result.stdout)
+            stop_native_process(server)

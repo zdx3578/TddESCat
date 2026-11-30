@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "v14_process"
-output_name = "v14_public_process"
-environment_config = "../bench_server.toml"
+suite_id = "v14_public_process"
+artifact_root = "../../runs"
+uncovered = [
+  "public_effect_discrimination", "restored_scientific_state",
+]
+tasks = []

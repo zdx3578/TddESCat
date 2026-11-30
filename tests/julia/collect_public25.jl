@@ -8,7 +8,7 @@ for episode in JSON.parsefile(roster)
     result = try
         if operation == "capture"
             config = load_run_config(joinpath(public, "agent.toml"))
-            capture(config, public; collect_only=true)
+            capture(config, public; supervised=true, collect_only=true)
         else
             first_pass = with_run(replay_run!, public)
             second_pass = with_run(replay_run!, public)

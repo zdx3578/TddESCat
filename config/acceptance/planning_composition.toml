@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "planning_composition"
-output_name = "planning-composition"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "planning-composition"
+artifact_root = "../../runs"
+uncovered = [
+  "guard_then_joint_push", "plan_withdrawal",
+]
+tasks = []

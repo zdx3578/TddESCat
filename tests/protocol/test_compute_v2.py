@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 from jsonschema import ValidationError
+from tddesc_tools.toolchain import configured_host_python
 from tddesc_tools.contracts import Contracts, schema_id
 
 
@@ -17,7 +18,7 @@ class ComputeTransport(unittest.TestCase):
         contracts = Contracts(Path("protocol"))
         corpus = [
             ["target/release/factor-kernel"],
-            ["python/compute/.venv/bin/python", "-m", "tddesc_compute.worker"],
+            [str(configured_host_python()), "-m", "tddesc_compute.worker"],
         ]
         for cmd in corpus:
             with self.subTest(backend=cmd[0]):

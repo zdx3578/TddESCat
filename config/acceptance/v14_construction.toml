@@ -1,3 +1,7 @@
 schema_version = 1
-kind = "v14_construction"
-output_name = "v14_construction"
+suite_id = "v14_construction"
+artifact_root = "../../runs"
+uncovered = [
+  "competing_mechanisms",
+]
+tasks = []

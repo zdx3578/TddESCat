@@ -1,6 +1,7 @@
 schema_version = 1
-kind = "learned_relationships"
-output_name = "learned-relationship-tasks"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
-timeout_seconds = 900
+suite_id = "learned-relationship-tasks"
+artifact_root = "../../runs"
+uncovered = [
+  "learned_relationship_tasks",
+]
+tasks = []

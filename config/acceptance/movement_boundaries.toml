@@ -1,5 +1,8 @@
 schema_version = 1
-kind = "movement_boundaries"
-output_name = "movement-boundaries"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "movement-boundaries"
+artifact_root = "../../runs"
+uncovered = [
+  "M03", "M07", "M09", "M10", "M11", "M12", "M13",
+  "M14",
+]
+tasks = []

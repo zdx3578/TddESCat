@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "v14_program_process"
-output_name = "v14_program_process"
-environment_config = "../bench_server.toml"
+suite_id = "v14_program_process"
+artifact_root = "../../runs"
+uncovered = [
+  "public_program_revision",
+]
+tasks = []

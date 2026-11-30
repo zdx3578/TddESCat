@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "association_recovery"
-output_name = "association-recovery"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "association-recovery"
+artifact_root = "../../runs"
+uncovered = [
+  "A01", "A02",
+]
+tasks = []

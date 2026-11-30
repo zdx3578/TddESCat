@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "v14_state_learning"
-output_name = "v14_state_learning"
-timeout_seconds = 900
+suite_id = "v14_state_learning"
+artifact_root = "../../runs"
+uncovered = [
+  "learned_probabilistic_state",
+]
+tasks = []

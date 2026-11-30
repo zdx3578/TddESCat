@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "resource_composition"
-output_name = "resource-composition"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "resource-composition"
+artifact_root = "../../runs"
+uncovered = [
+  "C02",
+]
+tasks = []

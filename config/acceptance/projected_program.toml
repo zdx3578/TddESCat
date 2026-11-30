@@ -1,6 +1,7 @@
 schema_version = 1
-kind = "projected_program"
-output_name = "projected-program"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
-timeout_seconds = 690
+suite_id = "projected-program"
+artifact_root = "../../runs"
+uncovered = [
+  "conditioned_projection_program",
+]
+tasks = []

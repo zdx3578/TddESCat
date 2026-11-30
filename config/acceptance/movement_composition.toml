@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "movement_composition"
-output_name = "movement-composition"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "movement-composition"
+artifact_root = "../../runs"
+uncovered = [
+  "C01",
+]
+tasks = []

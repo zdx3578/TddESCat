@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "association_background"
-output_name = "association-background"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "association-background"
+artifact_root = "../../runs"
+uncovered = [
+  "background_learning",
+]
+tasks = []

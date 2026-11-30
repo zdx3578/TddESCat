@@ -1,3 +1,5 @@
+# Executable paths are selected in config/runtime.local.toml; see runtime.local.toml.example.
+# The runner and compute interpreter both use this CPython release.
 [python]
 version = "3.12.9"
 

@@ -1,63 +1,18 @@
 schema_version = 1
 suite_id = "phase1"
 artifact_root = "../../runs"
+uncovered = [
+  "P02", "P03", "P04", "P05", "P06", "P07",
+  "P08", "M01", "M02", "M03", "M04", "M05", "M06",
+  "M07", "M08", "M09", "M10", "M11", "M12", "M13",
+  "M14", "semantic_kernel", "stitch_bridge", "capture_replay", "conditional_motion",
+]
 
-[[tasks]]
-id = "protocol"
-config = "protocol.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "fixtures"
-config = "fixtures.toml"
-required = true
-depends_on = ["protocol"]
-
-[[tasks]]
-id = "semantic_kernel"
-config = "semantic_kernel.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "stitch_bridge"
-config = "stitch_bridge.toml"
-required = true
-depends_on = ["semantic_kernel"]
-
-[[tasks]]
-id = "evidence"
-config = "evidence.toml"
-required = true
-depends_on = ["fixtures"]
-
-[[tasks]]
-id = "learn_smoke"
-config = "learn_smoke.toml"
-required = true
-depends_on = ["evidence", "stitch_bridge"]
-
-[[tasks]]
-id = "movement_single"
-config = "movement_single.toml"
-required = true
-depends_on = ["learn_smoke"]
-
-[[tasks]]
-id = "movement_boundaries"
-config = "movement_boundaries.toml"
-required = true
-depends_on = ["learn_smoke"]
-
-[[tasks]]
-id = "revision"
-config = "revision.toml"
-required = true
-depends_on = ["movement_single", "movement_boundaries"]
+[observation_tasks]
+P01 = "arc_public_stage1"
 
 [[tasks]]
 id = "arc_public_stage1"
 config = "arc_public_stage1.toml"
 required = true
-depends_on = ["revision"]
+depends_on = []

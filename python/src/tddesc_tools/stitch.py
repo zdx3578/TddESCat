@@ -1,4 +1,4 @@
-"""Run an isolated E-Stitch worker against its frozen learning policy."""
+"""Run a native E-Stitch worker against its frozen learning policy."""
 
 import argparse
 import hashlib
@@ -12,16 +12,14 @@ from time import sleep
 from uuid import uuid4
 
 from .contracts import Contracts, schema_id
-from .isolation import limit_address_space, optional_time, sandbox, stop_native_process
-from .run import clean_environment, write_json
+from .isolation import (
+    NativeAccessUnavailable, NativeAccessViolation, host_public, native_process, optional_time,
+    role_environment, credential_options, stop_native_process, stop_native_unit, check_launch_access,
+    public_bytes, public_stream, write_public_bytes,
+)
+from .run import runtime_paths
 
 LEARNING_PROTOCOL = "tddescat.learn.v3"
-TEST_FAULTS = (
-    "before-first-commit",
-    "after-first-commit",
-    "during-first-write",
-    "resource-load",
-)
 
 
 def build_identity(root, binary):
@@ -63,14 +61,14 @@ def build_identity(root, binary):
     return pin
 
 
-def worker_cgroup(unit, environment):
+def worker_cgroup(unit, runtime):
     try:
         result = subprocess.run(
             ["systemctl", "--user", "show", "--property=ControlGroup", "--value", unit],
             capture_output=True,
             check=False,
             text=True,
-            env=environment,
+            env=role_environment(runtime, "solver"), **credential_options(runtime, "solver"),
             timeout=5,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -117,13 +115,23 @@ def run_worker(
     hard_memory=None,
     expected_policy=None,
     solver_unit=None,
-    test_fault=None,
     resume_search=None,
-    pause_search_after=None,
-    native_docker=False,
+    memory_enforcement="native_process",
+    runtime=None,
+    stop_requested=None,
 ):
+    runtime = runtime or runtime_paths(root)
+    public = next((path for path in job.parents if (path / "native-access.json").is_file()), None)
+    if public is None:
+        raise NativeAccessUnavailable("A frozen learning job requires the original native public access receipt")
+    host_public(runtime, public)
+    if not output.parent.resolve().is_relative_to(public) or not job.resolve().is_relative_to(public):
+        raise NativeAccessViolation("Learning input and output must remain within the verified public session")
+    if resume_search and not resume_search.resolve(strict=True).is_relative_to(public):
+        raise NativeAccessViolation("Search recovery must read the verified public session")
+    check_launch_access(root, runtime, public, trusted_paths=[binary])
     manifest_file = job / "manifest.json"
-    manifest = json.loads(manifest_file.read_bytes())
+    manifest = json.loads(public_bytes(public, manifest_file))
     contracts = Contracts(root / "protocol")
     contracts.validate(schema_id("v3", "learn_job"), manifest)
 
@@ -132,7 +140,7 @@ def run_worker(
         path = (job / descriptor["path"]).resolve(strict=True)
         if not path.is_relative_to(job):
             raise ValueError(f"Frozen worker {name} path escaped job")
-        data = path.read_bytes()
+        data = public_bytes(public, path)
         if (
             len(data) != descriptor["bytes"]
             or hashlib.sha256(data).hexdigest() != descriptor["sha256"]
@@ -153,151 +161,124 @@ def run_worker(
         raise ValueError("Invalid declared worker hard memory limit")
     if output.exists():
         raise ValueError("Worker output directory already exists")
-    if not native_docker and (
-        shutil.which("systemd-run") is None
-        or not Path("/sys/fs/cgroup/cgroup.controllers").is_file()
-    ):
-        raise RuntimeError("The worker requires a cgroup v2 systemd user manager")
-    output.mkdir(parents=True)
+    if memory_enforcement not in {"native_process", "cgroup_v2"}:
+        raise ValueError("Unknown native worker memory enforcement")
+    using_cgroup = memory_enforcement == "cgroup_v2"
+    if using_cgroup and (not shutil.which("systemd-run") or not Path("/sys/fs/cgroup/cgroup.controllers").is_file()):
+        raise NativeAccessUnavailable("Configured host cgroup v2 supervision requires a systemd user manager")
+    # Create new outputs as their actual owner so durable search frontiers can be reused.
+    with native_process(runtime, "solver", ["/usr/bin/mkdir", "--", str(output)], cwd=public) as mkdir:
+        if mkdir.wait():
+            raise NativeAccessUnavailable(f"Configured solver cannot create the worker output: {output}")
+    worker_args = [str(binary), "--manifest", str(manifest_file), "--output", str(output)]
+    if resume_search:
+        worker_args.extend(("--resume-search", str(resume_search)))
     log = output.with_name(output.name + ".worker.log")
-    worker_args = [
-        str(binary), "--manifest", str(manifest_file), "--output", str(output),
-        *(["--test-fault", test_fault] if test_fault is not None else []),
-        *(["--resume-search", str(resume_search)] if resume_search else []),
-        *(["--pause-search-after", str(pause_search_after)] if pause_search_after else []),
-    ]
-    if native_docker:
-        unit = resource_limit = group = measured = ending = None
-        command = [*limit_address_space(hard_memory), *optional_time(), *worker_args]
-        with (
-            log.open("xb") as stream,
-            subprocess.Popen(
-                command, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=True, env=clean_environment(),
-            ) as worker,
-        ):
-            try:
-                exit_code = worker.wait()
-            finally:
-                if worker.poll() is None:
-                    stop_native_process(worker)
-        exit_record = output / "worker-exit.txt"
-        exit_record.write_text(f"{exit_code}\n", encoding="ascii")
-    else:
-        controller = shutil.which("systemd-run")
+    exit_record = output / "worker-exit.txt"
+    group = unit = measured = ending = resource_limit = prefix = None
+    deferred = False
+    if using_cgroup:
         unit = f"tddesc-stitch-{uuid4().hex}.service"
-        properties = ["-p", "MemorySwapMax=0", "-p", "NoNewPrivileges=yes"]
-        if hard_memory is not None:
-            properties.extend(["-p", f"MemoryMax={hard_memory}"])
-        if solver_unit is not None:
-            properties.extend(
-                ["-p", f"BindsTo={solver_unit}", "-p", f"After={solver_unit}"]
-            )
-        launcher = Path(__file__).with_name("worker_launch.sh")
-        command = [
-            controller,
-            "--user",
-            "--quiet",
-            "--wait",
-            "--pipe",
-            "--collect",
-            "--unit",
-            unit,
-            *properties,
-            "--",
-            *sandbox(
-                [
-                    "/bin/sh",
-                    str(launcher),
-                    str(output),
-                    *worker_args,
-                ],
-                read=(binary, job, launcher, *((resume_search,) if resume_search else ())),
-                write=(output,),
-                offline=True,
-            ),
-        ]
-        environment = os.environ.copy()
-        environment.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        resource_limit, group, measured = None, None, None
-        with log.open("xb") as stream:
-            with subprocess.Popen(
-                command, stdout=stream, stderr=subprocess.STDOUT, env=environment
-            ) as worker:
-                try:
-                    for _ in range(8):
-                        resource_limit, group = worker_cgroup(unit, environment)
-                        if group is not None or worker.poll() is not None:
-                            break
-                        sleep(0.02)
-                    exit_record = output / "worker-exit.txt"
-                    while worker.poll() is None and not exit_record.is_file():
-                        measured = memory_snapshot(group) or measured
-                        sleep(0.02)
-                    ending = memory_snapshot(group)
-                    measured = ending or measured
+        props = ["-p", "MemorySwapMax=0", "-p", "NoNewPrivileges=yes", "-p", "KillMode=control-group"]
+        cpus = sorted(os.sched_getaffinity(0))
+        props += ["-p", "CPUAffinity=" + " ".join(map(str, cpus))]
+        if hard_memory:
+            props += ["-p", f"MemoryMax={hard_memory}"]
+        if solver_unit:
+            props += ["-p", f"BindsTo={solver_unit}", "-p", f"After={solver_unit}"]
+        prefix = ["/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
+                  "--unit", unit, *props, "--"]
+        command = ["/bin/sh", str(Path(__file__).with_name("worker_launch.sh")), str(output), *worker_args]
+    else:
+        command = [*optional_time(), *worker_args]
+    def stop_worker(worker):
+        try:
+            if using_cgroup:
+                stop_native_unit(runtime, unit)
+        finally:
+            stop_native_process(worker)
+
+    with public_stream(public, log, "xb") as stream, native_process(
+            runtime, "solver", command, cwd=public, memory=None if using_cgroup else hard_memory,
+            cgroup_command=prefix, stdout=stream, stderr=subprocess.STDOUT) as worker:
+        try:
+            while worker.poll() is None:
+                if stop_requested is not None and stop_requested():
+                    deferred = True
+                    stop_worker(worker)
+                    break
+                if using_cgroup:
+                    if group is None:
+                        resource_limit, group = worker_cgroup(unit, runtime)
+                    measured = memory_snapshot(group) or measured
                     if exit_record.is_file():
-                        # The launcher writes this only after waiting on the actual
-                        # child. The systemd reporting client can remain blocked after
-                        # the child exits, even though its output is already durable.
-                        exit_code = int(exit_record.read_text(encoding="ascii").strip())
-                        (output / ".supervisor-sampled").touch()
+                        ending = memory_snapshot(group)
+                        measured = ending or measured
+                        write_public_bytes(public, output / ".supervisor-sampled", b"")
                         try:
-                            worker.wait(timeout=0.3)
+                            worker.wait(timeout=3)
                         except subprocess.TimeoutExpired:
-                            subprocess.run(
-                                ["systemctl", "--user", "stop", "--no-block", unit],
-                                check=False,
-                                env=environment,
-                                timeout=5,
-                            )
-                            worker.terminate()
-                            worker.wait(timeout=5)
-                    else:
-                        exit_code = worker.wait()
-                finally:
-                    if worker.poll() is None:
-                        subprocess.run(
-                            ["systemctl", "--user", "stop", unit],
-                            check=False,
-                            env=environment,
-                        )
-    write_json(
-        output / "worker-policy.json",
-        {
-            "policy_sha256": policy_sha,
-            "schema_version": 2,
-            "explicit_memory_bytes": hard_memory,
-            "observed_cgroup_memory_bytes": resource_limit,
-            "cgroup_observed": group is not None,
-            "cgroup_memory": measured,
-            "cgroup_sample_after_exit_record": bool(ending and exit_record.is_file()),
-            "process_exit_code": exit_code,
-            "termination_reason": (
-                "cgroup_oom_kill"
-                if exit_code and measured and measured["events"].get("oom_kill", 0)
-                else "worker_exit"
-                if exit_code in (0, 10, 20, 21, 22)
-                else "unclassified_worker_exit"
-            ),
-            "host_memory_bytes": os.sysconf("SC_PAGE_SIZE")
-            * os.sysconf("SC_PHYS_PAGES"),
-            "runtime_deadline": None,
-            "unit": unit,
-            **({"execution_mode": "native_docker", "memory_limit_kind": "process_address_space"} if native_docker else {}),
-        },
-    )
+                            stop_worker(worker)
+                        break
+                sleep(0.05)
+            exit_code = worker.wait()
+            if using_cgroup and exit_record.is_file():
+                exit_code = int(public_bytes(public, exit_record).decode("ascii").strip())
+            elif not using_cgroup:
+                write_public_bytes(public, exit_record, f"{exit_code}\n".encode("ascii"))
+        finally:
+            if worker.poll() is None:
+                stop_worker(worker)
+            else:
+                stop_native_process(worker)
+    usage = {}
+    with public_stream(public, log, "rb") as finished_log:
+        length = finished_log.seek(0, os.SEEK_END)
+        finished_log.seek(max(0, length - 65536))
+        tail = finished_log.read().decode("utf-8", errors="replace")
+    for line in tail.splitlines():
+        key, separator, value = line.strip().partition(": ")
+        if separator and key in ("Maximum resident set size (kbytes)", "User time (seconds)", "System time (seconds)"):
+            usage[key] = value
+    telemetry = {
+        "policy_sha256": policy_sha,
+        "schema_version": 2,
+        "explicit_memory_bytes": hard_memory,
+        "observed_cgroup_memory_bytes": resource_limit,
+        "cgroup_observed": group is not None,
+        "cgroup_memory": measured,
+        "cgroup_sample_after_exit_record": bool(ending and exit_record.is_file()),
+        "process_exit_code": exit_code,
+        "termination_reason": (
+            "cgroup_oom_kill"
+            if exit_code and measured and measured["events"].get("oom_kill", 0)
+            else "background_deferred"
+            if deferred
+            else "worker_exit"
+            if exit_code in (0, 10, 20, 21, 22)
+            else "unclassified_worker_exit"
+        ),
+        "host_memory_bytes": os.sysconf("SC_PAGE_SIZE")
+        * os.sysconf("SC_PHYS_PAGES"),
+        "runtime_deadline": None,
+        "native_usage": usage,
+        "unit": unit,
+        "execution_mode": "native_host",
+        "memory_enforcement": memory_enforcement,
+        "memory_limit_kind": ("cgroup_v2_group" if using_cgroup else "process_address_space") if hard_memory else "none",
+    }
+    write_public_bytes(public, output / "worker-policy.json", json.dumps(telemetry).encode())
     if exit_code not in (0, 10, 20, 21, 22):
         exit_code = 23
     for folder in sorted(output.glob("round-*")):
         if folder.name.endswith(".tmp"):
             continue
         contracts.validate(
-            schema_id("v3", "learn_result"), json.loads((folder / "result.json").read_bytes())
+            schema_id("v3", "learn_result"), json.loads(public_bytes(public, folder / "result.json"))
         )
     summary_path = output / "learning-summary.json"
     if summary_path.is_file():
-        summary = json.loads(summary_path.read_bytes())
+        summary = json.loads(public_bytes(public, summary_path))
         contracts.validate(schema_id("v3", "learn_summary"), summary)
         if exit_code in (0, 10) and summary["scope_refs"]["policy"] != policy_sha:
             raise ValueError("Worker summary has a different frozen policy")
@@ -312,9 +293,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--hard-memory", type=int)
-    parser.add_argument("--test-fault", choices=TEST_FAULTS, help=argparse.SUPPRESS)
     parser.add_argument("--resume-search", type=Path)
-    parser.add_argument("--pause-search-after", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--memory-enforcement", choices=("native_process", "cgroup_v2"), default="native_process")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
     return run_worker(
@@ -323,9 +303,8 @@ def main():
         args.output.resolve(),
         args.binary.resolve(),
         hard_memory=args.hard_memory,
-        test_fault=args.test_fault,
         resume_search=args.resume_search.resolve() if args.resume_search else None,
-        pause_search_after=args.pause_search_after,
+        memory_enforcement=args.memory_enforcement,
     )
 
 

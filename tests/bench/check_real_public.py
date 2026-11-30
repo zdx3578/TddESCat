@@ -13,18 +13,17 @@ from pathlib import Path
 from tddesc_tools.isolation import (
     EnvironmentStartupError,
     environment_server,
-    isolation_probe,
-    solver_sandbox,
+    NativeAccessUnavailable, NativeAccessViolation, native_access_evidence, run_native_solver, validate_public_access,
 )
 from tddesc_tools.public_run import (
     absolute_compute_settings,
     SUPERVISOR_BLOCKED,
     public_settings,
-    solver_command,
     supervise,
 )
 from tddesc_tools.run import (
     append_assertion,
+    expected_assertions,
     julia_command,
     read_task,
     runtime_paths,
@@ -40,11 +39,13 @@ from tests.bench.autonomous_audit import (
     audit_progress_sample,
     require,
 )
+from tests.bench.check_public25 import compare_public_frames, source_manifest
+from tddesc_tools.contracts import Contracts, schema_id
 from tests.bench.program_audit import audit_live_goal_programs
 from tests.bench.policy_audit import PolicyAudit
 
 
-def offline_capture(root, task, run, *, native_docker=False):
+def offline_capture(root, task, run):
     public = run / "public"
     private = run / "private"
     bundle = task["offline_bundle"]
@@ -66,6 +67,10 @@ def offline_capture(root, task, run, *, native_docker=False):
         r"[a-f0-9]{8}", revision
     ):
         raise ValueError("Expected a versioned official game id")
+    ids = read_task(root / "config/acceptance/arc_public25.toml")["game_ids"]
+    original_sources = source_manifest(catalog,games,ids)
+    if game not in original_sources["games"]:
+        raise ValueError("Requested game is not in the original public release")
     game_dir = games / base / revision
     metadata = game_dir / "metadata.json"
     game_file = game_dir / (base + ".py")
@@ -94,7 +99,6 @@ def offline_capture(root, task, run, *, native_docker=False):
             private / directory,
             run / "grade" / log,
             startup_timeout=timeout,
-            **({"native_docker": True} if native_docker else {}),
         )
 
     with ExitStack() as stack:
@@ -136,20 +140,15 @@ def offline_capture(root, task, run, *, native_docker=False):
         projection = absolute_compute_settings(original, values, projection)
         agent.write_text(projection, encoding="utf-8")
         paths = public_settings(root, agent, tomllib.loads(projection))
-        if native_docker:
-            return supervise(root, agent, public, expected_paths=paths, native_docker=True)
-        probe = isolation_probe(
-            root,
-            url,
-            game_file,
-            private,
-            server_pid,
-            launch=lambda command: solver_command(
-                root, runtime, agent, public, paths, command=command
-            ),
-        )
-        write_json(public / "solver-isolation.json", probe)
-        return supervise(root, agent, public, expected_paths=paths)
+        access = native_access_evidence(root,runtime,url,public,
+            private_paths=(bundle,private),service_pid=server_pid)
+        write_json(public/"native-access.json",access)
+        validate_public_access(json.loads((public/"native-access.json").read_bytes()),
+                               root=root,runtime=runtime,public=public)
+        code = supervise(root,agent,public,expected_paths=paths)
+    if source_manifest(catalog,games,ids) != original_sources:
+        raise ValueError("Official source changed during capture")
+    return code
 
 
 def public_scorecard_win(public, game_id, final):
@@ -233,20 +232,9 @@ def autonomous_report(root, run):
     )
     runtime = runtime_paths(root)
     script = root / "scripts/run.jl"
-    with (run / "grade/autonomous-replay.log").open("wb") as log:
-        replay = subprocess.run(
-            solver_sandbox(
-                root,
-                runtime,
-                julia_command(root, runtime, script, "--replay", str(public)),
-                public,
-                script=script,
-                offline=True,
-            ),
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            check=False,
-        )
+    replay = run_native_solver(root,runtime,julia_command(root,runtime,script,"--replay",str(public)),
+                               public,capture_output=True,text=True)
+    (run/"grade/autonomous-replay.log").write_text(replay.stdout+replay.stderr)
     if replay.returncode:
         return {"passed": False, "cold_start": cold, "replay_exit": replay.returncode}
     ledger = json.loads((public / "replay.json").read_bytes())
@@ -526,8 +514,8 @@ def autonomous_report(root, run):
     single_session = {(row["game_id"], row["guid"]) for row in receipts.values()} == {
         (game_id, final.get("guid"))
     }
-    isolation = json.loads((public / "solver-isolation.json").read_bytes())
-    isolated = bool(isolation) and all(isolation.values())
+    access = json.loads((public/"native-access.json").read_bytes())
+    strict_public = validate_public_access(access,root=root,runtime=runtime,public=public)
     learned_progress = {}
     for row in contact_control:
         if (
@@ -538,7 +526,7 @@ def autonomous_report(root, run):
     progress_transfer = any(len(levels) > 1 for levels in learned_progress.values())
     actual_win = (
         cold
-        and isolated
+        and strict_public
         and single_session
         and official_completion
         and target > 0
@@ -583,7 +571,7 @@ def autonomous_report(root, run):
         "contact_samples": list(contact_samples.values()),
         "contact_control": contact_control,
         "progress_transfer": progress_transfer,
-        "isolated": isolated,
+        "strict_public_api": strict_public,
         "structural_consumption": structural_consumption,
         "scorecard_sha256": scorecard_digest,
         "scorecard_win": official_completion,
@@ -666,23 +654,93 @@ def verify_autonomous_capture(root, run, code):
     return int(not passed)
 
 
+def audit_original_frame_prefix(root, run):
+    public = run/"public"
+    runtime = runtime_paths(root)
+    command = julia_command(root,runtime,root/"scripts/run.jl","--replay",str(public))
+    replay = run_native_solver(root,runtime,command,public,capture_output=True,text=True)
+    (run/"grade/frame-replay.log").write_text(replay.stdout+replay.stderr)
+    if replay.returncode:
+        raise ValueError("The native replay of the official session failed")
+    report=json.loads((public/"replay.json").read_bytes())
+    contracts=Contracts(root/"protocol/v1")
+    commands={}
+    for path in (public/"commands").glob("*.json"):
+        row=json.loads(path.read_bytes())
+        contracts.validate(schema_id("v1","command"),row)
+        if row["completion"]=="confirmed" and row["kind"] in ("action","reset"):
+            if row["event_id"] in commands:
+                raise ValueError("Two public interventions share an event")
+            commands[row["event_id"]]=row
+    events=sorted((json.loads(p.read_bytes()) for p in (public/"events").glob("*.json")),key=lambda r:r["sequence"])
+    if len(events)!=len(commands) or len(events)!=len(report["applied_events"]):
+        raise ValueError("Official journal, confirmed interventions and replay coverage differ")
+    source=json.loads((public/"arc-source.json").read_bytes())
+    previous=prior_id=level=None
+    grouped={"reset":[],"multi_frame":[],"level_boundary":[]}
+    inspected=[]
+    for event,step in zip(events,report["applied_events"],strict=True):
+        contracts.validate(schema_id("v1","event"),event)
+        ref=event["event_id"]
+        tx=commands[ref]
+        raw=(public/"blobs"/event["response_blob"]).read_bytes()
+        response=json.loads(raw)
+        if not (step["event_id"]==ref and event["before_ref"]==prior_id
+                and event["command_ref"]==tx["command_id"] and event["sequence"]==tx["sequence"]
+                and step["response_blob"]==tx["response_blob"]==event["response_blob"]==sha256(raw).hexdigest()
+                and event["request_sha256"]==tx["request_sha256"]==sha256(tx["request_body"].encode()).hexdigest()
+                and event["version_refs"]["game"]==response["game_id"]==source["game_id"]
+                and 200<=tx["http_status"]<300 and response["action_input"]["id"]==event["action"]["id"]):
+            raise ValueError("Official public event binding changed")
+        previous=compare_public_frames(step,event,response,previous)
+        if tx["kind"]=="reset" and tx["path"]=="/api/cmd/RESET":
+            grouped["reset"].append(ref)
+        if len(response["frame"])>1:
+            grouped["multi_frame"].append(ref)
+        if level is not None and response["levels_completed"]!=level:
+            grouped["level_boundary"].append(ref)
+        level=response["levels_completed"]
+        inspected.append({"event":ref,"command":tx["command_id"],"response":event["response_blob"],
+                          "frames":len(response["frame"])})
+        prior_id=ref
+    if not inspected or report["through_event"]!=prior_id:
+        raise ValueError("Native replay lacks a confirmed official prefix")
+    missing=[branch for branch,refs in grouped.items() if not refs]
+    write_json(run/"grade/P01.json",{"events":inspected,"observed":grouped,"uncovered":missing})
+    append_assertion(run,"P01",None if missing else True,
+                     ["public/arc-source.json","public/native-access.json","public/replay.json","grade/P01.json"],
+                     "unobserved_original_public_branches:"+",".join(missing) if missing else None,
+                     uncovered=bool(missing))
+    return bool(missing)
+
+
 def main(config, run):
     root = Path.cwd()
     task = read_task(config)
     public = run / "public"
     autonomous = task["kind"] == "autonomous_offline"
     offline = task["kind"] == "arc_offline" or autonomous
-    code = (
-        offline_capture(root, task, run)
-        if offline
-        else supervise(root, task["agent_config"], public)
-    )
+    expected = expected_assertions(task)
+    if not offline:
+        reason = "remote_service_source_and_access_boundary_not_observed"
+        write_json(public/"real-source-coverage.json",{"reason":reason})
+        for identifier in expected:
+            append_assertion(run,identifier,None,["public/real-source-coverage.json"],reason,uncovered=True)
+        return 4
+    try:
+        code = offline_capture(root,task,run)
+    except (NativeAccessUnavailable,NativeAccessViolation) as exc:
+        blocked = isinstance(exc,NativeAccessUnavailable)
+        reason = str(exc)
+        write_json(run/"grade/native-access-failure.json",{"reason":reason,"kind":type(exc).__name__})
+        for identifier in expected:
+            append_assertion(run,identifier,None if blocked else False,["grade/native-access-failure.json"],reason)
+        return 3 if blocked else 1
     status = json.loads((public / "supervision.json").read_bytes())
     identifier = "autonomous_public_win" if autonomous else "public_learning_loop"
     if code == SUPERVISOR_BLOCKED:
-        append_assertion(
-            run, identifier, None, ["public/supervision.json"], status["reason"]
-        )
+        for name in expected:
+            append_assertion(run,name,None,["public/supervision.json"],status["reason"])
         return code
     if autonomous and (public / "agent.toml").is_file():
         return verify_autonomous_capture(root, run, code)
@@ -695,6 +753,7 @@ def main(config, run):
             f"public_capture_exit:{code}",
         )
         return 1
+    frame_gap = audit_original_frame_prefix(root,run)
     events = {
         row["event_id"]: row
         for path in (public / "events").glob("*.json")
@@ -782,21 +841,21 @@ def main(config, run):
                         path.relative_to(run).as_posix(),
                         prediction.relative_to(run).as_posix(),
                         *(
-                            ["public/arc-source.json", "public/solver-isolation.json"]
+                            ["public/arc-source.json", "public/native-access.json"]
                             if offline
                             else []
                         ),
                     ],
                 )
-                return 0
+                return 4 if frame_gap else 0
     append_assertion(
         run,
         identifier,
-        False,
-        ["public/public-run.json"],
-        "no_real_discovery_to_confirmed_consumption_chain",
+        None,
+        ["public/public-run.json","public/native-access.json","public/arc-source.json"],
+        "no_real_discovery_to_confirmed_consumption_chain", uncovered=True,
     )
-    return 1
+    return 4
 
 
 if __name__ == "__main__":

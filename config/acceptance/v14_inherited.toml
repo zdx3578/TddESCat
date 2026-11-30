@@ -1,3 +1,7 @@
 schema_version = 1
-kind = "v14_inherited"
-output_name = "v14_inherited"
+suite_id = "v14_inherited"
+artifact_root = "../../runs"
+uncovered = [
+  "inherited_exact_computation",
+]
+tasks = []

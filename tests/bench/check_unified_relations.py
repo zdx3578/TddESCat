@@ -505,8 +505,8 @@ def capture(
             additions += (
                 "\n[compute]\n"
                 f'factor_kernel = "{root / "target/release/factor-kernel"}"\n'
-                f'solver_python = "{root / "python/compute/.venv/bin/python"}"\n'
-                f'circuit_python = "{root / "python/compute/.venv/bin/python"}"\n'
+                f'solver_python = "@compute_python"\n'
+                f'circuit_python = "@compute_python"\n'
             )
         settings = agent.read_text()
         if mode == "history-receipt":

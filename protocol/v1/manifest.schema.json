@@ -51,22 +51,57 @@
     },
     "environment": {
       "enum": [
-        "protocol_stub",
-        "synthetic_official_http",
         "official_offline_http",
-        "offline",
         "real_public"
-      ]
-    },
-    "isolation": {
-      "enum": [
-        "linux_namespaces",
-        "local_development"
       ]
     },
     "started_at": {
       "type": "string",
       "minLength": 1
+    },
+    "execution_mode": {
+      "const": "native_host"
+    },
+    "runner": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "effective_uid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "effective_gid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "python": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "checker_python": {
+          "type": "string",
+          "pattern": "^/"
+        },
+        "checker": {
+          "enum": [
+            "tests.bench.check_public25",
+            "tests.bench.v14_public_acceptance",
+            "tests.bench.check_real_public"
+          ]
+        }
+      },
+      "required": [
+        "pid",
+        "effective_uid",
+        "effective_gid",
+        "python",
+        "checker_python",
+        "checker"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -78,8 +113,9 @@
     "config_sha256",
     "locks",
     "environment",
-    "isolation",
-    "started_at"
+    "started_at",
+    "execution_mode",
+    "runner"
   ],
   "additionalProperties": false
 }

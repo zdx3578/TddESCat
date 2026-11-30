@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "association_revision"
-output_name = "association-revision"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "association-revision"
+artifact_root = "../../runs"
+uncovered = [
+  "A07",
+]
+tasks = []

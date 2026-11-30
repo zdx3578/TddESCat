@@ -9,21 +9,16 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
-import tarfile
 import time
 import tomllib
+from uuid import uuid4
 
 HERE = Path(__file__).resolve()
-CHECKOUTS = Path("/home/zdx/github/VSAHDC/worktree")
-DEFAULT_BUNDLE = Path("/home/solver/fixtures/public25")
-ARCHIVE = Path("/home/solver/v13-runtime/stage/public25.tar.gz")
-ARCHIVE_SHA = "db50202cfcf715f381564d07513c3e6d7a553edee13de19dd1d2cca6dd8996e1"
-CATALOG_SHA = "a5fcdafbb23be6b83afd4bb78bbc7054d502eddac8de2dbcc34c561384a6f868"
-PROFILE_SHA = "7871b942129df432942754af590c53014f155bd867290bdd5f7346ff7d66b25a"
-PREVIOUS_RUNNER = "3b4a73bc49f19d7440d2154bf31fe39266d781d1df8862dc99b21052d5b20a66"
+REPOSITORY = HERE.parents[2]
 PAIR = ("lf52-271a04aa", "wa30-ee6fef47")
 GIB = 1024**3
 FLAGS = ("candidate", "baseline")
@@ -58,6 +53,23 @@ def file_sha(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def native_checkout(revision):
+    need(re.fullmatch(r"[0-9a-f]{40}", revision), "Expected a full native checkout revision")
+    worktrees = subprocess.check_output(["git", "-C", REPOSITORY, "worktree", "list", "--porcelain"], text=True)
+    for entry in worktrees.strip().split("\n\n"):
+        fields = dict(line.split(" ", 1) for line in entry.splitlines() if " " in line)
+        if fields.get("HEAD") != revision:
+            continue
+        tree = Path(fields["worktree"]).resolve(strict=True)
+        # Reject old checkouts before importing their launchers or invoking a configured interpreter.
+        policy = tree / "python/src/tddesc_tools/isolation.py"
+        if (policy.is_file() and "def native_access_evidence(" in policy.read_text()
+                and (tree / "python/src/tddesc_tools/native_child.py").is_file()
+                and (tree / "config/official-public25-sources.json").is_file()):
+            return tree
+    raise ValueError(f"No native-capable checked-out worktree for {revision}")
+
+
 def api_for(tree):
     sys.path[:0] = [str(tree), str(tree / "python/src")]
     os.chdir(tree)
@@ -69,10 +81,8 @@ def api_for(tree):
     from tests.bench import check_real_public as bench
 
     need(
-        api.evaluate_game.__globals__["evaluate_isolated"]
-        is evaluator.evaluate_isolated
-        and evaluator.evaluate_isolated.__globals__["private_network"]
-        is evaluator.private_network
+        api.evaluate_game.__globals__["evaluate_native_case"] is evaluator.evaluate_native_case
+        and callable(bench.native_access_evidence)
         and evaluator.evaluate_one.__globals__["offline_capture"]
         is bench.offline_capture
         and bench.offline_capture.__globals__["environment_server"]
@@ -90,42 +100,9 @@ def api_for(tree):
     return api
 
 
-def check_bundle(bundle):
-    need(file_sha(ARCHIVE) == ARCHIVE_SHA, "Frozen payload archive checksum differs")
-    catalog = bundle / "offline_public_games_manifest.json"
-    need(file_sha(catalog) == CATALOG_SHA, "Frozen catalog differs")
-    inventory = {}
-    with tarfile.open(ARCHIVE, "r:gz") as tar:
-        for m in tar.getmembers():
-            if m.isdir():
-                continue
-            name = m.name.removeprefix("./")
-            need(
-                m.isfile()
-                and not name.startswith("/")
-                and ".." not in Path(name).parts
-                and name not in inventory,
-                "Unexpected archive member",
-            )
-            inventory[name] = sha256(tar.extractfile(m).read()).hexdigest()
-    installed = {
-        p.relative_to(bundle).as_posix(): file_sha(p)
-        for p in (bundle / "environment_files").rglob("*")
-        if p.is_file()
-    }
-    installed[catalog.name] = file_sha(catalog)
-    need(
-        len(installed) == 51 and inventory == installed,
-        "Installed environment differs from the pinned 50 payload files and catalog",
-    )
-    return sha256(
-        json.dumps(sorted(installed.items()), separators=(",", ":")).encode()
-    ).hexdigest()
-
-
 def checked(arm, rev, bundle):
     need(arm in FLAGS and re.fullmatch(r"[0-9a-f]{40}", rev), "Expected exact commit")
-    tree = (CHECKOUTS / f"TddESCat-v13-{arm}-{rev[:8]}").resolve(strict=True)
+    tree = native_checkout(rev)
 
     def git(*args):
         return subprocess.check_output(["git", "-C", tree, *args], text=True).strip()
@@ -135,11 +112,11 @@ def checked(arm, rev, bundle):
         "Checkout differs or is dirty",
     )
     api = api_for(tree)
-    template = tree / "config/v13_public25.toml"
+    template = tree / "config/v14_public25.toml"
     data = tomllib.loads(template.read_text())
     need(
-        file_sha(template) == PROFILE_SHA
-        and data["execution"]["max_public_commands"] == "unlimited",
+        data["execution"]["max_public_commands"] == "unlimited"
+        and data["execution"]["memory_enforcement"] in ("native_process", "cgroup_v2"),
         "Wrong profile",
     )
     suite = api.read_task(tree / "config/acceptance/arc_public25.toml")
@@ -163,18 +140,18 @@ def checked(arm, rev, bundle):
     model = (template.parent / data["learning"]["engine"]).resolve()
     policy = (template.parent / data["learning"]["policy_file"]).resolve()
     factor = (template.parent / data["compute"]["factor_kernel"]).resolve()
+    official = api.source_manifest(bundle / "offline_public_games_manifest.json", bundle / "environment_files", suite["game_ids"])
     pin = dict(
-        arm=arm,
+        execution_mode="native_host", arm=arm,
         commit=rev,
         root=str(tree),
         game_ids=games,
         command_budget="unlimited",
         precompile_online=True,
         bundle=str(bundle),
-        bundle_archive_sha256=ARCHIVE_SHA,
-        catalog_sha256=CATALOG_SHA,
-        bundle_tree_sha256=check_bundle(bundle),
-        profile_sha256=PROFILE_SHA,
+        catalog_sha256=official["catalog_sha256"],
+        bundle_tree_sha256=sha256(json.dumps(official["games"], sort_keys=True).encode()).hexdigest(),
+        profile_sha256=file_sha(template),
         suite_sha256=file_sha(tree / "config/acceptance/arc_public25.toml"),
         policy_sha256=file_sha(policy),
         engine_sha256=file_sha(model),
@@ -184,9 +161,12 @@ def checked(arm, rev, bundle):
 
 
 def child_command(arm, rev, bundle, output, mode, game=None):
-    tree = CHECKOUTS / f"TddESCat-v13-{arm}-{rev[:8]}"
+    tree = native_checkout(rev)
+    # Keep the archived checkout's imports independent of the host admission check.
+    host = runpy.run_path(str(HERE.parents[2] / "python/src/tddesc_tools/toolchain.py"))
+    host["check_launcher"]()
     cmd = [
-        str(tree / ".venv/bin/python"),
+        str(host["configured_host_python"](tree, "python")),
         "-u",
         str(HERE),
         mode,
@@ -275,9 +255,7 @@ def process_masks(root):
     return rows
 
 
-def isolated_game(tree, case, campaign):
-    # This process is already inside exactly the production evaluator's outer bwrap.
-    # The solver and SDK still use their own ordinary inner sandboxes.
+def native_game(tree, case, campaign):
     from contextlib import ExitStack
 
     api_for(tree)
@@ -365,37 +343,22 @@ def isolated_game(tree, case, campaign):
 
 
 def with_admission(api, tree, campaign, case, game, runtime):
-    # Keep the frozen evaluate_isolated implementation. Its single --one
-    # entry point is decorated with the shared startup admission context.
+    # Keep the production evaluator and attach admission only to its coordinator process.
     import scripts.evaluate_public24 as evaluator
 
-    original = evaluator.private_network
+    original = api.evaluate_native_case
 
-    def gated(command, writable):
-        need(
-            len(command) == 5
-            and list(command[1:4]) == ["-m", "scripts.evaluate_public24", "--one"]
-            and Path(command[4]) in (case, case / "transport-retry"),
-            "Unexpected native evaluator command",
-        )
-        return original(
-            [
-                command[0],
-                "-u",
-                str(HERE),
-                "_isolated",
-                str(tree),
-                command[4],
-                str(campaign),
-            ],
-            writable,
-        )
+    def admitted(directory, identifier, configured, *, cpu=None):
+        need(directory in (case, case / "transport-retry"), "Unexpected native evaluator path")
+        command = [configured["python"]["executable"], "-u", str(HERE), "_native_case",
+                   str(tree), str(directory), str(campaign)]
+        return evaluator.native_case_process(directory, identifier, command, cpu=cpu)
 
-    evaluator.private_network = gated
+    api.evaluate_native_case = admitted
     try:
         return api.evaluate_game(case, game, runtime)
     finally:
-        evaluator.private_network = original
+        api.evaluate_native_case = original
 
 
 def retained_baseline(source, stage, pin, identity, runtime):
@@ -407,7 +370,8 @@ def retained_baseline(source, stage, pin, identity, runtime):
         "Expected baseline manifest",
     )
     old_plan = read(source.parents[1] / "plan.json")
-    snapshot = source.parents[1] / "runner" / PREVIOUS_RUNNER / "fair-public25.py"
+    current_runner = file_sha(HERE)
+    snapshot = source.parents[1] / "runner" / current_runner / HERE.name
     old = read(source)
     need(
         pin["arm"] == "baseline" and old_plan["arms"]["baseline"] == pin,
@@ -417,7 +381,7 @@ def retained_baseline(source, stage, pin, identity, runtime):
         old_plan["runner_sha256"]
         == old["runner_sha256"]
         == file_sha(snapshot)
-        == PREVIOUS_RUNNER
+        == current_runner
         and Path(old_plan["runner_path"]).resolve(strict=True) == snapshot,
         "Qualification runner differs",
     )
@@ -473,7 +437,7 @@ def retained_baseline(source, stage, pin, identity, runtime):
             source_manifest_sha256=file_sha(source),
             source_manifest_mtime_ns=saved_at,
             source_plan_sha256=file_sha(source.parents[1] / "plan.json"),
-            source_runner_sha256=PREVIOUS_RUNNER,
+            source_runner_sha256=current_runner,
             source_commit=old["commit"],
         ),
     )
@@ -500,9 +464,8 @@ def arm_command(mode, arm, rev, bundle_name, output_name, game=None):
             return
         # A partial preparation can be repeated before dispatch. prepare_cases uses
         # exclusive case directories, so stage the entire arm and then rename it.
-        import tempfile
-
-        stage = Path(tempfile.mkdtemp(prefix=f".preparing-{arm}-", dir=output))
+        stage = output / f".preparing-{arm}-{uuid4().hex}"
+        stage.mkdir(mode=0o755)
         # The precompile artifacts are installed by the operator. The preference
         # is atomically switched last so an active stock preflight is undisturbed.
         local_prefs = tree / "julia/TddESCat/LocalPreferences.toml"
@@ -982,8 +945,8 @@ def schedule(args, plan, jobs):
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "_isolated":
-        raise SystemExit(isolated_game(*(Path(a) for a in sys.argv[2:])))
+    if len(sys.argv) > 1 and sys.argv[1] == "_native_case":
+        raise SystemExit(native_game(*(Path(a) for a in sys.argv[2:])))
     if len(sys.argv) > 1 and sys.argv[1] in ("_dry", "_prepare", "_game"):
         arm_command(*sys.argv[1:])
         return
@@ -996,7 +959,7 @@ def main():
         type=Path,
         help="Optional prior manifest for the identical baseline checkout",
     )
-    p.add_argument("--bundle", type=Path, default=DEFAULT_BUNDLE)
+    p.add_argument("--bundle", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     args = p.parse_args()
     args.bundle = args.bundle.resolve(strict=True)
@@ -1027,7 +990,7 @@ def main():
     plan = dict(
         arms=pins,
         cpu_assignment=cpu_assignment(pins, os.sched_getaffinity(0)),
-        cpu_assignment_policy="one distinct guest CPU per case in frozen manifest order",
+        cpu_assignment_policy="one distinct host CPU per case in frozen manifest order",
         guards=GUARDS,
         reused_candidate_pairs=list(PAIR),
         baseline_qualification=str(args.baseline_qualification.resolve())
@@ -1061,7 +1024,7 @@ def main():
                         for a in FLAGS
                         for g in pins[a]["game_ids"]
                     ],
-                    private_worker_entry="_isolated inside native evaluate_isolated/private_network",
+                    private_worker_entry="native_case_process using the verified host identities",
                     systemd_run=shutil.which("systemd-run"),
                 ),
                 sort_keys=True,
@@ -1085,8 +1048,6 @@ def main():
         shutil.copyfile(HERE, temporary)
         os.replace(temporary, snapshot)
     need(file_sha(snapshot) == pin_sha, "Archived runner checksum differs")
-    if HERE != snapshot:
-        os.execv(sys.executable, [sys.executable, "-u", str(snapshot), *sys.argv[1:]])
     launch_slots(args.output)
     jobs = start_preparations(args, plan)
     raise SystemExit(schedule(args, plan, jobs))

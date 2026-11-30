@@ -71,7 +71,7 @@ def main(config, run):
             return 1
     if kind == "v14_state_learning":
         log = run / "grade/python_state_learning.log"
-        command = [str(root / "python/compute/.venv/bin/python"), "-m", "unittest", "discover",
+        command = [runtime["compute_python"]["executable"], "-m", "unittest", "discover",
                    "-s", str(root / "python/compute/tests")]
         with log.open("wb") as stream:
             result = subprocess.run(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT)

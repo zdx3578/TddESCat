@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "movement_covariance"
-output_name = "movement-covariance"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "movement-covariance"
+artifact_root = "../../runs"
+uncovered = [
+  "M05", "M08",
+]
+tasks = []

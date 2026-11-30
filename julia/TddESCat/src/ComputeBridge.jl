@@ -163,8 +163,15 @@ function with_compute(f,config)
     try
         if !isnothing(config.compute)
             shutdown_grace = get(config.execution,"compute_shutdown_grace_seconds",2.0)
+            commands = Dict{String,Cmd}()
             for (name,path) in config.compute
-                command = endswith(name,"_python") ? Cmd([path,"-m","tddesc_compute.worker"]) : Cmd([path])
+                command = if endswith(name,"_python")
+                    get!(commands,path) do
+                        Cmd([configured_host_python("compute_python",path),"-I","-m","tddesc_compute.worker"])
+                    end
+                else
+                    Cmd([path])
+                end
                 worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends[name] = worker
                 if name == "circuit_python"
@@ -181,7 +188,7 @@ function with_compute(f,config)
             end
             if haskey(config.compute,"solver_python") && !isnothing(config.learning) &&
                     get(config.learning,"sequences",false)
-                command = Cmd([config.compute["solver_python"],"-m","tddesc_compute.worker"])
+                command = commands[config.compute["solver_python"]]
                 worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends["policy_synthesis"] = worker
                 declare_compute_backend!(worker,"policy_synthesis","cvc5",["synthesize_guard"])

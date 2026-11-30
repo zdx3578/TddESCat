@@ -9,6 +9,12 @@ from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version
 import sys
 
+if __name__ == "__main__" and (sys.prefix != sys.base_prefix or any(
+    p.name in ("venv", ".venv") or (p / "pyvenv.cfg").is_file() or (p / "conda-meta/history").is_file()
+    for p in Path(sys.executable).parents
+)):
+    raise SystemExit("The compute worker requires the configured native host Python")
+
 from . import solver_adapter
 
 PROTOCOL = "compute/v2"

@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "relation_policies"
-output_name = "public-trajectory-policy"
-environment_config = "../bench_server.toml"
-timeout_seconds = 900
+suite_id = "public-trajectory-policy"
+artifact_root = "../../runs"
+uncovered = [
+  "public_trajectory_policy",
+]
+tasks = []

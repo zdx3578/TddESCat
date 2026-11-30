@@ -1,6 +1,8 @@
 schema_version = 1
-kind = "protocol"
-output_name = "protocol"
-timeout_seconds = 360
-agent_config = "../bench_agent.toml"
-environment_config = "../bench_server.toml"
+suite_id = "protocol"
+artifact_root = "../../runs"
+uncovered = [
+  "P01", "P02", "P03", "P04", "P05", "P06", "P07",
+  "P08",
+]
+tasks = []

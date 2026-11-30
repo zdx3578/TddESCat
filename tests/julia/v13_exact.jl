@@ -291,7 +291,7 @@ end
 end
 
 @testset "cvc5 verified constraints" begin
-    with_worker(joinpath(ROOT,"python/compute/.venv/bin/python"),"-m","tddesc_compute.worker") do worker
+    with_worker(TC.configured_host_python("compute_python";root=ROOT),"-m","tddesc_compute.worker") do worker
         first = TC.compute_request!(worker,"resource","capabilities")
         @test first.value["backend"] == "cvc5"
         var = TC.constraint_variable("v")

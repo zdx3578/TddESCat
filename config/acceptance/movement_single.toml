@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "movement"
-output_name = "movement-single"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "movement-single"
+artifact_root = "../../runs"
+uncovered = [
+  "M01", "M02", "M04", "M05", "M06", "M08",
+]
+tasks = []

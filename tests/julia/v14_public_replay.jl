@@ -39,25 +39,60 @@ function verdict(answer)
         complete=answer.complete,missing=sort!([(string(a),d) for (a,d) in answer.missing]),reads=sort(answer.reads))
 end
 
+function copy_public_dependencies!(source,replica,material,known)
+    if material isa AbstractDict || material isa AbstractVector
+        foreach(value->copy_public_dependencies!(source,replica,value,known),values(material))
+        if material isa AbstractDict && haskey(material,"codec") && haskey(material,"chunks") && haskey(material,"bytes")
+            graph=P.parse_json(String(P.read_cognitive_owner(source,material)))
+            copy_public_dependencies!(source,replica,graph,known)
+        end
+    elseif material isa AbstractString && ncodeunits(material)==64 && occursin(r"^[a-f0-9]{64}$",material) && !(material in known)
+        location=P.store_path(source,"blobs",material)
+        isfile(location) || return
+        push!(known,material)
+        bytes=P.read_blob(source,material)
+        P.write_blob(replica,bytes)==material || error("Copied public dependency differs")
+        # A legacy graph, manifest or model may point to more frozen content.
+        # Compressed graph chunks are leaves with explicit manifest digests.
+        if !isempty(bytes) && first(bytes) in (UInt8('{'),UInt8('['))
+            copy_public_dependencies!(source,replica,P.parse_json(String(bytes)),known)
+        end
+    end
+end
+
 function replay_controller(input,entries,metrics)
     config = P.load_run_config(joinpath(input,"agent.toml"))
     compared = ("event_ref","action","read_events","expected","actual","definition_refs","effect_query_checks",
         "assessments","revisions","public_relation_feedback","program","effect_comparison","repeat_confirmation","coverage")
     return mktempdir() do directory
-        dst = joinpath(directory,"public")
-        timed!(metrics,"replica_setup") do
-            cp(input,dst)
+        source,store = P.RunStore(input),P.RunStore(joinpath(directory,"public"))
+        known=Set{String}()
+        mkpath(P.store_path(store))
+        for file in ("supervision.json","agent.toml")
+            cp(joinpath(input,file),P.store_path(store,file))
         end
-        store = P.RunStore(dst)
         replayed = NamedTuple[]
         for (j,entry) in enumerate(entries)
             event = entry.event
+            cmd = event["command_ref"] * ".json"
+            timed!(metrics,"isolate_confirmed_prefix") do
+                P.atomic_json(P.store_path(store,"events",event["event_id"]*".json"),event)
+                P.atomic_json(P.store_path(store,"commands",cmd),P.read_json(P.store_path(source,"commands",cmd)))
+                copy_public_dependencies!(source,store,event["response_blob"],known)
+            end
             (j==1 || event["action"]["id"]==0) && continue
-            checked = P.store_path(store,"checks",event["command_ref"] * ".json")
-            original = P.read_json(joinpath(input,"checks",event["command_ref"] * ".json"))
+            checked = P.store_path(store,"checks",cmd)
+            original = P.read_json(joinpath(input,"checks",cmd))
             ticket = P.read_json(joinpath(input,"learning","cognitive-journal",event["before_ref"]*"-dispatch.json"))
-            P.atomic_json(P.store_path(store,"learning","cognitive-current.json"),ticket)
-            rm(checked;force=true)
+            timed!(metrics,"isolate_frozen_dispatch_dependencies") do
+                copy_public_dependencies!(source,store,ticket,known)
+                P.atomic_json(P.store_path(store,"learning","cognitive-current.json"),ticket)
+                for folder in ("decisions","predictions")
+                    path=P.store_path(source,folder,cmd)
+                    isfile(path) && P.atomic_json(P.store_path(store,folder,cmd),P.read_json(path))
+                end
+            end
+            isfile(checked) && error("Replay has read a future receipt judgment")
             restored = timed!(metrics,"restore_frozen_decision_and_apply_confirmed_learning") do
                 P.recover_cognitive_watermarks!(store,entries[1:j],config;frozen=false)
             end

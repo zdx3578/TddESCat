@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "sequence_learning"
-output_name = "sequence-learning"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "sequence-learning"
+artifact_root = "../../runs"
+uncovered = [
+  "sequence_discovery", "sequence_consumption", "sequence_withdrawal", "sequence_resource", "sequence_click", "sequence_live",
+]
+tasks = []

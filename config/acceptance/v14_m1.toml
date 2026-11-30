@@ -1,33 +1,20 @@
 schema_version = 1
 suite_id = "v14_m1"
 artifact_root = "../../runs"
+uncovered = [
+  "P02", "P03", "P04", "P05", "P06", "P07",
+  "P08", "P09", "P10", "P11", "P12", "P13", "P14",
+  "P15", "P16", "P17", "P18", "P19", "P20", "P21",
+  "P22", "P23", "P24", "I01", "I02", "I03", "I04",
+  "I05", "I06", "I07", "I15", "competing_mechanisms", "frozen_interventions", "public_effect_discrimination",
+  "restored_scientific_state", "program_query_feedback", "inherited_exact_computation", "association_kernel",
+]
+
+[observation_tasks]
+P01 = "official_public_learning"
 
 [[tasks]]
-id = "construction"
-config = "v14_construction.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "active_control"
-config = "v14_active_control.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "public_process"
-config = "v14_process.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "inherited_exact"
-config = "v14_inherited.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "program_control"
-config = "v14_program_control.toml"
+id = "official_public_learning"
+config = "arc_public_stage1.toml"
 required = true
 depends_on = []

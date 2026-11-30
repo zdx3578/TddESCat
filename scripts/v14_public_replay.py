@@ -5,37 +5,16 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import statistics
-import subprocess
 import time
 from pathlib import Path
 
-from tddesc_tools.run import julia_command, julia_environment, runtime_paths, write_json
+from tddesc_tools.run import runtime_paths, write_json
+from tddesc_tools.isolation import check_launch_access, run_native_solver
+from scripts.v14_public_prefix import frozen_replay_tree, prefix_identity
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment
 from tests.bench.measurement_audit import receipts
-
-
-def frozen_replay_tree(root, out):
-    paths = [Path("julia/TddESCat/Project.toml"), Path("julia/TddESCat/Manifest.toml"),
-             Path("tests/julia/v14_public_replay.jl")]
-    for folder in ("julia/TddESCat/src", "third_party/symbolic-planners"):
-        paths.extend(p.relative_to(root) for p in (root / folder).rglob("*") if p.is_file() and ".git" not in p.parts)
-    paths = sorted(paths)
-    def identity(directory):
-        result = hashlib.sha256()
-        for path in paths:
-            result.update(str(path).encode() + b"\0" + hashlib.sha256((directory / path).read_bytes()).digest())
-        return result.hexdigest()
-    pinned = out / "replay-source"
-    start = identity(root)
-    for path in paths:
-        (pinned / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(root / path, pinned / path)
-    if identity(pinned) != start or identity(root) != start:
-        raise RuntimeError("The recorded source changed while freezing the paired replay")
-    return pinned, start, lambda: identity(pinned) == start
 
 
 def independent_reference(record):
@@ -95,9 +74,12 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--warm-repeats", type=int, default=2)
     parser.add_argument("--cpu", type=int)
+    parser.add_argument("--native-source", type=Path, help="original native session for a frozen prefix")
+    parser.add_argument("--solver-root", type=Path, help="fixed controller checkout; the independent verifier is pinned separately")
     parser.add_argument("--controller", action="store_true", help="replay the production receipt reducer and each actual control choice")
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
+    verifier = Path(__file__).resolve().parents[1]
+    root = (args.solver_root or verifier).resolve()
     public, out = args.public.resolve(), args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
     cpus = sorted(os.sched_getaffinity(0))
@@ -105,29 +87,37 @@ def main():
     if cpu not in cpus or args.warm_repeats < 1:
         parser.error("invalid CPU or number of warm repetitions")
     runtime = runtime_paths(root)
-    env = julia_environment(runtime)
-    env.update(JULIA_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+    original = (args.native_source or public).resolve()
+    helper = verifier / "scripts/v14_public_prefix.py"
+    check_launch_access(root, runtime, original, trusted_paths=(helper, verifier / "tests/julia/v14_public_replay.jl"))
     build = learning_build_identity(root, runtime)
-    source, digest, unchanged = frozen_replay_tree(root, out)
-    manifest = {"source": str(public), "actual_replay_source_sha256": digest, "cpu": cpu, "system": platform.platform(), "build": build,
+    script = verifier / "tests/julia/v14_public_replay.jl"
+    _, digest, unchanged = frozen_replay_tree(root, out, verifier=script)
+    manifest = {"source": str(public), "controller_root":str(root), "verifier_sha256":hashlib.sha256(script.read_bytes()).hexdigest(), "actual_replay_source_sha256": digest, "cpu": cpu, "system": platform.platform(), "build": build,
                 "threads": 1, "warm_repeats": args.warm_repeats,
                 "scope": "verified-public-receipts-and-six-axis-association-queries"}
     write_json(out / "manifest.json", manifest)
-    samples = receipts(public) if args.controller else {}
+    samples = receipts(public)
+    if not samples:
+        raise ValueError("Replay requires confirmed original public receipts")
+    prefix = prefix_identity([event for event, response in samples.values()])
+    count = sum(bool(event["action"]["id"]) for event, response in samples.values())
+
     if args.controller:
         assert json.loads((public / "supervision.json").read_bytes())["learning_build"] == build
     results = {}
     for arm in ("B00", "B10", "B01", "B11"):
         output = out / (arm + ".json")
-        cmd = julia_command(source, runtime, source / "tests/julia/v14_public_replay.jl",
-                            str(public), str(output), arm, str(args.warm_repeats), *(["--controller"] if args.controller else []))
-        cmd = ["/usr/bin/taskset", "-c", str(cpu), "/usr/bin/time", "-o", str(out / (arm + "-cost.tsv")),
-               "-f", "%e\t%U\t%S\t%M", *cmd]
+        cmd = [runtime["python"]["executable"], "-I", "-B", "-S", str(helper), str(root), str(script),
+               str(original), digest, prefix, str(count) if args.native_source else "full", arm,
+               str(args.warm_repeats), str(cpu), runtime["julia"]["executable"],
+               "controller" if args.controller else "association"]
         started = time.monotonic()
-        with (out / (arm + ".log")).open("wb") as stream:
-            env["TDDESC_PAIRED_START_NS"] = str(time.monotonic_ns())
-            subprocess.run(cmd, cwd=root, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        with (out / (arm + ".log")).open("wb") as log, output.open("xb") as stream:
+            run_native_solver(root, runtime, cmd, original, stdout=stream, stderr=log, check=True)
         data = json.loads(output.read_bytes())
+        if data["source_sha256"] != digest or data["arm"] != arm or data["public_prefix_sha256"] != prefix:
+            raise ValueError("Native replay used a different source, workload or receipt prefix")
         cold, *warm = data["rows"]
         independent_reference(cold)
         if args.controller:
@@ -141,7 +131,8 @@ def main():
                 decision = json.loads((public / "decisions" / fname).read_bytes())
                 assert frozen_public_experiment(decision, event, before, feedback, exploration_only=False)
             assert ordinary and all(row["consumer_sha256"] == cold["consumer_sha256"] for row in warm)
-        seconds, user, system, rss = (out / (arm + "-cost.tsv")).read_text().strip().split()
+        costs = data["native_cost"]
+        seconds, user, system, rss = (costs[k] for k in ("wall_seconds","user_seconds","system_seconds","peak_rss_kib"))
         results[arm] = {"cold_and_warm_process_seconds": time.monotonic() - started,
                         "cpu_seconds": float(user) + float(system), "process_wall_seconds": float(seconds),
                         "peak_rss_kib": int(rss), "cold_julia_seconds": cold["elapsed"],
@@ -161,12 +152,15 @@ def main():
         manifest[phase] = dict(index_without_compression=b00-b10, index_with_compression=b01-b11,
                                compression_without_index=b00-b01, compression_with_index=b10-b11,
                                interaction=b00-b10-b01+b11)
-    status = {"H1_workload_equivalence": comparable and results["B00"]["queries"] > 0,
+    has_queries = results["B00"]["queries"] > 0
+    exercised = has_queries or args.controller and results["B00"]["replayed_decisions"] > 0
+    status = {"H1_workload_equivalence": comparable and exercised,
+              "association_ablation": "exercised" if has_queries else "no_grounded_association_on_this_prefix",
               "independent_reference": "enumerated-witnesses-unknowns-and-open-domains",
               "production_feedback_and_frozen_arbitration": args.controller and all(r["replayed_decisions"] > 0 for r in results.values()), "frozen_build": fixed, "H2_end_to_end": "not_established_by_one_replay_scope",
               "H3_environment_control": "requires_independent_confirmed_interventions"}
     write_json(out / "comparison.json", {**manifest, **status, "arms": results})
-    return 0 if comparable and fixed and results["B00"]["queries"] > 0 else 1
+    return 0 if comparable and fixed and exercised else 1
 
 
 if __name__ == "__main__":

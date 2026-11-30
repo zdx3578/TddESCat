@@ -38,6 +38,43 @@ function config_path(root, value)
     return normpath(joinpath(root, value))
 end
 
+function native_python_path(path)
+    path isa String && isabspath(path) && isfile(path) && (filemode(path) & 0o111 != 0) ||
+        throw(ArgumentError("Expected an absolute executable host Python: $path"))
+    seen = Set{String}()
+    candidate = path
+    while true
+        candidate in seen && throw(ArgumentError("Cyclic Python executable link: $path"))
+        push!(seen,candidate)
+        for parent in (dirname(candidate),realpath(dirname(candidate)))
+            while true
+                (basename(parent) in (".venv","venv") || isfile(joinpath(parent,"pyvenv.cfg")) ||
+                    isfile(joinpath(parent,"conda-meta","history"))) &&
+                    throw(ArgumentError("A native host Python is required: $path"))
+                parent == dirname(parent) && break
+                parent = dirname(parent)
+            end
+        end
+        islink(candidate) || return path
+        candidate = normpath(joinpath(dirname(candidate),readlink(candidate)))
+    end
+end
+
+function configured_host_python(role="compute_python", supplied=nothing; root=normpath(joinpath(@__DIR__,"../../..")))
+    role in ("python","compute_python") || throw(ArgumentError("Unknown Python role: $role"))
+    runtime = TOML.parsefile(joinpath(root,"config","runtime.local.toml"))
+    version = TOML.parsefile(joinpath(root,"config","toolchains.toml"))["python"]["version"]
+    runtime[role]["version"] == version || throw(ArgumentError("Native Python version differs from lock"))
+    configured = native_python_path(runtime[role]["executable"])
+    path = isnothing(supplied) || supplied == "@compute_python" ? configured : native_python_path(supplied)
+    realpath(path) == realpath(configured) || throw(ArgumentError("Compute Python differs from configured $role: $path"))
+    probe = "import sys; print(sys.executable); print(sys.prefix); print(sys.base_prefix); print('.'.join(map(str,sys.version_info[:3])))"
+    fields = split(chomp(read(Cmd([configured,"-I","-c",probe]),String)),'\n')
+    length(fields) == 4 && realpath(fields[1]) == realpath(configured) && fields[2] == fields[3] && fields[4] == version ||
+        throw(ArgumentError("Native Python identity mismatch: $configured"))
+    return configured
+end
+
 function stitch_policy(text)
     policy = require_keys(TOML.parse(text), ("schema_version", "language", "search", "max_arity",
         "sym_var_cost", "search_options", "processing", "termination", "progress"); at="stitch")
@@ -85,9 +122,9 @@ function load_run_config(path::AbstractString)
         value -> value == "unlimited" || positive_integer(value), "execution")
     exec["one_inflight_per_guid"] === true && exec["post_retry"] === false &&
         exec["redirect"] === false || throw(ArgumentError("Invalid retry or inflight policy"))
-    isolation = exec["memory_enforcement"]
+    enforcement = exec["memory_enforcement"]
     get(exec, "frozen_evaluation", false) isa Bool || throw(ArgumentError("Invalid execution.frozen_evaluation"))
-    isolation in ("cooperative", "cgroup_v2") || throw(ArgumentError("Invalid memory_enforcement"))
+    enforcement in ("native_process", "cgroup_v2", "cooperative") || throw(ArgumentError("Invalid memory_enforcement"))
     for field in ("max_ordinary_actions", "solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes")
         if haskey(exec, field)
             positive_integer(get(exec, field, nothing)) || throw(ArgumentError("Invalid execution.$field"))
@@ -159,8 +196,15 @@ function load_run_config(path::AbstractString)
         isnothing(learning) && throw(ArgumentError("Compute backends require a learning session"))
         require_keys(compute,();optional=("factor_kernel","solver_python","circuit_python"),at="compute")
         isempty(compute) && throw(ArgumentError("No compute backend configured"))
+        interpreters = Dict{String,String}()
         for field in keys(compute)
-            compute[field] = config_path(dir,compute[field])
+            if endswith(field,"_python")
+                compute[field] = get!(interpreters,compute[field]) do
+                    configured_host_python("compute_python",compute[field])
+                end
+            else
+                compute[field] = config_path(dir,compute[field])
+            end
         end
     end
     if !isnothing(learning)

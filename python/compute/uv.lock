@@ -457,6 +457,11 @@ history = [
     { name = "numpy" },
 ]
 
+[package.dev-dependencies]
+build = [
+    { name = "setuptools" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aalpy", marker = "extra == 'history'", specifier = "==2.0.0" },
@@ -467,6 +472,9 @@ requires-dist = [
     { name = "torch", marker = "(platform_machine != 'x86_64' and extra == 'circuit') or (sys_platform != 'linux' and extra == 'circuit')", specifier = "==2.15.0" },
 ]
 provides-extras = ["circuit", "history"]
+
+[package.metadata.requires-dev]
+build = [{ name = "setuptools", specifier = "==84.2.1" }]
 
 [[package]]
 name = "torch"

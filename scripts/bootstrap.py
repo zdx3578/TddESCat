@@ -1,187 +1,108 @@
-"""Install the locked project environments and run their dependency smoke tests."""
+"""Install locked packages into explicitly configured native host interpreters."""
 
 import argparse
-import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from tempfile import TemporaryDirectory, NamedTemporaryFile
+
+if sys.version_info < (3, 11):
+    raise SystemExit("Invoke bootstrap with the configured native Python 3.12.9")
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python/src"))
+
+from tddesc_tools.toolchain import check_launcher, host_executable, julia_depot_path, load_runtime
 
 
-def resolve_tool(name: str, explicit: Path | None = None) -> Path:
-    path = shutil.which(str(explicit) if explicit else name)
-    if path is None:
-        raise SystemExit(f"Executable not found: {explicit or name}")
-    return Path(os.path.abspath(path))
+def install_python(uv, python, project, extras):
+    # PEP 751 retains the locked wheel URLs and hashes, including the CPU Torch index.
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith(("UV_", "PIP_", "PYTHON", "CONDA_")) and name != "VIRTUAL_ENV"}
+    with TemporaryDirectory() as directory:
+        # A checkout may retain a historical virtual environment. Resolve the
+        # two exact metadata files in a clean directory with the supplied host.
+        source = Path(directory) / "locked-project"
+        source.mkdir()
+        for name in ("pyproject.toml", "uv.lock"):
+            shutil.copyfile(project / name, source / name)
+        lock = Path(directory) / "pylock.toml"
+        export = [uv, "export", "--project", source, "--python", python, "--no-python-downloads",
+                  "--locked", "--no-build", "--no-build-isolation", "--no-emit-project",
+                  "--group", "build", "--format", "pylock.toml", "--output-file", lock]
+        for extra in extras:
+            export.extend(["--extra", extra])
+        subprocess.run(export, cwd=source, env=env, stdout=subprocess.DEVNULL, check=True)
+        install = [uv, "pip", "install", "--python", python, "--no-python-downloads",
+                   "--no-break-system-packages", "--no-build-isolation"]
+        subprocess.run([*install, "--require-hashes", "--only-binary", ":all:", "-r", lock],
+                       cwd=ROOT, env=env, check=True)
+        # Both lockfiles include the exact local-package build backend.
+        subprocess.run([*install, "--no-deps", "--editable", project], cwd=ROOT, env=env, check=True)
+    subprocess.run([uv, "pip", "check", "--python", python, "--no-python-downloads"],
+                   cwd=ROOT, env=env, check=True)
 
 
-def check_version(tool: Path, expected: str, name: str) -> None:
-    actual = subprocess.check_output([tool, "--version"], cwd=ROOT, text=True).strip()
-    if actual.split()[:2] != [name, expected]:
-        raise SystemExit(f"Expected {name} {expected}, got {actual!r} from {tool}")
-    print(f"{actual} — {tool}", flush=True)
-
-
-def sync_python(uv: Path, version: str, project: str, extras=()) -> Path:
-    environment = ROOT / (".venv" if project == "python" else f"{project}/.venv")
-    env = dict(os.environ, UV_PROJECT_ENVIRONMENT=str(environment))
-    env.pop("VIRTUAL_ENV", None)
-    command = [uv, "sync", "--project", project, "--python", version, "--locked"]
-    for extra in extras:
-        command.extend(["--extra", extra])
-    subprocess.run(command, cwd=ROOT, env=env, check=True)
-    python = environment / "bin" / "python"
-    check_version(python, version, "Python")
-    return python
-
-
-def prepare_compute(uv: Path, version: str) -> None:
-    python = sync_python(uv, version, "python/compute", ("circuit", "history"))
-    subprocess.run(
-        [python, "-m", "unittest", "discover", "-s", "python/compute/tests"],
-        cwd=ROOT,
-        check=True,
-    )
-
-
-def main() -> None:
-    if sys.version_info < (3, 11):
-        uv = resolve_tool("uv")
-        os.execv(
-            uv,
-            [
-                str(uv),
-                "run",
-                "--no-project",
-                "--python",
-                ">=3.11",
-                "--",
-                "python",
-                *sys.argv,
-            ],
-        )
-
-    import tomllib
-
+def main():
+    check_launcher()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument(
-        "--julia", type=Path, help="Path to the pinned Julia executable"
-    )
-    profile = parser.add_mutually_exclusive_group()
-    profile.add_argument(
-        "--v13",
-        action="store_true",
-        help="Install and build the Public25 computation backends",
-    )
-    profile.add_argument(
-        "--compute-only",
-        action="store_true",
-        help="Install and check the locked Python computation backends",
-    )
+    parser.add_argument("--config", type=Path, default=ROOT / "config/runtime.local.toml",
+                        help="Host executable and account configuration")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--compute-only", action="store_true", help="Install only the locked computation packages")
+    group.add_argument("--v13", action="store_true", help="Build the complete native toolchain")
     args = parser.parse_args()
-    with args.config.open("rb") as source:
-        config = tomllib.load(source)
-
-    python_version = config["python"]["version"]
-    julia_version = config["julia"]["version"]
-    rust_version = config["rust"]["version"]
-    uv = resolve_tool("uv")
+    config = args.config.resolve()
+    runtime = load_runtime(ROOT, config, require_depot=False, python_only=args.compute_only)
+    uv = host_executable(runtime["uv"]["executable"])
+    version = subprocess.check_output([uv, "--version"], text=True).split()
+    if len(version) < 2 or version[0] != "uv" or ("version" in runtime["uv"] and runtime["uv"]["version"] != version[1]):
+        raise ValueError(f"Unexpected installer at {uv}: {' '.join(version)}")
+    python = runtime["python"]["executable"]
+    compute = runtime["compute_python"]["executable"]
+    if not args.compute_only:
+        install_python(uv, python, ROOT / "python", ())
+        subprocess.run([python, "-I", "-c", "import arc_agi, arcengine, tddesc_env, tddesc_tools"],
+                       cwd=ROOT, check=True)
+    install_python(uv, compute, ROOT / "python/compute", ("circuit", "history"))
+    subprocess.run([compute, "-I", "-c", "import aalpy, cirkit, cvc5, numpy, torch, tddesc_compute.worker"],
+                   cwd=ROOT, check=True)
     if args.compute_only:
-        prepare_compute(uv, python_version)
         return
-
-    python = sync_python(uv, python_version, "python")
-    if args.v13:
-        prepare_compute(uv, python_version)
-    candidate = ROOT / ".runtime" / f"julia-{julia_version}" / "bin" / "julia"
-    julia = resolve_tool(
-        "julia", args.julia or (candidate if candidate.is_file() else None)
-    )
-    cargo = resolve_tool("cargo")
-    rustc = resolve_tool("rustc")
-    actual_julia = subprocess.check_output(
-        [julia, "--version"], cwd=ROOT, text=True
-    ).strip()
-    if actual_julia != f"julia version {julia_version}":
-        raise SystemExit(
-            f"Expected Julia {julia_version}, got {actual_julia!r} from {julia}"
-        )
-    print(f"{actual_julia} — {julia}", flush=True)
-    check_version(cargo, rust_version, "cargo")
-    check_version(rustc, rust_version, "rustc")
-
-    if args.v13:
-        subprocess.run(
-            [
-                cargo,
-                "build",
-                "--release",
-                "--locked",
-                "-p",
-                "tddesc-stitch",
-                "-p",
-                "tddesc-factor-kernel",
-            ],
-            cwd=ROOT,
-            check=True,
-        )
-    subprocess.run(
-        [python, "scripts/check_sources.py", "--config", "config/sources.lock.toml"],
-        cwd=ROOT,
-        check=True,
-    )
-    subprocess.run([python, "tests/python/dependency_smoke.py"], cwd=ROOT, check=True)
-    subprocess.run([python, "-m", "tddesc_tools.contracts"], cwd=ROOT, check=True)
-
-    runtime = ROOT / "config" / "runtime.local.toml"
-    depot = ROOT / ".runtime" / "julia-depot"
-    runtime.write_text(
-        "".join(
-            f"[{key}]\nexecutable = {json.dumps(str(executable), ensure_ascii=False)}\n"
-            f"version = {json.dumps(version)}\n\n"
-            for key, executable, version in (
-                ("python", python, python_version),
-                ("julia", julia, julia_version),
-                ("cargo", cargo, rust_version),
-                ("rustc", rustc, rust_version),
-            )
-        )
-        + f"[julia_cache]\ndepot = {json.dumps(str(depot), ensure_ascii=False)}\n",
-        encoding="utf-8",
-    )
-    # Put project downloads and compilation outputs in the local cache.
-    home_depot = Path.home() / ".julia"
-    julia_env = dict(
-        os.environ,
-        JULIA_LOAD_PATH="@:@stdlib",
-        JULIA_DEPOT_PATH=os.pathsep.join([str(depot), str(home_depot), ""]),
-    )
-    julia_command = [julia, "--startup-file=no", "--project=julia/TddESCat"]
-    subprocess.run(
-        [*julia_command, "-e", "using Pkg; Pkg.instantiate(; update_registry=false)"],
-        cwd=ROOT,
-        env=julia_env,
-        check=True,
-    )
-    subprocess.run(
-        [*julia_command, "scripts/preflight_julia.jl", "--config", runtime],
-        cwd=ROOT,
-        env=julia_env,
-        check=True,
-    )
-    subprocess.run(
-        [python, "scripts/check_toolchain.py", "--config", runtime],
-        cwd=ROOT,
-        check=True,
-    )
+    subprocess.run([python, "-I", ROOT / "scripts/check_sources.py", "--config", ROOT / "config/sources.lock.toml"],
+                   cwd=ROOT, check=True)
+    rust_env = {**os.environ, "RUSTC": runtime["rustc"]["executable"], "RUSTUP_AUTO_INSTALL":"0"}
+    cargo = runtime["cargo"]["executable"]
+    subprocess.run([cargo, "build", "--release", "--locked", "-p", "tddesc-stitch", "-p", "tddesc-factor-kernel"],
+                   cwd=ROOT, env=rust_env, check=True)
+    depot = Path(runtime["julia_cache"]["depot"])
+    depot.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "JULIA_LOAD_PATH":"@:@stdlib",
+           "JULIA_DEPOT_PATH":julia_depot_path(runtime)}
+    julia = [runtime["julia"]["executable"], "--startup-file=no", f"--project={ROOT / 'julia/TddESCat'}"]
+    subprocess.run([*julia, "-e", "using Pkg; Pkg.instantiate(; update_registry=false)"], cwd=ROOT, env=env, check=True)
+    subprocess.run([*julia, ROOT / "scripts/preflight_julia.jl", "--config", config], cwd=ROOT, env=env, check=True)
+    subprocess.run([python, "-I", ROOT / "scripts/check_toolchain.py", "--config", config], cwd=ROOT, check=True)
+    destination = ROOT / "config/runtime.local.toml"
+    if destination.resolve() != config:
+        # Preserve deployment accounts, private directories and local path choices.
+        with NamedTemporaryFile(dir=destination.parent, delete=False) as f:
+            staged = Path(f.name)
+            try:
+                f.write(config.read_bytes())
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(staged, destination)
+            finally:
+                staged.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
     try:
         main()
+    except (KeyError, OSError, ValueError) as error:
+        sys.exit(str(error))
     except subprocess.CalledProcessError as error:
         sys.exit(error.returncode)

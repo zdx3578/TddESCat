@@ -10,9 +10,10 @@ import statistics
 import tomllib
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
-from scripts.check_v13_process import audit_case, check_profile, check_command_binding
+from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.public_run import compute_paths
+from tddesc_tools.isolation import validate_public_access
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
 from tests.bench.measurement_audit import receipts
@@ -51,10 +52,38 @@ def diagnostic(root, args):
     return 0 if actual.get("ordinary_actions", 0) > 0 else 1
 
 
+def selected_public_supports(frame, point, previous):
+    """Separate two simultaneously visible instances even after a history change."""
+    cells={(x,y) for y,row in enumerate(frame) for x in range(len(row))}
+    selected=None
+    co_visible=[]
+    while cells:
+        start=cells.pop()
+        color=frame[start[1]][start[0]]
+        found={start}
+        todo=[start]
+        while todo:
+            x,y=todo.pop()
+            for q in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+                if q in cells and frame[q[1]][q[0]] == color:
+                    cells.remove(q)
+                    found.add(q)
+                    todo.append(q)
+        encoded=bytes([color])+b"".join(bytes(q) for q in sorted(found))
+        digest=hashlib.sha256(encoded).hexdigest()
+        if digest in previous:
+            co_visible.append(digest)
+        if point in found:
+            selected=digest
+    return selected,co_visible
+
+
 def audit_game(public, game):
-    data = sorted(receipts(public).values(), key=lambda row: row[0]["sequence"])
-    if not data:
+    paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
+    if not paths:
         raise ValueError("Missing official public receipts")
+    reset_count = 0
+    receipt_hashes = []
     previous = None
     session = None
     transitions = []
@@ -63,6 +92,7 @@ def audit_game(public, game):
     levels = []
     sources = Counter()
     verified_predictions = []
+    selected_supports=set()
     timing = {}
     wall_times = []
     opening = (public / "supervisor.lock").stat().st_mtime_ns if (public / "supervisor.lock").is_file() else None
@@ -70,7 +100,10 @@ def audit_game(public, game):
     prior_published = None
     obligations = []
     expected_sources = {}
-    for event, response in data:
+    for path in paths:
+        raw = path.read_bytes()
+        event = json.loads(raw)
+        response = public_response(public,event)
         ref = event["event_id"]
         check_command_binding(public, event, game)
         published = (public / "events" / (ref + ".json")).stat().st_mtime_ns
@@ -88,6 +121,9 @@ def audit_game(public, game):
         assert sent["request_sha256"] == event["request_sha256"] and sent["response_blob"] == event["response_blob"]
         assert response["game_id"] == event["version_refs"]["game"] == game
         assert response["action_input"]["id"] == action["id"]
+        reset_count += action["id"] == 0
+        receipt_hashes.append(dict(event=ref, descriptor_sha256=hashlib.sha256(raw).hexdigest(),command=command,
+                                   request_sha256=event["request_sha256"], response_sha256=event["response_blob"],frames=event["frame_count"]))
         assert event["before_ref"] == (previous[0]["event_id"] if previous else None)
         if session is None:
             assert action["id"] == 0 and response["levels_completed"] == 0
@@ -120,6 +156,14 @@ def audit_game(public, game):
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
             coverage = check.get("coverage") or {}
+            support,co_visible=None,[]
+            binding=relation.get("binding")
+            if action["id"]==6 and binding is not None:
+                point=(action["x"],action["y"])
+                assert tuple(binding["point"]) == point
+                support,co_visible=selected_public_supports(prior["frame"][-1],point,selected_supports)
+                assert support is not None
+                selected_supports.add(support)
             future = check.get("effect_query_checks", [])
             new_uses = []
             earlier = set(expected_sources)
@@ -141,6 +185,7 @@ def audit_game(public, game):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": sorted(uses) if control else [],
+                "selected_support":support,"co_visible_earlier_supports":co_visible,
                 "before_history_event": event["before_ref"], "confirmation_comparability": check.get("repeat_confirmation"),
                 "effect_families": dict(Counter(str(ef.get("family",ef.get("kind","unresolved"))) for ef in effects)),
                 "remaining_questions": arbitration.get("ready"),"blocked_questions": arbitration.get("blocked"),
@@ -159,7 +204,7 @@ def audit_game(public, game):
         transitions.append(ref)
         expected_sources[ref] = response["levels_completed"]
         previous = event, response
-    final = data[-1][1]
+    final = previous[1]
     win, scorecard_sha = public_scorecard_win(public, game, final)
     catalog_size = sum(sum(4096 if a == 6 else 1 for a in ctx[2]) for ctx in available)
     p45 = []
@@ -170,12 +215,16 @@ def audit_game(public, game):
             if status == "supported":
                 for rejected in counterexamples.get(channel, []):
                     old = supported[rejected["definition"]]
+                    new_level=old["level"]<event["level"]
+                    distinct_instance=(old["support"] is not None and event["selected_support"] is not None
+                        and old["support"] != event["selected_support"] and old["support"] in event["co_visible_earlier_supports"])
                     if (identity != rejected["definition"] and rejected["event"] in claim["reads"] and
-                            identity in event["action_consumer"] and claim["guard"] == "proven" and old["level"] < event["level"]):
+                            identity in event["action_consumer"] and claim["guard"] == "proven" and (new_level or distinct_instance)):
                         p45.append({"prior": old["event"], "old_definition": rejected["definition"],
                                     "counterexample": rejected["event"], "new_definition": identity,
-                                    "new_action": event["action"], "confirmed_successor": event["event"]})
-                supported.setdefault(identity, {"event": event["event"], "level": event["level"]})
+                                    "new_action": event["action"], "confirmed_successor": event["event"],
+                                    "transfer": "cross_level" if new_level else "distinct_co_visible_public_instances"})
+                supported.setdefault(identity, {"event":event["event"],"level":event["level"],"support":event["selected_support"]})
             elif status == "refuted" and identity in supported:
                 counterexamples.setdefault(channel, []).append({"event": event["event"], "definition": identity})
     p46 = bool(obligations) and all(
@@ -183,10 +232,10 @@ def audit_game(public, game):
         and row["remaining_questions"] is not None and row["blocked_questions"] is not None
         and row["selected_question"] in (row["served_questions"] or ()) and row["candidate_roles"] is not None
         and row["frames"] > 0 and row["before_history_event"] is not None for row in obligations)
-    return {"game_id": game, "ordinary_actions": sum(e["action"]["id"] != 0 for e, _ in data),
+    return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "grouped_interventions": len({x["event"] for x in obligations}),
-        "confirmed_resets": sum(e["action"]["id"] == 0 for e,_ in data), "observed_public_contexts": len(available),
+        "confirmed_resets": reset_count, "observed_public_contexts": len(available),
         "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
@@ -195,16 +244,16 @@ def audit_game(public, game):
         "durable_timestamp_source": "original event-file publication times; unavailable after reordered or lossy copying"}
 
 
-def same_public_projection(template, public, game, native):
+def same_public_projection(template, public, game, *, ordinary_cap=None):
     expected = tomllib.loads(template.read_text())
     live = tomllib.loads((public / "agent.toml").read_text())
+    if ordinary_cap is not None:
+        expected["execution"]["max_ordinary_actions"] = ordinary_cap
     # The supervisor allocates a new local port, game ID and absolute binary paths for each cold session.
     expected["environment"].update(game_id=game, base_url=live["environment"]["base_url"])
     for field in ("engine", "policy_file"):
         expected["learning"][field] = str((template.parent / expected["learning"][field]).resolve())
     expected["compute"] = {k: str(v) for k, v in compute_paths(template, expected).items()}
-    if native:
-        expected["execution"]["memory_enforcement"] = "cooperative"
     return expected == live
 
 
@@ -220,7 +269,7 @@ def audit(root, args):
     metadata = json.loads((campaign / "manifest.json").read_bytes())
     recorded = json.loads((campaign / "public25.json").read_bytes())
     unbounded = metadata.get("command_budget") == "unlimited" and metadata.get("ordinary_action_budget") == "unlimited"
-    stable = (recorded.get("stable_build") is True and recorded.get("ending_build") == metadata.get("learning_build") == build
+    stable = (metadata.get("execution_mode") == "native_host" and recorded.get("stable_build") is True and recorded.get("ending_build") == metadata.get("learning_build") == build
               and metadata.get("official_sources") == verified_sources and metadata.get("agent_sha256") == sha256_file(template)
               and metadata.get("catalog_sha256") == verified_sources["catalog_sha256"] and metadata.get("game_ids") == catalog
               and metadata.get("commit") == subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip())
@@ -235,6 +284,10 @@ def audit(root, args):
         try:
             audited = audit_game(public, game)
             state = json.loads((public / "supervision.json").read_bytes())
+            if state.get("execution_mode") != "native_host":
+                raise ValueError("Capture lacks native solver supervision")
+            access = json.loads((public / "native-access.json").read_bytes())
+            validate_public_access(access, root=root, public=public)
             source = json.loads((public / "arc-source.json").read_bytes())
             audited["build_match"] = state.get("learning_build") == metadata.get("learning_build") and stable
             installed = verified_sources["games"][game]
@@ -247,7 +300,8 @@ def audit(root, args):
             audited["independent_replay"] = exact["replay_verified"]
             audited["causal_coverage"] = exact["causal_coverage"]
             check_profile(public / "agent.toml", game)
-            audited["effective_profile_match"] = same_public_projection(template, public, game, metadata.get("execution_mode") == "native_docker")
+            audited["effective_profile_match"] = (same_public_projection(template, public, game)
+                                                  and state.get("config_sha256") == sha256_file(public / "agent.toml"))
             audited["confirmed_scorecard_win"] = exact["verified_win"]
             config = tomllib.loads((public / "agent.toml").read_text())["execution"]
             audited["unbounded_action_count"] = config["max_public_commands"] == "unlimited" and "max_ordinary_actions" not in config
@@ -255,7 +309,7 @@ def audit(root, args):
                                    state["state"] == "FINISHED" and audited["build_match"] and audited["official"]
                                    and audited["effective_profile_match"] and exact["verified_win"])
             games[game] = audited
-        except (AssertionError, OSError, ValueError, KeyError) as exc:
+        except (AssertionError, OSError, RuntimeError, ValueError, KeyError) as exc:
             failures[game] = f"{type(exc).__name__}: {exc}"
     wins = sum(row["qualified"] for row in games.values())
     status = len(catalog) == len(games) == wins == 25 and not failures

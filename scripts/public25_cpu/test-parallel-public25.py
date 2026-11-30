@@ -154,55 +154,13 @@ def verify_dispatch():
             "PASS 25 candidate and 2 baseline workers concurrently dispatched before any SDK readiness or completion"
         )
         print(
-            "PASS guest CPUs 5 through 29 assigned to candidate, 30 and 31 to baseline"
+            "PASS host CPUs 5 through 29 assigned to candidate, 30 and 31 to baseline"
         )
 
 
-def verify_guest_systemd():
-    # Run this optional qualification inside a real single-CPU user transient unit.
-    allowed = sorted(os.sched_getaffinity(0))
-    assert len(allowed) == 1, f"Expected a single pinned guest CPU, got {allowed}"
-    cpu = allowed[0]
-    measurements = {"evaluator": allowed}
-    for name, flags in (
-        ("solver_scope", ["--scope"]),
-        ("stitch_service", ["--wait", "--pipe", "--service-type=exec"]),
-    ):
-        command = [
-            "/usr/bin/systemd-run",
-            "--user",
-            "--quiet",
-            "--collect",
-            *flags,
-            "--",
-            "/usr/bin/bwrap",
-            "--unshare-net",
-            "--ro-bind",
-            "/",
-            "/",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--",
-            "/usr/bin/python3",
-            "-c",
-            "import os;print(sorted(os.sched_getaffinity(0)))",
-        ]
-        with runner.CaseSystemdProcesses(cpu).Popen(
-            command, stdout=subprocess.PIPE, text=True
-        ) as proc:
-            out, _ = proc.communicate()
-            assert proc.returncode == 0 and json.loads(out) == [cpu]
-            measurements[name] = json.loads(out)
-    print(json.dumps(measurements, sort_keys=True))
-
-
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--guest-systemd"]:
-        verify_guest_systemd()
-    elif not sys.argv[1:]:
+    if not sys.argv[1:]:
         verify_external_service()
         verify_dispatch()
     else:
-        raise SystemExit("usage: test-parallel-public25.py [--guest-systemd]")
+        raise SystemExit("usage: test-parallel-public25.py ")

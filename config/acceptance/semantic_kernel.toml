@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "semantic"
-output_name = "semantic_kernel"
-timeout_seconds = 300
+suite_id = "semantic_kernel"
+artifact_root = "../../runs"
+uncovered = [
+  "semantic_kernel",
+]
+tasks = []

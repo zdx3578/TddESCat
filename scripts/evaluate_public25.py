@@ -14,6 +14,7 @@ import subprocess
 from time import monotonic
 import tomllib
 
+from tddesc_tools.isolation import check_build_access, host_policy, prepare_native_case
 from tddesc_tools.public_run import absolute_compute_settings, atomic_json, compute_paths
 from tddesc_tools.run import (
     julia_command,
@@ -25,11 +26,12 @@ from tddesc_tools.run import (
 from tddesc_tools.stitch import build_identity
 from tddesc_tools.suite import learning_build_identity
 
-from scripts.evaluate_public24 import ROOT, evaluate_isolated, unconfirmed_transport
+from scripts.evaluate_public24 import ROOT, evaluate_native_case, unconfirmed_transport
 from tests.bench.check_public25 import source_manifest
 
 
-def prepare_cases(output, games, template, suite, bundle, *, native_docker=False):
+def prepare_cases(output, games, template, suite, bundle):
+    runtime = runtime_paths(ROOT)
     settings = template.read_text(encoding="utf-8")
     data = tomllib.loads(settings)
     assert data["execution"]["max_public_commands"] == "unlimited"
@@ -37,12 +39,8 @@ def prepare_cases(output, games, template, suite, bundle, *, native_docker=False
     assert data["environment"]["game_selection"] == "explicit"
     assert data["environment"]["competition_mode"] is False
     assert "prior_evidence" not in data["learning"]
-    if native_docker:
-        assert data["execution"]["memory_enforcement"] == "cgroup_v2"
-        settings, changed = re.subn(
-            r"(?m)^memory_enforcement\s*=.*$", 'memory_enforcement = "cooperative"', settings
-        )
-        assert changed == 1
+    if data["execution"]["memory_enforcement"] not in ("native_process", "cgroup_v2"):
+        raise ValueError("Formal gameplay requires an explicitly supervised native execution profile")
     engine_path = (template.parent / data["learning"]["engine"]).resolve()
     policy_path = (template.parent / data["learning"]["policy_file"]).resolve()
 
@@ -57,8 +55,9 @@ def prepare_cases(output, games, template, suite, bundle, *, native_docker=False
     )
     for game in games:
         case = output / game
-        for folder in ("public", "grade"):
-            (case / folder).mkdir(parents=True)
+        prepare_native_case(ROOT, runtime, case)
+        if (case / "agent.toml").exists() or (case / "task.toml").exists():
+            raise ValueError(f"Refusing to overwrite the configuration of an earlier case: {case}")
         (case / "agent.toml").write_text(
             re.sub(r"(?m)^game_id = .*$", f'game_id = "{game}"', settings),
             encoding="utf-8",
@@ -153,6 +152,8 @@ def sha256_file(path):
 
 
 def verify_compute_profile(template, runtime):
+    profile = tomllib.loads(template.read_text())
+    check_build_access(ROOT, runtime, [template, ROOT / "scripts/run.jl", *compute_paths(template, profile).values()])
     command = julia_command(
         ROOT, runtime, ROOT / "scripts/run.jl", "--check-compute", str(template)
     )
@@ -169,6 +170,7 @@ def verify_compute_profile(template, runtime):
 
 
 def prepare_online_runtime(runtime):
+    check_build_access(ROOT, runtime, [ROOT / "scripts/prepare_online.jl", Path(runtime["julia"]["executable"])])
     command = julia_command(ROOT, runtime, ROOT / "scripts/prepare_online.jl")
     started = monotonic()
     metadata = json.loads(
@@ -186,9 +188,8 @@ def charged_ordinary_actions(public):
     return count
 
 
-def evaluate_game(case, game, runtime, *, native_docker=False, cpu=None):
-    options = {"native_docker": True, "cpu": cpu} if native_docker else {}
-    result = evaluate_isolated(case, game, runtime, **options)
+def evaluate_game(case, game, runtime, *, cpu=None):
+    result = evaluate_native_case(case, game, runtime, cpu=cpu)
     failure = None if result.get("verified") else unconfirmed_transport(case)
     if failure is None:
         return {**result, "compute_receipts": backend_receipts(case / "public")}
@@ -208,11 +209,10 @@ def evaluate_game(case, game, runtime, *, native_docker=False, cpu=None):
         if changed != 1:
             raise ValueError("Cannot set the remaining ordinary action budget")
     retry = case / "transport-retry"
-    for directory in ("public", "grade"):
-        (retry / directory).mkdir(parents=True)
+    prepare_native_case(ROOT, runtime, retry)
     (retry / "agent.toml").write_text(settings, encoding="utf-8")
     shutil.copyfile(case / "task.toml", retry / "task.toml")
-    result = evaluate_isolated(retry, game, runtime, **options)
+    result = evaluate_native_case(retry, game, runtime, cpu=cpu)
     return {
         **result,
         "selected_attempt": retry.name,
@@ -233,7 +233,7 @@ def official_bundle(root, suite, explicit=None):
 
 def shared_public_campaign(args):
     """Reserve the same formal session for both suite and standalone invocations."""
-    agent = (getattr(args, "agent", None) or ROOT / "config/v13_public25.toml").resolve()
+    agent = (getattr(args, "agent", None) or ROOT / "config/v14_public25.toml").resolve()
     if agent.stem != "v14_public25":
         if args.output is None:
             raise ValueError("This controller requires an explicit campaign directory")
@@ -245,7 +245,7 @@ def shared_public_campaign(args):
         raise ValueError("Formal V14 P44 requires unlimited public commands and ordinary actions")
     context = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
                "build": learning_build_identity(ROOT, runtime_paths(ROOT), compute_paths=compute_paths(agent, settings)),
-               "profile": sha256_file(agent), "native_docker": getattr(args, "native_docker", False),
+               "profile": sha256_file(agent), "execution_mode": "native_host", "host_access": host_policy(runtime_paths(ROOT)),
                "official": source_manifest(bundle / "offline_public_games_manifest.json", bundle / "environment_files", suite["game_ids"])}
     key = sha256(json.dumps(context, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     registry = ROOT / "runs/v14-public25-registry" / key
@@ -295,13 +295,10 @@ def evaluate_campaign(args, *, shared=None):
     if not 1 <= args.workers <= len(games):
         raise ValueError("workers must be between 1 and 25")
 
-    native_docker = getattr(args, "native_docker", False)
-    cpus = sorted(os.sched_getaffinity(0))[:args.workers] if native_docker else []
-    if native_docker and len(cpus) != args.workers:
-        raise ValueError("Native Docker needs one available CPU per worker")
-    cpu_assignment = {game: cpus[i % len(cpus)] for i, game in enumerate(games)} if cpus else {}
+    cpus = sorted(os.sched_getaffinity(0))[:args.workers]
+    cpu_assignment = {game: cpus[i % len(cpus)] for i, game in enumerate(games)}
     output = args.output.resolve()
-    template = getattr(args, "agent", None) or ROOT / "config/v13_public25.toml"
+    template = getattr(args, "agent", None) or ROOT / "config/v14_public25.toml"
     template = template.resolve()
     settings = tomllib.loads(template.read_text())
     if template.stem == "v14_public25" and (settings["execution"]["max_public_commands"] != "unlimited" or
@@ -326,7 +323,7 @@ def evaluate_campaign(args, *, shared=None):
     compute = verify_compute_profile(template, runtime)
     if previous is None:
         output.mkdir(parents=True)
-        engine, policy = prepare_cases(output, games, template, suite, bundle, native_docker=native_docker)
+        engine, policy = prepare_cases(output, games, template, suite, bundle)
     else:
         engine = (template.parent / settings["learning"]["engine"]).resolve()
         policy = (template.parent / settings["learning"]["policy_file"]).resolve()
@@ -354,7 +351,7 @@ def evaluate_campaign(args, *, shared=None):
         "ordinary_action_budget": settings["execution"].get("max_ordinary_actions", "unlimited"),
         "wall_clock_budget_seconds": None,
         "workers": args.workers,
-        **({"execution_mode": "native_docker", "cpu_assignment": cpu_assignment} if native_docker else {}),
+        "execution_mode": "native_host", "cpu_assignment": cpu_assignment,
     }
     if shared and (build != shared["build"] or commit != shared["commit"]):
         raise ValueError("Controller changed while preparing the public campaign")
@@ -377,8 +374,7 @@ def evaluate_campaign(args, *, shared=None):
                     os.fsync(marker.fileno())
             except FileExistsError:
                 return {"game_id": game, "verified": False, "error": "previous_dispatch_has_no_completed_worker_receipt"}
-        result = evaluate_game(case, game, runtime,
-                               **({"native_docker": True, "cpu": cpu_assignment[game]} if native_docker else {}))
+        result = evaluate_game(case, game, runtime, cpu=cpu_assignment[game])
         if shared:
             atomic_json(receipt, result)
         return result
@@ -417,7 +413,6 @@ def main():
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--agent", type=Path, help="source controller configuration for this full campaign")
     parser.add_argument("--workers", type=int, default=25)
-    parser.add_argument("--native-docker", action="store_true", help="run in the existing container using its local loopback SDK")
     parser.add_argument(
         "--precompile-online",
         action="store_true",

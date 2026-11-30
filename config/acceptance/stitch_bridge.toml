@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "stitch"
-output_name = "stitch_bridge"
-experiment_config = "../experiments/estitch_open_v1.toml"
+suite_id = "stitch_bridge"
+artifact_root = "../../runs"
+uncovered = [
+  "stitch_bridge",
+]
+tasks = []

@@ -1,3 +1,7 @@
 schema_version = 1
-kind = "stitch_growth"
-output_name = "stitch-growth"
+suite_id = "stitch-growth"
+artifact_root = "../../runs"
+uncovered = [
+  "stitch_growth",
+]
+tasks = []

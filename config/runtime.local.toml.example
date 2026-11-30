@@ -1,0 +1,35 @@
+# Copy to runtime.local.toml and set paths to native installations on this host.
+[python]
+executable = "/opt/tddescat/cpython-3.12.9/bin/python3.12"
+version = "3.12.9"
+
+[compute_python]
+executable = "/opt/tddescat/cpython-3.12.9/bin/python3.12"
+version = "3.12.9"
+
+[julia]
+executable = "/opt/tddescat/julia-1.12.6/bin/julia"
+version = "1.12.6"
+
+[cargo]
+executable = "/opt/tddescat/rust-1.90.0/bin/cargo"
+version = "1.90.0"
+
+[rustc]
+executable = "/opt/tddescat/rust-1.90.0/bin/rustc"
+version = "1.90.0"
+
+[uv]
+executable = "/opt/tddescat/bin/uv"
+version = "0.10.9"
+
+[julia_cache]
+depot = "/var/cache/tddescat/julia"
+read_depots = []
+
+# The host administrator provisions these accounts and filesystem permissions.
+[host_access]
+solver_user = "tddesc-solver"
+service_user = "tddesc-service"
+public_root = "/var/lib/tddescat/public"
+private_paths = ["/var/lib/tddescat/private"]

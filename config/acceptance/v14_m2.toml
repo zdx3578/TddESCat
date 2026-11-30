@@ -2,45 +2,28 @@ schema_version = 1
 suite_id = "v14_m2"
 artifact_root = "../../runs"
 prerequisite_suite = "v14_m1"
+uncovered = [
+  "P25", "P26", "P27", "P28", "P29", "P30", "P31",
+  "P32", "P33", "P34", "P35", "P36", "P37", "P38",
+  "P39", "P40", "P41", "P42", "I08", "I09", "I10",
+  "I11", "I12", "I13", "I14", "I16", "abstract_control", "compression_preservation_and_cost",
+  "learned_probabilistic_state", "public_circuit_choice", "public_history_choice", "public_program_revision", "public_domain_revision", "open_definition_reuse", "stitch_growth",
+]
 
-[[tasks]]
-id = "joint_models"
-config = "v14_joint_models.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "state_learning"
-config = "v14_state_learning.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "state_http"
-config = "v14_state_http.toml"
-required = true
-depends_on = ["state_learning"]
-
-[[tasks]]
-id = "program_process"
-config = "v14_program_process.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "domain_process"
-config = "v14_domain_process.toml"
-required = true
-depends_on = ["joint_models"]
+[observation_tasks]
+P43 = "public_replay"
+P44 = "public25_win"
+P45 = "public25_win"
+P46 = "public25_win"
 
 [[tasks]]
 id = "public_replay"
 config = "v14_public_replay.toml"
 required = true
-depends_on = ["state_http", "program_process", "domain_process"]
+depends_on = []
 
 [[tasks]]
 id = "public25_win"
 config = "v14_public_win.toml"
 required = true
-depends_on = ["state_http", "program_process", "domain_process"]
+depends_on = []

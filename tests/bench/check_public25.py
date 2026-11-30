@@ -1,6 +1,7 @@
 """Exercise each versioned public game over the official local HTTP interface."""
 
 import json
+import re
 import sys
 from hashlib import sha256
 from importlib.metadata import version
@@ -10,9 +11,11 @@ import requests
 from jsonschema import ValidationError
 
 from tddesc_tools.contracts import Contracts, schema_id
-from tddesc_tools.isolation import environment_server, isolation_probe, solver_sandbox
-from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
-from tests.bench.check_evidence import solver_process
+from tddesc_tools.isolation import (
+    NativeAccessUnavailable, NativeAccessViolation, environment_server, native_access_evidence,
+    run_native_solver, validate_public_access,
+)
+from tddesc_tools.run import append_assertion, julia_command, read_task, runtime_paths, write_json
 
 
 def load(path):
@@ -24,6 +27,9 @@ def digest(path):
 
 
 def source_manifest(catalog, games, ids):
+    pin = load(Path(__file__).resolve().parents[2] / "config/official-public25-sources.json")
+    if digest(catalog) != pin["catalog_sha256"] or set(ids) != set(pin["games"]):
+        raise ValueError("Official public catalog differs from the pinned source bundle")
     manifest = load(catalog)
     bases = {game_id.split("-")[0] for game_id in ids}
     for label in ("target", "available"):
@@ -39,6 +45,19 @@ def source_manifest(catalog, games, ids):
             "metadata_sha256": digest(metadata),
             "source_sha256": digest(game / f"{base}.py"),
         }
+    if sources != pin["games"]:
+        raise ValueError("Official game metadata or source differs from the original bundle")
+    # An extra source in a game directory can also be imported by the SDK.
+    expected = {Path(base)/revision/name for game_id in ids for base,revision in [game_id.split("-")]
+                for name in ("metadata.json",base+".py")}
+    files = {p.relative_to(games) for p in games.rglob("*") if p.is_file()}
+    def cache(path):
+        parts = path.parts
+        return (len(parts)==4 and parts[2]=="__pycache__" and
+                (Path(parts[0])/parts[1]/(parts[0]+".py")) in expected and
+                re.fullmatch(re.escape(parts[0])+r"\.cpython-[0-9]+(?:\.opt-[0-9]+)?\.pyc",parts[3]))
+    if {path for path in files if not cache(path)} != expected or any(p.is_symlink() for p in games.rglob("*")):
+        raise ValueError("Official game source tree contains unpinned entries")
     return {
         "catalog_sha256": digest(catalog),
         "toolkit": version("arc-agi"),
@@ -66,29 +85,49 @@ max_public_commands = {actions_per_game + 1}
 one_inflight_per_guid = true
 post_retry = false
 redirect = false
-memory_enforcement = "cooperative"
+memory_enforcement = "native_process"
 """,
         encoding="utf-8",
     )
 
 
-def run_batch(root, runtime, run, mode, script, entry):
+def run_batch(root, runtime, run, mode, script, *, live_url=None):
     public = run / "public"
-    proc = solver_process(
-        root,
-        runtime,
-        public,
-        mode,
-        public / "episodes.json",
-        offline=mode == "replay",
-        script=script,
-        extra_read=(entry,),
-    )
+    command = julia_command(root,runtime,script,mode,str(public/"episodes.json"))
+    proc = run_native_solver(root,runtime,command,public,capture_output=True,text=True,live_url=live_url)
     log = run / "grade" / f"{mode}.log"
     log.write_text(proc.stdout + proc.stderr, encoding="utf-8")
     if proc.returncode != 0:
         raise RuntimeError(f"Public25 {mode} failed; see {log}")
     return json.loads(proc.stdout.splitlines()[-1])
+
+
+def public_frame_differences(before, after):
+    """Rebuild ordered replay deltas solely from the bytes returned by the public API."""
+    old_shape, new_shape = [len(before),len(before[0])], [len(after),len(after[0])]
+    if old_shape != new_shape:
+        return {"before_shape":old_shape,"after_shape":new_shape}
+    return [{"x":x,"y":y,"before":old,"after":new}
+            for y,(old_row,new_row) in enumerate(zip(before,after,strict=True))
+            for x,(old,new) in enumerate(zip(old_row,new_row,strict=True)) if old != new]
+
+
+def compare_public_frames(step, event, response, previous):
+    frames = response["frame"]
+    if (not frames or event["frame_count"]!=len(frames) or step["frame_count"]!=len(frames)
+            or event["frame_shapes"]!=[[len(frame),len(frame[0])] for frame in frames]):
+        raise ValueError("Frame count or event shape differs from the public receipt")
+    transitions=[]
+    for frame in frames:
+        if not all(isinstance(row,list) and len(row)==len(frame[0]) and
+                   all(type(pixel) is int and 0<=pixel<=15 for pixel in row) for row in frame):
+            raise ValueError("Invalid public frame")
+        if previous is not None:
+            transitions.append(public_frame_differences(previous,frame))
+        previous=frame
+    if transitions!=step["transitions"]:
+        raise ValueError("Pixel replay differs from the ordered raw public frames")
+    return previous
 
 
 def audit_episode(path, game_id, contracts, captured, replayed, actions_per_game):
@@ -156,7 +195,7 @@ def audit_episode(path, game_id, contracts, captured, replayed, actions_per_game
         assert step["event_id"] == event["event_id"]
         assert step["response_blob"] == event["response_blob"]
         assert step["frame_count"] == len(frames)
-        assert len(step["transitions"]) == len(frames) - int(previous is None)
+        compare_public_frames(step,event,response,None if previous is None else previous["frame"][-1])
         previous = response
         last_event = event["event_id"]
         trace.append(
@@ -177,7 +216,7 @@ def audit_episode(path, game_id, contracts, captured, replayed, actions_per_game
     }
 
 
-def main(config, run):
+def grade_original(config, run):
     root = Path.cwd()
     task = read_task(config)
     bundle, ids = task["offline_bundle"], task["game_ids"]
@@ -191,10 +230,10 @@ def main(config, run):
         for game_id in ids:
             append_assertion(run, game_id, None, ["public/summary.json"], reason)
         return 3
-    write_json(public / "arc-source.json", source_manifest(catalog, games, ids))
+    original = source_manifest(catalog, games, ids)
+    write_json(public / "arc-source.json", original)
     runtime = runtime_paths(root)
     script = root / "tests/julia/collect_public25.jl"
-    entry = root / "scripts/run.jl"
     with environment_server(
         root,
         runtime,
@@ -209,27 +248,41 @@ def main(config, run):
             listed.raise_for_status()
             (public / "http-game-list.json").write_bytes(listed.content)
             assert sorted(item["game_id"] for item in listed.json()) == sorted(ids)
-        base, revision = ids[0].split("-")
-        checks = isolation_probe(
-            root,
-            url,
-            games / base / revision / f"{base}.py",
-            run / "private",
-            pid,
-            launch=lambda command: solver_sandbox(
-                root, runtime, command, public, script=script, extra_read=(entry,)
-            ),
-        )
-        write_json(public / "solver-isolation.json", checks)
+        access = native_access_evidence(root,runtime,url,public,private_paths=(bundle,run/"private"),service_pid=pid)
+        write_json(public/"native-access.json",access)
+        validate_public_access(load(public/"native-access.json"),root=root,runtime=runtime,public=public)
+        run_native_solver(root,runtime,["/usr/bin/mkdir","-p","--",*(str(public/g) for g in ids)],
+                          public,check=True)
         episodes = []
         for game_id in ids:
             path = public / game_id
-            path.mkdir()
             write_episode_config(path / "agent.toml", url, game_id, actions_per_game)
             episodes.append({"game_id": game_id, "public": str(path)})
         write_json(public / "episodes.json", episodes)
-        captured = run_batch(root, runtime, run, "capture", script, entry)
-    replayed = run_batch(root, runtime, run, "replay", script, entry)
+        # The native collector is one supervised solver process with a frozen roster.
+        # Only the per-game confirmed journals establish which episodes actually started.
+        owner = access["solver"]["identity"]
+        for episode in episodes:
+            directory=Path(episode["public"])
+            write_json(directory/"supervision.json",{
+                "state":"RUNNING","execution_mode":"native_host","memory_enforcement":"native_process",
+                "solver_memory_bytes":None,"scope":None,"solver_uid":owner["uids"][0],"solver_gid":owner["gids"][0],
+                "roster_sha256":digest(public/"episodes.json"),"config_sha256":digest(directory/"agent.toml"),
+                "native_access_sha256":digest(public/"native-access.json"),
+            })
+        captured = None
+        try:
+            captured = run_batch(root,runtime,run,"capture",script,live_url=url)
+        finally:
+            for episode in episodes:
+                path=Path(episode["public"])/"supervision.json"
+                record=load(path)
+                outcome=None if captured is None else captured.get(episode["game_id"])
+                record["state"]="FINISHED" if isinstance(outcome,dict) and "error" not in outcome else "FAILED"
+                write_json(path,record)
+    if source_manifest(catalog,games,ids) != original:
+        raise ValueError("Official source changed during capture")
+    replayed = run_batch(root, runtime, run, "replay", script)
 
     contracts = Contracts(root / "protocol/v1")
     results = {}
@@ -238,7 +291,7 @@ def main(config, run):
             f"public/{game_id}",
             "public/arc-source.json",
             "public/http-game-list.json",
-            "public/solver-isolation.json",
+            "public/native-access.json",
         ]
         try:
             summary = audit_episode(
@@ -280,6 +333,18 @@ def main(config, run):
         },
     )
     return int(passes != len(ids))
+
+
+def main(config, run):
+    try:
+        return grade_original(config, run)
+    except (NativeAccessUnavailable, NativeAccessViolation) as exc:
+        blocked = isinstance(exc, NativeAccessUnavailable)
+        reason = str(exc)
+        write_json(run/"grade/native-access-failure.json",{"reason":reason,"kind":type(exc).__name__})
+        for game_id in read_task(config)["game_ids"]:
+            append_assertion(run,game_id,None if blocked else False,["grade/native-access-failure.json"],reason)
+        return 3 if blocked else 1
 
 
 if __name__ == "__main__":

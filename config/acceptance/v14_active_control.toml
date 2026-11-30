@@ -1,3 +1,7 @@
 schema_version = 1
-kind = "v14_active_control"
-output_name = "v14_active_control"
+suite_id = "v14_active_control"
+artifact_root = "../../runs"
+uncovered = [
+  "frozen_interventions",
+]
+tasks = []

@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "projection_revision"
-output_name = "projection-revision"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "projection-revision"
+artifact_root = "../../runs"
+uncovered = [
+  "public_projection_revision",
+]
+tasks = []

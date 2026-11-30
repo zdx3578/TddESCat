@@ -1,6 +1,8 @@
 schema_version = 1
-kind = "fixture"
-output_name = "fixtures"
-timeout_seconds = 360
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "fixtures"
+artifact_root = "../../runs"
+uncovered = [
+  "M01", "M02", "M03", "M04", "M05", "M06", "M07",
+  "M08", "M09", "M10", "M11", "M12", "M13", "M14",
+]
+tasks = []

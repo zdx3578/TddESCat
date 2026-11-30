@@ -1,51 +1,195 @@
 """Run P43 and P44 through the same public capture, replay and campaign gate."""
 
+import argparse
+import fcntl
+import hashlib
 import json
+import time
 from pathlib import Path
 import subprocess
-import sys
 import tomllib
 from types import SimpleNamespace
 
-from scripts.evaluate_public25 import official_bundle, shared_public_campaign
-from scripts.v14_public_validation import audit, audit_game, diagnostic
+from scripts.evaluate_public25 import official_bundle, shared_public_campaign, sha256_file
+from scripts.v14_public_prefix import choose_prefix, freeze_prefix
+from tests.bench.check_real_public import public_scorecard_win
+from tests.bench.check_public25 import source_manifest
+from tddesc_tools.suite import learning_build_identity
+from tddesc_tools.isolation import validate_public_access
+from scripts.v14_public_validation import audit, audit_game, same_public_projection
 from scripts.check_v13_process import audit_case
-from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
+from tddesc_tools.run import append_assertion, julia_command, julia_environment, read_task, runtime_paths, write_json
 
 
-def run_replay(root, task, run, bundle):
-    settings = tomllib.loads(task["agent_config"].read_text())
-    game = settings["environment"]["game_id"]
-    trace = run / "capture"
-    args = SimpleNamespace(game=game, budget=task["actions_per_game"], agent=task["agent_config"], bundle=bundle, output=trace)
-    if diagnostic(root, args) != 0:
-        raise RuntimeError("Official bounded reference trace contains no ordinary confirmed event")
-    capture = json.loads((trace / "diagnostic.json").read_bytes())
-    identity = json.loads((trace / "identity.json").read_bytes())
-    assert identity["solver_sources"] == capture["solver_sources_at_end"]
-    row = capture["environment_run"]
-    public = trace / game / row.get("selected_attempt", "") / "public"
-    independent = audit_case(public, game, row)
-    assert independent["replay_verified"] and independent["states"].get("decisions_checked", 0) > 0
-    report = audit_game(public, game)
-    source = json.loads((public / "arc-source.json").read_bytes())
-    assert source["game_id"] == game and source["environment"] == "official_offline_http"
-    comparison = run / "grade/physical-replay"
-    cmd = [runtime_paths(root)["python"]["executable"], "-m", "scripts.v14_public_replay", "--public", str(public),
-           "--output", str(comparison), "--warm-repeats", "1", "--controller"]
-    subprocess.run(cmd, cwd=root, check=True)
-    result = json.loads((comparison / "comparison.json").read_bytes())
-    assert result["H1_workload_equivalence"] and result["frozen_build"] and result["integration_tree_stable"]
+def matching_campaign(root, template, build, official, external=None):
+    candidates = [external] if external else []
+    if not external:
+        for p in sorted((root / "runs/v14-public25-registry").glob("*/location.json")):
+            record = json.loads(p.read_bytes())
+            if record["context"]["build"] == build and record["context"]["profile"] == sha256_file(template):
+                candidates.append(Path(record["directory"]))
+    for p in candidates:
+        manifest = p / "manifest.json"
+        if not manifest.is_file():
+            continue
+        record = json.loads(manifest.read_bytes())
+        if (record.get("execution_mode") == "native_host" and record.get("learning_build") == build and record.get("official_sources") == official
+                and record.get("agent_sha256") == sha256_file(template)
+                and record.get("ordinary_action_budget") == record.get("command_budget") == "unlimited"):
+            return p
+    if external:
+        raise ValueError("The supplied P44 campaign does not match the fixed build, agent and official sources")
+
+
+def prefix_source(campaign, game, budget):
+    if campaign is None:
+        return None, None, False
+    ledger = campaign / "public25.json"
+    if not ledger.is_file():
+        return None, None, False
+    rows = {r["game_id"]:r for r in json.loads(ledger.read_bytes())["games"]}
+    case = campaign / game
+    attempt = rows[game].get("selected_attempt")
+    if attempt not in (None,"transport-retry"):
+        raise ValueError("Unknown public attempt")
+    public = (case/attempt/"public") if attempt else (case/"public")
+    selected=choose_prefix(public,budget)
+    if selected:
+        n=sum(bool(e["action"]["id"]) for e in selected)
+        if n < budget:
+            final=json.loads((public/"blobs"/selected[-1]["response_blob"]).read_bytes())
+            if not public_scorecard_win(public,game,final)[0]:
+                selected=None
+    active = rows[game].get("verdict")=="PENDING" and (case/"grade/campaign-dispatch").exists()
+    return public, selected, active
+
+
+def grade_prefix(root, verifier_root, runtime, task, directory, game, original, selected, build, official, reused):
+    budget=task["actions_per_game"]
+    agent=task["agent_config"]
+    taking=json.loads((original/"supervision.json").read_bytes())
+    assert taking["learning_build"]==build and taking["config_sha256"] == sha256_file(original/"agent.toml")
+    if taking.get("execution_mode") != "native_host":
+        raise ValueError("P43 requires an original native capture")
+    validate_public_access(json.loads((original/"native-access.json").read_bytes()), root=root, public=original)
+    assert same_public_projection(agent,original,game,ordinary_cap=None if reused else budget)
+    source=json.loads((original/"arc-source.json").read_bytes())
+    check=official["games"][game]
+    assert source["environment"]=="official_offline_http" and source["game_id"]==game
+    assert (source["catalog_sha256"],source["game_source_sha256"],source["metadata_sha256"]) == (
+        official["catalog_sha256"],check["source_sha256"],check["metadata_sha256"])
+    assert all(source[k]==official[k] for k in ("toolkit","engine"))
+    public=directory/"prefix"
+    identity=freeze_prefix(original, public, selected)
+    identity["capture_kind"]="shared_unbounded_campaign" if reused else "independent_bounded_session"
+    verification = julia_command(root,runtime,root/"scripts/run.jl","--replay",str(public))
+    with (directory/"offline-replay.log").open("wb") as stream:
+        subprocess.run(verification,env=julia_environment(runtime),cwd=root,stdout=stream,stderr=subprocess.STDOUT,check=True)
+    ledger=audit_case(public,game,{})
+    assert ledger["replay_verified"] and ledger["states"].get("decisions_checked",0)==identity["ordinary_actions"]>0
+    raw=audit_game(public,game)
+    comparison=directory/"physical-replay"
+    cmd=[runtime["python"]["executable"],"-m","scripts.v14_public_replay","--public",str(public),
+         "--output",str(comparison),"--warm-repeats","1","--controller","--solver-root",str(root),"--native-source",str(original)]
+    # Import the independent verifier from its own checkout; the Julia child
+    # and the observed build are always sourced from the explicit solver root.
+    subprocess.run(cmd,cwd=verifier_root,check=True)
+    result=json.loads((comparison/"comparison.json").read_bytes())
+    assert result["build"]==build and result["H1_workload_equivalence"] and result["frozen_build"] and result["integration_tree_stable"]
     assert result["production_feedback_and_frozen_arbitration"]
-    assert all(r["replayed_decisions"] == report["ordinary_actions"] for r in result["arms"].values())
-    assert "supervisor_lock_to_first_confirmed_action_seconds" in report["startup"]
-    assert all(s.get("durable_receipt_to_receipt_seconds") is not None for s in report["per_action"])
-    summary = {"scope":"complete retained public prefix", "game":game, "source":source,
-               "capture_seconds":row["capture_seconds"], "ordinary_actions":report["ordinary_actions"],
-               "cold_supervisor_start":report["startup"],"per_action":report["per_action"], "online_stages":report["timing_seconds"],
-               "learning_and_control":independent, "physical_replay":result}
-    write_json(run / "grade/P43.json", summary)
-    return True, ["grade/P43.json", "grade/physical-replay/comparison.json", "capture/identity.json", "capture/diagnostic.json"]
+    assert all(r["replayed_decisions"]==raw["ordinary_actions"] for r in result["arms"].values())
+    assert "supervisor_lock_to_first_confirmed_action_seconds" in raw["startup"]
+    assert all(s["durable_receipt_to_receipt_seconds"] is not None for s in raw["per_action"])
+    out={"game":game,"identity":identity,"source":source,"cold_supervisor_start":raw["startup"],
+         "per_action":raw["per_action"],"online_stages":raw["timing_seconds"],"learning_and_control":ledger,"physical_replay":result}
+    write_json(directory/"game.json",out)
+    return out
+
+
+def bounded_source(root,runtime,task,bundle,game,build,official):
+    budget=task["actions_per_game"]
+    identity={"build":build,"profile":sha256_file(task["agent_config"]),"budget":budget,
+              "catalog":official["catalog_sha256"],"game":official["games"][game]}
+    key=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+    cache=root/"runs/v14-bounded-public-prefixes"/key/game
+    cache.mkdir(parents=True,exist_ok=True)
+    with (cache/"capture.lock").open("a+b") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        captured=cache/"capture"
+        final=captured/"diagnostic.json"
+        if not final.is_file():
+            if captured.exists():
+                raise RuntimeError(f"An interrupted independent session already owns {captured}")
+            cmd=[runtime["python"]["executable"],"-m","scripts.v14_public_validation","diagnostic","--game",game,
+                 "--budget",str(budget),"--output",str(captured),"--agent",str(task["agent_config"]),"--bundle",str(bundle)]
+            subprocess.run(cmd,cwd=root,check=True)
+        report=json.loads(final.read_bytes())
+        capture=json.loads((captured/"identity.json").read_bytes())
+        assert capture["solver_sources"]==report["solver_sources_at_end"]==build["source_sha256"]
+        assert capture["agent_template"]==identity["profile"] and capture["game"]==game and capture["ordinary_action_budget"]==budget
+        row=report["environment_run"]
+        assert row.get("verified") is True and row["worker_exit"]==row["capture_exit"]==row["replay_exit"]==0
+        original=captured/game/row.get("selected_attempt","")/"public"
+        selected=choose_prefix(original,budget)
+        assert selected
+        return original, selected
+
+
+def run_replay(root, task, run, bundle, *, campaign=None):
+    verifier_root=Path(__file__).resolve().parents[2]
+    suite=read_task(root/"config/acceptance/arc_public25.toml")
+    games=suite["game_ids"]
+    assert len(games)==len(set(games))==25
+    runtime=runtime_paths(root)
+    build=learning_build_identity(root,runtime)
+    official=source_manifest(bundle/"offline_public_games_manifest.json",bundle/"environment_files",games)
+    inputs = [*sorted((verifier_root/"tests/bench").glob("*.py")), verifier_root/"tests/julia/v14_public_replay.jl",
+              *sorted((verifier_root/"scripts").glob("*.py")), *sorted((verifier_root/"python/src/tddesc_tools").glob("*.py"))]
+    def judge_digest():
+        sha=hashlib.sha256()
+        for path in inputs:
+            sha.update(str(path.relative_to(verifier_root)).encode()+b"\0"+hashlib.sha256(path.read_bytes()).digest())
+        return sha.hexdigest()
+    judge=judge_digest()
+    completed={}
+    failures={}
+    files=[]
+    remaining=list(games)
+    write_json(run/"public/replay-campaign.json", {"controller":str(root),"fixed_build":build,"public_catalog":official,
+        "verifier_sha256":judge,"action_budget_per_game":task["actions_per_game"],"games":games,
+        "existing_unbounded_campaign":str(campaign) if campaign else None})
+    while remaining:
+        source=matching_campaign(root,task["agent_config"],build,official,external=campaign)
+        available={}
+        for game in remaining:
+            available[game]=prefix_source(source,game,task["actions_per_game"])
+        ready=next((g for g,r in available.items() if r[1]),None)
+        # An already running formal campaign supplies the opening reference
+        # before an independent cold bounded session is needed.
+        awaiting_first = not completed and not failures and not ready and any(r[2] for r in available.values())
+        game=ready or next((g for g,r in available.items() if not r[2]),None)
+        if awaiting_first or game is None:
+            time.sleep(20)
+            continue
+        directory=run/"grade/public-games"/game
+        directory.mkdir(parents=True)
+        try:
+            if ready:
+                original,selected,_=available[game]
+            else:
+                original,selected=bounded_source(root,runtime,task,bundle,game,build,official)
+            completed[game]=grade_prefix(root,verifier_root,runtime,task,directory,game,original,selected,build,official,bool(ready))
+            files.append((directory/"game.json").relative_to(run).as_posix())
+        except (AssertionError,OSError,KeyError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+            failures[game]={"type":type(exc).__name__,"detail":str(exc)}
+            write_json(directory/"failed.json",failures[game])
+            files.append((directory/"failed.json").relative_to(run).as_posix())
+        remaining.remove(game)
+        write_json(run/"grade/P43.json",{"fixed_build":build,"games":{g:v["identity"] for g,v in completed.items()},
+                                         "failures":failures,"pending":remaining,"action_budget_per_game":task["actions_per_game"]})
+    stable=learning_build_identity(root,runtime)==build and judge_digest()==judge
+    covered=any(x["physical_replay"]["association_ablation"]=="exercised" for x in completed.values())
+    return stable and covered and not failures and set(completed)==set(games), ["public/replay-campaign.json","grade/P43.json",*files]
 
 
 def run_wins(root, task, run, bundle):
@@ -63,24 +207,36 @@ def run_wins(root, task, run, bundle):
     return result == 0, evidence
 
 
-def main(config, run):
-    root = Path(__file__).resolve().parents[2]
+def main(config, run, *, solver_root=None, campaign=None):
+    root = (solver_root or Path(__file__).resolve().parents[2]).resolve()
     task = read_task(config)
+    if solver_root:
+        installed=root/"config"/task["agent_config"].name
+        assert sha256_file(installed)==sha256_file(task["agent_config"])
+        task["agent_config"]=installed
     suite = read_task(root / "config/acceptance/arc_public25.toml")
     declared = task["offline_bundle"]
     bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
     win = task["kind"] == "v14_public_win"
     identifier = "P44" if win else "P43"
     try:
-        success, evidence = (run_wins if win else run_replay)(root, task, run, bundle)
+        success, evidence = run_wins(root,task,run,bundle) if win else run_replay(root,task,run,bundle,campaign=campaign)
     except (AssertionError, OSError, KeyError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         path = run / "grade/verification-error.json"
         write_json(path, {"type":type(exc).__name__, "message":str(exc)})
         append_assertion(run, identifier, False, ["grade/verification-error.json"], "independent_public_verification_failed")
         raise
-    append_assertion(run, identifier, success, evidence, None if success else "insufficient_independently_verified_public_wins")
+    append_assertion(run, identifier, success, evidence, None if success else ("insufficient_independently_verified_public_wins" if win else "incomplete_or_nonidentical_public_replays"))
     return 0 if success else 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(*(Path(s).resolve() for s in sys.argv[1:])))
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config",type=Path)
+    parser.add_argument("run",type=Path)
+    parser.add_argument("--solver-root",type=Path)
+    parser.add_argument("--campaign",type=Path)
+    args=parser.parse_args()
+    out=args.run.resolve()
+    (out/"grade").mkdir(parents=True,exist_ok=True)
+    raise SystemExit(main(args.config.resolve(),out,solver_root=args.solver_root,campaign=args.campaign))

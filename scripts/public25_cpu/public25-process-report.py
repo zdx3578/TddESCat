@@ -197,7 +197,7 @@ def summarize(root, threads):
         observed_at=time.time(),
         campaign=str(root),
         runner_sha256=plan["runner_sha256"],
-        guest_cpus=sorted(os.sched_getaffinity(0)),
+        host_cpus=sorted(os.sched_getaffinity(0)),
         summary=per_arm,
         cases=rows,
     )
@@ -252,7 +252,7 @@ def sample_cpu(before, after):
         summary[arm] = {
             "sampled_cases": len(cores),
             "cases_with_cpu_time": sum(c > 0 for c in cores),
-            "aggregate_guest_cores": sum(cores),
+            "aggregate_host_cores": sum(cores),
             "sampled_kernel_helpers": sum(r["sampled_kernel_helpers"] for r in samples),
             "kernel_helper_cpu_seconds": sum(
                 r["kernel_helper_cpu_seconds"] for r in samples

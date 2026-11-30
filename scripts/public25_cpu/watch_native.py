@@ -62,7 +62,7 @@ def advance(public, game, state, *, live):
 def snapshot(campaign, revision, prefixes):
     manifest = load(campaign / "manifest.json")
     report = load(campaign / "public25.json")
-    require(manifest["commit"] == revision and manifest["execution_mode"] == "native_docker"
+    require(manifest["commit"] == revision and manifest["execution_mode"] == "native_host"
             and manifest["command_budget"] == "unlimited", "Unexpected campaign or budget")
     require([r["game_id"] for r in report["games"]] == manifest["game_ids"], "Game roster differs")
     cases = {}

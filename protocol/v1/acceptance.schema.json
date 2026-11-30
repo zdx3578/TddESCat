@@ -19,7 +19,8 @@
         "PASS",
         "FAIL",
         "BLOCKED",
-        "NOT_RUN"
+        "NOT_RUN",
+        "UNCOVERED"
       ]
     },
     "evidence_scope": {
@@ -44,7 +45,8 @@
               "PASS",
               "FAIL",
               "BLOCKED",
-              "NOT_RUN"
+              "NOT_RUN",
+              "UNCOVERED"
             ]
           },
           "assertion_refs": {

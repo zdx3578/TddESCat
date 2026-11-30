@@ -1,4 +1,7 @@
 schema_version = 1
-kind = "planning"
-output_name = "finite_policy"
-timeout_seconds = 300
+suite_id = "finite_policy"
+artifact_root = "../../runs"
+uncovered = [
+  "finite_policy",
+]
+tasks = []

@@ -1,0 +1,7 @@
+schema_version = 1
+suite_id = "v14-open-definition"
+artifact_root = "../../runs"
+uncovered = [
+  "open_definition_reuse",
+]
+tasks = []

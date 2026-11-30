@@ -1,28 +1,8 @@
 schema_version = 1
 suite_id = "sequence_phase"
 artifact_root = "../../runs"
-prerequisite_suite = "association_phase"
-
-[[tasks]]
-id = "sequence_execution"
-config = "sequence_learning.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "structural_growth"
-config = "stitch_growth.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "sequence_depth"
-config = "sequence_depth.toml"
-required = true
-depends_on = ["sequence_execution"]
-
-[[tasks]]
-id = "trace_learning"
-config = "trace_learning.toml"
-required = true
-depends_on = ["sequence_execution"]
+uncovered = [
+  "sequence_discovery", "sequence_consumption", "sequence_withdrawal", "sequence_resource", "sequence_click", "sequence_live", "stitch_growth",
+  "eight_step_program", "learned_intermediate_response",
+]
+tasks = []

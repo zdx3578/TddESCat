@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "measurement_learning"
-output_name = "measurement-learning"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "measurement-learning"
+artifact_root = "../../runs"
+uncovered = [
+  "measurement_public_feedback",
+]
+tasks = []

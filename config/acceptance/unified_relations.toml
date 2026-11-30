@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "unified_relations"
-output_name = "unified-public-relations"
-environment_config = "../bench_server.toml"
-timeout_seconds = 600
+suite_id = "unified-public-relations"
+artifact_root = "../../runs"
+uncovered = [
+  "public_relation_feedback_loop",
+]
+tasks = []

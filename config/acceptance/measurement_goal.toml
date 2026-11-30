@@ -1,5 +1,7 @@
 schema_version = 1
-kind = "measurement_goal"
-output_name = "measurement-goal"
-environment_config = "../bench_server.toml"
-judge_config = "../bench_scenarios.toml"
+suite_id = "measurement-goal"
+artifact_root = "../../runs"
+uncovered = [
+  "measurement_goal_execution", "program_publication_recovery",
+]
+tasks = []

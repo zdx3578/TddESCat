@@ -16,7 +16,7 @@ else:
     Path(sys.argv[1]).write_text(line)
     time.sleep(90)
 """
-        python=joinpath(@__DIR__,"../../.venv/bin/python")
+        python=TddESCat.configured_host_python("python")
         worker=T.ComputeWorker(`$python -c $script $ready`;shutdown_grace=0.3)
         try
             task=@async T.compute_request!(worker,"snapshot","hold",Dict("read"=>[2,3]))

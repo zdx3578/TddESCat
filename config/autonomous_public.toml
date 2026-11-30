@@ -15,7 +15,7 @@ max_public_commands = 900
 one_inflight_per_guid = true
 post_retry = false
 redirect = false
-memory_enforcement = "cgroup_v2"
+memory_enforcement = "native_process"
 learning_memory_bytes = 6442450944
 
 [learning]

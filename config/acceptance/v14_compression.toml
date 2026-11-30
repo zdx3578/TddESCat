@@ -1,0 +1,7 @@
+schema_version = 1
+suite_id = "v14_compression"
+artifact_root = "../../runs"
+uncovered = [
+  "compression_preservation_and_cost",
+]
+tasks = []

@@ -1,0 +1,222 @@
+"""Freeze the first confirmed public actions with exactly their causal dependencies."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import os
+import resource
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import shutil
+import zlib
+
+
+def read_public_file(public, name):
+    relative = Path(name)
+    if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+        raise ValueError("Invalid public evidence path")
+    directory = os.open(public, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for segment in relative.parts[:-1]:
+            child = os.open(segment, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(relative.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd,"rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Public evidence must be a regular file")
+            return stream.read(), info
+    finally:
+        os.close(directory)
+
+
+def public_blob(public, digest):
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Invalid public content identifier")
+    data, _ = read_public_file(public, Path("blobs") / digest)
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Public blob changed")
+    return data
+
+
+def check_event_names(event):
+    command = event["command_ref"]
+    if not re.fullmatch(r"c[0-9]{9,}",command) or not re.fullmatch(r"e-[a-f0-9]{16}-" + command, event["event_id"]):
+        raise ValueError("Invalid event or command identity")
+    before = event["before_ref"]
+    if before is not None and not re.fullmatch(r"e-[a-f0-9]{16}-c[0-9]{9,}",before):
+        raise ValueError("Invalid public predecessor")
+
+
+def choose_prefix(public, budget):
+    files = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
+    selected, ordinary = [], 0
+    for path in files:
+        event = json.loads(read_public_file(public, path.relative_to(public))[0])
+        check_event_names(event)
+        cmd = event["command_ref"] + ".json"
+        sent = public / "commands" / cmd
+        if not sent.is_file() or json.loads(read_public_file(public, sent.relative_to(public))[0]).get("completion") != "confirmed":
+            return None
+        if not (public / "predictions" / cmd).is_file():
+            return None
+        if event["action"]["id"]:
+            ticket = public / "learning/cognitive-journal" / (event["before_ref"] + "-dispatch.json")
+            if not all(p.is_file() for p in (public/"checks"/cmd, public/"decisions"/cmd, ticket)):
+                return None
+            ordinary += 1
+        selected.append(event)
+        if ordinary == budget:
+            return selected
+        if ordinary and json.loads(public_blob(public,event["response_blob"]))["state"] == "WIN":
+            return selected
+    return None
+
+
+def prefix_identity(selected):
+    rows = [(e["event_id"], e["request_sha256"], e["response_blob"]) for e in selected]
+    return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
+def freeze_prefix(public, destination, selected):
+    if not selected or selected[0]["action"]["id"] != 0:
+        raise ValueError("The retained public prefix must start with its confirmed RESET")
+    destination.mkdir(parents=True)
+    known = set()
+    def transfer(name):
+        data, info = read_public_file(public,name)
+        dst = destination / name
+        dst.parent.mkdir(parents=True,exist_ok=True)
+        dst.write_bytes(data)
+        os.utime(dst,ns=(info.st_atime_ns,info.st_mtime_ns))
+        return dst
+    def decode_graph(owner):
+        raw_indices=set(owner.get("raw_chunks", ()))
+        raw=b"".join(b if i in raw_indices else zlib.decompress(b) for i,b in enumerate(
+            (public_blob(public,k) for k in owner["chunks"]),1))
+        assert len(raw)==owner["bytes"] and hashlib.sha256(raw).hexdigest()==owner["sha256"]
+        walk(json.loads(raw))
+    def walk(item):
+        if isinstance(item,dict):
+            for value in item.values():
+                walk(value)
+            if item.get("codec") in ("zlib-gear-v1","gear-v2") and "chunks" in item:
+                decode_graph(item)
+        elif isinstance(item,list):
+            for value in item:
+                walk(value)
+        elif isinstance(item,str) and re.fullmatch("[a-f0-9]{64}",item) and item not in known:
+            path = public/"blobs"/item
+            if not path.is_file():
+                return
+            known.add(item)
+            data=transfer(Path("blobs")/item).read_bytes()
+            assert hashlib.sha256(data).hexdigest()==item
+            if data[:1] in (b"{",b"["):
+                try:
+                    decoded=json.loads(data)
+                except (ValueError,UnicodeDecodeError):
+                    return
+                walk(decoded)
+    for item in ("supervision.json","native-access.json","agent.toml","arc-source.json","supervisor.lock"):
+        transfer(item)
+    for n in range(1,selected[-1]["sequence"]+1):
+        cmd = transfer(Path("commands")/f"c{n:09}.json")
+        tx=json.loads(cmd.read_bytes())
+        assert tx["sequence"]==n and tx["completion"] in ("confirmed","explicit_rejection")
+        assert hashlib.sha256(tx["request_body"].encode()).hexdigest()==tx["request_sha256"]
+        walk(tx.get("response_blob"))
+    grouped=[]
+    for e in selected:
+        check_event_names(e)
+        ref=e["event_id"]
+        ev=transfer(Path("events")/(ref+".json"))
+        assert json.loads(ev.read_bytes())==e
+        grouped.append({"event_id":ref,"event_file":"events/"+ref+".json"})
+        cmd=e["command_ref"]+".json"
+        transfer(Path("predictions")/cmd)
+        if not e["action"]["id"]:
+            continue
+        for sub in ("checks","decisions"):
+            transfer(Path(sub)/cmd)
+        ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
+        walk(json.loads(transfer(ptr).read_bytes()))
+    (destination/"events.jsonl").write_text("".join(json.dumps(x)+"\n" for x in grouped))
+    return {"source":str(public.resolve()),"first":selected[0]["event_id"],"cutoff":selected[-1]["event_id"],
+            "ordinary_actions":sum(bool(e["action"]["id"]) for e in selected),
+            "prefix_sha256":prefix_identity(selected),"content_blobs":len(known)}
+
+
+def frozen_replay_tree(root, out, verifier=None):
+    paths = [Path("config/runtime.local.toml"), Path("config/toolchains.toml"), Path("julia/TddESCat/Project.toml"), Path("julia/TddESCat/Manifest.toml"),
+             Path("tests/julia/v14_public_replay.jl")]
+    for folder in ("julia/TddESCat/src", "third_party/symbolic-planners"):
+        paths.extend(p.relative_to(root) for p in (root / folder).rglob("*") if p.is_file() and ".git" not in p.parts)
+    paths = sorted(paths)
+    validator = Path("tests/julia/v14_public_replay.jl")
+    def source_file(directory, path):
+        return verifier if verifier is not None and path == validator and directory == root else directory / path
+    def identity(directory):
+        result = hashlib.sha256()
+        for path in paths:
+            result.update(str(path).encode() + b"\0" + hashlib.sha256(source_file(directory,path).read_bytes()).digest())
+        return result.hexdigest()
+    pinned = out / "replay-source"
+    start = identity(root)
+    for path in paths:
+        (pinned / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_file(root,path), pinned / path)
+    if identity(pinned) != start or identity(root) != start:
+        raise RuntimeError("The recorded source changed while freezing the paired replay")
+    return pinned, start, lambda: identity(pinned) == identity(root) == start
+
+
+
+def replay_as_solver(args):
+    root, verifier, original = (Path(s) for s in args[:3])
+    source_hash, expected_prefix, count, arm, repeats, cpu, julia, mode = args[3:]
+    with tempfile.TemporaryDirectory(prefix="tddesc-public-replay-") as temp:
+        work = Path(temp)
+        source, digest, unchanged = frozen_replay_tree(root, work, verifier)
+        if digest != source_hash:
+            raise ValueError("Solver and verifier source snapshots disagree")
+        if count == "full":
+            public = original
+            entries = sorted((json.loads(read_public_file(public, p.relative_to(public))[0]) for p in (public / "events").glob("*.json")),
+                             key=lambda e: e["sequence"])
+        else:
+            entries = choose_prefix(original, int(count))
+            if not entries:
+                raise ValueError("The original confirmed prefix is no longer available")
+            public = work / "prefix"
+            freeze_prefix(original, public, entries)
+        if prefix_identity(entries) != expected_prefix:
+            raise ValueError("Original public receipts disagree with the verifier's prefix")
+        output = work / "result.json"
+        command = [julia, "--startup-file=no", "--threads=1", "--project=" + str(source / "julia/TddESCat"),
+                   str(source / "tests/julia/v14_public_replay.jl"), str(public), str(output), arm, repeats]
+        if mode == "controller":
+            command.append("--controller")
+        os.sched_setaffinity(0, {int(cpu)})
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+        started = time.monotonic_ns()
+        env["TDDESC_PAIRED_START_NS"] = str(started)
+        subprocess.run(command, cwd=work, env=env, stdout=sys.stderr, check=True)
+        elapsed = (time.monotonic_ns() - started) / 1e9
+        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+        if not unchanged():
+            raise ValueError("Public replay sources changed during execution")
+        report = json.loads(output.read_bytes())
+        report.update(source_sha256=digest, public_prefix_sha256=expected_prefix,
+                      native_cost=dict(wall_seconds=elapsed, user_seconds=usage.ru_utime,
+                                       system_seconds=usage.ru_stime, peak_rss_kib=usage.ru_maxrss))
+        json.dump(report, sys.stdout, separators=(",", ":"))
+
+
+if __name__ == "__main__":
+    replay_as_solver(sys.argv[1:])

@@ -1,3 +1,7 @@
 schema_version = 1
-kind = "v14_joint_models"
-output_name = "v14_joint_models"
+suite_id = "v14_joint_models"
+artifact_root = "../../runs"
+uncovered = [
+  "abstract_control",
+]
+tasks = []

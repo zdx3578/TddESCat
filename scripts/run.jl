@@ -4,14 +4,48 @@ import TOML
 
 const ROOT = normpath(joinpath(@__DIR__, ".."))
 
-function capture(config, public_dir; supervised=false, collect_only=false)
-    enforce = config.execution["memory_enforcement"]
-    (enforce == "cgroup_v2") == supervised || error("Solver launch does not match memory enforcement")
-    if supervised
-        launch = TddESCat.read_json(joinpath(public_dir, "supervision.json"))
-        occursin("/" * launch["scope"], read("/proc/self/cgroup", String)) ||
-            error("Solver is outside the configured cgroup")
+function check_solver_launch(config, public_dir)
+    launch = TddESCat.read_json(joinpath(public_dir, "supervision.json"))
+    mode = config.execution["memory_enforcement"]
+    get(launch, "execution_mode", nothing) == "native_host" &&
+        get(launch, "memory_enforcement", nothing) == mode && launch["state"] == "RUNNING" ||
+        error("Native supervisor identity differs from the configured launch")
+    uid, gid = ccall(:geteuid, Cuint, ()), ccall(:getegid, Cuint, ())
+    uid != 0 && uid == launch["solver_uid"] && gid == launch["solver_gid"] ||
+        error("Solver process credentials differ from the configured host identity")
+    expected = get(config.execution, "solver_memory_bytes", nothing)
+    launch["solver_memory_bytes"] == expected || error("Supervisor memory budget differs from the solver configuration")
+    if mode == "cgroup_v2"
+        scope = launch["scope"]
+        groups = [chopprefix(line,"0::") for line in eachline("/proc/self/cgroup") if startswith(line,"0::")]
+        length(groups) == 1 && basename(only(groups)) == scope || error("Solver is outside the configured cgroup")
+        if !isnothing(expected)
+            relative = lstrip(only(groups), '/')
+            limit = strip(read(joinpath("/sys/fs/cgroup",relative,"memory.max"),String))
+            tryparse(Int,limit) == expected || error("Native cgroup does not enforce the configured memory limit")
+        end
+    elseif mode == "native_process"
+        if !isnothing(expected)
+            limits = match(r"^Max address space\s+(\S+)\s+(\S+)\s+bytes\s*$"m, read("/proc/self/limits", String))
+            !isnothing(limits) && all(v -> tryparse(Int,v) == expected, limits.captures) ||
+                error("Native address space limit differs from the configured budget")
+        end
+    else
+        error("Unsupported supervision mode for capture")
     end
+end
+
+function launch_supervisor(config, args; recovery=false)
+    python = TddESCat.configured_host_python("python"; root=ROOT)
+    options = recovery ? ["--recover-learning"] : String[]
+    append!(options, ["--config", config.path])
+    length(args) == 4 && append!(options, ["--public-dir", abspath(last(args))])
+    return run(ignorestatus(Cmd([python, "-m", "tddesc_tools.public_run", options...]))).exitcode
+end
+
+function capture(config, public_dir; supervised=false, collect_only=false)
+    supervised || error("Public capture requires the configured native supervisor")
+    check_solver_launch(config, public_dir)
     return with_run(public_dir) do store
         rec = Recorder(store, config)
         prior = TddESCat.prior_trials(config)
@@ -151,15 +185,6 @@ function main(args)
         println(JSON.json(Base.invokelatest(TddESCat.compile_evidence_sequences,args[2],args[3])))
         return 0
     end
-    if length(args) == 5 && first(args) == "--recover-learning" &&
-            args[2] == "--config" && args[4] == "--public-dir"
-        config = load_run_config(args[3])
-        result = with_run(last(args)) do store
-            Base.invokelatest(TddESCat.recover_learning!,store,config,ROOT)
-        end
-        println(JSON.json(result))
-        return isempty(result.pending) && isempty(result.programs) ? 0 : 1
-    end
     if length(args) == 2 && first(args) == "--replay"
         isdir(last(args)) || throw(ArgumentError("Public run directory does not exist"))
         println(JSON.json(Base.invokelatest(with_run,replay_run!,last(args))))
@@ -167,24 +192,30 @@ function main(args)
     end
     supervised = !isempty(args) && first(args) == "--supervised"
     supervised && (args = args[2:end])
+    recovery = !isempty(args) && first(args) == "--recover-learning"
+    recovery && (args = args[2:end])
+    recovery && length(args) != 4 && throw(ArgumentError("Recovery requires an existing public directory"))
     if !(length(args) in (2, 4) && first(args) == "--config" &&
             (length(args) == 2 || args[3] == "--public-dir"))
         throw(ArgumentError("usage: run.jl --config <file> [--public-dir <dir>] | --replay <dir>"))
     end
     cfg = load_run_config(args[2])
-    if cfg.execution["memory_enforcement"] == "cgroup_v2" && !supervised
-        runtime = TOML.parsefile(joinpath(ROOT, "config", "runtime.local.toml"))
-        python = runtime["python"]["executable"]
-        arguments = ["--config", cfg.path]
-        length(args) == 4 && append!(arguments, ["--public-dir", abspath(last(args))])
-        return run(ignorestatus(Cmd([python, "-m", "tddesc_tools.public_run", arguments...]))).exitcode
-    end
-    !isnothing(cfg.learning) && !supervised && error("Learning requires supervised launch")
+    cfg.execution["memory_enforcement"] in ("native_process", "cgroup_v2") ||
+        error("Current public runs require native process or cgroup supervision")
+    supervised || return launch_supervisor(cfg,args;recovery)
     public_dir = if length(args) == 4
         abspath(last(args))
     else
         mkpath(cfg.run_root)
         joinpath(mktempdir(cfg.run_root; prefix=cfg.run_name * "-", cleanup=false), "public")
+    end
+    if recovery
+        check_solver_launch(cfg, public_dir)
+        result = with_run(public_dir) do store
+            Base.invokelatest(TddESCat.recover_learning!, store, cfg, ROOT)
+        end
+        println(JSON.json(result))
+        return isempty(result.pending) && isempty(result.programs) ? 0 : 1
     end
     # Give replay and cold protocol startup their own compilation boundary.
     result = Base.invokelatest(capture,cfg,public_dir;supervised)

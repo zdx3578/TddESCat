@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep each live public case and its separately managed learning units on its assigned guest CPU."""
+"""Keep each live public case and its separately managed learning units on its assigned host CPU."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
