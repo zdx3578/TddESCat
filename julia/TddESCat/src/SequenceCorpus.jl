@@ -395,6 +395,92 @@ function program_conditions(snapshot)
     return queries
 end
 
+"""Freeze open final-frame comparisons without assigning them a cause.
+
+The event is the unit of evidence even when it changes many cells or produces
+several color-pair questions. Both the program corpus and endpoint constructor
+use these same source coordinates and their declared observation window.
+"""
+function sequence_residual_queries(before,after,result)
+    isempty(result.residual) && return NamedTuple[]
+    left,right=before.observation,after.observation
+    receipt_query_boundary(left,right).reason==:continuous || return NamedTuple[]
+    a,b=last(left.frames),last(right.frames)
+    size(a)==size(b) || return NamedTuple[]
+    groups=Dict{Tuple{Int,Int},Vector{Pixel}}()
+    for (x,y) in result.residual
+        checkbounds(Bool,a,y+1,x+1) || continue
+        old,new=Int(a[y+1,x+1]),Int(b[y+1,x+1])
+        old==new || push!(get!(Vector{Pixel},groups,(old,new)),(x,y))
+    end
+    output=NamedTuple[]
+    for ((old,new),points) in sort!(collect(groups);by=first)
+        sort!(unique!(points))
+        body=(;game=left.game_id,level=left.levels_completed,shape=size(a),available=sort(left.available_actions),
+            action=result.action,before_ref=result.before_id,event=result.event_id,window="final",phase=-1,
+            blob=after.event["response_blob"],old,new,points)
+        push!(output,merge(body,(;id=semantic_hash(body))))
+    end
+    return output
+end
+
+"""Read surviving, source-independent observations of previously proposed residual queries.
+
+Legacy prefixes have no frozen residual contract. They still provide their
+original raw observations and cannot retroactively validate a new hypothesis.
+"""
+function recorded_residual_sources(store,pairs)
+    proofs=Dict{String,Vector{Dict{String,Any}}}()
+    for (before,after) in pairs
+        event=after.event
+        file=event["command_ref"]*".json"
+        path=store_path(store,"checks",file)
+        isfile(path) || continue
+        check=read_json(path)
+        feedback=something(get(check,"public_relation_feedback",nothing),Dict())
+        outcome=something(get(feedback,"feedback",nothing),Dict())
+        results=[r for t in get(outcome,"transition_checks",()) for r in get(t,"residual_checks",())
+            if r["status"]=="supported"]
+        isempty(results) && continue
+        pred=read_json(store_path(store,"predictions",file))
+        check["event_ref"]==event["event_id"] && pred["action"]==event["action"] &&
+            pred["created_before_command"]==Dict("command_id"=>event["command_ref"],"sequence"=>event["sequence"]) ||
+            error("Residual receipt differs")
+        frame=last(before.observation.frames)
+        observed=last(after.observation.frames)
+        for r in results
+            r["consumer_event"]==event["event_id"] && r["before_ref"]==event["before_ref"] ||
+                error("Residual check belongs to another public action")
+            source_path=store_path(store,"events",r["event"]*".json")
+            # A transfer may name a prior episode whose receipt has not been
+            # imported into this store. Its construction provenance remains open.
+            isfile(source_path) || continue
+            source=read_json(source_path)
+            source["sequence"]<event["sequence"] && source["before_ref"]==r["source_before"] ||
+                error("Residual construction lost the earlier intervention")
+            source_check_path=store_path(store,"checks",source["command_ref"]*".json")
+            isfile(source_check_path) || continue
+            source_check=read_json(source_check_path)
+            notes=get(something(get(source_check,"public_relation_feedback",nothing),Dict()),"residual_questions",())
+            isempty(notes) && continue
+            question=only(p for p in notes if p["id"]==r["problem"])
+            semantic_hash(Dict(k=>v for (k,v) in question if k!="id"))==r["problem"] &&
+                question["points"]==r["points"] && question["blob"]==source["response_blob"] &&
+                question["event"]==source["event_id"] && question["before_ref"]==source["before_ref"] &&
+                question["action"]==source["action"]==event["action"] && question["old"]==r["old"] && question["new"]==r["new"] &&
+                all(ref->ref in pred["event_reads"],[source["event_id"],source["before_ref"]]) ||
+                error("Residual source identity differs")
+            frozen=get(pred["predicted_values"],"residual-"*r["candidate"],())
+            any(c->all(get(r,k,nothing)==v for (k,v) in c) && c["problem"]==r["problem"],frozen) ||
+                error("Residual proof has no prospective declaration")
+            all(p->frame[p[2]+1,p[1]+1]==r["old"] && observed[p[2]+1,p[1]+1]==r["new"],r["points"]) ||
+                error("Residual proof differs from the public pixels")
+            push!(get!(Vector{Dict{String,Any}},proofs,event["event_id"]),r)
+        end
+    end
+    return proofs
+end
+
 function sequence_evidence(before,after,result)
     frame = last(before.observation.frames)
     regions=frame_regions(frame)
@@ -410,6 +496,8 @@ function sequence_evidence(before,after,result)
         "interface_reads"=>unique([before.event["event_id"];isnothing(history) ? String[] : history.reads]),
         "effects"=>sequence_effect_record.(result.effects),"unexplained"=>result.residual,
         "public_changes"=>result.public_delta,"alternatives"=>result.alternatives)
+    problems=sequence_residual_queries(before,after,result)
+    isempty(problems) || (row["residual_queries"]=problems)
     if result.action["id"] == 6
         point = (result.action["x"],result.action["y"])
         hits = filter(g->any(c->(c[1],c[2]) == point,g),groups)

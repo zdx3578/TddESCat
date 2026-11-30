@@ -1275,8 +1275,12 @@ function register_source_roles!(language,schema,output,port,before)
             template=shape_template(g)
             ref="definition-role/"*schema.ref*"/"*semantic_hash([i,template])
             get!(language,ref) do
-                (;parent=schema.ref,port=i,template,observed_at=output.event_id,
-                    reads=sort!(unique([schema.sources...;output.before_id;output.event_id])))
+                reads=String[schema.sources...;output.before_id;output.event_id]
+                for proof in get(schema,:residual_sources,())
+                    proof["consumer_event"]==output.event_id && proof["port"]==i || continue
+                    union!(reads,[proof["source_before"],proof["event"],proof["before_ref"]])
+                end
+                (;parent=schema.ref,port=i,template,observed_at=output.event_id,reads=sort!(unique!(reads)))
             end
         end
     end
@@ -1376,7 +1380,7 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         isfile(provenance) || atomic_json(provenance,learning_head(publication_dir))
         initial=current_learning_library(publication_dir;head=read_json(provenance))
         corpus=relation_corpus(pairs;previous_signature=initial.signature,library=initial.snapshot,prior_constructions=initial.evidence,
-            observations=knowledge.observations)
+            observations=knowledge.observations,residual_proofs=recorded_residual_sources(store,pairs))
         head=publish_constructed_definitions!(publication_dir,corpus.schemas,corpus.signature)
         base=head.snapshot
         activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config))

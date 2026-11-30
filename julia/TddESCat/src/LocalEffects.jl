@@ -597,7 +597,7 @@ function registered_pattern(wire)
 end
 
 function relation_corpus(pairs; previous_signature=nothing, observations=Dict{String,PublicEffects}(),
-        library=nothing, prior_constructions=())
+        library=nothing, prior_constructions=(), residual_proofs=Dict())
     programs = String[]
     origins = Dict{String,Any}[]
     bindings = Dict{String,Any}()
@@ -635,14 +635,17 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         ref=proof["stable_id"]
         entry=published[ref]
         d=entry["definition"]
-        push!(historical,(;ref,entry,pattern=registered_pattern(d["body"]),sorts=d["parameter_sorts"],sources=proof["events"]))
+        push!(historical,(;ref,entry,pattern=registered_pattern(d["body"]),sorts=d["parameter_sorts"],sources=proof["events"],source_proof=semantic_hash(proof)))
     end
     for (id,d) in definitions
         typed_registry[id]=primitive(d["parameter_sorts"],d["result_sort"])
     end
     remaining=Set(o.event_id for o in observed)
-    function generalize!(term,port,event,sorts)
-        key=semantic_hash([render_term(term),sorts])
+    function generalize!(term,port,event,sorts,links)
+        syntax_key=semantic_hash([render_term(term),sorts])
+        # Keep the first ordinary representative shared. A later, measured
+        # residual is an additional provenance alternative for the same body.
+        key=isempty(links) ? syntax_key : semantic_hash([syntax_key,event,port,[r["problem"] for r in links]])
         referents=get!(Dict{String,NamedTuple},source_terms,term.name)
         made=String[]
         for oldkey in sort!(collect(keys(referents)))
@@ -655,20 +658,22 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             (isnothing(g) || !(g.pattern isa Call)) && continue
             e=constructed_definition(g.pattern,g.sorts,g.result_sort,registry)
             id=e["stable_id"]
-            if id ∉ schema_ids
+            if id ∉ schema_ids || !isempty(source.links) || !isempty(links)
                 inputs=(render_term(source.term),render_term(term))
                 args=(g.left_args,g.right_args)
                 all(render_term(instantiate_term(g.pattern,x))==t for (x,t) in zip(args,inputs)) ||
                     error("A generalized effect did not reconstruct its source")
                 haskey(definitions,id) || check_register!(registry,definitions,id,e["definition"])
                 typed_registry[id]=primitive(g.sorts,g.result_sort)
-                push!(schemas,(;ref=id,entry=e,pattern=g.pattern,sorts=g.sorts,sources=(source.event,event),
-                    inputs,slot_sorts=(source.slots,copy(sorts)),ports=(source.port,port),substitutions=map(x->render_term.(x),args)))
+                schema=(;ref=id,entry=e,pattern=g.pattern,sorts=g.sorts,sources=(source.event,event),
+                    inputs,slot_sorts=(source.slots,copy(sorts)),ports=(source.port,port),substitutions=map(x->render_term.(x),args),
+                    residual_sources=[source.links;links])
+                push!(schemas,merge(schema,(source_proof=semantic_hash(constructed_source_record(schema)),)))
                 push!(schema_ids,id)
             end
             push!(made,id)
         end
-        get!(referents,key,(;event,term,slots=copy(sorts),port))
+        get!(referents,key,(;event,term,slots=copy(sorts),port,links))
         return made
     end
     for output in observed
@@ -718,7 +723,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 arguments=match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts,
                     on_type_mismatch=w->push!(type_rejections,merge(w,(;definition=schema.ref,port,slots=slot_sorts,source=render_term(term)))))
                 isnothing(arguments) && continue
-                push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments)))
+                push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments),sources=schema.sources,source_proof=schema.source_proof))
                 push!(compiled_schema,schema.ref)
                 if isnothing(choice) || schema.ref<choice.name
                     choice=Call(schema.ref,arguments)
@@ -726,8 +731,17 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             end
             return isnothing(library) || isnothing(choice) ? term : choice
         end
+        prior_residual=get(residual_proofs,output.event_id,())
         for (i,term) in enumerate(effect_terms)
-            append!(compiled_schema,generalize!(term,i,output.event_id,slot_sorts))
+            links=Dict{String,Any}[]
+            if !isempty(prior_residual)
+                footprint=Set(output.effects[i].changed)
+                for proof in prior_residual
+                    !isempty(proof["points"]) && all(p->Tuple(p) in footprint,proof["points"]) &&
+                        push!(links,merge(proof,Dict("port"=>i)))
+                end
+            end
+            append!(compiled_schema,generalize!(term,i,output.event_id,slot_sorts,links))
             effect_terms[i]=use_definition(term,i)
         end
         term=compose_effects(effect_terms)
@@ -735,7 +749,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             # Repeated compositions can introduce definitions that depend on
             # definitions from an earlier prefix. Port zero denotes the joint
             # relation and retains variable sharing across the actual effects.
-            append!(compiled_schema,generalize!(term,0,output.event_id,slot_sorts))
+            append!(compiled_schema,generalize!(term,0,output.event_id,slot_sorts,[]))
             term=use_definition(term,0)
         end
         rendered = render_term(term)

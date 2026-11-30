@@ -524,12 +524,17 @@ def inspect_construction_triggers(public,sequence,uses,state):
     """Link each prospective definition use to the source port that its body reconstructs."""
     from tests.bench.v14_program_process import read,verify
     from scripts.check_v13_process import public_response
-    from tests.bench.v14_numeric_process import construction_sources,unpack_term
+    from tests.bench.v14_numeric_process import construction_sources,unpack_term,grounded_relation,joint_term
     if not uses:
         return
     lib=public/"publication"
     defs,known=construction_sources(public)
     record=read(lib/("construction-"+read(lib/"current.json")["construction"]+".json"))
+    bindings=defaultdict(list)
+    for path in (public/"learning").glob("*/observations.json"):
+        for binding in read(path).get("bindings",{}).values():
+            if binding.get("role_slots"):
+                bindings[binding["event_ref"]].append(binding)
     for use in uses:
         definition=use["definition"]; sources=use["sources"]
         if sources not in known.get(definition,()) or any(sequence[s]>=sequence[use["event"]] for s in sources):
@@ -542,7 +547,7 @@ def inspect_construction_triggers(public,sequence,uses,state):
             proof=dict(use,origin_ports=row["ports"])
             if len(expanded)>1 and len(ops)==1:
                 state.record("P25","repeated_expression",proof)
-            for source,port in zip(sources,row["ports"],strict=True):
+            for source,port,source_term in zip(sources,row["ports"],expanded,strict=True):
                 event=read(public/"events"/(source+".json"))
                 before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
                 after=public_response(public,event)["frame"][-1]
@@ -551,10 +556,21 @@ def inspect_construction_triggers(public,sequence,uses,state):
                 observed=check.get("evidence") or {}
                 if not observed or len(before)!=len(after) or len(before[0])!=len(after[0]):
                     continue
-                source_effects=observed["effects"]
-                effects=source_effects if port==0 else source_effects[port-1:port]
-                if not effects:
+                # Port ordinals refer to a compiled local slice. An omitted
+                # raw effect may precede it in the full original intervention.
+                scopes={}
+                for binding in bindings[source]:
+                    local=binding["effects"]
+                    if not all(e in observed["effects"] for e in local) or port>len(local):
+                        continue
+                    terms=[grounded_relation(e,pair) for e,pair in zip(local,binding["role_slots"],strict=True)]
+                    if ([joint_term(terms),*terms])[port]!=source_term:
+                        continue
+                    part=local if port==0 else local[port-1:port]
+                    scopes[semantic_digest(part)]=part
+                if len(scopes)!=1:
                     continue
+                effects=next(iter(scopes.values()))
                 footprints=[]
                 for effect in effects:
                     loci={tuple(c[:2]) for c in effect["changed"]}
@@ -591,13 +607,13 @@ def inspect_construction_triggers(public,sequence,uses,state):
                     evt=gap.get("event")
                     if evt not in sequence or sequence[evt]>=sequence[source] or gap.get("port")!=port:
                         continue
-                    earlier=read(public/"events"/(evt+".json"))
-                    old=read(public/"checks"/(earlier["command_ref"]+".json"))
-                    old_residual={tuple(x) for x in old["evidence"]["residual"]}
-                    witness={tuple(x) for x in gap["points"]}
-                    verify(witness and witness<=old_residual,"Residual-triggered expression refers to another region")
-                    if witness<=changed:
-                        state.record("P25","residual",dict(proof,source=source,residual=evt))
+                    if gap["consumer_event"]!=source:
+                        continue
+                    from tests.bench.v14_residual_process import verify_published_source
+                    witness={tuple(p) for p in gap["points"]}
+                    if verify_published_source(public,event,gap)=="supported" and witness<=changed:
+                        state.record("P25","residual",dict(proof,source=source,residual=evt,problem=gap["problem"],
+                                                          frozen_queries=gap["queries"]))
 
 
 def replay_recorded_task(path):

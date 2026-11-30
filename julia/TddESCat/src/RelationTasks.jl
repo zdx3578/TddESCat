@@ -468,8 +468,10 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
             end
         end
     end
+    residual_questions=sequence_residual_queries(before,after,effects)
     transitions = observe_transitions!(agenda.transitions,prev,next,effects.event_id,effects.before_id,
-        proposal,groups,after_groups;context=sample.context,after_regions)
+        proposal,groups,after_groups;context=sample.context,after_regions,
+        residuals=residual_questions)
     if !isempty(transitions.checks)
         feedback = merge(feedback,(transition_checks=transitions.checks,))
         if proposal.intent in (:test_endpoint_transform,:apply_endpoint_transform)
@@ -533,7 +535,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         attempt=sample.attempt,prior=sample.preceding == 0 ? nothing : relation_ref(agenda.samples[sample.preceding]),
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
-        public_outcome,fact_flow,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
+        public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
 end
 
 function outcome_preparations(agenda,obs,decision,context)
@@ -1816,6 +1818,8 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
         claim = trial.expected
         claim.known == 0 && continue
         values["endpoint-" * trial.key] = claim
+        contracts=get(trial,:residual_contracts,())
+        isempty(contracts) || (values["residual-" * trial.key]=contracts)
     end
     if task.intent == :execute_relation_policy &&
             get(task.obligation,:public_outcome,nothing) == "advancement" &&

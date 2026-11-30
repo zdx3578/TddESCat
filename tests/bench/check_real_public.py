@@ -739,7 +739,8 @@ def main(config, run):
     public = run / "public"
     autonomous = task["kind"] == "autonomous_offline"
     offline = task["kind"] in ("arc_offline","v14_public_process") or autonomous
-    expected = expected_assertions(task)
+    # The M1 process checker grades its remaining obligations from their own sources.
+    expected = ("P01", "public_learning_loop") if task["kind"] == "v14_public_process" else expected_assertions(task)
     if not offline:
         reason = "remote_service_source_and_access_boundary_not_observed"
         write_json(public/"real-source-coverage.json",{"reason":reason})

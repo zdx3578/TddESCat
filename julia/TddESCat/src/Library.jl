@@ -225,6 +225,13 @@ function verify_constructed_sources(rows,signature,entries)
         n=length(row["events"])
         all(length(row[k])==n for k in ("inputs","substitutions","slot_sorts","ports")) ||
             error("Incomplete construction provenance")
+        for gap in get(row,"residual_sources",())
+            i=findfirst(==(gap["consumer_event"]),row["events"])
+            !isnothing(i) && gap["event"]!=gap["consumer_event"] && gap["port"]==row["ports"][i] &&
+                gap["port"]>0 && gap["status"]=="supported" && !isempty(gap["points"]) &&
+                length(gap["queries"])==length(gap["points"]) && allunique(gap["queries"]) ||
+                error("Residual-derived port lost its independent source")
+        end
         for (text,args,slots) in zip(row["inputs"],row["substitutions"],row["slot_sorts"])
             call=wire_call(id,[decode_program(a,registry) for a in args])
             original=decode_program(text,registry)
@@ -269,6 +276,13 @@ function current_learning_library(directory;head=learning_head(directory))
     return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence=record["evidence"],ref)
 end
 
+function constructed_source_record(schema)
+    row=Dict{String,Any}("stable_id"=>schema.ref,"events"=>schema.sources,
+        "inputs"=>schema.inputs,"substitutions"=>schema.substitutions,"slot_sorts"=>schema.slot_sorts,"ports"=>schema.ports)
+    isempty(get(schema,:residual_sources,())) || (row["residual_sources"]=schema.residual_sources)
+    return row
+end
+
 function publish_constructed_definitions!(directory,schemas,signature)
     isempty(schemas) && return current_learning_library(directory)
     return with_run(directory;wait=true) do store
@@ -285,9 +299,7 @@ function publish_constructed_definitions!(directory,schemas,signature)
                 push!(entries,schema.entry)
                 push!(registered,schema.ref)
             end
-            row=Dict{String,Any}("stable_id"=>schema.ref,"events"=>schema.sources,
-                "inputs"=>schema.inputs,"substitutions"=>schema.substitutions,"slot_sorts"=>schema.slot_sorts,
-                "ports"=>schema.ports)
+            row=constructed_source_record(schema)
             key=semantic_hash(row)
             key in proofs && continue
             push!(proofs,key);push!(evidence,row);added=true

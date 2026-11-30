@@ -2,7 +2,39 @@
 # content, then use them on a disjoint later part of the same original prefix.
 include("v14_recorded_click_programs.jl")
 
-function recorded_definitions(public,train_count,total,catalog;native=false,log=nothing,output=nothing)
+# A read-only diagnostic can reuse only a genuine earlier confirmed source
+# and a prospective endpoint contract independently evaluated on this prefix.
+function residual_replay_proofs(public,train,observations,path)
+    known=Dict(b.event["event_id"]=>(a,b) for (a,b) in train)
+    capture=T.read_json(path)
+    @assert capture["public"]==public && capture["scope"]=="offline_replay_of_recorded_original_commands"
+    proofs=Dict{String,Vector{Dict{String,Any}}}()
+    for row in capture["outcomes"]
+        row["status"]=="supported" && haskey(known,row["consumer_event"]) || continue
+        a,b=known[row["event"]]
+        before,after=known[row["consumer_event"]]
+        @assert b.event["sequence"]<after.event["sequence"] && before.event["event_id"]==row["before_ref"]
+        q=only(p for p in T.sequence_residual_queries(a,b,observations[b.event["event_id"]]) if p.id==row["problem"])
+        @assert q.event in row["reads"] && q.before_ref in row["reads"] && row["consumer_event"] ∉ row["reads"]
+        frozen=row["prospective"]
+        @assert all(row[k]==v for (k,v) in frozen)
+        @assert q.action==after.observation.action && q.points==Tuple.(row["points"])
+        ref=before.event["event_id"]; context=T.relation_context(before.observation)
+        @assert all(row["context"]==context && last(before.observation.frames)[y+1,x+1]==q.old &&
+            last(after.observation.frames)[y+1,x+1]==q.new for (x,y) in q.points)
+        for point in row["frozen"]
+            operand=point["operand"]
+            @assert point["expected"]==q.new && point["query_ref"]==T.frozen_query_ref(row["version"],
+                [row["candidate"],operand,q.new],[row["signature"],operand],ref,q.action,context,:final,-1)
+        end
+        @assert Set(row["queries"])==Set(x["query_ref"] for x in row["frozen"]) && length(row["queries"])==length(q.points)
+        push!(get!(Vector{Dict{String,Any}},proofs,after.event["event_id"]),merge(frozen,
+            Dict("consumer_event"=>after.event["event_id"],"status"=>"supported")))
+    end
+    return proofs
+end
+
+function recorded_definitions(public,train_count,total,catalog;native=false,log=nothing,output=nothing,residual_replay=nothing)
     game,entries=confirmed_prefix(public,total,catalog)
     pairs=[(a,b) for (a,b) in zip(entries,Iterators.drop(entries,1)) if b.observation.action["id"]!=0]
     train=pairs[1:train_count]
@@ -19,7 +51,8 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
         a.observation.levels_completed==b.observation.levels_completed || empty!(history)
     end
     limits=(;association=false,context_radii=(1,),history_lengths=(1,),allow_full_frame=false,guard_work=1)
-    firstbatch=T.relation_corpus(train;observations=knowledge.observations,library=T.LibrarySnapshot())
+    residual_proofs=isnothing(residual_replay) ? Dict() : residual_replay_proofs(public,train,knowledge.observations,residual_replay)
+    firstbatch=T.relation_corpus(train;observations=knowledge.observations,library=T.LibrarySnapshot(),residual_proofs)
     return mktempdir() do directory
         head=T.publish_constructed_definitions!(directory,firstbatch.schemas,firstbatch.signature)
         restored=T.current_learning_library(directory)
@@ -118,7 +151,7 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
         later=T.relation_corpus(test;previous_signature=restored.signature,library=restored.snapshot,
             prior_constructions=restored.evidence,observations=knowledge.observations)
         earlier=Set(e["stable_id"] for e in restored.snapshot.entries)
-        calls=[(;event=r.output.event_id,definition=a.definition,port=a.port) for r in later.compiled
+        calls=[(;event=r.output.event_id,definition=a.definition,port=a.port,sources=a.sources,source_proof=a.source_proof) for r in later.compiled
             for a in r.applications if a.definition in earlier]
         @assert all(c->c.event ∉ original,calls)
         second=T.publish_constructed_definitions!(directory,later.schemas,later.signature)
@@ -175,7 +208,16 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
                 T.atomic_json(joinpath(root,"learning",name,"observations.json"),(;batch.bindings))
             end
         end
+        residual_origins=Set((r["stable_id"],p["consumer_event"]) for r in restored.evidence for p in get(r,"residual_sources",()))
+        linked=sort!(unique(first(x) for x in residual_origins))
+        proved_sources=Set(T.semantic_hash(r) for r in restored.evidence if !isempty(get(r,"residual_sources",())))
         return (;game,receipts=length(pairs),train=train_count,registered=length(earlier),activated=length(activated),
+            residual=isnothing(residual_replay) ? nothing : (;input=residual_replay,
+                validated=sum(length,Base.values(residual_proofs);init=0),linked,
+                provenance=[(;definition=r["stable_id"],sources=r["events"],ports=r["ports"],source_proof=T.semantic_hash(r),proofs=r["residual_sources"])
+                    for r in restored.evidence if !isempty(get(r,"residual_sources",()))],
+                heldout_calls=filter(r->r.source_proof in proved_sources,calls),
+                heldout_predictions=unique(filter(r->(r.definition,r.source) in residual_origins,checks))),
             heldout_calls=length(calls),called_events=length(unique(r.event for r in calls)),
             prospective_checks=length(checks),checked_events=length(unique(r.event for r in checks)),
             registered_roles=length(knowledge.role_language),reopened_work,role_terms=length(role_terms),
@@ -190,11 +232,12 @@ if abspath(PROGRAM_FILE)==@__FILE__
     native && popfirst!(ARGS)
     file=!isempty(ARGS) && first(ARGS)=="--query-log" ? (popfirst!(ARGS); popfirst!(ARGS)) : nothing
     output=!isempty(ARGS) && first(ARGS)=="--output" ? (popfirst!(ARGS); abspath(popfirst!(ARGS))) : nothing
+    residual=!isempty(ARGS) && first(ARGS)=="--residual-replay" ? (popfirst!(ARGS); abspath(popfirst!(ARGS))) : nothing
     log=isnothing(file) ? nothing : open(file,"w")
     length(ARGS)>=3 || error("Provide a training size, total size and original public session directories")
     catalog=T.read_json(normpath(joinpath(@__DIR__,"../../config/official-public25-sources.json")))
     for path in ARGS[3:end]
-        println(T.JSON.json(recorded_definitions(abspath(path),parse(Int,ARGS[1]),parse(Int,ARGS[2]),catalog;native,log,output)))
+        println(T.JSON.json(recorded_definitions(abspath(path),parse(Int,ARGS[1]),parse(Int,ARGS[2]),catalog;native,log,output,residual_replay=residual)))
         flush(stdout)
     end
     isnothing(log) || close(log)

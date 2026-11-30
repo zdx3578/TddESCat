@@ -363,7 +363,7 @@ mutable struct SupportFrontier
     position::BigInt
 end
 
-function support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=nothing,reopening=false)
+function support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=nothing,reopening=false,residuals=())
     changes = Dict{Tuple{Int,Int},Vector{Pixel}}()
     for j in CartesianIndices(before.frame)
         checkbounds(Bool,after.frame,j) || continue
@@ -422,7 +422,13 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
         reopening && isempty(prior) && continue
         # A heterogeneous role and each changed portion of a component are
         # independent inverse solutions over this actual intervention.
-        seeds = unique([prior;Vector{Int}[Int[1],sort!(unique!(coordinates))];role_seeds;
+        residual_seeds=Vector{Int}[]
+        for problem in residuals
+            (problem.old,problem.new)==colors || continue
+            seed=[atom!(support_selector("coordinate";dx=x-origin[1],dy=y-origin[2])) for (x,y) in problem.points]
+            isempty(seed) || push!(residual_seeds,sort!(unique!(seed)))
+        end
+        seeds = unique([residual_seeds;prior;Vector{Int}[Int[1],sort!(unique!(coordinates))];role_seeds;
             Vector{Int}[sort!(unique!(shapes)),sort!(unique!(parts))]])
         filter!(!isempty,seeds)
         ops = [("constant",0,0)]
@@ -436,6 +442,8 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
         push!(result,SupportFrontier(event,previous,context,trigger,phase,origin,before.frame,after.frame,
             a,b,atoms,seeds,unique(ops),0,0))
     end
+    residual_colors=Set((r.old,r.new) for r in residuals)
+    isempty(residual_colors) || sort!(result;by=f->(f.source_color,f.target_color) ∉ residual_colors,alg=Base.Sort.MergeSort)
     return result
 end
 

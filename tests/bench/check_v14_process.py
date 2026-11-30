@@ -4,8 +4,7 @@ import hashlib
 import itertools
 import json
 from pathlib import Path
-import re
-import sys
+import argparse
 
 from scripts.check_v13_process import public_response
 from scripts.v14_public_validation import audit_game
@@ -110,7 +109,7 @@ def check_resource(result, event):
     return answer
 
 
-def observe(public, log=None):
+def observe(public, log=None, *, boundaries=None):
     source = load(public/"arc-source.json")
     if source["environment"]!="official_offline_http":
         raise ValueError("Expected original SDK receipts")
@@ -154,32 +153,11 @@ def observe(public, log=None):
         for q in (check.get("question_settlement") or {}).get("questions",[]):
             if q["reason"]=="distinguished_predictions":
                 contrasts.append((event["event_id"],q["queries"]))
-    routes = Counter()
-    audit_log = log and log.is_file()
-    if audit_log:
-        reads={m["route"] for file in (public/"learning/online-resumes").glob("*.json")
-               if (m:=load(file).get("transport"))}
-        for verb,path in re.findall(r'"(GET|POST) ([^ ]+) HTTP/',log.read_text(errors="replace")):
-            if verb=="GET" and path!="/api/games" and path not in reads:
-                raise ValueError("Undeclared public read route")
-            if verb=="POST":
-                if not re.fullmatch(r"/api/(scorecard/(open|close)|cmd/(RESET|ACTION[1-7]))",path):
-                    raise ValueError("Undeclared public POST route")
-                routes[path]+=1
-    transmitted=Counter(r["path"] for r in commands if r["completion"] in ("confirmed","outcome_unknown","sent"))
-    terminal=[r["completion"] for r in commands]
-    unknown=[r for r in commands if r["completion"] in ("sent","outcome_unknown")]
-    if unknown and any(r["sequence"]>unknown[0]["sequence"] and r["kind"] in ("action","reset")
-                       and r["completion"]!="explicit_rejection" for r in commands):
-        raise ValueError("A command was sent after an unknown intervention outcome")
-    if audit_log and any(count>transmitted[path] for path,count in routes.items()):
-        raise ValueError("Service received more HTTP requests than the sender recorded")
+    unknown = [r for r in commands if r["completion"] in ("sent","outcome_unknown")]
     reads = {r["event"]:r for r in report["obligation_ledger"]}
     exact_revisions=[r for r in report["P45_confirmed_revisions"] if r["counterexample"] in dict(contrasts)
                      and r["new_action"]!=reads[r["counterexample"]]["action"]]
     results = {
-        "P02":(bool(audit_log and routes==transmitted and unknown and "explicit_rejection" in terminal),
-               {"confirmed":report["ordinary_actions"],"lifecycle":dict(Counter(terminal)),"transport_counts":dict(routes)}),
         "P08":(bool(totals["frames"] and totals["single_pixels"] and not missing_regions),
                {"coverage":dict(totals),"shapes":sorted(sizes),"colors":sorted(palette),"missing":missing_regions}),
         "I11.constraint_protocol":({"proven","refuted","unknown","empty_premise"}<={r["outcome"] for r in solver_results},
@@ -195,6 +173,19 @@ def observe(public, log=None):
         results["P07"] = (False, {**results["P07"][1],"missing":"actual_ambiguous_transport_without_duplicate_send"})
     details=program_observe(public,audited=report)
     results.update((k,details[k]) for k in M1_IDS)
+    if boundaries is None:
+        from tests.bench.v14_public_boundaries import Receipts, combined, session_observations
+        from tddesc_tools.contracts import Contracts
+        from tddesc_tools.isolation import validate_public_access
+        measured = {}
+        access = public / "native-access.json"
+        if access.is_file() and (public.parent/"private/native-access.json").is_file():
+            policy = load(access)
+            validate_public_access(policy, public=public)
+            measured[str(public)] = session_observations(Receipts(public.parent), game, log, policy,
+                                                         Contracts(Path(__file__).resolve().parents[2]/"protocol/v1"))
+        boundaries = combined(measured, {"scope":"this recorded session"})
+    results.update(boundaries)
     for name,requirements in (
         ("competing_mechanisms",("P19","P20","P24","public_effect_discrimination")),
         ("inherited_exact_computation",("P10","P11","I03","I05","I06")),
@@ -222,31 +213,75 @@ def observe(public, log=None):
     return results
 
 
-def main(config,run):
+def main(config, run, *, existing_only=False, campaign=None):
+    from jsonschema.exceptions import ValidationError
     from tests.bench.check_real_public import main as capture
-    code = capture(config,run)
-    measured=lambda: {r["id"]:r["status"] for r in map(json.loads,(run/"grade/assertions.jsonl").read_text().splitlines())}
+    from tests.bench.v14_public_boundaries import recorded_boundaries
+    from tddesc_tools.isolation import NativeAccessUnavailable
+    from tddesc_tools.run import read_task, runtime_paths
+    from tddesc_tools.suite import learning_build_identity
+
+    root = Path(__file__).resolve().parents[2]
+    task = read_task(config)
+    ids = ("P01", "public_learning_loop", *M1_PROCESS_IDS)
+    (run/"grade").mkdir(parents=True, exist_ok=True)
+    assertions = run/"grade/assertions.jsonl"
+    if existing_only and assertions.exists():
+        raise ValueError("Existing-only adjudication requires a fresh output directory")
+    code = None if existing_only else capture(config, run)
+    signed = run/"grade/source-identity.json"
+    boundaries = {}
+    evidence = {}
+    statuses = {}
+
+    def record_error(members, name, exc):
+        path = f"grade/{name}.json"
+        write_json(run/path, {"type":type(exc).__name__, "message":str(exc)})
+        status = "BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL"
+        for member in members:
+            statuses[member] = (status,[path],"original_evidence_verification_error")
+
+    errors = (OSError, ValueError, KeyError, TypeError, AssertionError, RuntimeError, ValidationError)
+    try:
+        build = load(signed) if signed.is_file() and not existing_only else learning_build_identity(root,runtime_paths(root))
+        boundaries = recorded_boundaries(root,task,run,build,extra_campaign=campaign,current_session=not existing_only)
+        for key,(passed,details) in boundaries.items():
+            path = f"grade/{key}.json"
+            write_json(run/path,details)
+            status = "FAIL" if details["failures"] else "PASS" if passed else "UNCOVERED"
+            reason = ("independent_verifier_rejected_original_evidence" if details["failures"]
+                      else None if passed else "missing_required_original_public_observations")
+            statuses[key] = (status, [path,*details["evidence_refs"]], reason)
+    except errors as exc:
+        record_error(("P02","P22"), "original-boundary-verification-error", exc)
+
     if code in (0,4):
         try:
-            evidence=observe(run/"public",run/"grade/environment.log")
-        except (ValueError, AssertionError, KeyError, OSError) as exc:
-            path="grade/process-verification-error.json"
-            write_json(run/path,{"type":type(exc).__name__,"message":str(exc)})
-            for key in M1_PROCESS_IDS:
-                append_status(run,key,"FAIL",[path],"independent_verifier_rejected_original_evidence")
-            return 1
-        for key,(passed,witnesses) in evidence.items():
-            path="grade/"+key+".json"
-            write_json(run/path,witnesses)
-            append_status(run,key,"PASS" if passed else "UNCOVERED",[path,"public/arc-source.json","public/native-access.json"],
-                          None if passed else "missing_required_original_public_observations")
-    else:
-        existing=measured()
-        for key in ("P01","public_learning_loop",*M1_PROCESS_IDS):
-            if key not in existing:
-                append_status(run,key,"NOT_RUN",[],"public_capture_did_not_complete")
-    return STATUS_EXIT[aggregate_status(measured().values())]
+            # A boundary-specific failure is already recorded independently.
+            evidence = observe(run/"public", boundaries=boundaries or {k:(False,{}) for k in ("P02","P22")})
+        except errors as exc:
+            record_error((key for key in M1_PROCESS_IDS if key not in statuses),"process-verification-error",exc)
+    for key,(passed,details) in evidence.items():
+        if key not in statuses:
+            path = f"grade/{key}.json"
+            write_json(run/path,details)
+            statuses[key] = ("PASS" if passed else "UNCOVERED", [path,"public/arc-source.json","public/native-access.json"],
+                             None if passed else "missing_required_original_public_observations")
+    measured = {r["id"]:r["status"] for r in map(json.loads, assertions.read_text().splitlines())} if assertions.is_file() else {}
+    for key in ids:
+        if key not in measured:
+            status, refs, reason = statuses.get(key, ("NOT_RUN",[], "existing_boundary_check_only" if existing_only
+                                                      else "public_capture_did_not_complete"))
+            append_status(run,key,status,refs,reason)
+            measured[key] = status
+    return STATUS_EXIT[aggregate_status(measured.values())]
 
 
-if __name__=="__main__":
-    raise SystemExit(main(*(Path(s).resolve() for s in sys.argv[1:])))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("run", type=Path)
+    parser.add_argument("--existing-only", action="store_true", help="Only read pre-existing official campaign evidence")
+    parser.add_argument("--campaign", type=Path, help="An existing official Public25 campaign with a sealed ending build")
+    args = parser.parse_args()
+    raise SystemExit(main(args.config.resolve(), args.run.resolve(), existing_only=args.existing_only, campaign=args.campaign))

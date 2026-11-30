@@ -171,7 +171,7 @@ def geometry(state, public, event, prior, response, previous, replay):
                 else:
                     verify(delta=={"before_shape":[len(prior_frame),len(prior_frame[0])],"after_shape":[h,w]},
                            "Resized frame was represented as a same-domain pixel delta")
-            if prior_ground and stage and (changes or not same):
+            if prior_ground and "topology" in stage and (changes or not same):
                 expected = topology(prior_frame,frame,prior_ground,right)
                 verify(stage.get("topology")==expected,"Component overlap differs from the raw chronological frames")
                 if same and changes and digest:
@@ -1068,6 +1068,50 @@ def build_evidence(public,state):
             state.record(gate,tag,{"factor_sha256":build["factor_kernel"]})
 
 
+class ActionDomains:
+    """Candidate completeness is checked in each actual pre-action context before any union."""
+    def __init__(self):
+        self.contexts = []
+
+    def consume(self, event, prior, decision, check, state):
+        visible = prior["available_actions"]
+        verify(all(type(i) is int and 1 <= i <= 7 for i in visible) and len(set(visible)) == len(visible),
+               "Invalid original public action domain")
+        offered = set()
+        for item in decision.get("candidates", ()):
+            action = item["action"]
+            identifier = action["id"]
+            verify(type(identifier) is int and identifier in visible, "Candidate uses an unavailable public action")
+            if identifier == 6:
+                verify(set(action) == {"id", "x", "y"} and all(type(action[k]) is int and 0 <= action[k] < 64
+                        for k in ("x", "y")), "Candidate click is outside the public parameter domain")
+            else:
+                verify(set(action) == {"id"}, "Ordinary action has undeclared parameters")
+            offered.add((identifier, action.get("x"), action.get("y")))
+        ids = sorted({key[0] for key in offered})
+        sent = event["action"]
+        choice = (sent["id"], sent.get("x"), sent.get("y"))
+        visited = choice in offered
+        contract = decision.get("context_coverage") or {}
+        settled = ((check.get("coverage") or {}).get("domain") or {}).get("context_coverage") or {}
+        complete = (visited and sorted(visible) == ids and contract.get("available") == sorted(visible)
+                    and contract.get("domain") == sum(4096 if i == 6 else 1 for i in visible)
+                    and settled.get("event") == event["event_id"])
+        point = {"event":event["event_id"], "before":event["before_ref"], "command":event["command_ref"],
+                 "guid":prior["guid"], "available":sorted(visible), "offered":ids,
+                 "action":sent, "witnessed_domain":complete}
+        self.contexts.append(point)
+        if visited:
+            state.record("P22", "visited", point)
+        if sent["id"] == 6 and decision.get("coordinate_domain", {}).get("protocol_points") == 4096 and complete:
+            state.record("P22", "legal_points", point)
+
+    def finish(self, state):
+        ids = sorted({i for point in self.contexts if point["witnessed_domain"] for i in point["available"]})
+        if ids == list(range(1, 8)) and all(point["witnessed_domain"] for point in self.contexts):
+            state.record("P22", "direct_1_7", ids)
+
+
 def observe(public, *, audited=None):
     public=Path(public)
     source=read(public/"arc-source.json")
@@ -1078,13 +1122,14 @@ def observe(public, *, audited=None):
            and source["game_source_sha256"]==pin["source_sha256"] and source["metadata_sha256"]==pin["metadata_sha256"],
            "Process evidence does not identify the pinned original public edition")
     from scripts.v14_public_validation import audit_game
+    from tests.bench.v14_residual_process import inspect_action as inspect_residuals
     report=audited if audited is not None else audit_game(public,game)
     verify(report["game_id"]==game,"Different game in public process report")
     replay_file=public/"replay.json"
     replay={row["event_id"]:row for row in read(replay_file)["applied_events"]} if replay_file.is_file() else {}
     seq={}; state=Evidence(); previous=None; prior=None; prior_ref=None
     contexts=CoverageHistory()
-    observed_actions=set(); available_actions=set()
+    domains=ActionDomains()
     fairness=Fairness()
     for ref in report["event_ids"]:
         event=read(public/"events"/(ref+".json")); check_command_binding(public,event,game)
@@ -1102,20 +1147,15 @@ def observe(public, *, audited=None):
             verify(check["event_ref"]==ref and dec["before_ref"]==prior_ref and dec["action"]==event["action"],
                    "Policy evidence belongs to another command")
             original_decision(public,state,event,prior,raw,seq,dec,check,pred,report)
+            inspect_residuals(public,state,event,dec,check,pred)
             contexts.consume(event,dec,check,prior,raw,state)
             fairness.consume(event,dec,check,state)
-            visible=set(prior["available_actions"]); available_actions.update(visible)
-            subset={p["action"]["id"] for p in dec["candidates"]}
-            if visible==subset:
-                observed_actions.update(subset)
-            if event["action"]["id"] in subset:
-                state.record("P22","visited",ref)
+            domains.consume(event,prior,dec,check,state)
         else:
             contexts.previous=None
         seq[ref]=event["sequence"]
         prior,prior_ref=raw,ref
-    if observed_actions==available_actions==set(range(1,8)):
-        state.record("P22","direct_1_7",sorted(observed_actions))
+    domains.finish(state)
     for change in report.get("P45_confirmed_revisions",()):
         orig=change["counterexample"]
         if orig in seq and change.get("new_action"):
@@ -1147,6 +1187,7 @@ def observe(public, *, audited=None):
             state.record("P18","consumed_parts",witness)
             state.record("P19","joint_role",witness)
     result=state.result(game,len(seq))
+    result["P22"][1]["original_action_domains"] = domains.contexts
     for alias,keys in (("abstract_control",("P33","I14")),("public_program_revision",("P36",))):
         result[alias]=(all(result[k][0] for k in keys),{"requires":keys,"missing":{k:result[k][1]["missing"] for k in keys}})
     return result
