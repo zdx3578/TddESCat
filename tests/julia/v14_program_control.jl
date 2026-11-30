@@ -139,6 +139,16 @@ end
         program_offers=[offer,equivalent],conditional=false,continuing_contact=false,object_probes=false)
     @test joint.choice.action == row(3).action
     @test length(intersect(joint.served,[p.question for p in joint.candidates if p.source == :program])) == 1
+    repaired = merge(offer,(cursor=(next_step=2,repair=(scope="counterexample",)),note=Dict(
+        "use_scope"=>"bound-at-current-site","service_question"=>"open-prefix","purpose"=>"test_program_interface")))
+    contested = T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,goal_offers=(),
+        program_offers=[offer,repaired],conditional=false,continuing_contact=false,object_probes=false)
+    @test contested.program_offer === repaired
+    q = last(contested.candidates).question
+    repaired.note["use_scope"] = "rebased-under-current-history"
+    rebased = T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,goal_offers=(),
+        program_offers=[repaired],conditional=false,continuing_contact=false,object_probes=false)
+    @test last(rebased.candidates).question == q
 end
 
 
@@ -172,6 +182,12 @@ end
     @test !isempty(options) && all(o->o.item.action == act(3),options)
     @test all(o->"failed" in o.note["event_reads"] && "switch-witness" in o.note["event_reads"],options)
     @test all(o->o.repair_cursor === cursor,options) && cursor.next_step == 2
+    repeated_action = T.PublicEffects("same-action-prepares","other-source",act(2),1,1,[e],T.Pixel[],String[],
+        Dict{String,Any}(),true,1,T.MeterBinding[],String[])
+    pool = T.OnlineKnowledge()
+    pool.observations["same-action-prepares"] = repeated_action
+    purposes = T.program_repair_offers(cursor,agenda,pool,obs,[0],decision,32,(),3)
+    @test any(o->o.item.action==act(2) && "same-action-prepares" in o.note["event_reads"],purposes)
     changed = copy(blocked)
     changed[7:9,3:5] .= 0x00
     changed[7:9,6:8] .= 0x03
@@ -192,6 +208,34 @@ end
     many = T.reopen_program_interface!(fresh,obs,result,"shared-scope";programs=[p,second])
     @test all(ref->ref in many.reads,["learned-after","different-success","failed"])
     @test all(c->(c.template in T.program_shape_facts(varied))==c.present,many.conditions)
+end
+
+@testset "Multiple public failures can require a conjunction of interface predicates" begin
+    T=V14Control
+    frame(a,b) = begin
+        f=zeros(UInt8,10,12)
+        f[2:3,2:3] .= a
+        f[7:8,8:9] .= b
+        f
+    end
+    positive = frame(3,7)
+    left_failed, right_failed = frame(4,7), frame(3,8)
+    step = Dict{String,Any}("action"=>Dict("id"=>2),"event_ref"=>"training-after","before_ref"=>"training-before",
+        "interface_inputs"=>T.program_shape_facts(positive),"effects"=>[])
+    p = T.LearnedProgram("publication","interface",1,["training-after"],[step,step],[Tuple{Int,Int}[]],nothing)
+    cursor = T.ProgramCursor(p,2,Any[])
+    reject(ref) = (response="effect_refuted",step=2,event=ref,checks=[(query="required-output",result="refuted")])
+    T.reopen_program_interface!(cursor,(frames=[left_failed],),reject("missing-left"),"scope")
+    revision=T.reopen_program_interface!(cursor,(frames=[right_failed],),reject("missing-right"),"latest-use")
+    @test isempty(revision.conditions) && length(revision.alternatives)==4
+    @test all(terms->length(terms)==2,revision.alternatives) && Set(keys(revision.failure_inputs))==Set(revision.failures)
+    @test revision.scope == "scope" && T.program_repair_ready(cursor,positive)
+    @test !T.program_repair_ready(cursor,left_failed) && !T.program_repair_ready(cursor,right_failed)
+    @test !T.program_repair_ready(cursor,frame(4,8))
+    # A missing valuation in a previous snapshot cannot license a new guard.
+    cursor.repair=Base.structdiff(revision,(;failure_inputs=nothing))
+    resumed=T.reopen_program_interface!(cursor,(frames=[positive],),reject("same-context"),"again")
+    @test isempty(resumed.alternatives) && !T.program_repair_ready(cursor,positive)
 end
 
 @testset "Several calibrated measurements can acquire distinct movement-use evidence" begin
@@ -311,4 +355,59 @@ end
     @test Set(T.visual_prediction(vis,patch,first_value).reads) == Set(view.sample_events) && length(vis[patch]) == 10
     filter!(r->r.event!="event-1",control.boundary_rules[0x07])
     @test length(T.boundary_projection(control.boundary_rules,spatial,frame,(2,2)).reads) == 9
+end
+
+@testset "A stationary witness allows local endpoints into the mechanism corpus" begin
+    T = V14Control
+    function scene(shift;fixed)
+        frame = zeros(UInt8,18,28)
+        for (x,y,color) in ((3,3,0x03),(11,3,0x05),(4,10,0x08),(20,10,0x0c))
+            left = fixed && color==0x0c ? x : x+shift
+            frame[y:y+1,left:left+1] .= color
+        end
+        return frame
+    end
+    function entry(ref,prior,id,frame)
+        obs=T.PublicObservation("test","session",[frame],"NOT_FINISHED",0,1,Dict("id"=>id),[2],false)
+        return (event=Dict("event_id"=>ref,"before_ref"=>prior),observation=obs)
+    end
+    a=entry("a",nothing,0,scene(0;fixed=true))
+    b=entry("b","a",2,scene(2;fixed=true))
+    c=entry("c","a",2,scene(2;fixed=false))
+    corpus=T.relation_corpus([(a,b),(a,c)])
+    @test !only(corpus.compiled).output.complete
+    @test corpus.dispositions["b"]=="compiled_with_unresolved_interpretation"
+    @test length(only(values(corpus.bindings))["qualified_queries"])==3
+    @test corpus.dispositions["c"]=="ambiguous_scene_transform"
+end
+
+
+@testset "Deferred search retains its immutable consumer and search identity" begin
+    T=V14Control
+    mktempdir() do root
+        store=T.RunStore(root)
+        job=joinpath(root,"learning","job-000001")
+        path=joinpath(job,"input","manifest.json")
+        T.atomic_json(path,Dict("evidence_snapshot_id"=>"frozen-program-source"))
+        frozen=(kind=:policy,agenda=T.RelationAgenda(),sources=["command-1"])
+        T.save_learning_input(store,joinpath(job,"frozen-consumer.json"),frozen)
+        recovered=T.load_learning_input(store,joinpath(job,"frozen-consumer.json"))
+        @test recovered.kind==:policy && recovered.sources==frozen.sources
+        work=only(T.pending_learning_work(store))
+        @test work.manifest==T.content_hash(read(path)) && work.source=="frozen-program-source"
+        @test work.frontier==joinpath("job-000001","output","search-state")
+        T.atomic_json(joinpath(job,"assessment.json"),Dict("complete"=>true))
+        @test isempty(T.pending_learning_work(store))
+        scope = Dict("events"=>["a","b"],"steps"=>[Dict("effects"=>[]),Dict("effects"=>[])])
+        corpus = (programs=["sequence"],slots=[[]],scopes=[scope])
+        key = T.program_corpus_key(corpus)
+        ledger = T.program_cohort_ledger(store,corpus)
+        @test ledger["unsubmitted"]==1 && only(ledger["groups"])["id"]==key
+        T.atomic_json(joinpath(job,"program-submission.json"),Dict("key"=>key,"cohort"=>nothing,
+            "snapshot"=>"sequence-"*key,"evidence"=>scope["events"]))
+        @test T.program_cohort_ledger(store,corpus)["search_incomplete"]==1
+        T.atomic_json(joinpath(job,"assessment.json"),Dict("search_complete"=>true))
+        complete = T.program_cohort_ledger(store,corpus)
+        @test complete["unsubmitted"]==0 && complete["search_complete"]==1
+    end
 end

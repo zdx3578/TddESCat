@@ -1,6 +1,5 @@
 """Execute the Julia semantical checks with the pinned test toolchain."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,9 +23,11 @@ def main(config, run):
         "v14_program_control": ("program_query_feedback", ("v14_program_control.jl",)),
         "v14_construction": ("competing_mechanisms", ("v14_construction.jl", "endpoint_transforms.jl", "guard_repair.jl")),
         "v14_active_control": ("frozen_interventions", ("v14_active_control.jl", "effect_confirmation.jl", "collect_effect_confirmation.jl", "online_effect_confirmation_dispatch.jl", "measurement.jl")),
-        "v14_joint_models": ("abstract_control", ("v14_joint_models.jl",)),
+        "v14_joint_models": ("abstract_control", ("v14_joint_models.jl","v14_partial_closure.jl","v14_rational_tensors.jl")),
+        "v14_compression": ("compression_preservation_and_cost", ("v14_compression.jl",)),
         "v14_state_learning": ("learned_probabilistic_state", ("v14_state_learning.jl",)),
-        "v14_inherited": ("inherited_exact_computation", ("v13_exact.jl","v14_compute_lifecycle.jl")),
+        "v14_inherited": ("inherited_exact_computation", ("v13_exact.jl","v14_compute_lifecycle.jl","v14_spatial_oracle.jl","finite_policy.jl",
+            "public_frontier.jl","local_effects.jl","hypothesis_revision.jl")),
         "semantic": ("semantic_kernel", ("semantic_kernel.jl", "guard_repair.jl")),
         "stitch": ("stitch_bridge", ("stitch_rounds.jl", "stitch_open_search.jl")),
         "planning": ("finite_policy", ("finite_policy.jl",)),
@@ -35,13 +36,8 @@ def main(config, run):
     }
     identifier, selected = scripts[kind]
     evidence = []
-    environment = julia_environment(runtime)
-    if kind == "stitch":
-        cache = run / "private/julia-depot"
-        cache.mkdir(parents=True)
-        environment["JULIA_DEPOT_PATH"] = (
-            f"{cache}{os.pathsep}{environment['JULIA_DEPOT_PATH']}"
-        )
+    isolated = kind in ("stitch", "association_kernel", "stitch_growth")
+    environment = julia_environment(runtime, writable_depot=run/"private/julia-depot" if isolated else None)
     for script in selected:
         name = script.removesuffix(".jl")
         log = run / "grade" / (name + ".log")
@@ -52,6 +48,10 @@ def main(config, run):
         )
         if name == "stitch_open_search":
             arguments.append(str(task["experiment_config"]))
+        if name == "v14_compression":
+            arguments.append(str(run / "grade" / "physical-costs.json"))
+        if name == "v14_partial_closure":
+            arguments.append(str(run / "public" / "rust-jobs" / name))
         command = julia_command(
             root, runtime, root / "tests/julia" / script, *arguments
         )
@@ -64,6 +64,8 @@ def main(config, run):
                 stderr=subprocess.STDOUT,
             )
         evidence.append(log.relative_to(run).as_posix())
+        if name == "v14_compression" and (run / "grade" / "physical-costs.json").is_file():
+            evidence.append("grade/physical-costs.json")
         if result.returncode:
             append_assertion(
                 run, identifier, False, evidence, f"test_exit:{result.returncode}"

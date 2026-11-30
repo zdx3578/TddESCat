@@ -126,6 +126,41 @@ def audit_discrimination(public):
     raise AssertionError("No frozen competing predictions followed by independent revision and a changed dispatch")
 
 
+def audit_coverage(public):
+    checked, hypotheses = [], set()
+    for event, before, after, task, _ in observed_steps(public):
+        command = event["command_ref"] + ".json"
+        decision = load(public/"decisions"/command)
+        check = load(public/"checks"/command)
+        ledger = check["coverage"]
+        assert ledger["intervention"] == event["event_id"] and ledger["before"] == event["before_ref"]
+        assert ledger["action"] == event["action"] and ledger["domain"]["available"] == sorted(before["available_actions"])
+        assert ledger["domain"]["parameter_count"] == sum(4096 if a == 6 else 1 for a in before["available_actions"])
+        assert ledger["ordered_frames"] == [
+            {"ordinal": n, "blob": event["response_blob"], "shape": [len(frame),len(frame[0])]}
+            for n,frame in enumerate(after["frame"])]
+        assert ledger["decision_source"] == decision["task_arbitration"]["choice"]["source"]
+        assert ledger["served_questions"] == decision["task_arbitration"]["served"]
+        assert (decision.get("state_definition") is None) == (ledger["learned_history"] is None)
+        assert ledger["learned_history"] is None or all(ledger["learned_history"][k] == value
+            for k,value in decision["state_definition"].items())
+        contracts = (task or {}).get("transitions", [])
+        rows = {(x["definition"], x["version"]): x for x in ledger["transition_queries"]}
+        assert len(rows) == len(contracts)
+        actual = ((check.get("public_relation_feedback") or {}).get("feedback") or {}).get("transition_checks", [])
+        by_key = {(x["key"],x["version"]):x for x in actual}
+        for claim in contracts:
+            key = claim["key"],claim["version"]
+            row, result = rows[key], by_key.get(key)
+            assert row["expected"] == claim["expected"] and row["reads"] == claim["reads"]
+            assert row["verdict"] == (result.get("query_status",result["status"]) if result else "unknown")
+            assert event["event_id"] not in row["reads"]
+            hypotheses.add(key)
+        checked.append(event["event_id"])
+    assert checked and len(hypotheses) >= 2
+    return {"events": checked, "transition_definitions": len(hypotheses)}
+
+
 def main(config, run):
     root = Path.cwd()
     task = read_task(config)
@@ -139,6 +174,7 @@ def main(config, run):
     public = capture(root, runtime_paths(root), task["environment_config"], run/"case",
                      "causal-boundary", 944, fixture=FIXTURE, budget=11)
     witness = audit_discrimination(public)
+    witness["coverage"] = audit_coverage(public)
     save = run/"public/v14-discrimination.json"
     write_json(save, witness)
     append_assertion(run, "public_effect_discrimination", True,
@@ -148,9 +184,9 @@ def main(config, run):
     log = run/"grade/v14-recovery.log"
     cmd = julia_command(root, runtime, root/"tests/julia/v14_recovery.jl", str(public),
                         str(run/"private/recovery"), str(recovery))
-    (run/"private").mkdir(exist_ok=True)
+    cmd.insert(1, "--compiled-modules=existing")
     with log.open("wb") as stream:
-        result = subprocess.run(cmd, env=julia_environment(runtime), stdout=stream, stderr=subprocess.STDOUT)
+        result = subprocess.run(cmd, env=julia_environment(runtime, writable_depot=run/"private/julia-depot"), stdout=stream, stderr=subprocess.STDOUT)
     append_assertion(run, "restored_scientific_state", result.returncode == 0,
                      ["grade/v14-recovery.log", *(["public/v14-recovery.json"] if recovery.exists() else [])])
     return int(result.returncode != 0)

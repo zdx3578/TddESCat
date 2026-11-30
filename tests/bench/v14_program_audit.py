@@ -24,6 +24,8 @@ class Fixture(ARCBaseGame):
         self.open = VARIANT != 'switch'
         self.first = True
         self.stalled = False
+        self.verified_moves = 0
+        self.ticks = 0
         frame = np.zeros((64, 64), dtype=np.int8)
         frame[self.y:self.y+3,self.x:self.x+3] = 3
         frame[31:34,41:44] = 7 if self.open else 6
@@ -32,6 +34,17 @@ class Fixture(ARCBaseGame):
 
     def step(self):
         action = self.action.id.value
+        self.ticks += 1
+        # Leave the successful local receipt intact before advancing the
+        # public game on the next command. The referee only sees raw replies.
+        if VARIANT == 'held' and self.verified_moves >= 2:
+            self.next_level()
+            self.complete_action()
+            return
+        if VARIANT == 'held' and self.ticks > 27:
+            self.lose()
+            self.complete_action()
+            return
         board = self.current_level.get_sprites_by_name("board")[0].pixels
         board[self.y:self.y+3,self.x:self.x+3] = 0
         if action == 1:
@@ -42,6 +55,7 @@ class Fixture(ARCBaseGame):
         if action == 2:
             if self.open:
                 self.y = min(54,self.y+2)
+                self.verified_moves += int(self.stalled)
             else:
                 self.stalled = True
         if action == 3 and (VARIANT != 'held' or self.stalled):
@@ -72,6 +86,7 @@ def assert_consumed_claims(public, event, predictions):
 
 def audit_program(public):
     trace = receipts(public)
+    assert len(trace) <= 29, "Interface repair exceeded the held-out episode horizon"
     for ref, (event, reply) in trace.items():
         if not event["action"]["id"]:
             continue
@@ -159,11 +174,10 @@ def exercise_program_control(root,runtime,environment,run):
         prior = public/"prior"
         collect_training(root,runtime,url,prior,training,interventions=interventions)
         config = public/"agent.toml"
-        # Prior episodes publish the program through E-Stitch. During the
-        # held-out trace, isolate online interface revision from new batches.
-        budget = 28
+        # The held-out game has a 27-command horizon. The asynchronous
+        # solver returns with its remaining finite-budget work recorded.
         online_config(config,root,url,held,prior=prior,adapt=True,sequences=True,planning=True,
-                      budget=budget,batch=budget,background_search=True,connect_timeout=15,request_timeout=60)
+                      budget=28,batch=28,background_search=True,connect_timeout=15,request_timeout=60)
         config.write_text(config.read_text()+"relation_goals = true\n")
         # Exercise the standard supervised entry, isolation and workers. Lower
         # Julia optimization reduces first-run compilation for this short case.
@@ -175,12 +189,19 @@ def exercise_program_control(root,runtime,environment,run):
         with patch.object(public_run,"julia_command",short_run):
             assert supervise(root,config,public) == 0,(public/"solver.log").read_text()
     result = audit_program(public)
+    backlog = load(public/"learning/deferred-tail.json")
+    trace = receipts(public)
+    assert backlog["event"] == next(reversed(trace)) and backlog["sequence_sources"] == list(trace)
+    assert backlog["status"] == "deferred" and (public/"learning/sequence-corpus.json").is_file()
+    result["deferred_learning"] = {"cutoff":backlog["event"],"pending_events":backlog["pending_events"],
+                                   "jobs":backlog["jobs"],"unsubmitted_cohorts":backlog["unsubmitted_cohorts"]}
     write_json(public/"v14-program-interface.json",result)
     return public,result
 
 
 def main(config,run):
     root = Path.cwd()
+    (run/"grade").mkdir(parents=True,exist_ok=True)
     public,_ = exercise_program_control(root,runtime_paths(root),read_task(config)["environment_config"],run/"program")
     append_assertion(run,"public_program_interface_repair",True,
                      [(public/"v14-program-interface.json").relative_to(run).as_posix()])

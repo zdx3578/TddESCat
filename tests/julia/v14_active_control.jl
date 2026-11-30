@@ -66,3 +66,11 @@ end
     T.settle_service!(state,ticket(2,["c"],["c"],String[],3),event("3",3))
     @test isempty(state.blocked) && length(state.receipts)==3
 end
+
+@testset "Multiple consumers cannot increase one definition's information" begin
+    a = (;definition="a",channel="count",context="same",value=3,holds=true)
+    b = merge(a,(;definition="b",value=7))
+    @test T.query_disagreement([a,b,a,b])==1
+    @test T.query_disagreement([a,b,merge(a,(;value=7))])==0
+    @test T.query_disagreement([a,b,merge(a,(;definition="c")),merge(b,(;definition="d"))])==2
+end

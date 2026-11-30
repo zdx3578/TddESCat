@@ -88,3 +88,14 @@ end
     @test isempty(unaltered["receipt-4"].effects)
     @test isempty(unaltered["receipt-4"].residual)
 end
+
+@testset "Unbound motion ports preserve separate calibrated measurement questions" begin
+    rule = (;id="joint",training_event="source")
+    port = (;family=:measurement,instance="display",basis=4,reads=["before"],
+        images=[(;expression=(;coefficient=1,offset=3),value=7),
+                (;expression=(;coefficient=0,offset=5),value=5)])
+    @test isempty(TC.measurement_trials(rule,[nothing]))
+    trials = TC.measurement_trials(rule,[nothing,port])
+    @test only(trials).reads == ["source","before"]
+    @test TC.measurement_separation(trials)==1 && Set(x.value for x in only(trials).alternatives)==Set([5,7])
+end

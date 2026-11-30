@@ -179,7 +179,17 @@ end
     negative = [example(red,"red",TC.disproven),example(blue,"blue",TC.disproven)]
     predicate = TC.construct_relation([positive;negative])
     @test !isnothing(predicate)
-    @test all(row["pigments"] == [2,3] for row in predicate.certificate["candidates"])
+    candidates = predicate.certificate["candidates"]
+    minimal = filter(row->"minimal_conjunction" in row["generators"],candidates)
+    @test !isempty(minimal) && all(row["pigments"] == [2,3] for row in minimal)
+    @test all(row->row in minimal ||
+        ("incidence_closure" in row["generators"] && issubset([2,3],row["pigments"])),candidates)
+    for training in [positive;negative]
+        answers = TC.relation_predictions(predicate,training.sample.before,training.binding,nothing)
+        @test all(answer->answer.verdict==training.verdict,values(answers))
+    end
+    closures = predicate.certificate["closed_intensions"]
+    @test !isempty(closures) && all(c->all(b->b.event=="together" && !isnothing(b.role),c.bindings),closures)
     withheld = copy(base)
     withheld[9,11] = 2
     withheld[13,11] = 3
@@ -190,6 +200,14 @@ end
     elsewhere[19,21] = 3
     binding = example(elsewhere,"different-role",TC.disproven).binding
     @test TC.evaluate_predicate(predicate,elsewhere,binding,(0,0),[0]) == TC.disproven
+    # A role still has both required neighbors when its surroundings change.
+    # A closure additionally requiring the old surrounding pigment can now disagree.
+    recolored = replace(together,0x00=>0x01)
+    bounded = example(recolored,"new-surroundings",TC.proven)
+    votes = TC.relation_predictions(predicate,recolored,bounded.binding,nothing)
+    @test all(row->votes[row["entry"]["stable_id"]].verdict==TC.proven,minimal)
+    extra = filter(row->0 in row["pigments"],candidates)
+    @test !isempty(extra) && all(row->votes[row["entry"]["stable_id"]].verdict==TC.disproven,extra)
 end
 
 @testset "Runtime backend capabilities restrict dispatch" begin
@@ -308,5 +326,36 @@ end
         empty = TC.constraint_implication!(worker,"resource",variables,domain,
             term("eq",var,constant(10)),term("lt",var,constant(5)))
         @test empty.status == :empty_premise
+    end
+end
+
+@testset "Scoped finite implication decodes public bindings and distinguishes empty premises" begin
+    with_worker(joinpath(ROOT,"target/release/factor-kernel")) do worker
+        enc=TC.finite_encoding((["agent","marker","block"],[false,true]))
+        left=TC.factor_rows(enc,[("block",false),("agent",true)])
+        right=TC.factor_rows(enc,[("agent",true)])
+        lowered=TC.lower_finite_relation(worker,"prefix",enc,left,right;definition="roles",reads=["e1"])
+        @test TC.compute_has_value(lowered) && !lowered.value["entailed"] && lowered.binding==("block",false)
+        @test lowered.definition=="roles" && lowered.source_reads==["e1"]
+        @test_throws ArgumentError TC.encode_factor_row(enc,("block",1))
+        emptydomain=TC.finite_encoding((String[],))
+        no=TC.lower_finite_relation(worker,"prefix",emptydomain,TC.factor_constant(true),TC.factor_constant(false);
+            definition="empty extent",reads=["e1"])
+        @test no.domain_status=="empty_scope" && !TC.compute_has_value(no)
+        units=TC.finite_encoding(())
+        false_initial=TC.lower_finite_relation(worker,"prefix",units,TC.factor_constant(false),TC.factor_constant(true);
+            definition="zero variables",reads=["e1"])
+        @test false_initial.domain_status=="empty_scope"
+        counter=TC.lower_finite_relation(worker,"prefix",units,TC.factor_constant(true),TC.factor_constant(false);
+            definition="zero variables",reads=["e1"])
+        @test counter.binding==() && !counter.value["entailed"]
+        board=fill(UInt8(3),16,16)
+        cells=TC.ColorCell[(x,y,3) for x in 0:15 for y in 0:15]
+        proposal=(;tests=[(;scope=:bound,fragments=[(;family=:new_role,basis=cells)])])
+        wide=TC.role_factor_proof!(worker,proposal,(frames=[board],),"f")
+        @test wide.physical_plan=="direct_membership" && wide.value["entailed"]
+        board[8,7]=4
+        bad=TC.role_factor_proof!(worker,proposal,(frames=[board],),"next")
+        @test bad.value["counterexample"]==(6,7,3)
     end
 end

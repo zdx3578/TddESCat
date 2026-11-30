@@ -62,6 +62,22 @@ class Trace:
 
 
 class ConfirmationAudit(unittest.TestCase):
+    def test_incidental_command_settles_an_open_return_only_once(self):
+        trace = Trace()
+        origin = trace.add(CLICK, observation(1))
+        for action, color, prior in (({"id": 1}, 0, CLICK), (CLICK, 1, {"id": 1}),
+                                     ({"id": 1}, 0, CLICK)):
+            trace.add(action, observation(color))
+            trace.rows[-1]["decision"]["task_arbitration"]["candidates"] = [
+                {"source": "repeat_confirmation", "action": prior}]
+        first = trace.audit(policy_version=2)["groups"][0]
+        self.assertEqual(first["revisits"], ["e4"])
+        self.assertEqual(first["confirmations"], [])
+        trace.add(CLICK, observation(1), repeat=(origin, 2))
+        trace.rows[-1]["decision"]["repeat_confirmation"]["mode"] = "revisit"
+        with self.assertRaisesRegex(AssertionError, "without an open comparable group"):
+            trace.audit(policy_version=2)
+
     def test_confirming_absence_requires_a_dispatched_contrast_and_its_policy(self):
         trace = Trace()
         origin = trace.add(CLICK, observation())

@@ -47,6 +47,27 @@ class ComputeTransport(unittest.TestCase):
                     self.assertIsNone(result["value"])
 
 
+    def test_signed_marginal_has_its_own_request_and_result_type(self):
+        contracts = Contracts(Path("protocol"))
+        command = ["target/release/factor-kernel"]
+        pin = subprocess.check_output(command + ["--identity"], text=True).strip()
+        payload = {"assignment": [], "layout": {"order": [], "style": "balanced"},
+                   "network": {"kind": "scalar", "value": ["-11", "7"]}}
+        wire = (b"{s10:assignment[]s6:layout{s5:order[]s5:styles8:balanced}"
+                b"s7:network{s4:kinds6:scalars5:value[s3:-11s1:7]}}")
+        request = dict(protocol="compute/v2", operation="contract_rational", request_id=1,
+                       snapshot="finite", evidence_cutoff="public-prefix", backend_pin=pin,
+                       input_digest=hashlib.sha256(wire).hexdigest(), config_digest="1"*64, payload=payload)
+        contracts.validate(schema_id("compute/v2", "request"), request)
+        response = json.loads(subprocess.check_output(command, input=json.dumps(request) + "\n", text=True))
+        contracts.validate(schema_id("compute/v2", "result"), response)
+        self.assertEqual(response["execution_status"], "completed")
+        self.assertEqual(response["value"], {"numerator": "-11", "denominator": "7"})
+        with self.assertRaises(ValidationError):
+            contracts.validate(schema_id("compute/v2", "request"), dict(request, operation="count_models"))
+        with self.assertRaises(ValidationError):
+            contracts.validate(schema_id("compute/v2", "result"), dict(response, result_kind="Boolean"))
+
     @unittest.skipUnless(Path("/proc/self/exe").exists(), "requires the Linux process image")
     def test_factor_reads_the_executing_image_after_path_replacement(self):
         with tempfile.TemporaryDirectory() as temporary:

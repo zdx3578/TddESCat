@@ -105,7 +105,7 @@ def audit_domain_capture(root,runtime,public,run):
     report=run/"domain-consumers.json"
     cmd=julia_command(root,runtime,root/"tests/julia/v14_domain_replay.jl",str(public),str(report))
     with runlog.open("w") as f:
-        subprocess.run(cmd,env=julia_environment(runtime),check=True,stdout=f,stderr=subprocess.STDOUT)
+        subprocess.run(cmd,env=julia_environment(runtime,writable_depot=run/"private/julia-depot"),check=True,stdout=f,stderr=subprocess.STDOUT)
     data=json.loads(report.read_bytes())
     assert data["source"]==source["event_id"] and data["revision"]==repeated["event_id"]
     assert data["raw_count"]==len(strips(before)) and data["learning_count"]==len(discrete(before))

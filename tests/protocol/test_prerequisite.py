@@ -3,6 +3,8 @@
 import subprocess
 import tempfile
 import unittest
+import json
+from threading import Barrier
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -166,3 +168,38 @@ depends_on = []
                 self.assertEqual(
                     run_suite(root, config, root / "runs/rejected", {}, prior), 3
                 )
+
+
+    def test_independent_tasks_run_together_and_failed_parent_blocks_only_its_child(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "protocol").symlink_to(Path("protocol").resolve())
+            configs = root / "config/acceptance"
+            configs.mkdir(parents=True)
+            (configs / "case.toml").write_text('schema_version=1\nkind="planning"\noutput_name="case"\n')
+            suite = configs / "parallel.toml"
+            dependencies = {"left": [], "right": [], "after_left": ["left"], "after_right": ["right"]}
+            suite.write_text('schema_version=1\nsuite_id="parallel"\nartifact_root="../../runs"\n' +
+                "".join(f'[[tasks]]\nid="{key}"\nconfig="case.toml"\nrequired=true\ndepends_on={json.dumps(deps)}\n'
+                        for key, deps in dependencies.items()))
+            both = Barrier(2)
+
+            def run_child(_root, _path, _config, child, _runtime):
+                name = child.name
+                if name in ("left", "right"):
+                    both.wait(timeout=10)
+                status = "FAIL" if name == "right" else "PASS"
+                write_json(child / "public/manifest.json", {"case": name})
+                write_json(child / "public/acceptance.json", {
+                    "schema_version": 1, "suite_id": "case", "run_id": name, "status": status,
+                    "evidence_scope": "evidence", "tasks": [{"id": name, "status": status,
+                    "reason": None if status == "PASS" else "injected_failure", "assertion_refs": ["grade/raw"]}]})
+
+            run = root / "runs/parallel"
+            with (patch("tddesc_tools.suite.learning_build_identity", return_value={"test": True}),
+                  patch("tddesc_tools.suite.worktree_digest", return_value="stable"),
+                  patch("tddesc_tools.suite.run_task", side_effect=run_child)):
+                self.assertNotEqual(run_suite(root, suite, run, {}, jobs=2), 0)
+            rows = {r["id"]: r["status"] for r in json.loads((run/"public/acceptance.json").read_bytes())["tasks"]}
+            self.assertEqual(rows, {"left": "PASS", "right": "FAIL", "after_left": "PASS", "after_right": "BLOCKED"})
+            self.assertFalse((run/"tasks/after_right").exists())

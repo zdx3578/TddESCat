@@ -1,7 +1,9 @@
 """Two acceptance entrants share one campaign and cannot manufacture a passed P44."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
+import zlib
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -11,9 +13,65 @@ import unittest
 from unittest.mock import patch
 
 from scripts import evaluate_public25 as campaign, v14_public_validation as oracle
+from scripts.v14_public_prefix import choose_prefix, freeze_prefix
 
 
 class PublicCampaignTest(unittest.TestCase):
+    def test_prefix_copies_only_frozen_dependencies(self):
+        with TemporaryDirectory() as temp:
+            src=Path(temp)/"capture"
+            def put(name, value):
+                path=src/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_bytes(value if isinstance(value,bytes) else json.dumps(value).encode())
+            def blob(value):
+                data=value if isinstance(value,bytes) else json.dumps(value).encode()
+                ref=hashlib.sha256(data).hexdigest()
+                put("blobs/"+ref,data)
+                return ref
+            for f in ("supervision.json","agent.toml","arc-source.json","supervisor.lock"):
+                put(f,b"{}")
+            known=blob(b"source pixels")
+            graph=json.dumps({"nodes":[["ref",{"blob":known}]]}).encode()
+            compressed=blob(zlib.compress(graph))
+            manifest=blob({"owners":{"run":{"codec":"zlib-gear-v1","chunks":[compressed],"bytes":len(graph),
+                                               "sha256":hashlib.sha256(graph).hexdigest()}}})
+            events=[]
+            responses=[]
+            for seq, action in enumerate((0,1,2),1):
+                cmd=f"c{seq:09}"
+                ref="e-test-"+cmd
+                response=blob({"state":"NOT_FINISHED","marker":seq})
+                responses.append(response)
+                request=json.dumps({"action":action})
+                sha=hashlib.sha256(request.encode()).hexdigest()
+                put(f"commands/{cmd}.json",{"sequence":seq,"completion":"confirmed","request_sha256":sha,
+                                            "request_body":request,"response_blob":response})
+                event={"before_ref":events[-1]["event_id"] if events else None, "event_id":ref,"command_ref":cmd,
+                       "sequence":seq,"action":{"id":action},"response_blob":response,"request_sha256":sha}
+                put(f"events/{ref}.json",event)
+                put(f"predictions/{cmd}.json", {"action":event["action"]})
+                if action:
+                    put(f"checks/{cmd}.json",{})
+                    put(f"decisions/{cmd}.json",{})
+                    put(f"learning/cognitive-journal/{event['before_ref']}-dispatch.json",{"manifest":manifest})
+                events.append(event)
+            subset=choose_prefix(src,1)
+            self.assertEqual(subset,events[:2])
+            kept=Path(temp)/"prefix"
+            freeze_prefix(src,kept,subset)
+            self.assertTrue((kept/"blobs"/known).is_file())
+            self.assertTrue((kept/"blobs"/compressed).is_file())
+            self.assertFalse((kept/"blobs"/responses[-1]).exists())
+            self.assertFalse((kept/"commands/c000000003.json").exists())
+            self.assertEqual(json.loads((kept/"predictions/c000000001.json").read_bytes()), {"action":{"id":0}})
+            self.assertFalse((kept/"predictions/c000000003.json").exists())
+            (src/"checks/c000000002.json").unlink()
+            self.assertIsNone(choose_prefix(src,1))
+            put("checks/c000000002.json",{})
+            (src/"predictions/c000000001.json").unlink()
+            self.assertIsNone(choose_prefix(src,1))
+
     def test_concurrent_entry_and_untrusted_win_rows(self):
         root = Path(__file__).resolve().parents[2]
         suite = campaign.read_task(root / "config/acceptance/arc_public25.toml")

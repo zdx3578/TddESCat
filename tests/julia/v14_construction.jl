@@ -77,9 +77,17 @@ end
         true,true,true,ab)
     e.atoms["output"] = table
     @test T.relation_support(e,either).events == Set(["a","b","c","d"])
+    # Independently certified extent remains complete as one proof branch is cut.
+    e.atoms["alternative"] = T.RelationTable(table.columns,e.scope,copy(table.rows),true,true,true,c)
+    T.read_relation_range!(e,"alternative",(3,))
+    before = e.reads[("alternative",(3,))]
     T.withdraw_relation_premises!(e,["a"])
     @test T.relation_support(e,either).events == Set(["c","d"])
     @test T.relation_member(T.read_relation_range!(e,"output",(3,)),(3,)) == T.proven
+    surviving = T.read_relation_range!(e,"alternative",(3,))
+    @test surviving.domain_complete && surviving.rows[(3,)]!=either
+    @test !T.relation_read_current(before,e)
+    @test T.relation_support(e,surviving.rows[(3,)]).events==Set(["c","d"])
     T.withdraw_relation_premises!(e,[d])
     @test T.relation_member(T.read_relation_range!(e,"output",(3,)),(3,)) == T.unknown_truth
 end
@@ -116,4 +124,26 @@ end
         legacy=T.write_blob(store,bytes)
         @test T.read_cognitive_owner(store,legacy)==bytes
     end
+end
+
+@testset "Paused separately supported guards preserve all local queues" begin
+    ids = ["p1","p2","n"]
+    atoms = T.RecentAction.(1:4)
+    verdict(a,i) = i==3 ? T.disproven : isodd(a.id)==(i==1) ? T.proven : T.disproven
+    go(;kw...) = T.search_guards(ids,[1,2],[3],atoms,verdict;kw...)
+    one = go(max_work=1)
+    work = one.visited
+    for _ in 1:16
+        one.complete && break
+        @test !isnothing(one.frontier)
+        frozen = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(one.frontier))))
+        one = go(max_work=1,frontier=frozen)
+        work += one.visited
+    end
+    whole = go()
+    @test one.complete && one.feasible
+    @test Set(Tuple(p.id for p in s) for s in T.guard_alternatives(one.atoms))==Set((i,) for i in 1:4)
+    @test T.predicate_record.(one.atoms)==T.predicate_record.(whole.atoms)
+    @test isempty(one.support) && Set(one.unresolved)==Set(ids[1:2]) && one.excluded==["n"]
+    @test work == whole.visited
 end

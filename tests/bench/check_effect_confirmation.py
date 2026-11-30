@@ -78,21 +78,77 @@ def request_action(command):
 def independent_observation(before, after):
     origin = before["frame"][-1]
     source = (json.dumps(origin), before["state"], before["levels_completed"], tuple(sorted(before["available_actions"])))
-    changes = []
+    phases = []
     old = origin
+    gained = tuple(sorted(set(after["available_actions"]) - set(before["available_actions"])))
+    lost = tuple(sorted(set(before["available_actions"]) - set(after["available_actions"])))
     for frame in after["frame"]:
         if len(frame) != len(old) or any(len(row) != len(prior) for row, prior in zip(frame, old)):
-            return source, ("different domain", after["state"])
-        cells = [(x,y,a,b) for y,(prior,row) in enumerate(zip(old,frame))
-                 for x,(a,b) in enumerate(zip(prior,row)) if a != b]
+            return source, (None, gained, lost, after["state"])
+        cells = sorted((x,y,a,b) for y,(prior,row) in enumerate(zip(old,frame))
+                       for x,(a,b) in enumerate(zip(prior,row)) if a != b)
         if cells:
-            changes.append(cells)
+            phases.append(cells)
         old = frame
-    x0, y0 = min(((x,y) for phase in changes for x,y,_,_ in phase), default=(0,0))
-    result = tuple(tuple(sorted((x-x0,y-y0,a,b) for x,y,a,b in phase)) for phase in changes)
-    gained = sorted(set(after["available_actions"])-set(before["available_actions"]))
-    lost = sorted(set(before["available_actions"])-set(after["available_actions"]))
-    return source, (result,tuple(gained),tuple(lost),after["state"])
+    x0, y0 = phases[0][0][:2] if phases else (0, 0)
+    encoded = bytearray()
+    for phase in phases:
+        encoded.append(0)
+        for x,y,a,b in phase:
+            encoded.extend((x-x0+64, y-y0+64, a, b))
+    return source, (sha256(encoded).hexdigest(), gained, lost, after["state"])
+
+
+def response_key(response):
+    return sha256(json.dumps(response, separators=(",", ":")).encode()).hexdigest()
+
+
+def settle_returns(groups, before, action, event_id, observation, selected, by_event):
+    returning = selected if selected and selected.get("mode") == "revisit" else None
+    matched = False
+    for group in groups:
+        if not group.get("return_question") or group["action"] != action:
+            continue
+        original = by_event[group["before_events"][0]]["response"]
+        if (original["guid"], original["game_id"]) != (before["guid"], before["game_id"]):
+            continue
+        if original["levels_completed"] != before["levels_completed"] or before.get("full_reset"):
+            continue
+        if group["observations"][0][0] != observation[0]:
+            continue
+        is_selected = returning is not None and returning["origin"] == group["origin"]
+        prior = group.setdefault("revisits", [])
+        if is_selected:
+            assert returning["group"] == group["origin"] and returning["action"] == action
+            assert returning["ordinal"] == len(prior) + 1, "wrong revisit ordinal"
+            matched = True
+        prior.append(event_id)
+        group.setdefault("revisit_observations", []).append(observation)
+        history = group.get("history_test")
+        if history is None:
+            responses = {v for k,v in group["observations"] + group["revisit_observations"] if k == observation[0]}
+            group["return_question"] = len(responses) > 1
+        elif is_selected and returning.get("forecast"):
+            forecast = returning["forecast"]
+            values = history["values"]
+            assert forecast["definition"] == history["definition"] and values[forecast["cell"]] == forecast["expected"]
+            if response_key(observation[1]) == forecast["expected"]:
+                history["heldout"].add(forecast["cell"])
+                group["return_question"] = history["heldout"] != values.keys()
+            else:
+                group.pop("history_test")
+    assert returning is None or matched, "revisit without an open comparable group"
+    return matched
+
+
+def bind_observed_history(groups, feedback, observations):
+    for proof in (feedback or {}).get("confirmation_history", []):
+        group = next(g for g in groups if g["origin"] == proof["origin"])
+        sources = {group["origin"], *group["confirmations"], *group.get("revisits", [])}
+        assert group.get("return_question") and all(s["event"] in sources for s in proof["samples"])
+        values = {s["cell"]: response_key(observations[s["event"]][1]) for s in proof["samples"]}
+        assert len(values) == len(proof["samples"]) and len(set(values.values())) > 1
+        group["history_test"] = {"values": values, "definition": proof["definition"], "heldout": set()}
 
 
 def next_question(observations):
@@ -116,6 +172,7 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
         raise AssertionError("duplicate public event")
     command_by_id = {command["command_id"]: command for command in commands}
     groups = []
+    observations = {}
     pending = None
     last_event = None
     for row in rows:
@@ -131,6 +188,8 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
             if pending is not None:
                 pending["status"] = "interrupted"
                 pending["reason"] = "reset"
+                if policy_version == 2:
+                    pending["return_question"] = next_question(pending["observations"])
                 pending = None
             last_event = event_id
             continue
@@ -152,19 +211,19 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
         stop = boundary(before, after)
         visible_change = changed(before, after)
         observation = independent_observation(before, after) if policy_version == 2 else None
+        if policy_version == 2:
+            observations[event_id] = observation
         if policy_version == 2 and pending is not None and not selected:
             offers = decision.get("task_arbitration", {}).get("candidates", [])
             repeat = [p for p in offers if p["source"] == "repeat_confirmation" and p["action"] == pending["action"]]
             assert repeat and action != pending["action"], "lost or ignored ready confirmation"
             pending["status"] = "interrupted"
             pending["reason"] = "intervening_public_event"
+            pending["return_question"] = next_question(pending["observations"])
             pending = None
-        if policy_version == 2 and selected and selected.get("mode") == "revisit":
-            group = next(g for g in groups if g["origin"] == selected["origin"])
-            assert selected["action"] == action == group["action"] and selected["before_ref"] == before_ref
-            assert observation[0] == group["observations"][0][0], "non-comparable revisit"
-            assert selected["ordinal"] == 1 + len(group.setdefault("revisits", []))
-            group["revisits"].append(event_id)
+        if policy_version == 2 and settle_returns(groups, before, action, event_id, observation, selected, by_event):
+            assert selected["before_ref"] == before_ref
+            bind_observed_history(groups, row.get("relation_feedback"), observations)
             last_event = event_id
             continue
         if pending is not None:
@@ -189,11 +248,16 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
             # Even an unchanged first confirmation consumes exactly one receipt.
             if (len(pending["confirmations"]) == 2 if policy_version == 1 else
                     next_question(pending["observations"]) is None):
+                if policy_version == 2:
+                    pending["return_question"] = any(k == observation[0] and v != observation[1]
+                                                     for k,v in pending["observations"][:-1])
                 pending["status"] = "completed"
                 pending = None
             elif stop is not None or not legal(action, after):
                 pending["status"] = "interrupted"
                 pending["reason"] = stop or "action_unavailable"
+                if policy_version == 2:
+                    pending["return_question"] = next_question(pending["observations"])
                 pending = None
         else:
             assert selected is None, "confirmation without an outstanding group"
@@ -215,8 +279,12 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
                 if stop is not None or not legal(action, after):
                     group["status"] = "interrupted"
                     group["reason"] = stop or "action_unavailable"
+                    if policy_version == 2:
+                        group["return_question"] = next_question(group["observations"])
                 else:
                     pending = group
+        if policy_version == 2:
+            bind_observed_history(groups, row.get("relation_feedback"), observations)
         last_event = event_id
 
     unknown = sorted(
@@ -243,7 +311,8 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
     if require_complete:
         assert not any(group["status"] in ("pending", "outcome_unknown") for group in groups), "capture ends before confirmation completes"
     for group in groups:
-        group.pop("observations", None)
+        for key in ("observations", "revisit_observations", "return_question", "history_test"):
+            group.pop(key, None)
     return {
         "groups": groups,
         "ordinary_events": sum(row["event"]["action"]["id"] != 0 for row in rows),
@@ -260,7 +329,9 @@ def audit(public, *, require_complete=False):
         raw = (public / "blobs" / event["response_blob"]).read_bytes()
         assert sha256(raw).hexdigest() == event["response_blob"], "receipt hash mismatch"
         decision_path = public / "decisions" / (event["command_ref"] + ".json")
+        checks = public / "checks" / (event["command_ref"] + ".json")
         rows.append({
+            "relation_feedback": read(checks).get("public_relation_feedback") if checks.is_file() else None,
             "event": event,
             "response": json.loads(raw),
             "decision": read(decision_path) if decision_path.exists() else {},

@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -245,19 +246,20 @@ def configure_plan(run_dir, name, url, ops, template):
 
 def run_julia(root, runtime, *args):
     cmd = julia_command(root, runtime, root / "tests/julia/protocol_driver.jl", *args)
-    result = subprocess.run(
-        cmd, env=julia_environment(runtime), capture_output=True, text=True
-    )
-    return result
+    cmd[1:1] = ["--compile=min", "-O0", "--compiled-modules=existing"]
+    return subprocess.run(cmd, env=julia_environment(runtime), capture_output=True, text=True)
 
 
 def crash_checks(root, runtime, run_dir, contracts, template):
-    for label, stage, mode in (
+    cases = (
         ("confirmed", "confirmed", "normal"),
         ("receipt", "receipt", "normal"),
         ("sent", "sent", "normal"),
         ("error-receipt", "receipt", "after_400"),
-    ):
+    )
+
+    def check_case(case_spec):
+        label, stage, mode = case_spec
         key = f"P07-{label}"
         with FaultStub(run_dir / "private" / key, mode) as stub:
             sent_ops = [*STANDARD, action(1, crash_at=stage)]
@@ -294,6 +296,10 @@ def crash_checks(root, runtime, run_dir, contracts, template):
             assert recoveries[0]["through_event"] == recoveries[1]["through_event"]
             write_json(run_dir / "private" / key / "trace.json", after.trace)
             write_json(public / "recovery.json", recoveries)
+
+    # Each fault has its own port, transaction store and two fresh recovery processes.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(check_case, cases))
 
 
 def main(config, run_dir):
