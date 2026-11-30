@@ -426,6 +426,20 @@ function local_output_observed(output,effect;phase=output.frame_after)
     return isdisjoint(required,output.residual)
 end
 
+"""Compile confirmed endpoint writes and retain every omitted write as a
+residual that later code must check against its own required inputs."""
+function local_effect_slice(output)
+    accepted = filter(e->local_output_observed(output,e),output.effects)
+    length(accepted) == length(output.effects) && return output
+    pending = Set(output.residual)
+    for e in output.effects
+        e in accepted || union!(pending,e.changed)
+    end
+    return PublicEffects(output.event_id,output.before_id,output.action,output.frame_before,
+        output.frame_after,accepted,sort!(collect(pending)),output.alternatives,output.public_delta,
+        false,output.candidate_roles,output.live_meters,output.uncertain_meters)
+end
+
 function local_query_observation(output,effect,phase=output.frame_after)
     local_output_observed(output,effect;phase) || return nothing
     if haskey(output.public_delta,"phase_outputs")
@@ -598,8 +612,11 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             dispositions[output.event_id] = isempty(output.alternatives) ? "no_supported_effect" : "unresolved"
             continue
         end
-        if scene_translation_unresolved(output)
-            dispositions[output.event_id] = "ambiguous_scene_transform"
+        raw = output
+        output = local_effect_slice(raw)
+        if isempty(output.effects)
+            dispositions[raw.event_id] = scene_translation_unresolved(raw) ?
+                "ambiguous_scene_transform" : "unresolved_effect_queries"
             continue
         end
         interfaces = observed_effect_interfaces(output)
@@ -670,7 +687,9 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         push!(compiled, (output=output, roles=role_slots))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
-            Dict("catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
+            Dict("qualified_queries"=>local_effect_key.(output.effects),
+                "omitted_queries"=>[local_effect_key(e) for e in raw.effects if e ∉ output.effects],
+                "catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
                 "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,
                 "effect_schemas"=>unique(compiled_schema),
                 "schema_definitions"=>[Dict("ref"=>s.ref,"pattern"=>render_term(s.pattern),"sorts"=>s.sorts,

@@ -147,7 +147,7 @@ function bind_confirmation_history!(state,definition,samples)
     return changed
 end
 
-function settle_revisits!(state,before,action,observation;selected=nothing)
+function settle_revisits!(state,before,action,observation;selected=nothing,store=nothing)
     for group in values(state.groups)
         isnothing(group.revisit) && continue
         origin = first(group.observations)
@@ -170,11 +170,12 @@ function settle_revisits!(state,before,action,observation;selected=nothing)
                 group.revisit = :distinguish_history_response
             end
         end
+        isnothing(store) || persist_effect_confirmation!(store,effect_confirmation_record(group))
     end
 end
 
 function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false,
-                                      history=[before.observation.action["id"]])
+                                      history=[before.observation.action["id"]],store=nothing)
     event = after.event["event_id"]
     if haskey(state.seen,event)
         origin = state.seen[event]
@@ -198,7 +199,7 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
         selected.before_ref == prior && group.action == action && !isnothing(group.revisit) &&
             first(group.observations).before_digest == before_digest || error("Revisit lacks its declared conditions")
     end
-    settle_revisits!(state,before.observation,action,observation;selected)
+    settle_revisits!(state,before.observation,action,observation;selected,store)
     if revisit
         state.seen[event] = selected.group
         return effect_confirmation_record(state.groups[selected.group])

@@ -9,34 +9,48 @@ function relational_factors(objects,attributes,incidence,seeds)
     domains = collect(objects)
     vocabulary = collect(attributes)
     allunique(domains) && allunique(vocabulary) || throw(ArgumentError("Repeated factor binding"))
+    position = Dict(value=>i for (i,value) in enumerate(domains))
     known = Dict(attribute=>BitSet() for attribute in vocabulary)
     excluded = Dict(attribute=>BitSet() for attribute in vocabulary)
     for ((object,attribute),truth) in incidence
-        object in eachindex(domains) && haskey(known,attribute) ||
+        haskey(position,object) && haskey(known,attribute) && truth isa Truth ||
             throw(ArgumentError("Factor incidence escaped its declared domain"))
-        truth == proven && push!(known[attribute],object)
-        truth == disproven && push!(excluded[attribute],object)
+        truth == proven && push!(known[attribute],position[object])
+        truth == disproven && push!(excluded[attribute],position[object])
     end
     factors = NamedTuple[]
+    concepts = NamedTuple[]
     covered = Set{Tuple{Int,eltype(vocabulary)}}()
     for seed in seeds
-        extent = BitSet(seed)
-        all(index->index in eachindex(domains),extent) || throw(ArgumentError("Unknown seed object"))
+        positions = [get(position,item,0) for item in seed]
+        any(iszero,positions) && throw(ArgumentError("Unknown seed object"))
+        extent = BitSet(positions)
         isempty(extent) && continue
         intent = [attribute for attribute in vocabulary if issubset(extent,known[attribute])]
         isempty(intent) && continue
         closed = reduce(intersect,(known[attribute] for attribute in intent))
-        length(closed) * length(intent) > length(closed) + length(intent) || continue
         possible = setdiff(BitSet(eachindex(domains)),
             reduce(union,(excluded[attribute] for attribute in intent)))
-        factor = (;extent=collect(closed),intent,possible=collect(possible))
-        factor in factors && continue
+        factor = (;extent=domains[collect(closed)],intent,possible=domains[collect(possible)])
+        factor in concepts && continue
+        push!(concepts,factor)
+        # This inequality is the cost of physically encoding a rectangle.
+        # Even a one-object concept is an executable candidate for a guard.
+        length(closed) * length(intent) > length(closed) + length(intent) || continue
         union!(covered,((object,attribute) for object in closed for attribute in intent))
         push!(factors,factor)
     end
-    residual = sort!([(object,attribute) for attribute in vocabulary for object in known[attribute]
+    residual = sort!([(domains[object],attribute) for attribute in vocabulary for object in known[attribute]
         if (object,attribute) ∉ covered];by=repr)
-    return (;factors,residual)
+    negative = Set((domains[i],attribute) for attribute in vocabulary for i in excluded[attribute])
+    return (;factors,concepts,residual,negative,objects=domains,attributes=vocabulary)
+end
+
+function factor_incidence(view,object,attribute)
+    (object in view.objects && attribute in view.attributes) || throw(ArgumentError("Factor query escaped its domain"))
+    (object,attribute) in view.negative && return disproven
+    (object,attribute) in view.residual && return proven
+    return any(f->object in f.extent && attribute in f.intent,view.factors) ? proven : unknown_truth
 end
 
 struct RelationPredicate <: MotionPredicate
@@ -247,11 +261,9 @@ function relation_truth(program, signature, observed, connectivity; library=[])
     return (; verdict,witness)
 end
 
-function construct_relation(examples;index=AssociationIndex())
+function construct_relation(examples;index=AssociationIndex(),registered=false)
     isempty(examples) && return nothing
-    for example in examples
-        index_association!(index,example)
-    end
+    registered || foreach(example->index_association!(index,example),examples)
     for (axis,domain) in keys(index.orders.domains)
         close_order_domain!(index.orders,axis,domain)
     end
@@ -263,10 +275,17 @@ function construct_relation(examples;index=AssociationIndex())
     signature = Dict{String,Any}("schema_version"=>3,"signature_id"=>"observed-guard-v1",
         "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
     candidates = []
-    function test_candidate(connectivity,pigment;neighbor_count=nothing,depth=1)
+    generated_by = Dict{String,Set{String}}()
+    closures = NamedTuple[]
+    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1)
         query = depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count)
         term = render_term(query.term)
+        if haskey(generated_by,term)
+            push!(generated_by[term],generator)
+            return
+        end
+        generated_by[term] = Set([generator])
         judged = [relation_truth(term,signature,observed,connectivity) for observed in contexts]
         all(result.verdict == example.verdict for (result,example) in zip(judged,recalled)) || return
         entry = relation_definition(term,signature)
@@ -277,26 +296,39 @@ function construct_relation(examples;index=AssociationIndex())
         any(isnothing,counts) && continue
         positive = findall(r->r.verdict==proven,recalled)
         negative = findall(r->r.verdict==disproven,recalled)
+        incidence = Dict((i,c)=>(counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
+        seeds = Iterators.flatten(((positive,),([i] for i in positive)))
+        view = relational_factors(eachindex(counts),0:15,incidence,seeds)
+        for concept in view.concepts
+            length(concept.intent)>1 && issubset(positive,concept.extent) && isdisjoint(negative,concept.extent) || continue
+            test_candidate(connectivity,Tuple(concept.intent);generator="incidence_closure")
+            push!(closures,(;connectivity,intent=concept.intent,
+                observed=[recalled[i].sample.event_id for i in concept.extent],
+                possible=[recalled[i].sample.event_id for i in concept.possible],
+                bindings=[(;event=recalled[i].sample.event_id,before=recalled[i].sample.before_id,
+                    port=association_port(recalled[i]),role=contexts[i].subjects[connectivity]) for i in concept.extent]))
+        end
         for pigment in 0:15
             values = [row[pigment+1] for row in counts]
             if all(i->values[i]>0,positive) && all(i->iszero(values[i]),negative)
-                test_candidate(connectivity,pigment)
+                test_candidate(connectivity,pigment;generator="positive_incidence")
             end
             length(unique(values[positive]))==1 || continue
             n = first(values[positive])
-            all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n)
+            all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n,generator="distinct_count")
         end
         for pigments in pigment_conjunctions(counts,recalled)
-            length(pigments)>1 && test_candidate(connectivity,pigments)
+            length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
         end
     end
     if isempty(candidates) && any(row->row.verdict == disproven,recalled)
         for connectivity in (4,8), path in invent_path_conditions(contexts,recalled,connectivity)
-            test_candidate(connectivity,path.pigment;depth=path.depth)
+            test_candidate(connectivity,path.pigment;depth=path.depth,generator="invented_path")
         end
     end
     isempty(candidates) && return nothing
     certificate = Dict("kind"=>"constructed-query",
+        "closed_intensions"=>closures,
         "recalled_events"=>unique([event.sample.event_id for event in recalled]),
         "precise_ports"=>[association_port(event) for event in recalled],
         "comparison"=>[Dict("event_ref"=>entry.sample.event_id,"before_ref"=>entry.sample.before_id,
@@ -304,7 +336,8 @@ function construct_relation(examples;index=AssociationIndex())
             "dag"=>contexts[i].context.witnesses) for (i,entry) in enumerate(recalled)],
         "candidates"=>[begin
             certificate = Dict("program"=>candidate.term,"entry"=>candidate.entry,
-                "connectivity"=>candidate.connectivity,"path_length"=>candidate.depth)
+                "connectivity"=>candidate.connectivity,"path_length"=>candidate.depth,
+                "generators"=>sort!(collect(generated_by[candidate.term])))
             if candidate.pigment isa Tuple
                 certificate["pigments"] = collect(candidate.pigment)
             else
@@ -349,15 +382,18 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         # identical examples. Each grounded result stays in its own public frame.
         key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs))
         old = get(observed.predictions,key,nothing)
-        if !isnothing(old) && all(read->relation_read_current(read,observed.context),old.reads)
+        check = isnothing(old) ? nothing : @timed all(read->relation_read_current(read,observed.context),old.reads)
+        if !isnothing(check) && check.value
             reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
             append!(reads,[semantic_hash([r.name,r.pattern,r.digest]) for r in old.reads])
             use = compression_choice(:semantic,ref,reads,direct,()->old.answer,(a,b)->a==b;
-                consumer="relation-predicate-prediction")
+                consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_allocated=old.setup_allocated,
+                lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             return ref=>use.value
         end
         answer = direct()
-        observed.predictions[key] = (;answer,reads=collect(values(observed.context.reads)))
+        saved = @timed collect(values(observed.context.reads))
+        observed.predictions[key] = (;answer,reads=saved.value,setup_ns=compression_ns(saved),setup_allocated=saved.bytes)
         return ref=>answer
     end)
 end

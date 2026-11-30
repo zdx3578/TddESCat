@@ -102,6 +102,34 @@ end
 click_descriptor(binding) = Dict("kind"=>"ClickBinding",
     "layout"=>Dict("view"=>"target-support-grid","denominator"=>binding.denominator))
 
+# The command reads a component in the predecessor frame. Its causal output
+# may be elsewhere, or may be a scalar with no component output at all.
+function recorded_program_click(step)
+    action = step["action"]
+    action["id"] == 6 && haskey(action,"x") && haskey(action,"y") || return nothing
+    point = (action["x"],action["y"])
+    legacy = !haskey(step,"command_role")
+    support = if legacy
+        # The old selection producer required the exact pre-action hit to
+        # equal its selected output. No other old effect proves a command hit.
+        selected = filter(e->e["family"] == "selection",step["effects"])
+        length(selected) == 1 && Tuple(only(selected)["values"]) == point || return nothing
+        only(selected)["after"]
+    else
+        witness = step["command_role"]
+        !isnothing(witness) && witness["before_ref"] == step["before_ref"] || return nothing
+        witness["support"]
+    end
+    any(c->(c[1],c[2]) == point,support) || return nothing
+    grid = support_grid(support)
+    click = relative_click(point,anchor(support),grid.unit)
+    contract = Dict("view"=>legacy ? "selection-witness" : "public-component-before",
+        "geometry"=>semantic_hash([(x,y) for (x,y,_) in grid.canonical]),
+        "appearance"=>legacy ? nothing : semantic_hash(grid.canonical),
+        "offset"=>collect(click.offset),"denominator"=>click.denominator)
+    return (;support,contract)
+end
+
 function step_effect_contract(family,values,after)
     descriptor = Dict{String,Any}("family"=>string(family),
         "before_sort"=>effect_sort(family,false),"after_sort"=>effect_sort(family,true))
@@ -118,26 +146,32 @@ function step_effect_contract(family,values,after)
     return (;descriptor,sorts=fill(sort,length(values)),args=[Literal(sort,value) for value in values])
 end
 
-function measured_sequence_step!(signature,slots,positions,output,action,offset,ports)
+function measured_sequence_step!(signature,slots,positions,output,action,offset,ports,command)
     contracts = [step_effect_contract(effect.family,effect.values,effect.after) for effect in output.effects]
     layout = Dict("encoding"=>"bound-effects-v1","input_ports"=>ports,"output_ports"=>ports,
         "effects"=>[item.descriptor for item in contracts])
     role_slots = [(add_sequence_slot!(slots,positions,effect_sort(effect.family,false),"before",offset,i).index,
         add_sequence_slot!(slots,positions,effect_sort(effect.family,true),"after",offset,i).index)
         for (i,effect) in enumerate(output.effects)]
-    sort = program_sort!(signature,ports,ports)
+    inputs = isnothing(command) ? ports : [ports;"command-target"]
+    layout["input_ports"] = inputs
+    isnothing(command) || (layout["command_role"] = command.contract)
+    sort = program_sort!(signature,inputs,ports)
     parameters = reduce(vcat,(item.sorts for item in contracts);init=String[])
-    op = semantic_operator!(signature,["Integer";parameters],sort,
-        Dict("kind"=>"Step","layout"=>layout);version="sequence-operators-v2")
+    command_slot = isnothing(command) ? nothing : add_sequence_slot!(slots,positions,"RoleBefore","before",offset,-1)
+    head = isnothing(command) ? ["Integer"] : ["Integer","RoleBefore"]
+    op = semantic_operator!(signature,[head;parameters],sort,
+        Dict("kind"=>"Step","layout"=>layout);version=isnothing(command) ? "sequence-operators-v2" : "sequence-operators-v3")
     args = reduce(vcat,(item.args for item in contracts);init=Literal[])
-    return (;term=Call(op,Literal("Integer",action["id"]),args...),sort,output,
-        input_ports=ports,output_ports=ports,role_slots,first_step=offset,last_step=offset)
+    args = isnothing(command_slot) ? args : ConceptTerm[command_slot;args]
+    return (;term=Call(op,Literal("Integer",action["id"]),args...),sort,output,command_slot,
+        input_ports=inputs,output_ports=ports,role_slots,first_step=offset,last_step=offset)
 end
 
-function sequence_step!(signature, slots, positions, output, action, offset)
+function sequence_step!(signature, slots, positions, output, action, offset, command=nothing)
     ports = [string(effect.family) for effect in output.effects]
     if :measurement in (effect.family for effect in output.effects)
-        return measured_sequence_step!(signature,slots,positions,output,action,offset,ports)
+        return measured_sequence_step!(signature,slots,positions,output,action,offset,ports,command)
     end
     before = add_sequence_slot!(slots,positions,"SceneBefore","before",offset)
     after = add_sequence_slot!(slots,positions,"SceneAfter","after",offset)
@@ -163,13 +197,19 @@ function sequence_step!(signature, slots, positions, output, action, offset)
         end
         push!(effects,term)
     end
-    sort = program_sort!(signature,ports,ports)
-    layout = Dict("input_ports"=>ports,"output_ports"=>ports,"click_binding"=>
-        action["id"] == 6 ? "target-support-grid" : nothing)
-    op = semantic_operator!(signature,["Integer",pre.sort,"Relation",post.sort],sort,
-        Dict("kind"=>"Step","layout"=>layout);version="sequence-operators-v1")
-    return (; term=Call(op,action_term,pre.term,compose_effects(effects),post.term),sort, output,
-        input_ports=ports,output_ports=ports,role_slots,first_step=offset,last_step=offset)
+    inputs = isnothing(command) ? ports : [ports;"command-target"]
+    sort = program_sort!(signature,inputs,ports)
+    layout = Dict{String,Any}("input_ports"=>inputs,"output_ports"=>ports,"click_binding"=>
+        "selection" in ports ? "target-support-grid" : nothing)
+    command_slot = isnothing(command) ? nothing : add_sequence_slot!(slots,positions,"RoleBefore","before",offset,-1)
+    isnothing(command) || (layout["command_role"] = command.contract)
+    parameters = isnothing(command) ? ["Integer"] : ["Integer","RoleBefore"]
+    op = semantic_operator!(signature,[parameters;pre.sort;"Relation";post.sort],sort,
+        Dict("kind"=>"Step","layout"=>layout);version=isnothing(command) ? "sequence-operators-v1" : "sequence-operators-v3")
+    args = ConceptTerm[pre.term,compose_effects(effects),post.term]
+    isnothing(command_slot) || pushfirst!(args,command_slot)
+    return (;term=Call(op,action_term,args...),sort,output,command_slot,
+        input_ports=inputs,output_ports=ports,role_slots,first_step=offset,last_step=offset)
 end
 
 """Check shared roles as one boundary, including a partition or union of supports."""
@@ -211,7 +251,13 @@ function program_interfaces_match(pairs,outgoing,incoming)
     return true
 end
 
-function shared_sequence_ports(left,right)
+function match_command_interface(pairs,outgoing,support,index)
+    links = [(i,0) for (i,j) in pairs if j == index]
+    isempty(links) && return true
+    return !isnothing(support) && program_interfaces_match(links,outgoing,[support])
+end
+
+function shared_sequence_ports(left,right,command=nothing)
     outputs = [observed_port(e,true) for e in left.effects]
     inputs = [observed_port(e,false) for e in right.effects]
     pairs = Tuple{Int,Int}[]
@@ -224,18 +270,45 @@ function shared_sequence_ports(left,right)
         end
         push!(pairs,(i-1,j-1))
     end
-    return program_interfaces_match(pairs,outputs,inputs) ? pairs : nothing
+    program_interfaces_match(pairs,outputs,inputs) || return nothing
+    if !isnothing(command)
+        index = length(inputs)
+        for (i,source) in enumerate(left.effects)
+            source.family in (:measurement,:count) && continue
+            isdisjoint(outputs[i],command.support) || push!(pairs,(i-1,index))
+        end
+        # A command and an effect input can coincide. Check both against
+        # the same outgoing assignment without treating the alias as a split.
+        match_command_interface(pairs,outputs,command.support,index) || return nothing
+    end
+    return pairs
 end
 
-function suffix_reads_residual(previous,effect)
-    isempty(previous.residual) && return false
-    effect.family == :count && return true
-    if effect.family == :measurement
-        box = effect.context.binding.face.box
-        return any(((x,y),)->box.x-1 <= x <= box.x+box.width &&
-            box.y-1 <= y <= box.y+box.height,previous.residual)
+function unresolved_sequence_reads(origins,effects,command)
+    isempty(origins) && return String[]
+    refs = Set{String}()
+    for effect in effects
+        if effect.family == :count
+            union!(refs,values(origins))
+        elseif effect.family == :measurement
+            box = effect.context.binding.face.box
+            for ((x,y),ref) in origins
+                box.x-1 <= x <= box.x+box.width && box.y-1 <= y <= box.y+box.height && push!(refs,ref)
+            end
+        else
+            for (x,y,_) in effect.before
+                haskey(origins,(x,y)) && push!(refs,origins[(x,y)])
+            end
+        end
     end
-    return !isdisjoint(previous.residual,effect_points(effect.before))
+    if !isnothing(command)
+        # Four-neighbor component membership also reads its boundary.
+        for (x,y,_) in command.support, delta in ((0,0),(1,0),(-1,0),(0,1),(0,-1))
+            point = (x+delta[1],y+delta[2])
+            haskey(origins,point) && push!(refs,origins[point])
+        end
+    end
+    return sort!(collect(refs))
 end
 
 function sequence_effect_record(effect)
@@ -263,19 +336,30 @@ function sequence_term!(signature, steps, shared, lo=firstindex(steps), hi=lasti
         output_ports=right.output_ports,first_step=left.first_step,last_step=right.last_step)
 end
 
-function program_shape_facts(frame)
-    return sort!(unique([semantic_hash(shape_template(g)) for g in public_components(frame)]))
+function program_shape_facts(frame;groups=public_components(frame))
+    return sort!(unique(semantic_hash(shape_template(g)) for g in groups))
 end
 
+template_holds(c,facts) = (c.template in facts) == c.present
+
 function sequence_evidence(before,after,result)
-    return Dict("before_ref"=>before.event["event_id"],"event_ref"=>after.event["event_id"],
+    frame = last(before.observation.frames)
+    groups = public_components(frame)
+    row = Dict{String,Any}("before_ref"=>before.event["event_id"],"event_ref"=>after.event["event_id"],
         "response_blob"=>after.event["response_blob"],"action"=>after.observation.action,
         "frame_count"=>length(after.observation.frames),"read_cutoff"=>after.event["sequence"],
         "before_frame"=>result.frame_before,"after_frame"=>result.frame_after,
         "level"=>before.observation.levels_completed,"action_domain"=>before.observation.available_actions,
-        "interface_inputs"=>program_shape_facts(last(before.observation.frames)),
+        "interface_inputs"=>program_shape_facts(frame;groups),
         "effects"=>sequence_effect_record.(result.effects),"unexplained"=>result.residual,
         "public_changes"=>result.public_delta,"alternatives"=>result.alternatives)
+    if result.action["id"] == 6
+        point = (result.action["x"],result.action["y"])
+        hits = filter(g->any(c->(c[1],c[2]) == point,g),groups)
+        row["command_role"] = length(hits) == 1 ? Dict("before_ref"=>row["before_ref"],
+            "response_blob"=>before.event["response_blob"],"support"=>only(hits)) : nothing
+    end
+    return row
 end
 
 function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffects}(),
@@ -290,23 +374,26 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
         append!(boundaries,chained.boundaries)
         for segment in chained.segments
             ready = []
+            residual_sources = Dict{Pixel,String}()
+            has_click = false
             for (before,after) in segment
                 result = observations[after.event["event_id"]]
                 raw = sequence_evidence(before,after,result)
-                slice = filter(effect -> local_output_observed(result,effect),result.effects)
-                if !isempty(result.residual) || length(slice) < length(result.effects)
+                slice = local_effect_slice(result)
+                if !isempty(slice.residual) || length(slice.effects) < length(result.effects)
                     push!(obligations,merge(raw,Dict("reason"=>"unresolved_outside_verified_outputs")))
                 end
-                if length(slice) != length(result.effects)
-                    result = PublicEffects(result.event_id,result.before_id,result.action,result.frame_before,
-                        result.frame_after,slice,result.residual,result.alternatives,result.public_delta,
-                        result.complete,result.candidate_roles,result.live_meters,result.uncertain_meters)
-                    raw = sequence_evidence(before,after,result)
+                if slice !== result
+                    result = slice
+                    raw = merge(raw,Dict("effects"=>sequence_effect_record.(result.effects),
+                        "unexplained"=>result.residual))
                 end
-                if isempty(result.effects) ||
-                        (result.action["id"] == 6 && !any(effect->effect.family == :selection,result.effects))
+                command = recorded_program_click(raw)
+                if isempty(result.effects) || (result.action["id"] == 6 && isnothing(command))
                     isempty(ready) || push!(partitions,ready)
                     ready = []
+                    empty!(residual_sources)
+                    has_click = false
                     push!(obligations,merge(raw,Dict("reason"=>"step_effect_or_binding_unresolved")))
                     continue
                 end
@@ -315,18 +402,36 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                 end
                 if !isempty(ready)
                     prior = last(ready).result
-                    reason = if any(e->suffix_reads_residual(prior,e),result.effects)
+                    # Ordinary-only intervals keep their existing immediate
+                    # effect interface. A click can read an older unresolved
+                    # component or introduce one for a subsequent action.
+                    with_command = has_click || !isnothing(command)
+                    sources = with_command ? residual_sources : Dict(p=>prior.event_id for p in prior.residual)
+                    dependencies = unresolved_sequence_reads(sources,result.effects,command)
+                    reason = if !isempty(dependencies)
                         "suffix_read_unresolved"
-                    elseif isnothing(shared_sequence_ports(prior,result))
+                    elseif isnothing(shared_sequence_ports(prior,result,command))
+                        push!(dependencies,prior.event_id)
                         "ambiguous_shared_role"
                     end
                     if !isnothing(reason)
                         push!(partitions,ready)
                         ready = []
-                        push!(obligations,merge(raw,Dict("reason"=>reason,"dependency_event"=>prior.event_id)))
+                        empty!(residual_sources)
+                        has_click = false
+                        obligation = merge(raw,Dict("reason"=>reason,"dependency_event"=>first(dependencies)))
+                        with_command && (obligation["dependency_events"]=dependencies)
+                        push!(obligations,obligation)
                     end
                 end
-                push!(ready,(; before,after,result,raw))
+                for effect in result.effects, point in effect.changed
+                    delete!(residual_sources,point)
+                end
+                for point in result.residual
+                    residual_sources[point] = result.event_id
+                end
+                has_click |= !isnothing(command)
+                push!(ready,(; before,after,result,raw,command))
             end
             if (include_open || segment !== chained.pending) && !isempty(ready)
                 push!(partitions,ready)
@@ -345,8 +450,8 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
             push!(obligations,merge(only(rows).raw,Dict("reason"=>"no_verified_neighbor")))
             continue
         end
-        share = [shared_sequence_ports(rows[i].result,rows[i+1].result) for i in 1:length(rows)-1]
-        steps = [sequence_step!(signature,slot_context,positions,row.result,row.after.observation.action,i)
+        share = [shared_sequence_ports(rows[i].result,rows[i+1].result,rows[i+1].command) for i in 1:length(rows)-1]
+        steps = [sequence_step!(signature,slot_context,positions,row.result,row.after.observation.action,i,row.command)
             for (i,row) in enumerate(rows)]
         syntax = sequence_term!(signature,steps,share)
         text = render_term(syntax.term)
@@ -360,7 +465,8 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
             row = rows[lo]
             push!(origins,Dict("program_index"=>index,"expression_path"=>path,
                 "occurrence_id"=>"program-occ-" * join([index;path],"."),
-                "event_ref"=>row.raw["event_ref"],"interpretation_ref"=>"sequence-evidence-v1",
+                "event_ref"=>row.raw["event_ref"],
+                "interpretation_ref"=>isnothing(row.command) ? "sequence-evidence-v1" : "sequence-evidence-v2",
                 "slot_bindings_ref"=>scope_ref,"support_ref"=>row.raw["before_ref"]))
             term isa Call || return
             if lo == hi
@@ -374,10 +480,14 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
             end
         end
         trace(syntax.term,Int[],1,length(steps))
-        push!(scopes,Dict("scope_ref"=>scope_ref,"events"=>ids,"steps"=>[row.raw for row in rows],
+        scope = Dict{String,Any}("scope_ref"=>scope_ref,"events"=>ids,"steps"=>[row.raw for row in rows],
             "shared"=>share,"role_slots"=>[step.role_slots for step in steps],
             "program_sort"=>syntax.sort,"covered_interval"=>[1,length(steps)],
-            "candidate_intervals"=>length(steps)*(length(steps)+1)÷2))
+            "candidate_intervals"=>length(steps)*(length(steps)+1)÷2)
+        if any(s->!isnothing(s.command_slot),steps)
+            scope["command_slots"] = [isnothing(s.command_slot) ? nothing : s.command_slot.index for s in steps]
+        end
+        push!(scopes,scope)
     end
     return (; signature,programs,origins,slots=slot_context,scopes,obligations,boundaries,
         confirmed_program_actions=length(independent))

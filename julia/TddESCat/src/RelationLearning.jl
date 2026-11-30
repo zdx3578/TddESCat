@@ -1,6 +1,8 @@
 function selected_relation_corpus(predicate)
     comparisons = predicate.certificate["comparison"]
-    count(row->row["verdict"] == "proven",comparisons) >= 2 || return nothing
+    # A single intervention may supply recurring typed subexpressions at
+    # different source locations. Only the worker determines their net gain.
+    (isempty(comparisons) || isempty(predicate.programs)) && return nothing
     signature = deepcopy(predicate.signature)
     registry,_ = registry_from(signature,[])
     slots = [Dict("index"=>i-1,"sort"=>"SceneBefore","time_role"=>"before","role_constraints"=>[])
@@ -103,17 +105,31 @@ function collect_relation_learning!(knowledge,store,prepared,status)
         checked = read_stitch_rounds(joinpath(job,"input"),joinpath(job,"output"))
         checked.text == corpus.programs || error("Relation corpus changed since freeze")
         final = isempty(checked.verified) ? nothing : last(checked.verified)
-        roots = isnothing(final) ? [] : [c for c in final["calls"] if c["program_index"] in corpus.roots && isempty(c["call_path"])]
+        roots = isnothing(final) ? [] : [c for c in final["calls"] if c["program_index"] in corpus.roots]
         if isempty(roots)
-            knowledge.relation_publications[key] = nothing
-            "no_reusable_relation_root"
+            exhausted = !isnothing(checked.summary) && checked.summary["fixed_point"] &&
+                !isnothing(final) && final["round_outcome"]=="no_positive_gain"
+            exhausted && (knowledge.relation_publications[key] = nothing)
+            exhausted ? "no_reusable_relation_root" : "relation_search_pending"
         else
-            id = publish_stitch!(directory,checked;current_evidence=snapshot)
+            function usable(candidate)
+                source = get(current_relation_predicates(knowledge),key,nothing)
+                isnothing(source) && return false
+                corpus.programs==candidate.bundle["source_programs"] || return false
+                registry_from(published_signature(candidate),candidate.snapshot.entries)
+                return source.certificate_sha==key
+            end
+            id = publish_stitch!(directory,checked;current_evidence=snapshot,validate_consumer=usable)
+            if isnothing(id)
+                atomic_json(joinpath(job,"assessment.json"),Dict("result"=>"source_revised",
+                    "publication"=>nothing,"status"=>status))
+                return nothing
+            end
             released = read_published_stitch(directory;publication=id)
             bundle = released.bundle
             calls = [c for c in bundle["calls"] if c["program_index"] in corpus.roots]
             knowledge.relation_publications[key] = (programs=String[bundle["rewritten_programs"][i+1] for i in corpus.roots],
-                signature=bundle["signature"],library=released.snapshot.entries,
+                signature=published_signature(released),library=released.snapshot.entries,
                 definitions=unique(String[c["definition_ref"] for c in calls]))
             merge!(knowledge.definition_depths,bundle["definition_depths"])
             activate_relation_publications!(knowledge)
@@ -131,5 +147,6 @@ function train_prior_relations!(knowledge,config,store,repo_root)
         status = wait_worker(prepared.job,store_path(store))
         collect_relation_learning!(knowledge,store,prepared,status)
         status["code"] == 0 || return
+        haskey(knowledge.relation_publications,prepared.key) || return
     end
 end

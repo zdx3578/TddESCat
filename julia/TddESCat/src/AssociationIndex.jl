@@ -74,6 +74,22 @@ end
 association_bucket(value) = string(hash(value))
 AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
 
+function withdraw_order_record!(index,id,existing)
+    g = order_group(existing.value)
+    for read in existing.reads
+        delete!(index.readers[read],id)
+    end
+    delete!(index.domains[g],id)
+    delete!(index.partial[g],id)
+    for x in existing.value.known
+        bucket = (g...,index.digest(x))
+        haskey(index.postings,bucket) && delete!(index.postings[bucket],id)
+    end
+    index.generations[g] = get(index.generations,g,0)+1
+    delete!(index.fingerprints,g)
+    delete!(index.records,id)
+end
+
 function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
     lock(index.lock) do
         existing = get(index.records,id,nothing)
@@ -83,18 +99,7 @@ function revise_order!(index,id,value,bindings;reads=String[],indexed=true)
                     existing.reads==row.reads && existing.indexed==indexed
                 return index
             end
-            g = order_group(existing.value)
-            for read in existing.reads
-                delete!(index.readers[read],id)
-            end
-            delete!(index.domains[g],id)
-            delete!(index.partial[g],id)
-            for x in existing.value.known
-                bucket = (g...,index.digest(x))
-                haskey(index.postings,bucket) && delete!(index.postings[bucket],id)
-            end
-            index.generations[g] = get(index.generations,g,0)+1
-            delete!(index.fingerprints,g)
+            withdraw_order_record!(index,id,existing)
         end
         group = order_group(value)
         index.records[id] = row
@@ -377,16 +382,20 @@ function observed_orders(example,support)
         mechanism=cmp(:mechanism,images;complete=comparable),time=cmp(:time,sample.previous_actions))
 end
 
-function index_association!(index,example)
+function association_instance(index,example)
+    shape = sort(example.binding.support)
+    source = canonical_bytes(shape)
+    ref = example.sample.event_id * "/" * semantic_hash(source)
+    while haskey(index.entries,ref) && sort(index.entries[ref].binding.support)!=shape
+        ref *= "/" * source
+    end
+    return ref
+end
+
+function index_association!(index,example;identity=nothing)
     lock(index.orders.lock) do
         event = example.sample.event_id
-        source = canonical_bytes(sort(example.binding.support))
-        ref = event * "/" * semantic_hash(source)
-        # The full role support distinguishes interpretations of one receipt.
-        # The hash selects a bucket; actual content resolves a collision.
-        while haskey(index.entries,ref) && sort(index.entries[ref].binding.support) != sort(example.binding.support)
-            ref *= "/" * source
-        end
+        ref = isnothing(identity) ? association_instance(index,example) : identity
         if haskey(index.entries,ref)
             prior = index.entries[ref]
             prior.sample.before == example.sample.before && prior.sample.after == example.sample.after &&
@@ -409,6 +418,39 @@ function index_association!(index,example)
         end
         return index
     end
+end
+
+const ASSOCIATION_OWNERS_LOCK = ReentrantLock()
+
+"""Update the authoritative current bindings for one effect query/role. A game
+domain, another possible world or another output port cannot relabel an old
+sample. Full public trials remain available for later interpretation."""
+function scoped_associations!(owners,scope,rule,slot,examples)
+    key = (scope,rule,slot)
+    index = lock(() -> get!(AssociationIndex,owners,key),ASSOCIATION_OWNERS_LOCK)
+    lock(index.orders.lock) do
+        live = Set{String}()
+        for example in examples
+            id = association_instance(index,example)
+            index_association!(index,example;identity=id)
+            push!(live,id)
+        end
+        for id in setdiff(keys(index.entries),live)
+            delete!(index.entries,id)
+            for refs in values(index.ports)
+                filter!(!=(id),refs)
+            end
+            for refs in values(index.inverse_features)
+                delete!(refs,id)
+            end
+            # Removing a binding withdraws six postings and their range
+            # readers. An earlier negative is never treated as still live.
+            for atom in copy(get(index.orders.readers,id,Set{String}()))
+                withdraw_order_record!(index.orders,atom,index.orders.records[atom])
+            end
+        end
+    end
+    return index
 end
 
 function recall_associations(index,current)

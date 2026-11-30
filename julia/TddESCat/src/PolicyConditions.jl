@@ -81,6 +81,33 @@ function policy_guard_value(layout,scene)
     return evaluate_constraint(layout["guard"],valuation)
 end
 
+function policy_factor_inputs(atoms,votes,positive_count,n)
+    vocabulary = sort!(collect(keys(atoms)))
+    features = filter(vocabulary) do key
+        observed = votes[key]
+        !any(isnothing,observed) && count(==(true),observed) ∉ (0,n)
+    end
+    definitions = NamedTuple[atoms[feature] for feature in features]
+    valuations = [Bool[votes[key][i] for key in features] for i in 1:n]
+    # Closed intents over real public observations are additional guard inputs.
+    # Their definitions expand to ordinary observable atoms at execution.
+    incidence = Dict((i,k)=>(isnothing(votes[k][i]) ? unknown_truth : votes[k][i] ? proven : disproven)
+        for i in 1:n for k in vocabulary)
+    rectangles = relational_factors(1:n,vocabulary,incidence,[1:positive_count,positive_count+1:n])
+    for factor in rectangles.concepts
+        length(factor.intent) >= 2 || continue
+        # The Boolean synthesis back end may consume this feature only when
+        # the conjunction itself is decidable on every training row. A false
+        # member can decide a conjunction even with other unknown members.
+        factor.possible==factor.extent && length(factor.extent)<n || continue
+        push!(definitions,(kind="all",members=[atoms[key] for key in factor.intent]))
+        for (index,values) in enumerate(valuations)
+            push!(values,index in factor.extent)
+        end
+    end
+    return (;definitions,valuations,rectangles)
+end
+
 function typed_policy_guard(worker,positives,negatives,snapshot)
     min(length(positives),length(negatives)) >= 2 || return nothing
     examples = [positives[1:end-1];negatives[1:end-1]]
@@ -89,26 +116,8 @@ function typed_policy_guard(worker,positives,negatives,snapshot)
     votes = Dict(key=>(atom.kind == "relative_component_color" ?
         [policy_atom_value(scene,atom) for scene in examples] :
         [haskey(policy_atom_definitions(scene),key) for scene in examples]) for (key,atom) in atoms)
-    features = filter(sort!(collect(keys(atoms)))) do key
-        observed = votes[key]
-        !any(isnothing,observed) && count(==(true),observed) ∉ (0,length(examples))
-    end
-    isempty(features) && return nothing
-    definitions = NamedTuple[atoms[feature] for feature in features]
-    valuations = [Bool[votes[key][i] for key in features] for i in eachindex(examples)]
-    # Closed intents over real public observations are additional guard inputs.
-    # Their definitions expand to ordinary observable atoms at execution.
-    incidence = Dict((i,key)=>(values[j] ? proven : disproven)
-        for (i,values) in enumerate(valuations) for (j,key) in enumerate(features))
-    rectangles = relational_factors(eachindex(examples),features,incidence,
-        [1:positive_count,positive_count+1:length(examples)])
-    for factor in rectangles.factors
-        length(factor.intent) >= 2 || continue
-        push!(definitions,(kind="all",members=[atoms[key] for key in factor.intent]))
-        for (index,values) in enumerate(valuations)
-            push!(values,index in factor.extent)
-        end
-    end
+    (;definitions,valuations) = policy_factor_inputs(atoms,votes,positive_count,length(examples))
+    isempty(definitions) && return nothing
     names = ["atom_" * string(i) for i in eachindex(definitions)]
     samples = [(features=row,expected=index<=positive_count)
         for (index,row) in enumerate(valuations)]

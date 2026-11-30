@@ -33,11 +33,15 @@ function check_guards(public)
                 @assert bounded.complete && bounded.local_support == result.local_support && bounded.support == result.support
                 @assert TC.predicate_key.(bounded.atoms) == TC.predicate_key.(result.atoms)
                 if result.feasible
+                    all_sources = Set{String}()
                     for terms in TC.guard_alternatives(result.atoms)
                         expected = Set(ids[i] for i in good if all(p -> observed(p,i)==TC.proven,terms))
                         @assert !isempty(expected) && Set(TC.guard_witnesses(result,terms)) == expected
+                        union!(all_sources, expected)
                         @assert all(i -> any(p -> observed(p,i)==TC.disproven, terms), bad)
                     end
+                    @assert Set(TC.guard_support_reads(result)) == all_sources
+                    @assert TC.guard_branch_reads(bounded) == TC.guard_branch_reads(result)
                     scoped += !isempty(result.local_support)
                 end
                 checked += 1

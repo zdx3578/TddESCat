@@ -267,8 +267,8 @@ function relation_checks(proposal,after,effects;groups=nothing)
     results = NamedTuple[]
     for test in proposal.tests
         verdict = measure_joint((model=test.rule,fragments=test.fragments),after;effects,groups)
-        status = "refuted" in values(verdict.assessments) ? :refuted :
-            all(==("supported"),values(verdict.assessments)) ? :established : :unresolved
+        truth = joint_query_truth(verdict.assessments)
+        status = truth == disproven ? :refuted : truth == proven ? :established : :unresolved
         push!(results,(producer=test.key,scope=test.scope,status,expected=test.expected,
             actual=verdict.actual,judgments=verdict.assessments))
     end

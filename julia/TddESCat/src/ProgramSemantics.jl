@@ -39,9 +39,11 @@ function witnessed_program_contract(program)
         end
     end
     first_step = first(program.steps)
-    return (before=first_step["before_ref"],action=first_step["action"]["id"],
+    command = recorded_program_click(first_step)
+    contract = (before=first_step["before_ref"],action=first_step["action"]["id"],
         preconditions=[(family=effect["family"],basis=effect["before"]) for effect in first_step["effects"]],
         postconditions=sort!(unique!(produced)),shared=program.shared,source_events=program.sources)
+    return isnothing(command) ? contract : merge(contract,(command_role=command.contract,))
 end
 
 function programs_for_relations(knowledge,needs)
@@ -72,12 +74,14 @@ function program_relation_contract(program,forecast)
     inputs = first_item.chosen
     outputs = program_fragments(last(forecast.path).item)
     regression = get(forecast,:regression,nothing)
-    return (definition=program.definition,publication=program.publication,
+    result = (definition=program.definition,publication=program.publication,
         preconditions=predicate_record.(inputs.model.condition.atoms),
         postconditions=Dict(scope_key(f)=>f.expected for f in outputs),port_bindings=program_input.(program_fragments(first_item)),
         scope=[step.item.projection_contract.version for step in forecast.path],
         shared=program.shared,goal_effect=isnothing(regression) ? nothing : regression.established,
         source_events=copy(program.sources),available_after=program.available_after)
+    commands = [get(step.item,:program_command,nothing) for step in forecast.path]
+    return any(!isnothing,commands) ? merge(result,(command_inputs=commands,)) : result
 end
 
 function merge_semantic_signature!(signature, previous)
@@ -106,17 +110,20 @@ function decode_program_steps(term, registry)
             shared=[left.shared;[descriptor["layout"]["shared"]];right.shared])
     elseif descriptor["kind"] == "Step"
         layout = descriptor["layout"]
-        if get(layout,"encoding",nothing) == "bound-effects-v1"
-            action = first(term["args"])
-            action["kind"] == "Const" && action["sort"] == "Integer" || error("Invalid bound Step action")
-            return (steps=[(;action=action["value"],effects=term["args"][2:end],layout)],shared=Any[])
-        end
-        action,pre,effect,post = term["args"]
+        args = term["args"]
+        action = first(args)
         action["kind"] == "Const" && action["sort"] == "Integer" || error("Invalid Step action")
+        command = haskey(layout,"command_role") ? args[2] : nothing
+        tail = isnothing(command) ? args[2:end] : args[3:end]
+        if get(layout,"encoding",nothing) == "bound-effects-v1"
+            return (steps=[(;action=action["value"],command,effects=tail,layout)],shared=Any[])
+        end
+        length(tail) == 3 || error("Invalid Step effect layout")
+        pre,effect,post = tail
         all(registry[node["operator"]]["descriptor"]["kind"] == "Atom" && node["args"][1]["kind"] == "Slot" &&
             registry[node["operator"]]["descriptor"]["layout"]["phase"] == phase
             for (node,phase) in ((pre,"before"),(post,"after"))) || error("Step relative phases differ")
-        return (steps=[(;action=action["value"],effects=flatten_effect_terms(effect),layout)],shared=Any[])
+        return (steps=[(;action=action["value"],command,effects=flatten_effect_terms(effect),layout)],shared=Any[])
     end
     error("Unsupported program operator")
 end
@@ -126,19 +133,33 @@ function verify_program_interval(expanded, registry, scope, first_step, last_ste
     shared = scope["shared"][first_step:last_step-1]
     canonical_bytes(expanded.shared) == canonical_bytes(shared) ||
         error("Program expansion changed trace sharing")
-    for (step,record,slots) in zip(expanded.steps,scope["steps"][interval],scope["role_slots"][interval])
+    length(expanded.steps) == length(interval) || error("Program expansion changed its interval")
+    for (index,step) in zip(interval,expanded.steps)
+        record,slots = scope["steps"][index],scope["role_slots"][index]
         raw = record["effects"]
+        families = [row["family"] for row in raw]
+        inputs = families
+        command = recorded_program_click(record)
+        if haskey(record,"command_role")
+            !isnothing(command) && step.action == 6 && haskey(step.layout,"command_role") &&
+                step.layout["command_role"] == command.contract && haskey(scope,"command_slots") &&
+                step.command == wire_slot(scope["command_slots"][index]) ||
+                error("Program changed its witnessed pre-action click role or relative coordinate")
+            inputs = [families;"command-target"]
+        else
+            isnothing(step.command) && (step.action != 6 || !isnothing(command)) ||
+                error("Program click lacks a witnessed public command role")
+        end
+        step.action == record["action"]["id"] && step.layout["input_ports"] == inputs &&
+            step.layout["output_ports"] == families || error("Program changed its typed action interface")
         if get(step.layout,"encoding",nothing) == "bound-effects-v1"
             contracts = [step_effect_contract(Symbol(row["family"]),row["values"],row["after"]) for row in raw]
-            families = [row["family"] for row in raw]
             steps = [wire_const(arg.sort,arg.value) for part in contracts for arg in part.args]
-            step.action == record["action"]["id"] &&
-                step.layout["effects"] == [item.descriptor for item in contracts] &&
-                step.layout["input_ports"] == step.layout["output_ports"] == families &&
+            step.layout["effects"] == [item.descriptor for item in contracts] &&
                 step.effects == steps || error("Bound Step changed its typed public effect")
             continue
         end
-        step.action == record["action"]["id"] && length(step.effects) == length(raw) ||
+        length(step.effects) == length(raw) == length(slots) ||
             error("Program expansion changed public action or effect count")
         for (child,data,pair) in zip(step.effects,raw,slots)
             family = Symbol(data["family"])
@@ -164,6 +185,7 @@ function read_program_macros(published, corpus; available_after=nothing)
     bundle["source_programs"] == corpus.programs || error("Program source changed after learning")
     registry,definitions = registry_from(bundle["signature"],published.snapshot.entries)
     selected = LearnedProgram[]
+    expansions = Dict{Tuple{Int,String},Any}()
     for (i,(text,scope)) in enumerate(zip(bundle["rewritten_programs"],corpus.scopes))
         cases = Dict(Tuple(call["call_path"])=>call for call in bundle["calls"]
             if call["program_index"] == i-1)
@@ -174,7 +196,7 @@ function read_program_macros(published, corpus; available_after=nothing)
                 startswith(definitions[id]["result_sort"],"prog_") || error("Unexpected program sort")
                 witness = cases[path]
                 witness["definition_ref"] == id || error("Program call lacks a search witness")
-                expanded = decode_program_steps(expand_library_term(node,definitions),registry)
+                expanded = decode_program_steps(expand_library_term(node,definitions;memo=expansions),registry)
                 hi = lo + length(expanded.steps) - 1
                 hi <= length(scope["steps"]) || error("Program escaped its source interval")
                 shared = verify_program_interval(expanded,registry,scope,lo,hi)
@@ -225,9 +247,11 @@ function program_cohorts(complete)
     return eligible
 end
 
+has_measurement_steps(corpus) = any(step->any(effect->effect["family"] == "measurement",step["effects"]),
+    Iterators.flatten(scope["steps"] for scope in corpus.scopes))
+
 function next_program_corpus(complete,events,observations,submitted,learned)
-    any(step->any(effect->effect["family"] == "measurement",step["effects"]),
-        Iterators.flatten(scope["steps"] for scope in complete.scopes)) || return complete
+    has_measurement_steps(complete) || return complete
     by_ref = Dict(item.event["event_id"]=>item for item in events)
     for (key,members) in program_cohorts(complete)
         key in learned && continue
@@ -253,7 +277,7 @@ function program_cohort_ledger(store,corpus)
         result = joinpath(job,"assessment.json")
         assessment = isfile(result) ? read_json(result) : Dict()
         key = get(submission,"cohort",get(assessment,"cohort",nothing))
-        isnothing(key) && continue
+        isnothing(key) && (key = submission["key"])
         push!(get!(Vector{Dict{String,Any}},attempts,key),Dict(
             "job"=>basename(job),"snapshot"=>submission["snapshot"],
             "source_events"=>submission["evidence"],
@@ -263,14 +287,20 @@ function program_cohort_ledger(store,corpus)
             "termination"=>get(get(assessment,"status",Dict()),"termination_reason",
                 get(assessment,"termination_reason",nothing))))
     end
+    # The scheduler submits a single whole-program corpus when no measured
+    # interface needs a separate cohort. Track that exact submitted input.
+    intervals = [(index,1,length(scope["steps"])) for (index,scope) in enumerate(corpus.scopes) if !isempty(scope["steps"])]
+    cohorts = has_measurement_steps(corpus) ? program_cohorts(corpus) :
+        isempty(intervals) ? Pair[] : [program_corpus_key(corpus)=>intervals]
     rows = []
-    for (id,intervals) in program_cohorts(corpus)
+    for (id,intervals) in cohorts
         members = [corpus.scopes[scope]["events"][lo:hi] for (scope,lo,hi) in intervals]
         jobs = get(attempts,id,[])
         seen = Set(ref for job in jobs for ref in job["source_events"])
         status = isempty(jobs) ? "unsubmitted" :
             last(jobs)["search_complete"] ? "search_complete" : "search_incomplete"
-        push!(rows,Dict("id"=>id,"steps"=>length(first(members)),"members"=>members,
+        lengths = unique(length.(members))
+        push!(rows,Dict("id"=>id,"steps"=>length(lengths)==1 ? only(lengths) : nothing,"members"=>members,
             "status"=>status,"new_members"=>[refs for refs in members if !issubset(refs,seen)],
             "attempts"=>jobs))
     end
@@ -402,7 +432,7 @@ function recover_program_jobs!(knowledge,config,store,repo_root,records,availabl
         for scope in corpus.scopes, step in scope["steps"]
             before = records[step["before_ref"]]
             after = records[step["event_ref"]]
-            interpreted = sequence_evidence(before,after,knowledge.observations[step["event_ref"]])
+            interpreted = sequence_evidence(before,after,local_effect_slice(knowledge.observations[step["event_ref"]]))
             canonical_bytes(parse_json(JSON.json(interpreted))) == canonical_bytes(step) ||
                 error("Recovered sequence differs from the confirmed raw receipts")
         end
@@ -446,24 +476,93 @@ function train_prior_programs!(knowledge,config,store,repo_root)
     return nothing
 end
 
-function program_click_actions(knowledge,cursor,groups,available)
+function program_click_point(contract,shape)
+    grid = support_grid(shape)
+    semantic_hash([(x,y) for (x,y,_) in grid.canonical]) == contract["geometry"] || return nothing
+    isnothing(contract["appearance"]) || semantic_hash(grid.canonical) == contract["appearance"] || return nothing
+    divisor = contract["denominator"]
+    scaled = Tuple(contract["offset"]) .* grid.unit
+    all(d->rem(d,divisor)==0,scaled) || return nothing
+    point = anchor(shape) .+ div.(scaled,divisor)
+    return any(c->(c[1],c[2]) == point,shape) ? point : nothing
+end
+
+function program_click_bindings(step,groups;cursor=nothing,source=recorded_program_click(step))
+    hits = NamedTuple[]
+    isnothing(source) && return hits
+    contract = source.contract
+    shared = isnothing(cursor) || cursor.next_step == 1 ? () : cursor.program.shared[cursor.next_step-1]
+    for shape in groups
+        point = program_click_point(contract,shape)
+        isnothing(point) && continue
+        isempty(shared) || match_command_interface(shared,cursor.outputs,shape,length(step["effects"])) || continue
+        push!(hits,(action=Dict("id"=>6,"x"=>point[1],"y"=>point[2]),support=shape,contract,
+            source_before=get(step,"before_ref",nothing)))
+    end
+    return hits
+end
+
+function program_command_observation(query,before,observed)
+    action = observed.action
+    receipt = (before=observed.before_id,event=observed.event_id,action)
+    action["id"] == 6 || return merge(receipt,(status=:unknown,))
+    field(name) = query isa AbstractDict ? query[string(name)] : getproperty(query,name)
+    point = (action["x"],action["y"])
+    point == Tuple(field(:point)) || return merge(receipt,(status=:unknown,))
+    frame = last(before.frames)
+    regions = color_components(frame)
+    checkbounds(Bool,frame,point[2]+1,point[1]+1) || return merge(receipt,(status=:unknown,))
+    shape = regions.groups[regions.owner[point[2]+1,point[1]+1]]
+    identity = semantic_hash(shape)
+    identity == field(:support) && point == program_click_point(field(:contract),shape) ||
+        return merge(receipt,(status=:unknown,))
+    outputs = [(query=local_effect_key(e),value=local_query_observation(observed,e)) for e in observed.effects
+        if local_output_observed(observed,e)]
+    return merge(receipt,(status=:command_role_observed,support=identity,
+        outputs,unexplained=observed.residual,alternatives=field(:alternatives)))
+end
+
+function settle_program_binding_observation!(note,frontier,before,observed,action,checks)
+    action == observed.action || error("Program binding receipt differs from its dispatched command")
+    event = observed.event_id
+    open = get(frontier,note["origin"],nothing)
+    if !isnothing(open) && !isnothing(open.binding_gap)
+        event in open.binding_gap.observations || push!(open.binding_gap.observations,event)
+    end
+    definitions = Set(note["definitions"])
+    note["observation_receipt"] = (;event,action,judgments=filter(q->q.definition in definitions,checks),
+        selections=[effect_record(e) for e in observed.effects if e.family==:selection && local_output_observed(observed,e)])
+    if haskey(note,"command_role_query")
+        note["command_role_receipt"] = program_command_observation(note["command_role_query"],before,observed)
+    end
+    return note
+end
+
+function program_click_actions(knowledge,cursor,groups,available;continuations=(),include_starts=isnothing(cursor))
+    6 in available || return Dict{String,Int}[]
     actions = Dict{String,Int}[]
-    6 in available || return actions
-    steps = isnothing(cursor) ? [first(program.steps) for program in knowledge.programs] :
-        [cursor.program.steps[cursor.next_step]]
-    for step in steps
-        step["action"]["id"] == 6 || continue
-        selected = only(effect for effect in step["effects"] if effect["family"] == "selection")
-        binding = relative_click(selected["values"],selected["after"])
-        template = geometry(selected["after"])
-        for shape in groups
-            geometry(shape) == template || continue
-            scaled = binding.offset .* support_grid(shape).unit
-            all(d->mod(d,binding.denominator)==0,scaled) || continue
-            x,y = anchor(shape) .+ div.(scaled,binding.denominator)
-            (x,y) in effect_points(shape) || continue
-            push!(actions,Dict("id"=>6,"x"=>x,"y"=>y))
+    matches = Dict{String,Vector{NamedTuple}}()
+    function add!(step,owner)
+        source = recorded_program_click(step)
+        isnothing(source) && return
+        hits = get!(matches,semantic_hash(source.contract)) do
+            program_click_bindings(step,groups;source)
         end
+        links = isnothing(owner) || owner.next_step==1 ? () : owner.program.shared[owner.next_step-1]
+        for hit in hits
+            isempty(links) || match_command_interface(links,owner.outputs,hit.support,length(step["effects"])) || continue
+            push!(actions,hit.action)
+        end
+    end
+    if include_starts
+        for program in knowledge.programs
+            add!(first(program.steps),nothing)
+        end
+    end
+    active = isnothing(cursor) ? () : (cursor,)
+    for pending in Iterators.flatten((active,continuations))
+        checkbounds(Bool,pending.program.steps,pending.next_step) || continue
+        add!(pending.program.steps[pending.next_step],pending)
     end
     return unique!(actions)
 end
@@ -474,9 +573,14 @@ function program_step_key(action, effects::Vector{EffectModel})
 end
 
 function program_step_key(step)
-    return semantic_hash([step["action"]["id"],
-        [[effect["family"],effect["family"] == "selection" ? Int[] : effect["values"]]
-        for effect in step["effects"]]])
+    action = step["action"]["id"]
+    key = Any[action,[[effect["family"],effect["family"] == "selection" ? Int[] : effect["values"]]
+        for effect in step["effects"]]]
+    if action == 6
+        command = recorded_program_click(step)
+        push!(key,isnothing(command) ? nothing : command.contract)
+    end
+    return semantic_hash(key)
 end
 
 function program_input(fragment)
@@ -499,12 +603,15 @@ end
 # Bind the witnessed slice against live ports jointly. A remote output is
 # irrelevant unless the program reads it. Ambiguous local bindings stay open.
 function program_port_maps(cursor,item)
-    raw = cursor.program.steps[cursor.next_step]["effects"]
+    step = cursor.program.steps[cursor.next_step]
+    raw = step["effects"]
+    command = get(item,:program_command,nothing)
+    step["action"]["id"] == 6 && (isnothing(command) || command.action != item.action) && return Vector{Int}[]
     choice = program_choice(item)
     domains = map(raw) do required
         findall(eachindex(choice.fragments)) do i
             model,part = choice.model.rule.effects[i],choice.fragments[i]
-            string(model.family) == required["family"] || return false
+            !isnothing(part) && string(model.family) == required["family"] || return false
             if model.family == :selection
                 xy = (item.action["x"],item.action["y"])
                 return geometry(part.basis) == geometry(required["after"]) &&
@@ -526,10 +633,14 @@ function program_port_maps(cursor,item)
         length(answers) >= 2 && return
         if length(mapping) == length(domains)
             inputs = program_input.(choice.fragments[mapping])
-            if cursor.next_step == 1 ||
-                    program_interfaces_match(cursor.program.shared[cursor.next_step-1],cursor.outputs,inputs)
-                push!(answers,copy(mapping))
+            if cursor.next_step > 1
+                pairs = cursor.program.shared[cursor.next_step-1]
+                effect_pairs = filter(p->p[2] != length(raw),pairs)
+                program_interfaces_match(effect_pairs,cursor.outputs,inputs) || return
+                support = isnothing(command) ? nothing : command.support
+                match_command_interface(pairs,cursor.outputs,support,length(raw)) || return
             end
+            push!(answers,copy(mapping))
             return
         end
         for port in domains[length(mapping)+1]
@@ -547,10 +658,17 @@ end
 function current_program_step(cursor, decision)
     isnothing(cursor.binding_gap) || return nothing
     cursor.next_step <= length(cursor.program.steps) || return nothing
-    action = cursor.program.steps[cursor.next_step]["action"]["id"]
+    step = cursor.program.steps[cursor.next_step]
+    action = step["action"]["id"]
+    hits = action == 6 ? program_click_bindings(step,get(decision,:groups,());cursor) : ()
+    action == 6 && length(hits) != 1 && return nothing
     selected = nothing
     for item in decision.ranked
         item.action["id"] == action && !isnothing(item.chosen) || continue
+        if action == 6
+            item.action == only(hits).action || continue
+            item = merge(item,(program_command=only(hits),))
+        end
         mappings = program_port_maps(cursor,item)
         isempty(mappings) && continue
         length(mappings) == 1 && isnothing(selected) || return nothing
@@ -569,17 +687,24 @@ function program_interface_probe(cursor,decision,knowledge)
     step = cursor.program.steps[cursor.next_step]
     isempty(cursor.program.shared[cursor.next_step-1]) && return nothing
     published = Dict(m.rule.id=>m for m in knowledge.active if m.rule.action_id == step["action"]["id"])
+    click = step["action"]["id"] == 6
+    hits = click ? program_click_bindings(step,get(decision,:groups,());cursor) : ()
+    click && length(hits) != 1 && return nothing
     selected = nothing
     identity = nothing
     probe = semantic_hash([cursor.program.definition,cursor.next_step])
     for row in decision.ranked
         row.action["id"] == step["action"]["id"] || continue
+        if click
+            row.action == only(hits).action || continue
+            row = merge(row,(program_command=only(hits),))
+        end
         for forecast in get(row,:forecasts,())
-            get(forecast,:qualification,nothing) in ("published_joint_effects","learned_condition_unknown") || continue
+            get(forecast,:qualification,nothing) in ("published_joint_effects","learned_condition_unknown",
+                "incomplete_effect_binding") || continue
             raw = forecast.choice
             active = get(published,raw.model.id,nothing)
             isnothing(active) && continue
-            any(isnothing,raw.fragments) && continue
             choice = (model=active,fragments=raw.fragments)
             candidate = merge(row,(program_choice=choice,program_probe=probe,reason="test_program_interface"))
             maps = program_port_maps(cursor,candidate)
@@ -587,6 +712,12 @@ function program_interface_probe(cursor,decision,knowledge)
             length(maps) == 1 || return nothing
             ports = only(maps)
             all(i->!isnothing(raw.fragments[i].expected),ports) || continue
+            if forecast.qualification == "incomplete_effect_binding"
+                # An unbound sibling permits only an experiment on ports
+                # with an independently witnessed local effect and binding.
+                all(i->any(q->get(q,:port,0) == i && !isnothing(get(q,:source_slice,nothing)) &&
+                    !isnothing(get(q,:binding,nothing)),forecast.claims),ports) || continue
+            end
             binding = (row.action,[(scope_key(raw.fragments[i]),program_input(raw.fragments[i]),raw.fragments[i].expected) for i in ports])
             isnothing(identity) || binding == identity || return nothing
             if isnothing(selected)
@@ -601,10 +732,13 @@ end
 predictions on potentially shared ports, or a real public selection of one
 of several matching roles, can service the observation."""
 function program_binding_offers(cursor,decision)
-    cursor.next_step > 1 && !isempty(cursor.outputs) || return NamedTuple[]
-    shared = cursor.program.shared[cursor.next_step-1]
+    cursor.next_step <= length(cursor.program.steps) || return NamedTuple[]
+    step = cursor.program.steps[cursor.next_step]
+    shared = cursor.next_step > 1 ? cursor.program.shared[cursor.next_step-1] : ()
     ports = [cursor.outputs[i+1] for i in unique(first.(shared)) if checkbounds(Bool,cursor.outputs,i+1)]
-    isempty(ports) && return NamedTuple[]
+    hits = program_click_bindings(step,get(decision,:groups,());cursor)
+    competing = Dict((h.action["x"],h.action["y"])=>h for h in hits if length(hits)>1)
+    isempty(ports) && isempty(competing) && return NamedTuple[]
     templates = Set(shape_template(s) for s in ports if s isa MotionShape)
     instances = Set(s.instance for s in ports if hasproperty(s,:instance))
     observed = Set{Pixel}()
@@ -625,8 +759,10 @@ function program_binding_offers(cursor,decision)
                 p.basis isa MotionShape && shape_template(p.basis) in templates))
             append!(claims,(q for q in group.claims if q.channel in relevant))
         end
-        selection = row.action["id"] == 6 && (row.action["x"],row.action["y"]) in observed
-        !selection && query_disagreement(claims)==0 && continue
+        point = row.action["id"] == 6 ? (row.action["x"],row.action["y"]) : nothing
+        selection = point in observed
+        hit = get(competing,point,nothing)
+        !selection && isnothing(hit) && query_disagreement(claims)==0 && continue
         observations = isnothing(cursor.binding_gap) ? String[] : [cursor.binding_gap.event;cursor.binding_gap.observations]
         reads = unique([cursor.program.sources;collect(keys(cursor.receipts));observations;
             String[ref for q in claims for ref in q.reads]])
@@ -635,6 +771,13 @@ function program_binding_offers(cursor,decision)
             "program"=>cursor.program.definition,"origin"=>program_execution_ref(cursor),
             "step"=>cursor.next_step,"event_reads"=>reads,
             "definitions"=>sort!(unique(q.definition for q in claims)),"observes_selection"=>selection)
+        if !isnothing(hit)
+            note["command_role_query"] = (contract=hit.contract,point,source_before=hit.source_before,
+                support=semantic_hash(hit.support),
+                alternatives=sort!(collect(keys(competing))))
+            isnothing(hit.source_before) || push!(note["event_reads"],hit.source_before)
+            unique!(note["event_reads"])
+        end
         push!(offers,(item=merge(row,(reason="observe_program_binding",)),note,cursor=nothing))
     end
     return offers
@@ -653,6 +796,12 @@ function freeze_program_probe(rec,item,reads,prediction)
         key = program_query(item,part)
         payload["predicted_values"][key] = part.expected
         push!(payload["binding"],Dict("slot"=>length(payload["binding"]),"ref"=>rec.before_ref * "-query-" * key))
+    end
+    command = get(item,:program_command,nothing)
+    if !isnothing(command)
+        push!(payload["binding"],Dict("slot"=>length(payload["binding"]),
+            "ref"=>rec.before_ref * "-command-role-" * semantic_hash([command.contract,command.support])))
+        isnothing(command.source_before) || (reads=unique([reads;command.source_before]))
     end
     payload["query_scope"] = sort!(collect(keys(payload["predicted_values"])))
     payload["event_reads"] = unique([payload["event_reads"];rec.before_ref;reads])
@@ -708,19 +857,27 @@ end
 
 function program_use_scope(cursor,item,obs,history,width)
     model = program_choice(item).model
-    return content_hash(JSON.json([cursor.program.definition,cursor.program.publication,cursor.next_step,
+    state = get(item,:state_history,nothing)
+    learned_history = isnothing(state) ? nothing : (state.definition,state.value)
+    material = Any[cursor.program.definition,cursor.program.publication,cursor.next_step,
         program_execution_ref(cursor),obs.game_id,obs.guid,obs.levels_completed,frame_key(last(obs.frames)),sort(obs.available_actions),
-        last(history,min(length(history),width)),action_key(item.action),active_id(model),
-        [(scope_key(f),program_input(f),f.expected) for f in program_fragments(item)]]))
+        last(history,min(length(history),width)),learned_history,action_key(item.action),active_id(model),
+        [(scope_key(f),program_input(f),f.expected) for f in program_fragments(item)]]
+    command = get(item,:program_command,nothing)
+    isnothing(command) || push!(material,[command.contract,semantic_hash(command.support)])
+    return content_hash(JSON.json(material))
 end
 
 function program_receipt!(cursor,item,assessment,observed)
     event = observed.event_id
     item.action == observed.action || error("Receipt action differs from the frozen program action")
     frozen_bindings = [(program_query(item,f),f.expected) for f in program_fragments(item)]
+    command = get(item,:program_command,nothing)
+    command_key = isnothing(command) ? nothing : semantic_hash([command.action,command.contract,command.support])
     if haskey(cursor.receipts,event)
         old = cursor.receipts[event]
-        (old.before,old.action,old.binding) == (observed.before_id,item.action,frozen_bindings) ||
+        (old.before,old.action,old.binding,get(old,:command_role,nothing)) ==
+            (observed.before_id,item.action,frozen_bindings,command_key) ||
             error("Confirmed program receipt was reused under a different binding")
         return old
     end
@@ -750,7 +907,9 @@ function program_receipt!(cursor,item,assessment,observed)
         end
         push!(checks,(;query,expected,result,binding))
     end
-    response = if any(c->c.result == "refuted",checks)
+    response = if item.action["id"] == 6 && (isnothing(command) || command.action != observed.action)
+        "effect_query_unknown"
+    elseif any(c->c.result == "refuted",checks)
         "effect_refuted"
     elseif isempty(checks) || any(c->c.result != "supported",checks)
         "effect_query_unknown"
@@ -763,61 +922,101 @@ function program_receipt!(cursor,item,assessment,observed)
         cursor.next_step += 1
         cursor.next_step > length(cursor.program.steps) ? "completed" : "advance"
     end
-    return cursor.receipts[event] = (;response,event,step,checks,outputs,domains,before=observed.before_id,action=copy(item.action),binding=frozen_bindings)
+    receipt = (;response,event,step,checks,outputs,domains,before=observed.before_id,
+        action=copy(item.action),binding=frozen_bindings)
+    return cursor.receipts[event] = isnothing(command_key) ? receipt : merge(receipt,(command_role=command_key,))
 end
 
 program_feedback!(cursor,item,assessment,observed) = program_receipt!(cursor,item,assessment,observed).response
 
-"""A failed local prediction reopens only the interface at this step.
-Each distinguishing component predicate is a candidate for experiment.
-The original successful event and the actual failed use stay separate."""
+struct ProgramTemplateMembership <: MotionPredicate
+    template::String
+    present::Bool
+end
+
+membership_query(p::ProgramTemplateMembership) = (kind=:template_membership,template=p.template,present=p.present)
+predicate_record(p::ProgramTemplateMembership) = membership_query(p)
+evaluate_predicate(p::ProgramTemplateMembership,frame,binding,delta,history,parts=nothing) =
+    template_holds(p,program_shape_facts(frame)) ? proven : disproven
+program_repair_guards(repair) = hasproperty(repair,:alternatives) ? repair.alternatives : [[c] for c in repair.conditions]
+
+"""Use independent successful and failed inputs to derive every minimal interface conjunction."""
+function program_interface_guards(positive,negative)
+    isdisjoint(keys(positive),keys(negative)) || return Vector{NamedTuple}[]
+    refs = [sort!(collect(keys(positive)));sort!(collect(keys(negative)))]
+    facts = [Set(haskey(positive,id) ? positive[id] : negative[id]) for id in refs]
+    good = 1:length(positive)
+    bad = length(positive)+1:length(refs)
+    common = reduce(intersect,view(facts,good))
+    absent = setdiff(reduce(union,view(facts,bad)),reduce(union,view(facts,good)))
+    # Literals shared by every failed input cannot distinguish a counterexample.
+    candidates = [ProgramTemplateMembership(t,true) for t in setdiff(common,reduce(intersect,view(facts,bad)))]
+    append!(candidates,[ProgramTemplateMembership(t,false) for t in absent])
+    result = search_guards(refs,good,bad,candidates,(p,i)->template_holds(p,facts[i]) ? proven : disproven;
+        local_scopes=false)
+    return result.feasible ? [membership_query.(terms) for terms in guard_alternatives(result.atoms)] :
+        Vector{NamedTuple}[]
+end
+
+"""A failed local prediction reopens only the interface at this step."""
 function reopen_program_interface!(cursor,obs,judgment,scope;programs=())
     judgment.response == "effect_refuted" || return nothing
     step = cursor.program.steps[judgment.step]
     haskey(step,"interface_inputs") || return nothing
-    positive = Set(String.(step["interface_inputs"]))
-    failure = Set(program_shape_facts(last(obs.frames)))
     earlier = cursor.repair
-    if isnothing(earlier)
-        required = recorded_effect_relation.(step["effects"])
-        always = copy(positive)
-        ever = copy(positive)
-        reads = [step["before_ref"],step["event_ref"],judgment.event]
-        for p in programs
-            (p.publication,p.definition) == (cursor.program.publication,cursor.program.definition) || continue
-            length(p.steps) >= judgment.step || continue
-            source = p.steps[judgment.step]
-            haskey(source,"interface_inputs") && source["action"]["id"] == step["action"]["id"] || continue
-            recorded_effect_relation.(source["effects"]) == required || continue
-            intersect!(always,source["interface_inputs"])
-            union!(ever,source["interface_inputs"])
-            append!(reads,[source["before_ref"],source["event_ref"]])
-        end
-        unique!(reads)
-        candidates = union(setdiff(always,failure),setdiff(failure,ever))
-        conditions = [(kind=:template_membership,template=t,present=t in always)
-            for t in sort!(collect(candidates))]
-        isempty(conditions) && return nothing
-        rejected = [c.query for c in judgment.checks if c.result == "refuted"]
-        cursor.repair = (;scope,step=judgment.step,event=judgment.event,conditions,reads,
-            rejected_queries=rejected,failures=[judgment.event])
-    else
-        # A condition that already held during another failed use cannot by
-        # itself suffice for this interface. Keep the first failed occurrence.
-        conditions = filter(c->(c.template in failure)!=c.present,earlier.conditions)
-        reads = unique([earlier.reads;judgment.event])
-        rejected = unique([earlier.rejected_queries;[c.query for c in judgment.checks if c.result=="refuted"]])
-        cursor.repair = merge(earlier,(;conditions,reads,rejected_queries=rejected,
+    error_queries = [c.query for c in judgment.checks if c.result == "refuted"]
+    failure = program_shape_facts(last(obs.frames))
+    if !isnothing(earlier) && !hasproperty(earlier,:failure_inputs)
+        # Earlier receipts did not store their complete predicate valuations.
+        # Reuse only conjunctions already justified by those saved witnesses.
+        guards = filter(terms->!all(c->template_holds(c,failure),terms),program_repair_guards(earlier))
+        conditions = [only(terms) for terms in guards if length(terms)==1]
+        cursor.repair = merge(earlier,(;conditions,alternatives=guards,reads=unique([earlier.reads;judgment.event]),
+            rejected_queries=unique([earlier.rejected_queries;error_queries]),
             failures=unique([get(earlier,:failures,[earlier.event]);judgment.event])))
+        return cursor.repair
     end
+    positive = Dict(step["event_ref"]=>String.(step["interface_inputs"]))
+    reads = [step["before_ref"],step["event_ref"],judgment.event]
+    required = recorded_effect_relation.(step["effects"])
+    for p in programs
+        (p.publication,p.definition) == (cursor.program.publication,cursor.program.definition) || continue
+        length(p.steps) >= judgment.step || continue
+        source = p.steps[judgment.step]
+        haskey(source,"interface_inputs") && source["action"]["id"] == step["action"]["id"] || continue
+        if step["action"]["id"] == 6
+            left,right = recorded_program_click(step),recorded_program_click(source)
+            (isnothing(left) || isnothing(right) || left.contract != right.contract) && continue
+        end
+        recorded_effect_relation.(source["effects"]) == required || continue
+        positive[source["event_ref"]] = String.(source["interface_inputs"])
+        append!(reads,[source["before_ref"],source["event_ref"]])
+    end
+    failures = isnothing(earlier) ? Dict{String,Vector{String}}() : copy(earlier.failure_inputs)
+    failures[judgment.event] = failure
+    guards = program_interface_guards(positive,failures)
+    conditions = [only(terms) for terms in guards if length(terms)==1]
+    old_reads = isnothing(earlier) ? String[] : earlier.reads
+    old_queries = isnothing(earlier) ? String[] : earlier.rejected_queries
+    events = isnothing(earlier) ? [judgment.event] : unique([earlier.failures;judgment.event])
+    cursor.repair = (scope=isnothing(earlier) ? scope : earlier.scope,step=judgment.step,event=first(events),
+        conditions,alternatives=guards,reads=unique([old_reads;reads]),rejected_queries=unique([old_queries;error_queries]),
+        failures=events,failure_inputs=failures)
     return cursor.repair
 end
 
 function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coordinates,meters,remaining)
     repair = cursor.repair
     isnothing(repair) && return NamedTuple[]
-    target = cursor.program.steps[cursor.next_step]["action"]
-    action = Dict{String,Int}(String(k)=>Int(v) for (k,v) in pairs(target))
+    step = cursor.program.steps[cursor.next_step]
+    target = step["action"]
+    action = if target["id"] == 6
+        hits = program_click_bindings(step,get(decision,:groups,());cursor)
+        length(hits)==1 || return program_binding_offers(cursor,decision)
+        only(hits).action
+    else
+        Dict{String,Int}(String(k)=>Int(v) for (k,v) in pairs(target))
+    end
     offers = NamedTuple[]
     # Events collected before the current held-out scene can motivate a
     # transfer experiment. Use the same intervention identity in both stores.
@@ -825,7 +1024,8 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
     for row in agenda.samples
         evidence[row.effects.event_id] = row.effects
     end
-    for c in repair.conditions
+    guards = program_repair_guards(repair)
+    for c in unique(collect(Iterators.flatten(guards)))
         definition = semantic_hash([cursor.program.definition,repair.scope,string(c.kind),c.template,c.present])
         g = PublicPreparation(definition,obs.levels_completed,sort(obs.available_actions),action,
             c,repair.reads,nothing)
@@ -840,7 +1040,6 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
         # A directly observed producer can supply a local effect without
         # promising a full successor. A new input stays experimental.
         for item in decision.ranked
-            item.action == target && continue
             witnessed = String[]
             for source in values(evidence)
                 source.action == item.action || continue
@@ -870,7 +1069,7 @@ function program_repair_ready(cursor,frame)
     isnothing(cursor.repair) && return true
     get(cursor.repair,:binding,:observed) == :observed || return false
     facts = Set(program_shape_facts(frame))
-    return any(c->(c.template in facts) == c.present,cursor.repair.conditions)
+    return any(terms->all(c->template_holds(c,facts),terms),program_repair_guards(cursor.repair))
 end
 
 

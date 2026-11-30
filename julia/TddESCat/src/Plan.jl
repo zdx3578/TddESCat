@@ -67,16 +67,41 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
         features = [(Set(observation(o) for o in get(model.observations,s,Set{O}())),query[s],
             Tuple(get(q,s,nothing) for q in queries)) for s in model.states]
         if !allunique(features)
-            view = induce_control_abstraction(model,[query,queries...];observation,query_reads)
+            ledger = COMPRESSION_RUN[]
+            material = isnothing(ledger) ? "" : repr((model.states,model.enabled,model.effects,model.observations,
+                model.versions,belief,goal,depth,queries,query_reads,
+                [(o,observation(o)) for os in values(model.observations) for o in os]))
+            construct() = induce_control_abstraction(model,[query,queries...];observation,query_reads)
+            build = isnothing(ledger) ? (;value=construct(),ns=0,bytes=0) : compression_view(construct,ledger,material)
+            view = build.value
             isnothing(on_revision) || foreach(on_revision,view.revisions)
             if view.status == :qualified && length(view.quotient.states) < length(model.states)
-                high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
-                    Set(view.alpha[s] for s in goal);depth,abstract=false)
-                if !isnothing(high.policy)
+                function use_quotient()
+                    high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
+                        Set(view.alpha[s] for s in goal);depth,abstract=false)
+                    isnothing(high.policy) && return nothing
                     policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief))
-                    isnothing(policy) || return merge(high,(;policy,backend="validated_quotient",
+                    return isnothing(policy) ? nothing : merge(high,(;policy,backend="validated_quotient",
                         abstraction=view,work=high.work+view.work))
                 end
+                if isnothing(COMPRESSION_RUN[])
+                    result = use_quotient()
+                else
+                    reads = [content_hash(material),query_reads...]
+                    function certified(low,high)
+                        (isnothing(low.policy) || isnothing(high) || view.certificate.truth!=proven) && return nothing
+                        return finite_policy_certificate(model,low.policy,belief,goal) &&
+                            finite_policy_certificate(model,high.policy,belief,goal)
+                    end
+                    physical = compression_choice(:state,"verified-future-interventions",reads,
+                        ()->solve_policy(model,belief,goal;depth,abstract=false),use_quotient,certified;
+                        consumer="grounded-goal-policy",setup_ns=build.ns,
+                        setup_allocated=build.bytes)
+                    # The learned state map also serves abstraction experiments.
+                    # Keep it when the concrete planner is cheaper to execute.
+                    result = physical.alternate ? physical.value : merge(physical.value,(;abstraction=view))
+                end
+                isnothing(result) || return result
             end
         end
     end
@@ -160,6 +185,15 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     end
     status = interrupted ? "work_limit" : missing ? "incomplete" : "no_policy_in_scope"
     return (;status,policy=nothing,work)
+end
+
+function finite_policy_certificate(model,node,belief,goal)
+    validity = revalidate_policy(model,node,belief)
+    isnothing(node.action) && return validity=="achieved" && issubset(belief,goal)
+    validity=="ready" || return false
+    edges = observable_successors(model,belief,node.action;goal)
+    return edges.complete && all(finite_policy_certificate(model,node.branches[o],states,goal)
+        for (o,states) in edges.branches)
 end
 
 function revalidate_policy(model,node,current_belief)

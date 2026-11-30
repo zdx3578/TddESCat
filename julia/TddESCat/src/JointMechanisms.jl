@@ -612,13 +612,35 @@ function judge_joint(models, denied, before, action)
     return (choice=first(choices),reason="published_joint_effects")
 end
 
+"""Truth of a joint effect from its actually observed query verdicts."""
+function joint_query_truth(assessments)
+    checks = values(assessments)
+    "refuted" in checks && return disproven
+    return !isempty(checks) && all(==("supported"),checks) ? proven : unknown_truth
+end
+
 function measure_joint(choice, after;effects=nothing,groups=nothing)
     isnothing(groups) && (groups = public_components(after))
     enclosure = enclosure_pairs(groups)
     actual = Dict{String,Any}()
     assessments = Dict{String,String}()
     remaining = Set(groups)
-    for (model,part) in zip(choice.model.effects,choice.fragments)
+    unresolved = Int[]
+    partial = any(isnothing,choice.fragments)
+    length(choice.model.effects)==length(choice.fragments) || error("Effect binding does not match the declaration")
+    for (slot,(model,part)) in enumerate(zip(choice.model.effects,choice.fragments))
+        if isnothing(part)
+            push!(unresolved,slot)
+            assessments[string("unbound:",choice.model.id,":",slot)] = "unknown"
+            continue
+        end
+        name = scope_key(part)
+        if partial && !partial_receipt_observes(model,part,effects,groups)
+            actual[name]=nothing
+            assessments[name]="unknown"
+            push!(unresolved,slot)
+            continue
+        end
         value = if part.family == :translation
             targets = [role.target for role in enclosure]
             corresponding = if get(part,:relative,false)
@@ -659,14 +681,13 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
         else
             error("No public feedback semantics for " * string(part.family))
         end
-        name = scope_key(part)
         actual[name] = value
         assessments[name] = isnothing(value) || isnothing(part.expected) ? "unknown" :
             value == part.expected ? "supported" : "refuted"
     end
     if !isnothing(effects)
-        for part in choice.fragments
-            part.family == :translation || continue
+        for (slot,part) in enumerate(choice.fragments)
+            (slot in unresolved || part.family != :translation) && continue
             changes = filter(effect->effect.family == :translation && effect.before == part.basis,effects.effects)
             length(changes) == 1 || continue
             name = scope_key(part)
@@ -675,5 +696,5 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
             assessments[name] = displacement == part.expected ? "supported" : "refuted"
         end
     end
-    return (; actual, assessments)
+    return (;actual,assessments,unresolved_ports=unresolved)
 end

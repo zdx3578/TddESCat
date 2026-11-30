@@ -24,7 +24,7 @@ const COGNITIVE_TYPES = let
         LandmarkObservation BoundaryMotion MeterTransition MeterDynamics LearnedProgram ProgramCursor
         LearnedPolicy RelationPolicyCursor ObservedGoal ProjectedState ProjectedEdge GoalProjection GoalCursor
         FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
-        RelationScope RelationRead RelationEvaluation RelationTable RelationPostings
+        RelationScope RelationRead RelationEvaluation RelationTable RelationPostings AssociationIndex AssociationExample
         GuardQueryFrame EndpointView SupportCorrespondence MotionClaim
     """)
         table[name] = getfield(@__MODULE__,Symbol(name))
@@ -109,7 +109,13 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
         slot = length(nodes)+1
         push!(nodes,nothing)
         objects[x] = slot
-        kind = if x isa NamedTuple
+        kind = if x isa AssociationIndex
+            # Derive process-local hash buckets and synchronization state again.
+            # The frozen ranges and independent evidence bindings survive.
+            lock(x.orders.lock) do
+                ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders)]
+            end
+        elseif x isa NamedTuple
             ["named",string.(collect(keys(x))),[pack(v) for v in values(x)]]
         elseif x isa Tuple
             ["tuple",[pack(v) for v in x]]
@@ -160,7 +166,9 @@ function unpack_cognition(wire;store=nothing)
         push!(visiting,id)
         entry = wire["nodes"][id]
         kind = entry[1]
-        result = if kind == "named"
+        result = if kind == "associations"
+            AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]))
+        elseif kind == "named"
             NamedTuple{Tuple(Symbol.(entry[2]))}(Tuple(unpack(v) for v in entry[3]))
         elseif kind == "tuple"
             Tuple(unpack(v) for v in entry[2])
@@ -247,15 +255,18 @@ function write_cognitive_owner(store,bytes)
                 (;value=encoded(),alternate=true)
             else
                 digest = content_hash(source)
-                function added_bytes(data)
-                    path = store_path(store,"blobs",content_hash(data))
-                    return isfile(path) ? 0 : length(data)
-                end
-                compression_choice(:raw,"cognitive-chunk-"*digest,[digest],()->source,encoded,
+                built = @timed encoded()
+                raw_live = isfile(store_path(store,"blobs",digest))
+                coded_live = isfile(store_path(store,"blobs",content_hash(built.value)))
+                before = isempty(raw_chunks) ? (;codec="zlib-gear-v1") : (;codec="gear-v2",raw_chunks)
+                after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
+                metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
+                reads = [digest,string(raw_live,"/",coded_live,"/",metadata)]
+                compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
                     (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
                     consumer="cognitive-owner-reader",objective=:stored_bytes,
-                    size_cost=(plain,coded)->(added_bytes(plain)+ncodeunits(string(length(chunks)+1))+1,
-                                              added_bytes(coded)))
+                    size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
+                    setup_ns=compression_ns(built),setup_allocated=built.bytes)
             end
             push!(chunks,write_blob(store,decision.value))
             decision.alternate || push!(raw_chunks,length(chunks))

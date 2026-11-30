@@ -1,3 +1,5 @@
+unresolved_mapping_value(value) = isnothing(value) || ismissing(value) || value === unknown_truth
+
 function factor_query(partition, query; max_work)
     positive_integer(max_work) || throw(ArgumentError("Invalid query budget"))
     representatives = Dict()
@@ -10,7 +12,7 @@ function factor_query(partition, query; max_work)
         work += 1
         group = partition[state]
         value = get(query,state,nothing)
-        if isnothing(value) || value === unknown_truth
+        if unresolved_mapping_value(group) || unresolved_mapping_value(value)
             push!(unresolved,group)
         elseif !haskey(agreed,group)
             agreed[group] = value
@@ -39,7 +41,7 @@ function refine_partition(model::PlanningModel{S,A,O}, partition, queries; max_w
         for state in states
             enabled = sort!(collect(common_actions(model,Set([state])));by=repr)
             own = [get(query,state,nothing) for query in queries]
-            any(item->isnothing(item) || item === unknown_truth,own) && push!(unresolved,state)
+            any(unresolved_mapping_value,own) && push!(unresolved,state)
             successors = []
             for action in enabled
                 work == max_work && return (;partition=classes,complete=false,
@@ -68,28 +70,58 @@ function refine_partition(model::PlanningModel{S,A,O}, partition, queries; max_w
     end
 end
 
+# Keep the lower bounds even when a side is open. An observed output excluded
+# by the other side's complete contract already refutes preservation.
+function mapped_support(low,high,alpha,source,op)
+    missing = Set(t for t in low.states if unresolved_mapping_value(get(alpha,t,nothing)))
+    mapped = Set(alpha[t] for t in low.states if t ∉ missing)
+    # The finite comparison at a fixed (source,op) uses one shared coordinate
+    # for each distinct typed successor. Replay the original values via targets;
+    # a Symbol, a string and a user-defined state need no JSON coercion.
+    targets = sort!(collect(union(mapped,high.states));by=repr)
+    slots = Dict(t=>i for (i,t) in enumerate(targets))
+    triples(values) = [(1,1,slots[t]) for t in values]
+    domain = string("mapped-successor ",repr((source,op,targets)))
+    lower_closed = low.domain == proven && low.complete && isempty(missing)
+    upper_closed = high.domain == proven && high.complete
+    lower = order_value(:mechanism,domain,triples(mapped);
+        possible=lower_closed ? triples(mapped) : nothing)
+    upper = order_value(:mechanism,domain,triples(high.states);
+        possible=upper_closed ? triples(high.states) : nothing)
+    comparisons = (order_truth(lower,upper),order_truth(upper,lower))
+    failed = low.failed != high.failed && (low.failed ? upper_closed : lower_closed)
+    truth = if low.domain != proven || high.domain != proven
+        unknown_truth
+    elseif disproven in comparisons || failed
+        disproven
+    elseif lower_closed && upper_closed && all(==(proven),comparisons)
+        proven
+    else
+        unknown_truth
+    end
+    return (;truth,lower,upper,mapped,missing,source,op,targets,concrete=low.states,abstracted=high.states,
+        concrete_failed=low.failed,abstract_failed=high.failed,reads=union(low.dependencies,high.dependencies))
+end
+
 function causal_square_witness(concrete::FiniteRelation, abstracted::FiniteRelation, partition, states)
     isempty(states) && return (truth=unknown_truth,witness=nothing)
-    unknown = false
+    pending = nothing
+    targets = Dict(s=>c for (s,c) in partition if c in abstracted.target)
     for state in sort!(collect(states);by=repr)
-        if !haskey(partition,state)
-            unknown = true
+        class = get(partition,state,nothing)
+        if unresolved_mapping_value(class) || class ∉ abstracted.source
+            isnothing(pending) && (pending=(;state,reason=:missing_state_mapping,class))
             continue
         end
-        low_scope = transition_view(concrete,state)
-        high_scope = transition_view(abstracted,partition[state])
-        if !low_scope.complete || !high_scope.complete || !all(t->haskey(partition,t),low_scope.states)
-            unknown = true
-            continue
-        end
-        low = Set(partition[t] for t in low_scope.states)
-        high = high_scope.states
-        if low != high || low_scope.failed != high_scope.failed
-            return (truth=disproven,witness=(;state,low,high))
-        end
+        low = transition_view(concrete,state)
+        high = transition_view(abstracted,class)
+        support = mapped_support(low,high,targets,class,nothing)
+        witness = (;state,class,low=support.mapped,high=support.abstracted,
+            reason=support.truth==disproven ? :transition : :open_intervention,support)
+        support.truth==disproven && return (;truth=disproven,witness)
+        support.truth==unknown_truth && isnothing(pending) && (pending=witness)
     end
-    unknown && return (truth=unknown_truth,witness=nothing)
-    return (truth=proven, witness=nothing)
+    return isnothing(pending) ? (truth=proven,witness=nothing) : (truth=unknown_truth,witness=pending)
 end
 
 check_causal_square(concrete, abstracted, partition, states) =
@@ -101,7 +133,9 @@ public_operation(action) = action
 public_operation(action::Tuple{Int,Int,Int}) = first(action)
 
 function projected_transition(scope,alpha)
-    targets = Tuple(sort!(unique([alpha[t] for t in scope.states])))
+    scope.domain == proven && scope.complete || return nothing
+    all(t -> !unresolved_mapping_value(get(alpha,t,nothing)),scope.states) || return nothing
+    targets = Tuple(sort!(unique([alpha[t] for t in scope.states]);by=repr))
     mass = nothing
     if !isnothing(scope.weights)
         isempty(targets) && return nothing
@@ -121,42 +155,103 @@ refinement must preserve both inclusions, all enabled commands, the
 observation projection and any qualified mass on the mapped successors.
 """
 function verify_control_map(model,quotient,alpha,rho,labels,queries;max_work=typemax(Int))
-    work = 0
+    strict_integer(max_work) && max_work >= 0 || throw(ArgumentError("Invalid mapping budget"))
     states = sort!(collect(model.states);by=repr)
-    facts = [factor_query(alpha,q;max_work=max(1,length(states))) for q in queries]
-    all(f->f.sufficient,facts) || return (;truth=unknown_truth,facts,witness=:unresolved_query)
+    classes = Dict(s=>alpha[s] for s in states if !unresolved_mapping_value(get(alpha,s,nothing)) &&
+        alpha[s] in quotient.states)
+    work = 0
+    facts = NamedTuple[]
+    pending = nothing
+    answer(truth,witness) = (;truth,facts,witness,work)
+    isempty(states) && return answer(unknown_truth,:empty_scope)
+    for (index,query) in enumerate(queries)
+        work == max_work && return answer(unknown_truth,:work_limit)
+        fact = factor_query(classes,query;max_work=max_work-work)
+        push!(facts,fact)
+        work += fact.work
+        if !isempty(fact.disagreements)
+            class = first(sort!(collect(keys(fact.disagreements));by=repr))
+            return answer(disproven,merge((reason=:query_disagreement,query=index,class),
+                fact.disagreements[class]))
+        end
+        fact.complete || return answer(unknown_truth,:work_limit)
+        if !isempty(fact.unresolved) && isnothing(pending)
+            pending = (reason=:unresolved_query,query=index,classes=fact.unresolved)
+        end
+    end
     for s in states
-        c = alpha[s]
-        low_observations = Set(labels[o] for o in model.observations[s])
-        low_observations==quotient.observations[c] ||
-            return (;truth=disproven,facts,witness=(state=s,reason=:observation))
-        refinements = Set()
-        for op in quotient.enabled[c]
-            actions = get(rho,(s,op),())
-            isempty(actions) && return (;truth=unknown_truth,facts,witness=(state=s,op,reason=:missing_refinement))
-            high = transition_view(quotient,c,op)
-            # Source and target are represented using their shared quotient
-            # variable IDs. Exact typed sets are collision-independent.
-            upper = order_value(:mechanism,"mapped-successor",[(c,op,t) for t in high.states])
-            for action in actions
-                work==max_work && return (;truth=unknown_truth,facts,witness=:work_limit,work)
-                work+=1
-                low = transition_view(model,s,action)
-                low.domain==proven && low.complete && high.domain==proven && high.complete ||
-                    return (;truth=unknown_truth,facts,witness=(state=s,action,reason=:open_intervention))
-                lower = order_value(:mechanism,"mapped-successor",[(c,op,alpha[t]) for t in low.states])
-                image = projected_transition(low,alpha)
-                goal_mass = projected_transition(high,Dict(t=>t for t in high.states))
-                if order_truth(lower,upper)!=proven || order_truth(upper,lower)!=proven ||
-                        image!=goal_mass || low.failed!=high.failed
-                    return (;truth=disproven,facts,witness=(state=s,action,op,reason=:transition,low=lower,high=upper))
-                end
-                push!(refinements,action)
+        if !haskey(classes,s)
+            isnothing(pending) && (pending=(state=s,reason=:missing_state_mapping))
+            continue
+        end
+        c = classes[s]
+        raw = get(model.observations,s,nothing)
+        high_obs = get(quotient.observations,c,nothing)
+        if isnothing(raw) || isempty(raw) || isnothing(high_obs) || isempty(high_obs)
+            isnothing(pending) && (pending=(state=s,class=c,reason=:unobserved_state))
+        else
+            missing_labels = Set(o for o in raw if unresolved_mapping_value(get(labels,o,nothing)))
+            low_obs = Set(labels[o] for o in raw if o ∉ missing_labels)
+            known_high = Set(o for o in high_obs if !unresolved_mapping_value(o))
+            if (length(known_high)==length(high_obs) && !issubset(low_obs,known_high)) ||
+                    (isempty(missing_labels) && !issubset(known_high,low_obs))
+                return answer(disproven,(state=s,class=c,reason=:observation,concrete=raw,
+                    mapped=low_obs,abstracted=high_obs))
+            end
+            if (!isempty(missing_labels) || length(known_high)!=length(high_obs)) && isnothing(pending)
+                pending=(state=s,class=c,reason=:missing_observation_mapping,missing_labels)
             end
         end
-        refinements == model.enabled[s] || return (;truth=disproven,facts,witness=(state=s,reason=:action_coverage))
+        if !haskey(model.enabled,s) || !haskey(quotient.enabled,c)
+            isnothing(pending) && (pending=(state=s,class=c,reason=:unknown_actions))
+            continue
+        end
+        refinements = Set()
+        complete_refinements = true
+        for op in sort!(collect(quotient.enabled[c]);by=repr)
+            actions = get(rho,(s,op),())
+            if unresolved_mapping_value(actions) || isempty(actions)
+                complete_refinements = false
+                isnothing(pending) && (pending=(state=s,op=op,reason=:missing_refinement))
+                continue
+            end
+            high = transition_view(quotient,c,op)
+            for action in sort!(collect(actions);by=repr)
+                work == max_work && return answer(unknown_truth,:work_limit)
+                work += 1
+                action in model.enabled[s] || return answer(disproven,
+                    (state=s,class=c,action=action,op=op,reason=:unavailable_refinement))
+                push!(refinements,action)
+                low = transition_view(model,s,action)
+                support = mapped_support(low,high,classes,c,op)
+                witness = (state=s,class=c,action=action,op=op,reason=:transition,
+                    low=support.lower,high=support.upper,support=support)
+                support.truth == disproven && return answer(disproven,witness)
+                if support.truth != proven
+                    isnothing(pending) && (pending=merge(witness,(reason=:open_intervention,)))
+                    continue
+                end
+                low.kind != high.kind && return answer(disproven,merge(witness,
+                    (reason=:effect_scope,concrete_kind=low.kind,abstract_kind=high.kind)))
+                # A missing or unfinished distribution is not a negative observation.
+                if !isnothing(low.weights) || !isnothing(high.weights)
+                    image = projected_transition(low,classes)
+                    upper_image = projected_transition(high,Dict(t=>t for t in high.states))
+                    if isnothing(image) || isnothing(upper_image) || isnothing(image[3]) || isnothing(upper_image[3])
+                        isnothing(pending) && (pending=merge(witness,(reason=:unresolved_mass,)))
+                    elseif image[3] != upper_image[3]
+                        return answer(disproven,merge(witness,(reason=:probability,
+                            concrete_mass=image[3],abstract_mass=upper_image[3])))
+                    end
+                end
+            end
+        end
+        if complete_refinements && refinements != model.enabled[s]
+            return answer(disproven,(state=s,class=c,reason=:action_coverage,
+                refinements=refinements,enabled=model.enabled[s]))
+        end
     end
-    return (;truth=proven,facts,witness=nothing,work)
+    return isnothing(pending) ? answer(proven,nothing) : answer(unknown_truth,pending)
 end
 
 """Induce and validate a query- and intervention-preserving finite quotient.
@@ -173,13 +268,28 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
     raw = Dict(s=>(Tuple(sort!(unique([labels[o] for o in get(model.observations,s,Set{O}())]);by=repr)),
         Tuple(get(q,s,nothing) for q in queries)) for s in states)
     unresolved = Set{S}(s for s in states if !haskey(model.enabled,s) || isempty(raw[s][1]) ||
-        any(v->isnothing(v) || v === unknown_truth,(raw[s][1]...,raw[s][2]...)))
+        any(unresolved_mapping_value,(raw[s][1]...,raw[s][2]...)))
     reads = Set{String}(query_reads)
     revisions = NamedTuple[]
+    observation_classes = Dict(s=>raw[s][1] for s in states if !isempty(raw[s][1]) &&
+        !any(unresolved_mapping_value,raw[s][1]))
     groups = Dict()
     alpha = Dict(s=>get!(groups,raw[s],length(groups)+1) for s in states)
     early(reason) = (;status=:unknown,reason,alpha,reads,unresolved,revisions)
     work = 0
+    for (index,query) in enumerate(queries)
+        work == max_work && return early(:work_limit)
+        fact = factor_query(observation_classes,query;max_work=max_work-work)
+        work += fact.work
+        for class in sort!(collect(keys(fact.disagreements));by=repr)
+            pair = fact.disagreements[class]
+            # The public query itself separates these states. Do not propose a
+            # command unless intervention refinement below finds an actual split.
+            push!(revisions,(left=pair.left,right=pair.right,actions=Set{A}(),source=pair.left,
+                reason=:query_disagreement,query=merge((;index,class),pair)))
+        end
+        fact.complete || return early(:work_limit)
+    end
     while true
         updated = Dict{S,Int}()
         representatives = Dict{Int,S}()
@@ -248,14 +358,15 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
         end
         quotient = PlanningModel(domain,enabled,effects,observations,model.versions)
         certificate = verify_control_map(model,quotient,alpha,rho,labels,queries;max_work=max_work-work)
-        certificate.truth==proven || return (;status=:unknown,reason=:unproved_mapping,alpha,reads,
+        certificate.truth==proven || return (;status=certificate.truth==disproven ? :refuted : :unknown,reason=:unproved_mapping,alpha,reads,
             unresolved,revisions,certificate)
         return (;status=:qualified,alpha,rho,quotient,reads,revisions,work=work+certificate.work,labels,facts=certificate.facts,certificate)
     end
 end
 
 function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) where {S,A,O}
-    all(s->view.alpha[s] in node.belief,belief) || return nothing
+    !isempty(belief) && all(s->haskey(view.alpha,s) && view.alpha[s] in node.belief,belief) || return nothing
+    all(ref->haskey(model.versions,ref),view.reads) || return nothing
     versions = Dict(ref=>model.versions[ref] for ref in view.reads)
     branches = Dict{O,PolicyNode{S,A,O}}()
     isnothing(node.action) && return PolicyNode{S,A,O}(belief,nothing,branches,versions)
@@ -263,7 +374,7 @@ function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) wher
     for a in sort!(collect(refs);by=repr)
         empty!(branches)
         step = observable_successors(model,belief,a)
-        step.complete && all(label->haskey(node.branches,view.labels[label]),keys(step.branches)) || continue
+        step.complete && all(label->haskey(view.labels,label) && haskey(node.branches,view.labels[label]),keys(step.branches)) || continue
         for (label,states) in step.branches
             child = lift_abstract_policy(model,view,node.branches[view.labels[label]],states)
             isnothing(child) && break

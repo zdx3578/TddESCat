@@ -26,6 +26,10 @@ struct RelationRead
     digest::Union{Nothing,String}
 end
 
+function copy_relation_table(t::RelationTable)
+    return RelationTable(copy(t.columns),t.scope,copy(t.rows),t.enumerated,t.domain_complete,t.witnesses_complete,t.completion_ref)
+end
+
 struct RelationPostings
     rows::Vector{Pair{Tuple,String}}
     columns::Dict{Int,Dict{Any,BitSet}}
@@ -125,14 +129,37 @@ function withdraw_relation_premises!(evaluation,refs)
     empty!(evaluation.postings)
 end
 
+function live_relation_witness!(evaluation,id,memo)
+    return get!(memo,id) do
+        node = evaluation.witnesses[id]
+        (id in evaluation.withdrawn || !isdisjoint(node["event_reads"],evaluation.withdrawn)) && return nothing
+        original = node["parents"]
+        parents = [live_relation_witness!(evaluation,ref,memo) for ref in original]
+        if node["kind"] in ("or","distinct_member")
+            filter!(!isnothing,parents)
+            isempty(parents) && return nothing
+        elseif any(isnothing,parents)
+            return nothing
+        end
+        parents == original && return id
+        current = relation_witness!(evaluation,node["kind"],parents;detail=node["detail"],events=node["event_reads"])
+        return current in evaluation.withdrawn ? nothing : current
+    end
+end
+
 function live_relation_table(evaluation,table)
     isempty(evaluation.withdrawn) && return table
-    memo = Dict{String,NamedTuple}()
-    rows = filter(entry->relation_support(evaluation,last(entry);memo).valid,table.rows)
-    complete = !isnothing(table.completion_ref) &&
-        relation_support(evaluation,table.completion_ref;memo).valid && length(rows)==length(table.rows)
+    memo = Dict{String,Union{Nothing,String}}()
+    rows = Dict{Tuple,String}()
+    for (row,id) in table.rows
+        live = live_relation_witness!(evaluation,id,memo)
+        isnothing(live) || (rows[row]=live)
+    end
+    completion = isnothing(table.completion_ref) ? nothing :
+        live_relation_witness!(evaluation,table.completion_ref,memo)
+    complete = !isnothing(completion) && length(rows)==length(table.rows)
     return RelationTable(table.columns,table.scope,rows,table.enumerated && complete,
-        table.domain_complete && complete,table.witnesses_complete,complete ? table.completion_ref : nothing)
+        table.domain_complete && complete,table.witnesses_complete,complete ? completion : nothing)
 end
 
 function relation_columns(values)
@@ -458,7 +485,8 @@ function evaluate_relation(term, evaluation, signature; slots, library=[])
         end
         key = (identity,wire_text(node))
         previous = get(memo,key,nothing)
-        if !isnothing(previous) && all(read->relation_read_current(read,evaluation),previous.reads)
+        check = isnothing(previous) ? nothing : @timed all(read->relation_read_current(read,evaluation),previous.reads)
+        if !isnothing(check) && check.value
             deps = String[identity,semantic_hash(scope_identity(evaluation.scope))]
             append!(deps,[semantic_hash([read.name,read.pattern,read.digest]) for read in previous.reads])
             same(a,b) = a.columns == b.columns && a.rows == b.rows &&
@@ -467,14 +495,17 @@ function evaluate_relation(term, evaluation, signature; slots, library=[])
             # The materialized table points into this very evaluation's proof
             # DAG. Reads include witnessed absences and incomplete domains.
             chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node),
-                ()->previous.table,same;consumer="finite-relation-query")
+                ()->copy_relation_table(previous.table),same;consumer="finite-relation-query",
+                setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,
+                lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             for read in previous.reads
                 evaluation.reads[(read.name,read.pattern)] = read
             end
             return chosen.value
         end
         table = apply(node)
-        memo[key] = (;table,reads=collect(values(evaluation.reads)))
+        staged = @timed (;table=copy_relation_table(table),reads=collect(values(evaluation.reads)))
+        memo[key] = merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
         return table
     end
     function apply(node)

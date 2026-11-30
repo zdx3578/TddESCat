@@ -217,6 +217,14 @@ function guard_witnesses(guard, terms)
     return union(guard.support, get(guard.local_support, guard_identity(terms), String[]))
 end
 
+"""All positive receipts read by the competing conditions, for dependency tracking."""
+function guard_support_reads(guard)
+    isempty(guard.local_support) && return guard.support
+    return sort!(unique!(reduce(append!, values(guard.local_support); init=copy(guard.support))))
+end
+
+guard_branch_reads(guard) = [(key, sort(guard.local_support[key])) for key in sort!(collect(keys(guard.local_support)))]
+
 function guard_coverage(ids, positives, alternatives, evaluate; extra=terms -> ())
     witnesses = Dict{String,Vector{String}}()
     for terms in alternatives

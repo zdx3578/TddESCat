@@ -172,7 +172,7 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
         current = relation_context((levels_completed=goal.level,frames=[frame],available_actions=goal.actions))
         current == c.context ? proven : disproven
     elseif c.kind == :template_membership
-        (c.template in program_shape_facts(frame)) == c.present ? proven : disproven
+        template_holds(c,program_shape_facts(frame)) ? proven : disproven
     elseif c.kind == :role_output
         c.role in public_components(frame) ? proven : disproven
     elseif c.kind == :solid_rectangle
@@ -236,7 +236,7 @@ function settle_public_goal!(note,action,previous,next,event)
     elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal")
         frame = last(next.frames)
         if query.kind == :template_membership
-            (query.template in program_shape_facts(frame)) == query.present ? :preparation_observed : :preparation_absent
+            template_holds(query,program_shape_facts(frame)) ? :preparation_observed : :preparation_absent
         elseif query.kind == :solid_rectangle
             matching = get(EndpointView(frame,public_components(frame)).rectangles,query.box,nothing) == query.color
             matching ? :preparation_observed : :preparation_absent

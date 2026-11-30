@@ -17,16 +17,132 @@ function effect_role(part)
     return (;binding=nothing,delta=(0,0))
 end
 
-function effect_condition_value(atom::CompetingGuards,roles,default,frame,history,parts,transients,source)
+# The implicit mover is a port in the trained definition. A shorter, partial
+# binding cannot select another mover just because it is visible now.
+default_effect_port(parts) = any(isnothing,parts) ? nothing : findfirst(p->p.family==:translation,parts)
+
+function slice_matches_port(rule,slot,effect)
+    model = rule.effects[slot]
+    effect.family == model.family && effect.values == model.values || return false
+    if model.family == :measurement
+        return !isnothing(model.measurement) && meter_identity(model.measurement)==effect.context.instance
+    elseif model.family == :count
+        return effect.context.prototype==model.template &&
+            count_domain_ref(effect.context.domain,model.template)==count_domain_ref(model.count_domain,model.template)
+    end
+    shape_template(effect.before)==model.template || return false
+    if model.family == :translation
+        mover = count(e->e.family==:translation,@view rule.effects[1:slot])
+        return checkbounds(Bool,rule.anchors,mover) && anchor(effect.before)==rule.anchors[mover]
+    end
+    return model.family != :pigment || model.position==anchor(effect.before)
+end
+
+"""Recover a uniquely bound source query with a separately witnessed, noninterfering write."""
+function independent_effect_slice(rule,slot,record,source_frame)
+    isnothing(record) && return nothing
+    record.event_id==rule.training_event && record.action["id"]==rule.action_id || return nothing
+    indices = findall(e->slice_matches_port(rule,slot,e),record.effects)
+    length(indices)==1 || return nothing
+    index = only(indices)
+    effect = record.effects[index]
+    isnothing(local_query_observation(record,effect)) && return nothing
+    footprint = union(effect_points(effect.before),effect_points(effect.after),effect.changed)
+    isempty(footprint) && return nothing
+    for (i,other) in enumerate(record.effects)
+        i==index && continue
+        coupled = !isdisjoint(other.changed,footprint) ||
+            !isdisjoint(effect.changed,union(effect_points(other.before),effect_points(other.after)))
+        if effect.family==:count
+            coupled |= any(s->!isempty(s) && shape_template(s)==effect.context.prototype,(other.before,other.after))
+        end
+        coupled && return nothing
+    end
+    entry = if effect.family==:translation
+        isnothing(source_frame) && return nothing
+        binding = MotionBinding(effect.before,anchor(effect.before))
+        colors = destination_entry(source_frame,binding,Tuple(effect.values))
+        isnothing(colors) && return nothing
+        sort!(collect(colors))
+    end
+    return (;event=record.event_id,before=record.before_id,query=local_effect_key(effect),phase=record.frame_after,
+        entry,reads=String[get(effect.context,:reads,String[])...])
+end
+
+function partial_effect_witness(part,model,frame,slice)
+    (isnothing(part) || isnothing(slice)) && return nothing
+    if part.family in (:translation,:pigment,:selection)
+        isempty(part.basis) && return nothing
+        all(c->checkbounds(Bool,frame,c[2]+1,c[1]+1) && frame[c[2]+1,c[1]+1]==c[3],part.basis) || return nothing
+        if part.family == :translation
+            haskey(part,:entry_alternatives) && return nothing
+            colors = destination_entry(frame,effect_role(part).binding,part.expected)
+            (isnothing(colors) || Set(slice.entry)!=colors) && return nothing
+        elseif part.family == :pigment
+            part.value==first(model.values) || return nothing
+        elseif part.value==part.expected
+            return nothing
+        end
+        return semantic_hash([string(part.family),part.basis,part.value])
+    elseif part.family == :measurement
+        read_meter(frame,part.binding)==part.basis || return nothing
+        return semantic_hash([part.instance,part.basis])
+    elseif part.family == :count
+        part.expected>=0 && visible_support(frame,part.visibility) || return nothing
+        return semantic_hash([part.instance,part.basis,part.token_support,part.visibility])
+    end
+    return nothing
+end
+
+"""Require an independently observable receipt for a partially bound joint query."""
+function partial_receipt_observes(model,part,output,groups)
+    isnothing(output) && return false
+    haskey(output.public_delta,"levels_completed") && return false
+    observed = filter(output.effects) do effect
+        effect.family==part.family || return false
+        part.family==:measurement && return effect.context.instance==part.instance
+        part.family==:count && return effect.context.prototype==model.template &&
+            count_domain_ref(effect.context.domain,model.template)==part.instance
+        part.family==:selection && return effect.after==part.basis
+        return effect.before==part.basis
+    end
+    if !isempty(observed)
+        return length(observed)==1 && !isnothing(local_query_observation(output,only(observed)))
+    end
+    # A stationary endpoint needs an identified visible binding as well as a
+    # complete interpretation of the queried area. Missing observations abstain.
+    output.complete && isempty(output.alternatives) || return false
+    if part.family==:measurement
+        part.instance in output.uncertain_meters && return false
+        any(b->meter_identity(b)==part.instance,output.live_meters) || return false
+        box=part.binding.face.box
+        return all(p->!(box.x-1<=p[1]<=box.x+box.width && box.y-1<=p[2]<=box.y+box.height),output.residual)
+    elseif part.family==:count
+        return isempty(output.residual)
+    end
+    part.basis in groups || return false
+    required=effect_points(part.basis)
+    if part.family==:translation
+        dx,dy=part.expected
+        shifted=Set((x+dx,y+dy) for (x,y) in required)
+        return isdisjoint(union(required,shifted),output.residual)
+    end
+    return isdisjoint(required,output.residual)
+end
+
+function effect_condition_value(atom::CompetingGuards,roles,default,frame,history,parts,transients,source;available=nothing)
     answers = map(atom.alternatives) do terms
-        values = [effect_condition_value(p,roles,default,frame,history,parts,transients,source) for p in terms]
+        values = [effect_condition_value(p,roles,default,frame,history,parts,transients,source;available) for p in terms]
         return disproven in values ? disproven : unknown_truth in values ? unknown_truth : proven
     end
     return guard_consensus(answers)
 end
 
-function effect_condition_value(atom,roles,default,frame,history,parts,transients,source)
+function effect_condition_value(atom,roles,default,frame,history,parts,transients,source;available=nothing)
     port = atom isa EffectPortPredicate ? atom.port : default
+    if atom isa EffectPortPredicate && (!checkbounds(Bool,roles,port) || !isnothing(available) && !available[port])
+        return unknown_truth
+    end
     role = isnothing(port) || !checkbounds(Bool,roles,port) ? effect_role(nothing) : roles[port]
     predicate = inner_predicate(atom)
     if predicate isa RelationPredicate
@@ -36,9 +152,10 @@ function effect_condition_value(atom,roles,default,frame,history,parts,transient
 end
 
 """Enumerate conjunctions of typed guard interpretations on one joint role binding."""
-function effect_guard_predictions(atoms,fragments,frame,history;transients=nothing,source=nothing,parts=nothing)
+function effect_guard_predictions(atoms,fragments,frame,history;transients=nothing,source=nothing,parts=nothing,
+                                  default=default_effect_port(fragments))
     roles = effect_role.(fragments)
-    default = findfirst(p->!isnothing(p) && p.family == :translation,fragments)
+    available = .!isnothing.(fragments)
     options = map(atoms) do atom
         expression = inner_predicate(atom)
         if expression isa RelationPredicate
@@ -48,7 +165,7 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict) for id in sort!(collect(keys(answers)))]
         end
         return [(;tree=predicate_record(atom),
-            truth=effect_condition_value(atom,roles,default,frame,history,parts,transients,source))]
+            truth=effect_condition_value(atom,roles,default,frame,history,parts,transients,source;available))]
     end
     return ((;guard=[r.tree for r in binding],
         truth=any(r->r.truth==disproven,binding) ? disproven :
@@ -56,13 +173,13 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
         for binding in Iterators.product(options...))
 end
 
-function effect_condition_truth(atoms,fragments,frame,history;transients=nothing,source=nothing)
+function effect_condition_truth(atoms,fragments,frame,history;transients=nothing,source=nothing,default=default_effect_port(fragments))
     isempty(atoms) && return proven
     roles = effect_role.(fragments)
-    default = findfirst(p->!isnothing(p) && p.family == :translation,fragments)
+    available = .!isnothing.(fragments)
     uncertain = false
     for atom in atoms
-        truth = effect_condition_value(atom,roles,default,frame,history,nothing,transients,source)
+        truth = effect_condition_value(atom,roles,default,frame,history,nothing,transients,source;available)
         truth == disproven && return disproven
         uncertain |= truth == unknown_truth
     end

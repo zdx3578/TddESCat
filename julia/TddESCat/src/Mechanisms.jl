@@ -135,13 +135,29 @@ function motion_corpus(pairs)
     return (; programs, signature, origins, slots, bindings, proposals)
 end
 
-function expand_library_term(term, library; remaining=128)
+function expand_library_term(term, library; remaining=128,memo=nothing)
     remaining > 0 || error("Motion definition expansion limit")
     term["kind"] == "Call" || return term
-    args = [expand_library_term(item, library; remaining=remaining - 1) for item in term["args"]]
     name = term["operator"]
-    return haskey(library, name) ? expand_library_term(
-        instantiate_wire(library[name]["body"], args), library; remaining=remaining - 1) : wire_call(name, args)
+    function expand()
+        args = [expand_library_term(item,library;remaining=remaining-1,memo) for item in term["args"]]
+        return haskey(library,name) ? expand_library_term(instantiate_wire(library[name]["body"],args),library;
+            remaining=remaining-1,memo) : wire_call(name,args)
+    end
+    (isnothing(memo) || isnothing(COMPRESSION_RUN[]) || !haskey(library,name)) && return expand()
+    key = (remaining,wire_text(term))
+    if haskey(memo,key)
+        # The cache is local to one verified publication/registry. Every
+        # occurrence still replays its own interval and public role bindings.
+        saved = memo[key]
+        return compression_choice(:program,name,[library[name]["semantic_digest"],content_hash(last(key)),string(remaining)],
+            expand,()->deepcopy(saved.body),(a,b)->a==b;consumer="verified-program-expansion",
+            setup_ns=saved.setup_ns,setup_allocated=saved.setup_allocated).value
+    end
+    result = expand()
+    copy = @timed deepcopy(result)
+    memo[key] = (;body=copy.value,setup_ns=compression_ns(copy),setup_allocated=copy.bytes)
+    return result
 end
 
 struct MotionParameter

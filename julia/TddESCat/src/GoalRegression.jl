@@ -34,7 +34,7 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
             establishes = [key for key in keys(facts) if getproperty(facts,key) != proven &&
                 getproperty(after,key) == proven]
             isempty(establishes) && continue
-            reads = unique([model.rule.training_event;model.condition.support;model.counterexamples])
+            reads = unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples])
             push!(needs,(rule=model.rule.id,action,truth=gate.truth,establishes,
                 relations=producer_relations(model.rule),
                 conditions=predicate_record.(model.condition.atoms),

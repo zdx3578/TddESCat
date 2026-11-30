@@ -240,7 +240,7 @@ function projection_patch(choice,before)
         end
     end
     observed = measure_joint((model=rule,fragments=choice.fragments),target)
-    !isempty(observed.assessments) && all(==("supported"),values(observed.assessments)) || return nothing
+    joint_query_truth(observed.assessments) == proven || return nothing
     origin = relative_effect_roles(rule.click) ? shift : !isempty(moved) ? anchor(first(moved).basis) :
         !isnothing(rule.click) && rule.click.local_pigment ? shift : nothing
     return (;frame=target,writes=sort!(collect(touched)),binding_reads=sort!(collect(binding_reads)),
@@ -265,7 +265,7 @@ function projected_contract(memory,choice,before,history)
     end
     if status == "conditioned_projection"
         allowed = measure_joint((model=choice.model.rule,fragments=choice.fragments),target)
-        if !all(==("supported"),values(allowed.assessments))
+        if joint_query_truth(allowed.assessments) != proven
             status = "projection_condition_binding_unknown"
             target = copy(patch.frame)
         end
@@ -344,7 +344,7 @@ function observe_projection!(memory, id, trial, history_lengths)
 end
 
 function check_projection!(memory, projection, before, after, effects, assessment, history_lengths; frozen)
-    supported = !isempty(assessment.assessments) && all(==("supported"),values(assessment.assessments))
+    supported = joint_query_truth(assessment.assessments) == proven
     eligible = effects.complete && isempty(effects.residual)
     changes = [key for key in keys(effects.public_delta) if key != "response_trace"]
     observed = projection_outcome(projection,before,after,supported,eligible,changes)
