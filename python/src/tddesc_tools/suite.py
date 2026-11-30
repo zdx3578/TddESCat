@@ -1,17 +1,20 @@
 """Run acceptance tasks with checked dependencies and hash-linked reports."""
 
 import json
+import os
 import re
 import subprocess
 import tomllib
-from hashlib import file_digest
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
+
+from jsonschema.exceptions import ValidationError
 
 from .contracts import Contracts, schema_id
 from .isolation import NativeAccessUnavailable, NativeAccessViolation, check_build_access
-from .run import STATUS_EXIT, aggregate_status, read_task, run_task, worktree_digest, worktree_files, write_json
+from .run import (MODULES, STATUS_EXIT, aggregate_status, expected_assertions, read_task,
+                  run_task, worktree_digest, worktree_files, write_json)
 from .stitch import LEARNING_PROTOCOL, build_identity
 from .toolchain import native_python, native_python_path
 
@@ -136,89 +139,220 @@ def parse_suite(path):
     return definition, order
 
 
-def verified_prerequisite(
-    contracts, suite_path, previous_path, identifier, active_build
-):
-    if previous_path is None or not previous_path.is_file():
-        return False
-    previous = json.loads(previous_path.read_bytes())
-    contracts.validate(schema_id("v1", "acceptance"), previous)
-    if previous["suite_id"] != identifier or previous["status"] != "PASS":
-        return False
-    definition_path = suite_path.parent / (identifier + ".toml")
-    previous_suite, expected = parse_suite(definition_path)
-    if previous_suite.get("uncovered"):
-        return False
-    grades = {task["id"]: task for task in previous["tasks"]}
-    root = previous_path.resolve().parent.parent
-    provenance_path = root / "public/provenance.json"
-    if not provenance_path.is_file():
-        return False
-    provenance = json.loads(provenance_path.read_bytes())
-    if (
-        not active_build
-        or provenance.get("learning_build") != active_build
-        or provenance.get("suite_config_sha256")
-        != sha256(definition_path.read_bytes()).hexdigest()
-    ):
-        return False
-    for task in expected:
-        if not task["required"]:
-            continue
-        name = task["id"]
-        result = grades.get(name, {})
-        if result.get("status") != "PASS":
-            return False
-        child = root / "tasks" / name / "public"
-        report, manifest = child / "acceptance.json", child / "manifest.json"
-        if not report.is_file() or not manifest.is_file():
-            return False
-        if report.relative_to(root).as_posix() not in result["assertion_refs"]:
-            return False
-        report_bytes = report.read_bytes()
-        if provenance.get(name) != {
-            "acceptance_sha256": sha256(report_bytes).hexdigest(),
-            "manifest_sha256": sha256(manifest.read_bytes()).hexdigest(),
-        }:
-            return False
-        frozen = json.loads(manifest.read_bytes())
-        contracts.validate(schema_id("v1", "manifest"), frozen)
-        if (frozen["execution_mode"] != "native_host"
-                or frozen["config_sha256"] != sha256(task["config"].read_bytes()).hexdigest()):
-            return False
-        source = child / "source-identity.json"
-        if not source.is_file() or json.loads(source.read_bytes()).get("learning_build") != active_build:
-            return False
-        sealed = child.parent/"grade"
-        if (not (sealed/"manifest.json").is_file() or json.loads((sealed/"manifest.json").read_bytes()) != frozen
-                or not (sealed/"source-identity.json").is_file()
-                or json.loads((sealed/"source-identity.json").read_bytes()) != active_build):
-            return False
-        index = sealed/"evidence-index.json"
-        assertions = sealed/"assertions.jsonl"
-        if not index.is_file() or not assertions.is_file():
-            return False
-        evidence = json.loads(index.read_bytes())
-        if not evidence:
-            return False
-        for relative, digest in evidence.items():
-            file = (child.parent/relative).resolve()
-            if not file.is_relative_to(child.parent) or not file.is_file():
-                return False
-            with file.open("rb") as stream:
-                if file_digest(stream,"sha256").hexdigest()!=digest:
-                    return False
-        grade = json.loads(report_bytes)
-        contracts.validate(schema_id("v1", "acceptance"), grade)
-        if (grade["status"] != "PASS" or not grade["tasks"]
-                or any(row["status"] != "PASS" for row in grade["tasks"])):
-            return False
-    return True
+_RECEIPT_ERRORS = (OSError, ValueError, TypeError, KeyError, RecursionError, ValidationError)
+_RUN_ERRORS = (*_RECEIPT_ERRORS, subprocess.SubprocessError)
+_ASSERTION_REFS = ["grade/assertions.jsonl", "grade/evidence-index.json"]
+# run_task writes these reports after it indexes the checker's evidence.
+_AFTER_GRADING = {"public/acceptance.json", "public/report.md",
+                  "public/artifact-index.json", "grade/evidence-index.json"}
+
+
+def _digest(path):
+    if not path.is_file():
+        raise ValueError(f"Missing receipt file: {path}")
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def _read_bytes(path):
+    if not path.is_file():
+        raise ValueError(f"Missing receipt file: {path}")
+    return path.read_bytes()
+
+
+def _read_json(path):
+    return json.loads(_read_bytes(path))
+
+
+def _json_receipt(path):
+    raw = _read_bytes(path)
+    return json.loads(raw), sha256(raw).hexdigest()
+
+
+def _registered_rows(rows):
+    if not isinstance(rows, list):
+        raise ValueError("Expected a list of assertion rows")
+    by_id = {row["id"]: row for row in rows}
+    if len(by_id) != len(rows):
+        raise ValueError("Duplicate assertion ID")
+    return by_id
+
+
+def _receipt_path(directory, relative, *, evidence=False):
+    if (not isinstance(relative, str) or not relative or "\\" in relative
+            or "\x00" in relative or relative == "." or ".." in Path(relative).parts
+            or Path(relative).is_absolute() or Path(relative).as_posix() != relative):
+        raise ValueError("Invalid relative evidence path")
+    path = directory / relative
+    try:
+        resolved = path.resolve()
+    except RuntimeError as exc:  # Path.resolve reports symlink loops this way in Python 3.12.
+        raise ValueError(f"Unresolvable receipt path: {relative}") from exc
+    if not resolved.is_relative_to(directory) or not evidence and resolved != path:
+        raise ValueError(f"Evidence path is not local to its recorded location: {relative}")
+    return resolved
+
+
+def _member_receipt(contracts, child, config_path, report, report_digest, build, required_ids):
+    """Reconcile a task's public verdicts with its frozen identity and raw checker evidence."""
+    task = read_task(config_path)
+    kind = task["kind"]
+    rows = _registered_rows(report["tasks"])
+    if (report["run_id"] != child.name or report["suite_id"] != task["output_name"]
+            or report["evidence_scope"] != "environment" or set(rows) != set(expected_assertions(task))
+            or (report["status"] == "PASS" and any(row["status"] != "PASS" for row in rows.values()))):
+        raise ValueError("Task verdicts differ from the registered task")
+
+    manifest, manifest_digest = _json_receipt(_receipt_path(child, "public/manifest.json"))
+    contracts.validate(schema_id("v1", "manifest"), manifest)
+    locks = {key: build["locks"][path] for key, path in (
+        ("python", "python/uv.lock"), ("julia", "julia/TddESCat/Manifest.toml"), ("rust", "Cargo.lock"))}
+    source = _read_json(_receipt_path(child, "public/source-identity.json"))
+    if (manifest != _read_json(_receipt_path(child, "grade/manifest.json"))
+            or manifest["run_id"] != child.name or manifest["suite_id"] != task["output_name"]
+            or manifest["config_sha256"] != _digest(config_path) or manifest["locks"] != locks
+            or manifest["runner"]["checker"] != MODULES[kind]
+            or manifest["environment"] != ("real_public" if kind == "real_public" else "official_offline_http")
+            or source != {"solver_source_sha256":build["source_sha256"], "learning_build":build}
+            or _read_json(_receipt_path(child, "grade/source-identity.json")) != build):
+        raise ValueError("Task manifest or frozen learning build differs")
+
+    assertions = _receipt_path(child, _ASSERTION_REFS[0])
+    index = _receipt_path(child, _ASSERTION_REFS[1])
+    assertion_bytes = _read_bytes(assertions)
+    raw = _registered_rows([json.loads(line) for line in assertion_bytes.splitlines()])
+    digests, index_digest = _json_receipt(index)
+    if not isinstance(digests, dict) or not digests or set(raw) - set(rows):
+        raise ValueError("Unregistered assertions or missing evidence index")
+    if report["status"] == "PASS" and set(rows) != set(raw):
+        raise ValueError("Missing registered assertions")
+
+    all_files = set()
+    leaves = {}
+    for name, assertion in raw.items():
+        if not isinstance(assertion["evidence"], list):
+            raise ValueError("Expected a list of evidence references")
+        files_for_assertion = set()
+        for relative in assertion["evidence"]:
+            if relative not in leaves:
+                location = _receipt_path(child, relative, evidence=True)
+                if location.is_dir():
+                    leaves[relative] = {file.relative_to(child).as_posix()
+                                        for file in location.rglob("*") if file.is_file()} - _AFTER_GRADING
+                else:
+                    leaves[relative] = {location.relative_to(child).as_posix()} if location.is_file() else set()
+            if name in required_ids and not leaves[relative]:
+                raise ValueError(f"Missing evidence for {name}")
+            files_for_assertion.update(leaves[relative])
+        if name in required_ids and (not files_for_assertion or assertion["status"] != "PASS"
+                or rows[name] != {"id":name, "status":"PASS", "assertion_refs":_ASSERTION_REFS,
+                                  "reason":assertion["reason"]}):
+            raise ValueError(f"Unsubstantiated positive assertion {name}")
+        all_files.update(files_for_assertion)
+    if not required_ids <= raw.keys() or set(digests) != all_files:
+        raise ValueError("Evidence index differs from the raw assertion references")
+    for relative, digest in digests.items():
+        if relative in _AFTER_GRADING or _digest(_receipt_path(child, relative, evidence=True)) != digest:
+            raise ValueError(f"Changed evidence artifact: {relative}")
+    return {
+        "acceptance_sha256": report_digest,
+        "manifest_sha256": manifest_digest,
+        "assertions_sha256": sha256(assertion_bytes).hexdigest(),
+        "evidence_index_sha256": index_digest,
+    }
+
+
+def _project_assertion(row, owner):
+    return {**row, "assertion_refs":[f"tasks/{owner}/{ref}" for ref in row["assertion_refs"]]}
+
+
+def _prerequisite_digest(contracts, suite_path, previous_path, identifier, active_build):
+    """Untrusted, stale or incomplete receipts never grant an upstream qualification."""
+    if (not active_build or previous_path is None or not isinstance(identifier, str)
+            or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", identifier)):
+        return None
+    try:
+        previous_path = Path(previous_path)
+        seen = set()
+        top_digest = None
+        expected_digest = None
+        while identifier:
+            if identifier in seen:
+                return None
+            seen.add(identifier)
+            if previous_path.parts[-2:] != ("public", "acceptance.json"):
+                return None
+            root = previous_path.parent.parent.resolve()
+            previous_path = _receipt_path(root, "public/acceptance.json")
+            previous, receipt_digest = _json_receipt(previous_path)
+            if expected_digest is not None and receipt_digest != expected_digest:
+                return None
+            if top_digest is None:
+                top_digest = receipt_digest
+            contracts.validate(schema_id("v1", "acceptance"), previous)
+            definition_path = suite_path.parent / (identifier + ".toml")
+            definition, entries = parse_suite(definition_path)
+            observations = definition.get("observation_tasks", {})
+            grades = _registered_rows(previous["tasks"])
+            if (definition["suite_id"] != identifier or definition.get("uncovered")
+                    or previous["suite_id"] != identifier or previous["run_id"] != root.name
+                    or previous["status"] != "PASS" or previous["evidence_scope"] != "evidence"
+                    or set(grades) != {e["id"] for e in entries} | set(observations)):
+                return None
+            origin = _read_json(_receipt_path(root, "public/provenance.json"))
+            if (not isinstance(origin, dict) or origin.get("learning_build") != active_build
+                    or origin.get("suite_config_sha256") != _digest(definition_path)
+                    or "integrity_failure" in origin):
+                return None
+            for entry in entries:
+                owner = entry["id"]
+                registered = grades[owner]
+                owned = {name for name, task_id in observations.items() if task_id == owner}
+                if entry["required"] and registered["status"] != "PASS":
+                    return None
+                if any(grades[name]["status"] != "PASS" for name in owned):
+                    return None
+                if registered["status"] == "PASS" and (registered["reason"] is not None
+                        or any(grades[dep]["status"] != "PASS" for dep in entry["depends_on"])):
+                    return None
+                if registered["status"] != "PASS" and not owned:
+                    continue
+                if registered["assertion_refs"] != [f"tasks/{owner}/public/acceptance.json"]:
+                    return None
+                child = _receipt_path(root, f"tasks/{owner}")
+                report, report_digest = _json_receipt(_receipt_path(child, "public/acceptance.json"))
+                contracts.validate(schema_id("v1", "acceptance"), report)
+                rows = _registered_rows(report["tasks"])
+                if report["status"] != registered["status"] or not owned <= rows.keys():
+                    return None
+                required_ids = set(rows) if report["status"] == "PASS" else owned
+                receipt = _member_receipt(contracts, child, entry["config"], report, report_digest,
+                                          active_build, required_ids)
+                if receipt != origin.get(owner):
+                    return None
+                if any(grades[name] != _project_assertion(rows[name], owner) for name in owned):
+                    return None
+            identifier = definition.get("prerequisite_suite")
+            if identifier:
+                relative = origin["prerequisite_report"]
+                expected_digest = origin["prerequisite_sha256"]
+                if (not isinstance(relative, str) or Path(relative).is_absolute()
+                        or not isinstance(expected_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_digest)):
+                    return None
+                previous_path = Path(os.path.abspath(root / relative))
+        return top_digest
+    except (*_RECEIPT_ERRORS, RuntimeError):
+        return None
+
+
+def verified_prerequisite(contracts, suite_path, previous_path, identifier, active_build):
+    return _prerequisite_digest(contracts, suite_path, previous_path, identifier, active_build) is not None
 
 
 def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
     if type(jobs) is not int or jobs<1:
         raise ValueError("Suite jobs must be a positive integer")
+    run = run.resolve()
     suite, ordered = parse_suite(path)
     contracts = Contracts(root / "protocol/v1")
     required_previous = suite.get("prerequisite_suite")
@@ -229,63 +363,55 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
             active_build = learning_build_identity(root, runtime)
         except (NativeAccessUnavailable, NativeAccessViolation) as exc:
             build_failure = exc
-    upstream_pass = required_previous is None or verified_prerequisite(
-        contracts, path, prerequisite, required_previous, active_build
-    )
     origin = {
         "worktree_sha256": worktree_digest(root),
         "learning_build": active_build,
         "suite_config_sha256": sha256(path.read_bytes()).hexdigest(),
-        "prerequisite_sha256": None
-        if prerequisite is None or not prerequisite.is_file()
-        else sha256(prerequisite.read_bytes()).hexdigest(),
+        "prerequisite_sha256": None,
     }
 
     def run_entry(entry, missing):
         identifier = entry["id"]
         result = {"id": identifier, "assertion_refs": [], "reason": None}
         provenance = None
+        observations = {}
         if build_failure is not None:
             result.update(status="BLOCKED" if isinstance(build_failure, NativeAccessUnavailable) else "FAIL",
                           reason=str(build_failure))
         elif missing:
             result.update(status="BLOCKED", reason="requires_pass:" + ",".join(missing))
         else:
-            child = run / "tasks" / identifier
-            child.mkdir(parents=True,exist_ok=True)
-            task = read_task(entry["config"])
             try:
+                child = _receipt_path(run, f"tasks/{identifier}")
+                child.mkdir(parents=True, exist_ok=True)
+                task = read_task(entry["config"])
                 run_task(root, entry["config"], task, child, runtime)
-                report = child / "public" / "acceptance.json"
-                report_bytes = report.read_bytes()
-                accepted = json.loads(report_bytes)
+                report = _receipt_path(child, "public/acceptance.json")
+                accepted, report_digest = _json_receipt(report)
                 contracts.validate(schema_id("v1", "acceptance"), accepted)
-                result.update(
-                    status=accepted["status"],
-                    assertion_refs=[report.relative_to(run).as_posix()],
-                )
-                provenance = {
-                    "acceptance_sha256": sha256(report_bytes).hexdigest(),
-                    "manifest_sha256": sha256(
-                        (child / "public/manifest.json").read_bytes()
-                    ).hexdigest(),
-                }
+                rows = _registered_rows(accepted["tasks"])
+                owned = {name for name, owner in suite.get("observation_tasks", {}).items()
+                         if owner == identifier and name in rows}
+                required_ids = (set(rows) if accepted["status"] == "PASS" else
+                                {name for name in owned if rows[name]["status"] == "PASS"})
+                if required_ids:
+                    provenance = _member_receipt(contracts, child, entry["config"], accepted, report_digest,
+                                                 active_build, required_ids)
+                else:
+                    provenance = {"acceptance_sha256":report_digest,
+                                  "manifest_sha256":_digest(_receipt_path(child, "public/manifest.json"))}
+                result.update(status=accepted["status"], assertion_refs=[report.relative_to(run).as_posix()])
                 if accepted["status"] != "PASS":
-                    reasons = [
-                        v["reason"]
-                        for v in accepted["tasks"]
-                        if v["reason"] is not None
-                    ]
+                    reasons = [row["reason"] for row in rows.values() if row["reason"]]
                     result["reason"] = ",".join(reasons) or accepted["status"]
-            except (NativeAccessUnavailable,NativeAccessViolation) as exc:
-                result.update(status="BLOCKED" if isinstance(exc,NativeAccessUnavailable) else "FAIL",reason=str(exc))
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                result.update(
-                    status="FAIL", reason=f"runner_error:{type(exc).__name__}"
-                )
-        return result, provenance
+                observations = {name:_project_assertion(rows[name], identifier) for name in owned}
+            except (NativeAccessUnavailable, NativeAccessViolation) as exc:
+                result.update(status="BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL", reason=str(exc))
+            except _RUN_ERRORS as exc:
+                result.update(status="FAIL", reason=f"runner_error:{type(exc).__name__}:{exc}")
+        return result, provenance, observations
 
-    ledger, running = {}, {}
+    ledger, running, observed = {}, {}, {}
     pending = dict((entry["id"], entry) for entry in ordered)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         while pending or running:
@@ -300,7 +426,8 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
             finished, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in finished:
                 identifier = running.pop(future)
-                result, provenance = future.result()
+                result, provenance, observations = future.result()
+                observed.update(observations)
                 ledger[identifier] = result
                 if provenance is not None:
                     origin[identifier] = provenance
@@ -311,24 +438,23 @@ def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
                        "reason":"no_checker_for_this_obligation_on_original_public_evidence"})
         mandatory.add("UNCOVERED")
     for identifier, owner in suite.get("observation_tasks", {}).items():
-        child = run / "tasks" / owner / "public/acceptance.json"
-        item = None
-        if child.is_file():
-            report = json.loads(child.read_bytes())
-            item = next((row for row in report["tasks"] if row["id"] == identifier), None)
-        if item is None:
+        obligation = observed.get(identifier)
+        if obligation is None:
             owner_status = ledger[owner]["status"]
-            status = owner_status if owner_status in ("BLOCKED","NOT_RUN","FAIL") else "UNCOVERED"
-            obligation = {"id":identifier,"status":status,"assertion_refs":[],
+            status = owner_status if owner_status in ("BLOCKED", "NOT_RUN", "FAIL") else "UNCOVERED"
+            obligation = {"id":identifier, "status":status, "assertion_refs":[],
                           "reason":"official_checker_has_no_evidence_for_obligation"}
-        else:
-            obligation = {**item, "assertion_refs":[(child.parent.parent / ref).relative_to(run).as_posix()
-                                                   for ref in item["assertion_refs"]]}
         graded.append(obligation)
         mandatory.add(obligation["status"])
-    if not upstream_pass:
+    if required_previous:
+        origin["prerequisite_sha256"] = _prerequisite_digest(
+            contracts, path, prerequisite, required_previous, active_build
+        )
+    if origin["prerequisite_sha256"]:
+        origin["prerequisite_report"] = os.path.relpath(prerequisite, run)
+    elif required_previous:
         graded.append({"id":"prerequisite." + required_previous, "status":"BLOCKED",
-                       "assertion_refs":[],"reason":"requires_pass_with_matching_build:" + required_previous})
+                       "assertion_refs":[], "reason":"requires_pass_with_matching_build:" + required_previous})
         mandatory.add("BLOCKED")
     status = aggregate_status(mandatory) if mandatory else "PASS"
     if active_build is not None:

@@ -24,6 +24,24 @@ def receipts(folder):
     return result
 
 
+def original_play_counts(prefix):
+    plays = []
+    for event, packet in prefix:
+        fresh = event["action"]["id"] == 0 and (not plays or packet.get("full_reset") is True)
+        if fresh:
+            plays.append({"game":packet["game_id"],"guid":packet["guid"],"actions":0,"resets":0})
+        elif not plays or plays[-1]["guid"]!=packet["guid"] or plays[-1]["game"]!=packet["game_id"]:
+            raise ValueError("Resumption crosses an unobserved game or play")
+        else:
+            reset = event["action"]["id"] == 0
+            if reset and packet.get("full_reset") is not False:
+                raise ValueError("Ambiguous public RESET in resumed prefix")
+            plays[-1]["actions"] += 1
+            plays[-1]["resets"] += int(reset)
+        plays[-1].update(state=packet["state"],level=packet["levels_completed"])
+    return plays
+
+
 def rectangle(box):
     x, y, width, height = box
     return {(u, v) for u in range(x, x + width) for v in range(y, y + height)}

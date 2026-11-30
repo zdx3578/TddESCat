@@ -18,7 +18,7 @@ from tddesc_tools.suite import learning_build_identity
 from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
 from scripts.v14_public_validation import audit, audit_game, same_public_projection
 from scripts.check_v13_process import audit_case
-from tddesc_tools.run import M2_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_assertion, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
+from tddesc_tools.run import M2_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
 
 
 def matching_campaign(root, template, build, official, external=None):
@@ -181,7 +181,8 @@ def run_replay(root, task, run, bundle, *, campaign=None):
             completed[game]=grade_prefix(root,verifier_root,runtime,task,directory,game,original,selected,build,official,bool(ready))
             files.append((directory/"game.json").relative_to(run).as_posix())
         except (AssertionError,OSError,KeyError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
-            failures[game]={"type":type(exc).__name__,"detail":str(exc)}
+            failures[game]={"type":type(exc).__name__, "detail":str(exc),
+                            "status":"BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL"}
             write_json(directory/"failed.json",failures[game])
             files.append((directory/"failed.json").relative_to(run).as_posix())
         remaining.remove(game)
@@ -189,7 +190,18 @@ def run_replay(root, task, run, bundle, *, campaign=None):
                                          "failures":failures,"pending":remaining,"action_budget_per_game":task["actions_per_game"]})
     stable=learning_build_identity(root,runtime)==build and judge_digest()==judge
     covered=any(x["physical_replay"]["association_ablation"]=="exercised" for x in completed.values())
-    return stable and covered and not failures and set(completed)==set(games), ["public/replay-campaign.json","grade/P43.json",*files]
+    if not stable:
+        status, reason = "FAIL", "replay_build_or_verifier_changed"
+    elif failures:
+        status = aggregate_status(row["status"] for row in failures.values())
+        reason = "original_prefix_verification_incomplete"
+    elif set(completed) != set(games):
+        status, reason = "NOT_RUN", "original_prefixes_not_executed"
+    elif not covered:
+        status, reason = "UNCOVERED", "no_original_prefix_exercised_association_ablation"
+    else:
+        status, reason = "PASS", None
+    return status, reason, ["public/replay-campaign.json", "grade/P43.json", *files]
 
 
 def observe_second_stage(public, audited):
@@ -270,19 +282,28 @@ def main(config, run, *, solver_root=None, campaign=None):
         bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
         if win:
             return run_wins(root,task,run,bundle)
-        success, evidence = run_replay(root,task,run,bundle,campaign=campaign)
-    except NativeAccessUnavailable as exc:
-        write_json(run / "grade/verification-error.json", {"type":type(exc).__name__, "message":str(exc)})
-        for member in (("P44","P45","P46",*M2_PROCESS_IDS) if win else ("P43",)):
-            append_status(run,member,"BLOCKED",["grade/verification-error.json"],str(exc))
-        return 3
+        status, reason, evidence = run_replay(root, task, run, bundle, campaign=campaign)
+        append_status(run, identifier, status, evidence, reason)
+        return STATUS_EXIT[status]
     except (AssertionError, OSError, KeyError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
-        path = run / "grade/verification-error.json"
-        write_json(path, {"type":type(exc).__name__, "message":str(exc)})
-        append_assertion(run, identifier, False, ["grade/verification-error.json"], "independent_public_verification_failed")
-        raise
-    append_assertion(run, identifier, success, evidence, None if success else ("insufficient_independently_verified_public_wins" if win else "incomplete_or_nonidentical_public_replays"))
-    return 0 if success else 1
+        path = "grade/verification-error.json"
+        write_json(run / path, {"type": type(exc).__name__, "message": str(exc)})
+        assertions = run / "grade/assertions.jsonl"
+        recorded = {row["id"]: row["status"] for row in map(json.loads, assertions.read_text().splitlines())} if assertions.is_file() else {}
+        blocked = isinstance(exc, NativeAccessUnavailable)
+        members = ("P44", "P45", "P46", *M2_PROCESS_IDS) if win else ("P43",)
+        for member in members:
+            if member in recorded:
+                continue
+            if blocked:
+                verdict, reason = "BLOCKED", str(exc)
+            elif member == identifier:
+                verdict, reason = "FAIL", "independent_public_verification_failed"
+            else:
+                verdict, reason = "NOT_RUN", "dependent_verification_interrupted"
+            append_status(run, member, verdict, [path], reason)
+            recorded[member] = verdict
+        return STATUS_EXIT[aggregate_status([*recorded.values(), "BLOCKED" if blocked else "FAIL"])]
 
 
 if __name__ == "__main__":

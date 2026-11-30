@@ -25,12 +25,12 @@ class PublicCampaignTest(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(scratch)], check=True)
             subprocess.run(["git","-c","user.name=acceptance","-c","user.email=acceptance@localhost",
                             "commit","--allow-empty","-qm","isolated campaign test"],cwd=scratch,check=True)
-            for path in ("config", "target", "python"):
-                (scratch/path).symlink_to(root/path, target_is_directory=True)
+            for path in ("config", "target", "python", "rust-toolchain.toml"):
+                (scratch/path).symlink_to(root/path, target_is_directory=(root/path).is_dir())
             profile = root / "config/v14_public25.toml"
             synthetic_identity = {"isolated_test_build": True}
             counted, lock = [], Lock()
-            def reported(case, game, runtime):
+            def reported(case, game, runtime, *, cpu=None):
                 with lock:
                     counted.append(game)
                 return {"game_id":game,"worker_exit":0,"verified":True,"state":"WIN","scorecard_win":True}

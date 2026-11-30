@@ -16,7 +16,7 @@ from tddesc_tools.public_run import compute_paths
 from tddesc_tools.isolation import validate_public_access
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
-from tests.bench.measurement_audit import receipts
+from tests.bench.measurement_audit import original_play_counts, receipts
 from tddesc_tools.run import STATUS_EXIT, aggregate_status, read_task, runtime_paths, worktree_digest, write_json
 
 
@@ -281,24 +281,6 @@ def check_ledger(decision, check, event, prior, response, preceding_pending):
     if pending != set(settled["after"]):
         raise ValueError("Unanswered scientific question lost across confirmed receipt")
     return pending
-
-
-def original_play_counts(prefix):
-    plays = []
-    for event, packet in prefix:
-        fresh = event["action"]["id"] == 0 and (not plays or packet.get("full_reset") is True)
-        if fresh:
-            plays.append({"game":packet["game_id"],"guid":packet["guid"],"actions":0,"resets":0})
-        elif not plays or plays[-1]["guid"]!=packet["guid"] or plays[-1]["game"]!=packet["game_id"]:
-            raise ValueError("Resumption crosses an unobserved game or play")
-        else:
-            reset = event["action"]["id"] == 0
-            if reset and packet.get("full_reset") is not False:
-                raise ValueError("Ambiguous public RESET in resumed prefix")
-            plays[-1]["actions"] += 1
-            plays[-1]["resets"] += int(reset)
-        plays[-1].update(state=packet["state"],level=packet["levels_completed"])
-    return plays
 
 
 def confirmed_resumptions(public, ledger_events, obligations, paths):

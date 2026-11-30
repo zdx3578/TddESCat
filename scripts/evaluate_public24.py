@@ -23,7 +23,7 @@ from tddesc_tools.run import (
 from tddesc_tools.stitch import build_identity
 
 from tests.bench.check_real_public import offline_capture, public_scorecard_win
-from tests.bench.measurement_audit import receipts
+from tests.bench.measurement_audit import original_play_counts, receipts
 from tests.bench.policy_audit import TrajectoryPolicyAudit
 from tests.bench.public_coverage import PublicCoverage
 
@@ -115,6 +115,7 @@ def evaluate_one(task_dir):
         proc = run_native_solver(ROOT, runtime, replay_cmd, public, stdout=log, stderr=subprocess.STDOUT)
     ordered = list(trace.values())
     first, last = ordered[0][1], ordered[-1][1]
+    plays = original_play_counts(ordered)
     checked, defined, supported, residual = 0, 0, 0, 0
     learned_tasks, learned_policies, outcomes = 0, 0, []
     established_tasks, policy_stops = 0, 0
@@ -289,7 +290,8 @@ def evaluate_one(task_dir):
         and "prior_evidence" not in config["learning"],
         scorecard_win=win,
         scorecard_sha256=scorecard_digest,
-        same_session=len({row["guid"] for _, row in ordered}) == 1,
+        same_session=all(play["game"] == game_id for play in plays),
+        official_plays=plays,
         advancement=outcomes,
         learned_tasks=learned_tasks,
         learned_policies=learned_policies,
