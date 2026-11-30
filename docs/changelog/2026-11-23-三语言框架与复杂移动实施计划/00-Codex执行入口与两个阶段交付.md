@@ -1,12 +1,14 @@
 # TddESCat：Codex 执行入口与两个阶段交付
 
+**当前执行约束：**全部使用宿主机原生进程、真实计算组件及原版ARC-AGI-3严格公开接口；不得使用虚拟机、容器、命名空间虚拟化、虚拟Python环境、模拟游戏、替身接口或人工生成回执。下文历史数字仅保留追溯事实，不作为当前验收通过依据。算法例子仅说明语义；实际核验取材于原版真实记录，未遇到的情况明确未覆盖。
+
 日期：2026-11-23，台北时间。目标仓库：[zdx3578/TddESCat](https://github.com/zdx3578/TddESCat)。计划分支：docs/2026-11-23-implementation-blueprint。
 
 本文是实施规格，文中“创建、运行、必须通过”均是下一轮实现任务，不表示本轮已经编写运行代码或通过实验。新仓库核对基线 fe138e9b556034407dcd42f07552ed3300416128 只有 .gitignore。本次交付为 Markdown 计划，不迁入旧项目求解器。
 
 ## 1. 先作明确决定
 
-新建独立项目，以实际 E-Stitch 搜索为抽象定义发现引擎，Python 承载官方环境与隔离的测试环境，Julia 承载公共证据、范畴语义、机制学习、实验选择和控制，Rust 承载 E-Stitch 搜索及其匹配表示。完整框架围绕这一条路径实现。
+新建独立项目，以实际 E-Stitch 搜索为抽象定义发现引擎，Python 连接原版官方环境并只读核验真实记录，Julia 承载公共证据、范畴语义、机制学习、实验选择和控制，Rust 承载 E-Stitch 搜索及其匹配表示。完整框架围绕这一条路径实现。
 
 E-Stitch 的职责是从有类型表达语料发现可复用定义。它不会替代像素对应、动作前条件求解、公共动作执行或反例修订。Catlab、ACSets、GATlab 提供真正可复用的结构运算；Tree Decision Diagram（树决策图，TDD）是阶段二的关系表示候选；Probabilistic Circuit（概率电路，PC）本轮不进入必做依赖。PC 的学习和概率假设另立实验，不阻塞这两个阶段。
 
@@ -18,13 +20,13 @@ E-Stitch 的职责是从有类型表达语料发现可复用定义。它不会�
 
 | 文档 | 执行时要解决的问题 |
 | --- | --- |
-| [01-项目布局公共接口与证据事务.md](01-项目布局公共接口与证据事务.md) | 建哪些目录、谁拥有状态、怎样直连公共 API、如何处理超时、怎样隔离隐藏测试规则、配置和运行产物放哪里 |
+| [01-项目布局公共接口与证据事务.md](01-项目布局公共接口与证据事务.md) | 建哪些目录、谁拥有状态、怎样直连公共 API、如何处理超时、怎样保持公开证据边界、配置和运行产物放哪里 |
 | [02-Julia范畴语义与机制算法.md](02-Julia范畴语义与机制算法.md) | 复用哪些开源函数、怎样构造有类型关系、匹配、参数和条件、怎样修订 |
 | [03-Rust-EStitch适配与资源闭环.md](03-Rust-EStitch适配与资源闭环.md) | 上游哪段源码要改、类型和自由槽怎样传递、旧库怎样续学、来源和资源怎样保证 |
-| [04-复杂移动场景与测试实施.md](04-复杂移动场景与测试实施.md) | 测试环境具体构造、动作序列、预期公开反馈、正反对照、保留测试、失败定位 |
+| [04-复杂移动场景与测试实施.md](04-复杂移动场景与测试实施.md) | 原版真实现象覆盖、实际动作及回执、后续实例验证和失败定位 |
 | [05-阶段二规划关系优化与验收.md](05-阶段二规划关系优化与验收.md) | 多步策略、查询抽象、主动区分、TDD 运算合同、等价验证和验收报告 |
 
-本文件规定实施顺序及完成口径；01 规定公共边界及唯一字段含义；02、03 规定具体算法；04 规定基准场景与测试；05 规定第二阶段及全链路裁决。发现冲突先修改规格和受影响测试，不在实现中添加别名、兼容分支或静默替代路线。
+本文件规定实施顺序及完成口径；01 规定公共边界及唯一字段含义；02、03 规定具体算法；04 规定原版真实现象的覆盖与验收；05 规定第二阶段及全链路裁决。发现冲突先修改规格和受影响测试，不在实现中添加别名、兼容分支或静默替代路线。
 
 ## 3. 全项目必须贯穿的五项约束
 
@@ -41,14 +43,14 @@ E-Stitch 的职责是从有类型表达语料发现可复用定义。它不会�
 | 顺序与依赖 | 具体实现、文件与调用 | 完成时必须留下的证据 |
 | --- | --- | --- |
 | S1.01，无前置 | 按 01 建项目布局；导入固定 E-Stitch 和其补丁 egg 源码；锁三语言依赖；实现 scripts/bootstrap.py、scripts/preflight_julia.jl、scripts/check_sources.py；创建配置及协议 JSON Schema | 实际解析出的 Python 锁、Julia Manifest、Cargo.lock；源码摘要、许可证清单；三语言冒烟结果。只写版本号不算完成 |
-| S1.02，依赖 S1.01 | 先实现 python/src/tddesc_env 与 tests/protocol_stub；按 04 建 M01、M02、M04、M05、M06、M08 六个核心及所有高风险行为的确定性种子；隔离 environment、solver、judge；实现 01 的故障注入服务 | 环境规则自测通过；相同种子完整公开轨迹可复现；solver 看不到测试规则、种子映射或 oracle；传输故障不会被记为普通 no-op |
+| S1.02，依赖 S1.01 | 直接接通原版严格公开服务、唯一Recorder和真实记录核验器；按04在真实运行中追踪M01–M14责任，删除人工环境、协议替身及故障代理前置 | 实际请求与完整回执可追溯；所有输入来自公开接口；实际未知响应不会被记为no-op；未遇到的异常记未覆盖 |
 | S1.03，依赖 S1.01—02 | PublicAPI.jl、Evidence.jl、RunStore.jl；完成 RESET、ACTION1—7、ACTION6 坐标、完整多帧、在途状态持久化、证据恢复；编写 run.jl 的只采集模式 | 公共接口合同用例全过；崩溃恢复不重复执行动作；每个 confirmed 事件可独立回放；未确认事件不能生成训练样本 |
-| S1.04，依赖 S1.03 | 按 02 建 Schemas、Contexts、Grounding、ConceptTerms、PhaseCheck、CategoryBackend；实现有限颜色关系、4/8 连通、角色候选、窗口限制、结构匹配、推出与 Hom 连接一致性 | 颜色置换、坐标转置、桥接裁剪、多像素重叠、同色多对象等固定反例通过；候选生成没有 player/wall/key 等内置机制 |
-| S1.05，依赖 S1.04；Rust 可与 S1.03 并行 | 按 03 修改实际上游，完成无内部 binder 的 typed op-children-db、冻结旧库、全局定义 ID、来源见证、完整轮次提交和预算；Julia StitchCodec、StitchBridge、Library 接通 | 受控语料至少一个非预置、正净收益定义由真实搜索发现；类型/展开/参数/来源独立检查；第二批实际调用并重新展开第一批定义；不要求发现某个人工指定名字 |
+| S1.04，依赖 S1.03 | 按 02 建 Schemas、Contexts、Grounding、ConceptTerms、PhaseCheck、CategoryBackend；实现有限颜色关系、4/8 连通、角色候选、窗口限制、结构匹配、推出与 Hom 连接一致性 | 真实帧与实际关系中出现的颜色、坐标、裁剪、重叠及多对象查询独立核验；没有实际输入则未覆盖；候选生成没有 player/wall/key 等内置机制 |
+| S1.05，依赖 S1.04；Rust 可与 S1.03 并行 | 按 03 修改实际上游，完成无内部 binder 的 typed op-children-db、冻结旧库、全局定义 ID、来源见证、完整轮次提交和预算；Julia StitchCodec、StitchBridge、Library 接通 | 实际公共轨迹语料至少一个非预置、正净收益定义由真实搜索发现；类型/展开/参数/来源独立检查；第二批实际调用并重新展开第一批定义；不要求发现某个人工指定名字 |
 | S1.06，依赖 S1.04—05 | 按 02 实现 Mechanisms、GuardRepair、Coverage、ExperimentDesign 的单步子集；枚举有限动作前参数与条件，保留支持、反例、未知和解释分支；实现主动区分的单步候选评分 | 同画面异历史冲突不会被抹平；unknown 不会排除反例；条件变窄后原覆盖义务仍在；未试动作有台账 |
-| S1.07，依赖 S1.06 | Controller、Revision、CacheIndex、QueryAbstraction 的单步子集；发布前补核新证据；选一个动作，冻结预测，执行，核对并影响下一消费者 | 固定公共证据夹具演示支持→反例→撤回→修订→下一消费者改用新版本；无消费者只改状态字段视为失败 |
-| S1.08，依赖 S1.02—07 | 运行 04 的复杂场景训练与留出验证，先固定种子定位算法，再用保留种子检查关系迁移；对每个场景报告准确预测、正确未知、错误自信三类 | 必测场景无错误自信或信息泄漏；核心可辨识场景真实学得并消费定义。预算不足导致 unknown 要单独记录，不能用“都 unknown”通过核心场景 |
-| S1.09，依赖 S1.08 | 用真实 ARC-AGI-3 公共环境运行受控探索和后续消费；冻结发现批次，返回定义，继续新事件执行；整理验收证据链 | 至少一条真实事件→真实 E-Stitch 新定义→后续消费→公开动作→响应核对的完整链。真实环境尚无反例时，修订证明可来自固定公共夹具并明确标注 |
+| S1.07，依赖 S1.06 | Controller、Revision、CacheIndex、QueryAbstraction 的单步子集；发布前补核新证据；选一个动作，冻结预测，执行，核对并影响下一消费者 | 后续真实原版事件形成支持→反例→撤回→修订→下一消费者改用新版本；反例尚未发生则该环节未覆盖；无消费者只改状态字段视为失败 |
+| S1.08，依赖 S1.02—07 | 直接运行原版真实交互，以实际后续实例检查关系迁移；冻结预测后核验真实响应，区分准确预测、正确未知和错误自信 | 必测场景无错误自信或信息泄漏；核心可辨识场景真实学得并消费定义。预算不足导致 unknown 要单独记录，不能用“都 unknown”通过核心场景 |
+| S1.09，依赖 S1.08 | 用真实 ARC-AGI-3 公共环境运行受控探索和后续消费；冻结发现批次，返回定义，继续新事件执行；整理验收证据链 | 至少一条真实事件→真实 E-Stitch 新定义→后续消费→公开动作→响应核对的完整链。真实环境尚无反例时，修订环节记未覆盖，不提供人工反例替代 |
 
 ### 4.1 首次可运行纵向切片
 
@@ -63,11 +65,11 @@ S1.05 后把 Rust 发现插入这条路径；S1.07 后把学习定义的消费�
 - 协议与语义的确定性合同测试全部通过，未知/拒绝/未完成/反例分类准确；
 - 实际 E-Stitch 两批学习通过；新定义是正净收益的可展开结构，原语中没有待发现的 Move/Wall 等机制；
 - 04 定义的核心可辨识移动情形出现预测与消费；其余高风险情形至少不会作出超出证据的确定判断，并有完整未解决义务；
-- 固定公共夹具的反例确实改变下一消费者；真实公共交互的完整闭环证据存在；
+- 原版后续真实反例确实改变下一消费者；没有该见证时修订闭环未覆盖；
 - 资源中止恢复了最后完整轮次；已发布定义不受半批次或新到反例污染；
 - 当前公开允许动作及 ACTION6 参数域都有覆盖条目，阶段一不等于“所有因果单元都已高置信”。
 
-如果真实 API 无凭证、不可用或始终未出现足够可压缩结构，可以完成其余任务并提交，但该项写 BLOCKED 或 NOT_OBSERVED，阶段一整体不写通过。禁止用合成轨迹顶替真实证据，也不要求环境必须自然产生反例才准推进。
+如果真实 API 无凭证、不可用或始终未出现足够可压缩结构，可以完成其余任务并提交，但该项写 BLOCKED 或 NOT_OBSERVED，阶段一整体不写通过。禁止用合成轨迹顶替真实证据，反例未出现不妨碍继续其他工作，但该必需闭环不签通过。
 
 ## 5. 阶段二：复杂条件组合、多步控制与关系表示优化
 
@@ -80,84 +82,23 @@ S1.05 后把 Rust 发现插入这条路径；S1.07 后把学习定义的消费�
 
 本阶段的 TDD 选型允许结果为“实测不适合当前负载”。它必须有同语义对照报告；生产只配置一个明确选择的后端。未实现 TDD 运算门槛时不得自动改用另一后端继续并宣称 TDD 已接入。
 
-## 6. Codex 执行命令合同
+## 6. 当前运行入口与套件迁移
 
-以下脚本和配置均是本计划要求创建的项目文件；本次文档提交时尚不存在。首次实现按顺序创建后才能运行，不能把命令列表作为已经执行的日志。所有命令从新项目根目录运行，不设置环境变量。
+所有启动路径由项目配置文件保存，使用宿主机实际Python、Julia和Rust可执行文件；删除虚拟环境创建、容器镜像及命名空间启动前置。原版服务与学习进程保持普通操作系统进程/账户权限边界，学习器不能获得私有游戏源码或调试状态。
 
-~~~sh
-python3 scripts/bootstrap.py --config config/toolchains.toml
-.venv/bin/python scripts/check_sources.py --config config/sources.lock.toml
-julia --project=julia/TddESCat scripts/preflight_julia.jl --config config/runtime.local.toml
-cargo test --manifest-path Cargo.toml --locked --workspace
-.venv/bin/python -m tddesc_tools.run --config config/acceptance/protocol.toml
-.venv/bin/python -m tddesc_tools.run --config config/acceptance/phase1.toml
-.venv/bin/python -m tddesc_tools.run --config config/acceptance/phase2.toml
-~~~
+现有 `scripts/bootstrap.py`、`scripts/check_sources.py`、`scripts/preflight_julia.jl` 负责实际工具链及来源核对。`python/src/tddesc_tools/run.py`、`suite.py` 只编排原版公共交互、实际学习和真实记录核验。人工场景、协议桩、生成器真值及其套件依赖从当前执行清单删除，不改名继续运行。
 
-工具链启动命令中的 python3、julia、cargo 是预检阶段可执行文件发现；bootstrap 验证后写入 config/runtime.local.toml 的绝对路径，后续 runner 只读这个配置，不修改 PATH 或要求用户设置环境变量。配置没有对应可执行文件时明确失败并指出安装项。
+阶段一/二能力责任与已有编号继续保留。原 `fixtures`、`protocol`、`movement_*` 等名称不能证明数据真实；必须逐入口迁移到原版不可变记录、实际模型与真实后端，并让后续真实动作消费结果。源数据或正式入口尚未迁移就记未运行，缺少现象就记未覆盖；必需项缺失不能通过取消required来签收。
 
-run 模块只启动环境、Julia 和独立 judge，收集退出状态及产物；不得把画面转成对象后交给 Julia。普通单次运行另提供：
+现有正式公共入口也必须核对其前置没有间接启动旧人工用例。完成迁移后，按当时实际源码与配置在当天changelog记录真实命令、退出码和范围；本文删除旧复跑命令，不虚构新命令已经可用。
 
-~~~sh
-julia --project=julia/TddESCat scripts/run.jl --config config/real_public.toml
-~~~
-
-实现 scripts/acceptance.py 作为统一验证入口也允许，但只能作为上述 runner 的薄封装，不能存在两套验收语义。01/04/05 的子命令是同一 runner 调用的任务，不重复实现计分逻辑。
-
-### 6.1 总套件与子任务必须唯一映射
-
-所有验收配置放 config/acceptance/。phase1.toml 是总套件，不再创建另一份 protocol_gate 或 movement_single_step_gate；子配置的唯一名称如下。
-
-| 子配置 | 入口职责 | 依赖 |
-| --- | --- | --- |
-| protocol.toml | 01/04 的公共协议及事务测试 | 依赖预检 |
-| fixtures.toml | 独立 reference 与官方 HTTP 环境自测 | protocol |
-| semantic_kernel.toml | 02 的类型、范畴、连通/裁剪、三值和有限关系测试 | 依赖预检 |
-| stitch_bridge.toml | 03 的正收益发现、类型拒绝、旧库、来源、完整轮次、预算 | semantic_kernel |
-| learn_smoke.toml | M01 两批实际学习到后续消费 | fixtures、stitch_bridge |
-| movement_single.toml | 六个核心与全部必需边界/管道检查 | learn_smoke |
-| revision.toml | 固定公共夹具反例、并发发布和下一消费者 | movement_single |
-| arc_public_stage1.toml | 真实公共事件→发现→消费→动作→响应链 | revision |
-| movement_composition.toml | C01—C03、AND–OR 策略、资源/历史组合 | 阶段一通过 |
-| relation_equivalence.toml | 同有限域集合/成本/来源/抽样合同 | stitch_bridge |
-| relation_stress.toml | 冻结压力输入的全过程预算与消费者 | relation_equivalence |
-| arc_public_stage2.toml | 真实公共多步、重验、修订和再选择 | movement_composition |
-
-phase1.toml 的必需任务是前八项；phase2.toml 的必需任务是后四项及其前置阶段通过证明。没有真实凭证时最后公共任务状态是 BLOCKED，不能把 required 改 false 来得到整体 PASS。
-
-run.py 的总套件解析格式先固定为以下最小版本，完整 phase1 依上述表填写全部项：
-
-~~~toml
-schema_version = 1
-suite_id = "phase1"
-artifact_root = "../../runs"
-
-[[tasks]]
-id = "protocol"
-config = "protocol.toml"
-required = true
-depends_on = []
-
-[[tasks]]
-id = "fixtures"
-config = "fixtures.toml"
-required = true
-depends_on = ["protocol"]
-~~~
-
-schema_version 是内部配置版本；suite_id 是报告身份；artifact_root 相对此套件文件；tasks 中 id 唯一、config 指同目录任务配置、required 决定是否纳入阶段门、depends_on 指已完成且通过的任务。拒绝未知依赖、重复 ID 和依赖环。不同配置引用链的相对路径各自相对其定义文件，不把合并后的全部字符串改用主配置目录解析。
-
-子任务配置包含 kind、agent_config、environment_config、judge_config、timeout_seconds、output_name。kind 从 protocol、fixture、semantic、learning、closed_loop、real_public、relation 七种受支持任务中选择；各配置路径按本文件规则解析。environment_config/judge_config 只给编排与相应隔离单元，agent 单元只收到 agent_config 中许可的投影，不能把总套件配置一起挂载给 solver。纯 semantic/learning 任务没有环境字段时必须明确任务类型，不能静默跳过环境步骤。
-
-运行器流程是：校验配置→核查依赖证明与源码锁→启动隔离服务→从 runner 侧确认服务就绪→启动 Julia/学习任务→等待或明确中止→关闭所有任务进程→在冻结后评分→写 acceptance。SIGTERM 先给应用提交完整事务的机会，最终强制终止只保留先前完整产物；不要求被杀进程自行报告成功。
-
-实现阶段不能省略真实日志而只创建 PASS 文件；acceptance 每条通过项必须引用存在且哈希正确的输入、输出、断言和所用提交。脚本退出 0 只说明运行器正常结束，阶段是否通过由 required 任务全部 PASS 决定。
+运行器校验配置、真实服务、实际依赖与来源，启动原生组件，执行实际任务并收集记录。真实进程中断后只从已确认持久记录恢复，未确认公共请求不重复派发。只读复算不接管环境step，也不生成新的环境回执或干预次数。
 
 ## 7. 交付报告必须回答什么
 
 每次验收保存 runs/<run_id>/public/acceptance.json 与同目录 report.md。报告至少逐项回答：
 
-1. 运行的是哪一提交、哪一套锁、哪个配置和种子；哪些结果来自协议桩、合成机制、公共夹具、真实 ARC 交互。
+1. 运行的是哪一提交、哪一套锁、哪个真实宿主配置与原版会话；区分实际交互、只读复算和模型推演，不接受替身环境结果。
 2. 哪个新定义在哪个真实搜索轮次形成；在哪个后续事件被识别，怎样影响预测或动作选择。
 3. 哪条反例修改了哪些声明和缓存；下一个实际消费者是否用新版本；原覆盖义务是否仍在。
 4. 当前动作—候选对象—条件—效果—目标查询的覆盖范围，以及未试、歧义、未知、超预算和冲突分别在哪里。
