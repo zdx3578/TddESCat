@@ -370,13 +370,15 @@ pub fn search(
     let graph = frozen_graph_identity(&data)?;
     let resumed =
         checkpoints.load::<best_first::BestFirstCheckpoint<OpChildren, Operator>>(&graph)?;
-    let (resume, pops) = resumed.map_or((None, 0), |(state, pops)| (Some(state), pops));
-    anyhow::ensure!(
-        resume
-            .as_ref()
-            .is_none_or(|state| state.heap_pops() == pops),
-        "Search checkpoint pop count does not match the stored frontier"
-    );
+    let (resume, pops) = if let Some((state, pops, frontier)) = resumed {
+        anyhow::ensure!(
+            state.heap_pops() == pops && state.frontier_len() == frontier,
+            "Search checkpoint counters do not match the stored frontier"
+        );
+        (Some(state), pops)
+    } else {
+        (None, 0)
+    };
     if pops > 0 {
         println!("resume round={round} heap_pops={pops}");
     }

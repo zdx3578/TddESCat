@@ -17,12 +17,12 @@ from uuid import uuid4
 from .contracts import Contracts, schema_id
 from .isolation import (
     NativeAccessUnavailable, check_launch_access, host_policy, host_public,
-    native_access_evidence, native_process, optional_time, persist_private, prepare_native_case, public_bytes, public_stream, write_public_bytes,
+    native_access_evidence, native_process, optional_time, persist_private, prepare_native_case, public_bytes, public_parent, public_stream, write_public_bytes,
     remote_access_evidence, stop_native_process, stop_native_unit,
 )
 from .run import julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python
-from .stitch import build_identity, run_worker
+from .stitch import build_identity, frozen_search_job, run_worker, verified_search_exit
 
 BUILD_INPUTS = (
     "Cargo.lock",
@@ -124,6 +124,108 @@ def _solver_arguments(root, runtime, config, public, data, *, recovery):
     return [*optional_time(log), *solver]
 
 
+def search_attempts(job):
+    parent = job / "search-attempts"
+    return sorted((p for p in parent.glob("attempt-*") if re.fullmatch(r"attempt-\d{6,}", p.name)),
+                  key=lambda path: int(path.name[8:]))
+
+
+def archive_search_attempt(public, job, identity, *, start=False):
+    output, intent = job / "output", job / "worker-attempt-handoff.json"
+    record = json.loads(public_bytes(public, intent)) if intent.is_file() else None
+    if record is not None and record["identity"] != identity:
+        raise ValueError("Search attempt handoff refers to a different frozen input")
+    if not record or record["phase"] == "archived":
+        if not start:
+            return
+        attempts = search_attempts(job)
+        index = int(attempts[-1].name[8:]) + 1 if attempts else 1
+        record = {"phase": "archiving", "identity": identity, "attempt": f"attempt-{index:06}"}
+        write_public_bytes(public, intent, json.dumps(record).encode())
+    if record["phase"] != "archiving" or not re.fullmatch(r"attempt-\d{6,}", record["attempt"]):
+        raise ValueError("Invalid durable search attempt handoff")
+    preserved = job / "search-attempts"
+    with public_parent(public, preserved) as (parent, leaf):
+        try:
+            os.mkdir(leaf, dir_fd=parent)
+            os.fsync(parent)
+        except FileExistsError:
+            pass
+    target = preserved / record["attempt"]
+    if not target.exists():
+        with public_parent(public, output) as (origin, old), public_parent(public, target) as (destination, new):
+            os.rename(old, new, src_dir_fd=origin, dst_dir_fd=destination)
+            os.fsync(origin)
+            os.fsync(destination)
+    elif output.exists():
+        raise ValueError("Two outputs claim the same interrupted search attempt")
+    log = job / "output.worker.log"
+    if log.is_file():
+        with public_parent(public, log) as (origin, old), public_parent(public, target / "worker.log") as (destination, new):
+            os.rename(old, new, src_dir_fd=origin, dst_dir_fd=destination)
+            os.fsync(origin)
+            os.fsync(destination)
+    record["phase"] = "archived"
+    write_public_bytes(public, intent, json.dumps(record).encode())
+
+
+def retained_search_roots(public, job, identity, *, current=False):
+    roots = {}
+    attempts = search_attempts(job)
+    if current:
+        attempts.append(job / "output")
+    for attempt in attempts:
+        path = attempt / "search-state"
+        rows = []
+        for pointer in sorted(path.glob("round-*/latest.json")):
+            row = json.loads(public_bytes(public, pointer))
+            if (row.get("schema_version") != 4 or row.get("input") != identity["manifest"]
+                    or row.get("build") != identity["scope"]["build"] or type(row.get("round")) is not int
+                    or row["round"] < 1 or pointer.parent.name != f"round-{row['round']:06}"
+                    or type(row.get("heap_pops")) is not int or row["heap_pops"] < 1
+                    or type(row.get("frontier")) is not int or row["frontier"] < 0
+                    or not re.fullmatch(r"[0-9a-f]{64}", row.get("graph", ""))
+                    or not re.fullmatch(r"[0-9a-f]{64}", row.get("sha256", ""))):
+                raise ValueError("Search frontier differs in input, build or round")
+            state_file = pointer.parent / f"state-{row['heap_pops']:012}.json.zst"
+            with public_stream(public, state_file, "rb") as handle:
+                if os.fstat(handle.fileno()).st_size != row["bytes"] or row["bytes"] < 1:
+                    raise ValueError("Truncated search frontier")
+            rows.append(str(pointer.relative_to(job)))
+        if rows:
+            roots[path] = rows
+    return roots
+
+
+def search_obligation_handoff(public, job, frozen, contracts):
+    path = job / "search-obligation-handoff.json"
+    if not path.is_file():
+        return None
+    raw = public_bytes(public, path)
+    record = json.loads(raw)
+    manifest, digest, _, _ = frozen
+    source_name = record["from_job"]
+    if (record["format"] != "stitch-obligation-handoff/v1" or record["to_job"] != job.name
+            or record["to_manifest"] != digest or source_name == job.name
+            or not re.fullmatch(r"job-\d{6,}", source_name)
+            or record["prior_search_owner"] != source_name or record["search_state_transfer"] != "none"):
+        raise ValueError("Invalid scientific search obligation handoff")
+    prior_input = job.parent / source_name / "input"
+    old, old_digest, _, _ = frozen_search_job(public, prior_input, contracts)
+    if (old["job_id"], old_digest) != (source_name, record["from_manifest"]):
+        raise ValueError("Scientific search obligation predecessor changed")
+    old_context = json.loads(public_bytes(public, prior_input / old["semantic_context_file"]["path"]))
+    context = json.loads(public_bytes(public, job / "input" / manifest["semantic_context_file"]["path"]))
+    previous, current = set(old_context["obligation_refs"]), set(context["obligation_refs"])
+    changed = sorted(key for key in manifest if old.get(key) != manifest[key])
+    if (any(old_context[key] != record[key] or context[key] != record[key] for key in ("intent", "consumer")) or
+            (record["continued_obligations"], record["previous_only_obligations"], record["new_obligations"],
+             record["changed_dependencies"]) != (sorted(previous & current), sorted(previous - current),
+                                                 sorted(current - previous), changed)):
+        raise ValueError("Search handoff does not reproduce its frozen scientific obligations")
+    return sha256(raw).hexdigest()
+
+
 def process_jobs(
     root, public, binary, worker_sha, policy_sha, hard_memory, unit, serviced, *,
     memory_enforcement="native_process", runtime=None, stop_requested=None,
@@ -146,46 +248,37 @@ def process_jobs(
         ):
             raise ValueError("Unexpected job path")
         start = monotonic()
-        code, failure = 23, None
+        code, failure, identity = 23, None, None
+        resume = {}
+        deferred = job / "worker-deferred.json"
         try:
             if sha256(binary.read_bytes()).hexdigest() != worker_sha:
                 raise RuntimeError("Learning executable changed during the session")
             output = job / "output"
-            resume = None
-            deferred = job / "worker-deferred.json"
-            digest = sha256(public_bytes(public, job / "input/manifest.json")).hexdigest()
+            contracts = Contracts(root / "protocol")
+            frozen = frozen_search_job(public, job / "input", contracts)
+            manifest, digest, refs, _ = frozen
+            if (manifest["job_id"], refs["binary"], refs["policy"]) != (job.name, worker_sha, policy_sha):
+                raise ValueError("Job, worker or policy differs from the frozen session")
+            identity = {"manifest": digest, "scope": refs}
+            handoff = search_obligation_handoff(public, job, frozen, contracts)
+            if handoff:
+                identity["obligation_handoff"] = handoff
             if deferred.is_file():
                 row = json.loads(public_bytes(public, deferred))
-                if (row["manifest"], row["binary"], row["policy"]) != (digest, worker_sha, policy_sha):
+                if ((row["manifest"], row["binary"], row["policy"]) != (digest, worker_sha, policy_sha)
+                        or row.get("scope", refs) != refs):
                     raise ValueError("Deferred search identity changed")
+            archive_search_attempt(public, job, identity)
             if output.exists():
                 summary_path = output / "learning-summary.json"
+                reason = None
                 if summary_path.is_file():
-                    summary = json.loads(public_bytes(public, summary_path))
-                    Contracts(root / "protocol").validate(schema_id("v3", "learn_summary"), summary)
-                    if (
-                        summary["scope_refs"]["binary"] != worker_sha
-                        or summary["scope_refs"]["policy"] != policy_sha
-                    ):
-                        raise ValueError(
-                            "Interrupted attempt has a different worker or policy"
-                        )
-                    code = json.loads(public_bytes(public, output / "metrics.json"))[
-                        "exit_code"
-                    ]
-                frontier = any((output / "search-state").glob("round-*/latest.json"))
-                if code != 0 and (frontier or deferred.is_file()):
-                    preserved = job / "search-attempts"
-                    preserved.mkdir(exist_ok=True)
-                    prior = (
-                        preserved / f"attempt-{len(list(preserved.iterdir())) + 1:06}"
-                    )
-                    output.rename(prior)
-                    old_log = job / "output.worker.log"
-                    if old_log.is_file():
-                        old_log.rename(prior / "worker.log")
-                    resume = prior / "search-state" if frontier else None
+                    code, reason = verified_search_exit(public, output, frozen, contracts)
+                if code != 0 and reason != "input_scope_incomplete" and code not in (20, 21):
+                    archive_search_attempt(public, job, identity, start=True)
             if not output.exists():
+                resume = retained_search_roots(public, job, identity)
                 code = run_worker(
                     root,
                     job / "input",
@@ -194,20 +287,20 @@ def process_jobs(
                     hard_memory=hard_memory,
                     expected_policy=policy_sha,
                     solver_unit=unit,
-                    resume_search=resume,
+                    resume_search=tuple(resume),
                     memory_enforcement=memory_enforcement, runtime=runtime,
                     **({"stop_requested": stop_requested} if stop_requested is not None else {}),
                 )
         except Exception as exc:
             failure = f"{type(exc).__name__}: {exc}"
-        if failure is None and stop_requested is not None and stop_requested() and code not in (0, 10):
+        if failure is None and stop_requested is not None and stop_requested() and code != 0:
             # The public solver ended with a persisted backlog. Its worker may
             # have exited between checkpoints. Keep both the input and the
             # most recent complete frontier for the offline recovery process.
-            frontiers = sorted((job / "output/search-state").glob("round-*/latest.json"))
+            frontiers = retained_search_roots(public, job, identity, current=True)
             write_public_bytes(public, deferred, json.dumps({
-                "manifest": digest, "binary": worker_sha, "policy": policy_sha, "code": code,
-                "frontiers": [str(path.relative_to(job)) for path in frontiers],
+                **identity, "binary": worker_sha, "policy": policy_sha, "code": code,
+                "frontiers": [p for rows in frontiers.values() for p in rows],
             }).encode())
             break
         resource = job / "output/worker-policy.json"
@@ -215,6 +308,8 @@ def process_jobs(
         write_public_bytes(public, job / "worker-status.json", json.dumps({
                 "code": code,
                 "failure": failure,
+                "frozen_search": identity,
+                "resume_sources": [str(path.relative_to(job)) for path in resume],
                 "wall_seconds": monotonic() - start,
                 "binary_sha256": worker_sha,
                 "policy_sha256": policy_sha,

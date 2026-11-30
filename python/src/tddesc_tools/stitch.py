@@ -106,6 +106,75 @@ def memory_snapshot(group):
     return {"events": counters, "peak_bytes": peak}
 
 
+def frozen_search_job(public, directory, contracts):
+    raw = public_bytes(public, directory / "manifest.json")
+    manifest = json.loads(raw)
+    contracts.validate(schema_id("v3", "learn_job"), manifest)
+    refs = {key: manifest["engine_pin"][key + "_sha256"] for key in ("binary", "build")}
+    policy = None
+    for key, field in (
+        ("signature", "signature"), ("programs", "programs"), ("origins", "origins"),
+        ("semantic_context", "semantic_context"), ("base_library", "initial_library"),
+        ("equations", "rules"), ("policy", "config"),
+    ):
+        descriptor = manifest[field + "_file"]
+        path = Path(descriptor["path"])
+        if len(path.parts) != 1 or path.name != descriptor["path"] or path.name == "..":
+            raise ValueError(f"Invalid frozen {field} descriptor path")
+        data = public_bytes(public, directory / path)
+        digest = hashlib.sha256(data).hexdigest()
+        if len(data) != descriptor["bytes"] or digest != descriptor["sha256"]:
+            raise ValueError(f"Frozen worker {field} bytes differ from the manifest")
+        refs[key] = digest
+        if field in ("signature", "origins", "semantic_context"):
+            contracts.validate(schema_id("v3", field), json.loads(data))
+        elif field == "config":
+            policy = tomllib.loads(data.decode())
+    return manifest, hashlib.sha256(raw).hexdigest(), refs, policy
+
+
+def verified_search_exit(public, output, frozen, contracts):
+    manifest, digest, refs, policy = frozen
+    summary = json.loads(public_bytes(public, output / "learning-summary.json"))
+    contracts.validate(schema_id("v3", "learn_summary"), summary)
+    if (summary["input_sha256"], summary["scope_refs"], summary["effective_policy"]) != (digest, refs, policy):
+        raise ValueError("Worker summary differs from the frozen input, dependencies or build")
+    metrics = json.loads(public_bytes(public, output / "metrics.json"))
+    code, reason = metrics["exit_code"], summary["termination_reason"]
+    if metrics["stop_reason"] != reason or type(code) is not int:
+        raise ValueError("Worker exit differs from its summary")
+    parent = None
+    last_result = None
+    count = metrics["complete_rounds"]
+    if type(count) is not int or count < 0 or count > summary["search_rounds"]:
+        raise ValueError("Invalid number of committed search rounds")
+    for index in range(1, count + 1):
+        directory = output / f"round-{index:06}"
+        blob = public_bytes(public, directory / "manifest.json")
+        record = json.loads(blob)
+        if (record["round_index"], record["input_sha256"], record["parent_checkpoint_sha256"]) != (index, digest, parent):
+            raise ValueError("Committed round chain differs from the frozen input")
+        data = public_bytes(public, directory / "result.json")
+        if len(data) != record["result_bytes"] or hashlib.sha256(data).hexdigest() != record["result_sha256"]:
+            raise ValueError("Committed round content differs")
+        last_result = json.loads(data)
+        if (last_result["job_id"], last_result["input_sha256"], last_result["round_index"],
+            last_result["parent_checkpoint_sha256"], last_result["round_committed"]) != (
+                manifest["job_id"], digest, index, parent, True):
+            raise ValueError("Committed result differs from its round")
+        parent = hashlib.sha256(blob).hexdigest()
+    last = {"round_index": count, "sha256": parent} if count else None
+    if (summary["last_checkpoint"] != last or (output / f"round-{count + 1:06}" / "manifest.json").is_file()):
+        raise ValueError("Worker summary refers to a different committed frontier")
+    fixed = reason == "verified_compression_fixed_point"
+    if (summary["fixed_point"] != fixed or (fixed and not (manifest["input_scope_complete"] and
+            last_result and last_result["round_outcome"] == "no_positive_gain" and summary["search_rounds"] == count))
+            or (reason == "no_eligible_corpus" and manifest["program_count"] != 0)
+            or (code == 0) != (fixed or reason == "no_eligible_corpus") or (code == 10 and not count)):
+        raise ValueError("Worker exit conflicts with its committed termination evidence")
+    return code, reason
+
+
 def run_worker(
     root,
     job,
@@ -127,32 +196,15 @@ def run_worker(
     host_public(runtime, public)
     if not output.parent.resolve().is_relative_to(public) or not job.resolve().is_relative_to(public):
         raise NativeAccessViolation("Learning input and output must remain within the verified public session")
-    if resume_search and not resume_search.resolve(strict=True).is_relative_to(public):
+    roots = (resume_search,) if isinstance(resume_search, Path) else tuple(resume_search or ())
+    if any(not path.resolve(strict=True).is_relative_to(public) for path in roots):
         raise NativeAccessViolation("Search recovery must read the verified public session")
     check_launch_access(root, runtime, public, trusted_paths=[binary])
     manifest_file = job / "manifest.json"
-    manifest = json.loads(public_bytes(public, manifest_file))
     contracts = Contracts(root / "protocol")
-    contracts.validate(schema_id("v3", "learn_job"), manifest)
-
-    def frozen_bytes(name):
-        descriptor = manifest[f"{name}_file"]
-        path = (job / descriptor["path"]).resolve(strict=True)
-        if not path.is_relative_to(job):
-            raise ValueError(f"Frozen worker {name} path escaped job")
-        data = public_bytes(public, path)
-        if (
-            len(data) != descriptor["bytes"]
-            or hashlib.sha256(data).hexdigest() != descriptor["sha256"]
-        ):
-            raise ValueError(f"Frozen worker {name} hash differs")
-        return data
-
-    config_data = frozen_bytes("config")
-    for name in ("signature", "origins", "semantic_context"):
-        contracts.validate(schema_id("v3", name), json.loads(frozen_bytes(name)))
-    policy = tomllib.loads(config_data.decode())
-    policy_sha = manifest["config_file"]["sha256"]
+    frozen = frozen_search_job(public, job, contracts)
+    _, _, refs, policy = frozen
+    policy_sha = refs["policy"]
     if policy.get("schema_version") != 2 or ("budget" in policy):
         raise ValueError("Expected the schema 2 learning policy")
     if expected_policy is not None and policy_sha != expected_policy:
@@ -171,8 +223,8 @@ def run_worker(
         if mkdir.wait():
             raise NativeAccessUnavailable(f"Configured solver cannot create the worker output: {output}")
     worker_args = [str(binary), "--manifest", str(manifest_file), "--output", str(output)]
-    if resume_search:
-        worker_args.extend(("--resume-search", str(resume_search)))
+    for path in roots:
+        worker_args.extend(("--resume-search", str(path)))
     log = output.with_name(output.name + ".worker.log")
     exit_record = output / "worker-exit.txt"
     group = unit = measured = ending = resource_limit = prefix = None
@@ -280,8 +332,8 @@ def run_worker(
     if summary_path.is_file():
         summary = json.loads(public_bytes(public, summary_path))
         contracts.validate(schema_id("v3", "learn_summary"), summary)
-        if exit_code in (0, 10) and summary["scope_refs"]["policy"] != policy_sha:
-            raise ValueError("Worker summary has a different frozen policy")
+        if exit_code in (0, 10) and verified_search_exit(public, output, frozen, contracts)[0] != exit_code:
+            raise ValueError("Worker summary has a different exit code")
     elif exit_code in (0, 10):
         return 23
     return exit_code
@@ -293,7 +345,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--hard-memory", type=int)
-    parser.add_argument("--resume-search", type=Path)
+    parser.add_argument("--resume-search", type=Path, action="append", default=[])
     parser.add_argument("--memory-enforcement", choices=("native_process", "cgroup_v2"), default="native_process")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]
@@ -303,7 +355,7 @@ def main():
         args.output.resolve(),
         args.binary.resolve(),
         hard_memory=args.hard_memory,
-        resume_search=args.resume_search.resolve() if args.resume_search else None,
+        resume_search=[path.resolve() for path in args.resume_search],
         memory_enforcement=args.memory_enforcement,
     )
 

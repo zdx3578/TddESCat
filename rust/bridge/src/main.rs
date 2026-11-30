@@ -26,7 +26,7 @@ struct Arguments {
     #[arg(long)]
     output: PathBuf,
     #[arg(long)]
-    resume_search: Option<PathBuf>,
+    resume_search: Vec<PathBuf>,
     #[arg(long, hide = true)]
     pause_search_after: Option<usize>,
     #[arg(long, hide = true, value_enum)]
@@ -125,6 +125,7 @@ impl Job {
             .context("manifest needs an input directory")?;
         let root = parent.canonicalize()?;
         let (manifest, input_sha) = Manifest::load(&args.manifest)?;
+        search_checkpoint::SearchStore::validate_roots(&args.resume_search, &input_sha)?;
         let config = Config::load(&manifest.config_file.read(&root)?)?;
         let search_args = engine::search_args(&config)?;
         resources::check();
@@ -213,7 +214,7 @@ impl Job {
                 round_index,
                 &search_checkpoint::SearchStore {
                     output: &args.output,
-                    resume: args.resume_search.as_deref(),
+                    resume: &args.resume_search,
                     input: &self.input_sha,
                     round: round_index,
                     pause_after: args.pause_search_after,

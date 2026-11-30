@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SCHEMA_VERSION: u8 = 3;
+const SCHEMA_VERSION: u8 = 4;
 const MIN_SEARCH_BETWEEN_SAVES: Duration = Duration::from_secs(30);
 const SEARCH_TO_SAVE_RATIO: u32 = 12;
 
@@ -39,7 +39,9 @@ impl SaveSchedule {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Manifest {
+    round: usize,
     schema_version: u8,
     build: String,
     input: String,
@@ -52,7 +54,7 @@ struct Manifest {
 
 pub struct SearchStore<'a> {
     pub output: &'a Path,
-    pub resume: Option<&'a Path>,
+    pub resume: &'a [PathBuf],
     pub input: &'a str,
     pub round: usize,
     pub pause_after: Option<usize>,
@@ -82,23 +84,74 @@ impl SearchStore<'_> {
         directory.join(format!("state-{heap_pops:012}.json.zst"))
     }
 
-    pub fn load<T: DeserializeOwned>(&self, graph: &str) -> Result<Option<(T, usize)>> {
-        let Some(resume) = self.resume else {
+    pub fn validate_roots(roots: &[PathBuf], input: &str) -> Result<()> {
+        for root in roots {
+            let mut found = false;
+            for directory in fs::read_dir(root).context("open requested search checkpoint root")? {
+                let directory = directory?;
+                let Some(round) = directory
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_prefix("round-")?.parse::<usize>().ok())
+                else {
+                    continue;
+                };
+                let pointer = directory.path().join("latest.json");
+                if !pointer.is_file() {
+                    continue;
+                }
+                ensure!(
+                    directory.file_type()?.is_dir()
+                        && directory.file_name().to_str() == Some(&format!("round-{round:06}")),
+                    "invalid search round directory"
+                );
+                let latest: Manifest =
+                    serde_json::from_reader(BufReader::new(File::open(&pointer)?))?;
+                ensure!(
+                    latest.round == round
+                        && round > 0
+                        && latest.schema_version == SCHEMA_VERSION
+                        && latest.build == BUILD_SHA
+                        && latest.input == input,
+                    "requested search snapshot differs in round, format, frozen input or build"
+                );
+                found = true;
+            }
+            ensure!(
+                found,
+                "requested search checkpoint root contains no identified frontier"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn load<T: DeserializeOwned>(&self, graph: &str) -> Result<Option<(T, usize, usize)>> {
+        let mut selected: Option<(PathBuf, Manifest)> = None;
+        for root in self.resume {
+            let directory = self.round_directory(root);
+            let pointer = directory.join("latest.json");
+            if !pointer.is_file() {
+                continue;
+            }
+            let latest: Manifest = serde_json::from_reader(BufReader::new(File::open(pointer)?))?;
+            ensure!(
+                latest.schema_version == SCHEMA_VERSION
+                    && latest.round == self.round
+                    && latest.build == BUILD_SHA
+                    && latest.input == self.input
+                    && latest.graph == graph,
+                "best-first snapshot has a different round, format, frozen input, graph or build"
+            );
+            if selected
+                .as_ref()
+                .is_none_or(|(_, previous)| latest.heap_pops > previous.heap_pops)
+            {
+                selected = Some((directory, latest));
+            }
+        }
+        let Some((directory, latest)) = selected else {
             return Ok(None);
         };
-        let directory = self.round_directory(resume);
-        let pointer = directory.join("latest.json");
-        if !pointer.is_file() {
-            return Ok(None);
-        }
-        let latest: Manifest = serde_json::from_reader(BufReader::new(File::open(pointer)?))?;
-        ensure!(
-            latest.schema_version == SCHEMA_VERSION
-                && latest.build == BUILD_SHA
-                && latest.input == self.input
-                && latest.graph == graph,
-            "best-first snapshot has a different format, frozen input, graph or build"
-        );
         let data = Self::state_path(&directory, latest.heap_pops);
         let (bytes, sha256) = digest_file(&data).context("digest best-first snapshot")?;
         ensure!(
@@ -107,7 +160,7 @@ impl SearchStore<'_> {
         );
         let decoder = zstd::stream::read::Decoder::new(File::open(data)?)?;
         let state = serde_json::from_reader(BufReader::new(decoder))?;
-        Ok(Some((state, latest.heap_pops)))
+        Ok(Some((state, latest.heap_pops, latest.frontier)))
     }
 
     pub fn save<T: Serialize>(
@@ -137,6 +190,7 @@ impl SearchStore<'_> {
             &directory,
             "latest.json",
             &Manifest {
+                round: self.round,
                 schema_version: SCHEMA_VERSION,
                 build: BUILD_SHA.into(),
                 input: self.input.into(),

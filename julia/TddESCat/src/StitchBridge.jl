@@ -1,7 +1,8 @@
 function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnapshot,
                            signature, programs, origins, slots; repo_root, config_path=nothing,
                            config_text=nothing, engine_identity=nothing, input_scope_complete=true,
-                           intent="symbolic", consumer="structural-search", obligation_refs=String[])
+                           intent="symbolic", consumer="structural-search", obligation_refs=String[],
+                           predecessor_job=nothing)
     xor(isnothing(config_path), isnothing(config_text)) || error("Provide one worker configuration source")
     config = isnothing(config_text) ? read(config_path, String) : config_text
     stitch_policy(config)
@@ -42,8 +43,47 @@ function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnaps
         atomic_write(joinpath(directory, filename), data)
         manifest[name * "_file"] = Dict("path" => filename, "bytes" => ncodeunits(data), "sha256" => content_hash(data))
     end
-    atomic_json(joinpath(directory, "manifest.json"), manifest)
+    manifest_bytes = JSON.json(manifest) * "\n"
+    if !isnothing(predecessor_job)
+        job = realpath(dirname(directory))
+        old_job = realpath(predecessor_job)
+        dirname(old_job) == dirname(job) && old_job != job && basename(job) == job_id ||
+            error("A search retry must identify a distinct sibling job")
+        old_input = joinpath(old_job,"input")
+        old_bytes = read(joinpath(old_input,"manifest.json"))
+        old = parse_json(String(copy(old_bytes)))
+        old["job_id"] == basename(old_job) || error("Search predecessor identity differs")
+        fields = ("signature","programs","origins","semantic_context","initial_library","rules","config")
+        for field in fields
+            stitch_blob(old_input,old,field)
+        end
+        context = stitch_input(old_input,old,"semantic_context")
+        (intent,consumer) == (context["intent"],context["consumer"]) ||
+            error("Cannot transfer search obligations across unrelated consumers")
+        previous_refs = Set{String}(context["obligation_refs"])
+        next_refs = Set{String}(obligation_refs)
+        changed = sort!([key for key in keys(manifest) if old[key] != manifest[key]])
+        # A retry owns a new search. The previous heap, seen/exclusions and partial
+        # proofs remain at their original input even when the event sets overlap.
+        atomic_json(joinpath(job,"search-obligation-handoff.json"),Dict(
+            "format"=>"stitch-obligation-handoff/v1", "intent"=>intent,"consumer"=>consumer,
+            "from_job"=>old["job_id"], "from_manifest"=>content_hash(old_bytes),
+            "to_job"=>job_id, "to_manifest"=>content_hash(manifest_bytes),
+            "changed_dependencies"=>changed,
+            "continued_obligations"=>sort!(collect(intersect(previous_refs,next_refs))),
+            "previous_only_obligations"=>sort!(collect(setdiff(previous_refs,next_refs))),
+            "new_obligations"=>sort!(collect(setdiff(next_refs,previous_refs))),
+            "search_state_transfer"=>"none", "prior_search_owner"=>old["job_id"]))
+    end
+    atomic_write(joinpath(directory, "manifest.json"), manifest_bytes)
     return manifest
+end
+
+function constructed_origin(node,registry,definitions)
+    node["kind"]=="Call" || return false
+    op=node["operator"]
+    descriptor=get(registry[op],"descriptor",nothing)
+    return haskey(definitions,op) || (!isnothing(descriptor) && descriptor["kind"]!="Atom")
 end
 
 function describe_learning_context(signature, entries, programs, origins, slots;
@@ -73,12 +113,7 @@ function describe_learning_context(signature, entries, programs, origins, slots;
             row = sites[(program_index,Tuple(path))]
             push!(events,row["event_ref"])
             push!(scope,row["slot_bindings_ref"])
-            construct = false
-            if node["kind"] == "Call"
-                op = node["operator"]
-                descriptor = get(registry[op],"descriptor",nothing)
-                construct = (haskey(definitions,op) || (!isnothing(descriptor) && descriptor["kind"] != "Atom"))
-            end
+            construct=constructed_origin(node,registry,definitions)
             row["source_kind"] = construct ? "constructed" : "observed"
             if construct
                 id = row["occurrence_id"]
