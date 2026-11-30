@@ -3,7 +3,11 @@ from pathlib import Path
 import importlib.util
 import json
 import os
+import runpy
+import subprocess
+import sys
 import tempfile
+import time
 
 here = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("monitor", here / "audit-live-public25.py")
@@ -118,3 +122,74 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(result["cases"][0]["attempts"])==2 and result["summary"]["games_with_reset"]==1
     assert result["summary"]["confirmed_actions"]==2
 print("PASS: recorded WIN, live prefix, adjustable/protected/unknown thread flags and masks, exact scope/PID, SDK readiness, unverified WIN and retry accounting")
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    key = "candidate/ordinary-process"
+    grade = root / key / "grade"
+    grade.mkdir(parents=True)
+    cpu = min(os.sched_getaffinity(0))
+    plan = dict(launcher_mode="direct_native_process", runner_sha256="ordinary-process-test", arms={"candidate":{
+        "game_ids":["ordinary-process"],"root":str(root),"commit":"unit"}}, cpu_assignment={key:cpu})
+    write(root/"plan.json",plan)
+    body = (
+        "import pathlib, subprocess, sys, time\n"
+        "p=pathlib.Path(sys.argv[1])\n"
+        "task='import time,sys\\ndeadline=time.process_time()+0.4\\nwhile time.process_time()<deadline: pass\\nsys.stdin.read()'\n"
+        "with subprocess.Popen([sys.executable,'-I','-c',task],stdin=subprocess.PIPE) as child:\n"
+        " (p/'probe.tmp').write_text(str(child.pid))\n"
+        " (p/'probe.tmp').rename(p/'probe')\n"
+        " deadline=time.monotonic()+6\n"
+        " while not (p/'release').exists() and time.monotonic()<deadline: time.sleep(0.01)\n"
+        " child.stdin.close()\n"
+    )
+    native = monitor.native_dispatch
+    intent,_ = native.reserve(grade,[sys.executable,"-I","-B","-c",body,str(grade)],cpu,root)
+    def no_services(units):
+        raise AssertionError("A native campaign queried a service manager")
+    with native.launch(grade,intent,Path(native.__file__)) as probe:
+        try:
+            deadline=time.monotonic()+5
+            while not (grade/"probe").exists() and time.monotonic()<deadline:
+                time.sleep(0.01)
+            descendant = int((grade/"probe").read_text())
+            audit = monitor.snapshot(root,query=no_services)["arms"]["candidate"]
+            assert audit["summary"]["active_native_cases"]==1 and audit["summary"]["active_case_services"]==0
+            case = audit["cases"][0]["native_dispatch"]
+            assert case["status"]=="RUNNING" and case["worker"]["process"]["cpus"]==[cpu]
+            actor = case["worker"]["process"]
+            row = {"pid":descendant,"lineage":native.lineage(descendant)}
+            supervision = dict(execution_mode="native_host",state="RUNNING",memory_enforcement="native_process",
+                               launcher_pid=descendant,supervisor_pid=actor["pid"])
+            assert monitor.native_solvers([row],case,supervision)==[row]
+            for field, change in (("boot_id","other"), ("start_ticks",actor["start_ticks"]+1)):
+                stale=dict(case,worker={"process":dict(actor,**{field:change})})
+                assert not monitor.native_solvers([row],stale,supervision)
+            assert not monitor.native_solvers([row],case,dict(supervision,supervisor_pid=descendant))
+            assert audit["summary"]["live_solver_pids"]==0
+            reporter = runpy.run_path(str(here/"public25-process-report.py"))
+            before = reporter["summarize"](root,True)
+            time.sleep(0.1)
+            after = reporter["sample_cpu"](before,reporter["summarize"](root,True))
+            measured = after["cases"][key]["processes"]
+            assert {p["pid"] for p in measured} == {actor["pid"], descendant}
+            assert all(p["pinned"] and "cgroup_usage_usec" not in p and p["boot_id"]==actor["boot_id"] for p in measured)
+            stats = after["cases"][key]["native_cpu_sample"]
+            assert stats["matched_generations"]==2 and stats["sampled_cores"]>=0
+            print(json.dumps(dict(native_process_cpu=stats, assigned_cpu=cpu, worker_pid=actor["pid"])))
+            host_cpus = os.sched_getaffinity(0)
+            if len(host_cpus) > 1:
+                os.sched_setaffinity(descendant, host_cpus)
+                corrected = subprocess.check_output([sys.executable,"-I","-B",here/"maintain-public25-cpus.py",
+                                                     "--output",root,"--once"],text=True)
+                assert json.loads(corrected)["corrected_threads"] >= 1 and os.sched_getaffinity(descendant) == {cpu}
+                assert os.sched_getaffinity(0) == host_cpus
+        finally:
+            (grade/"release").touch()
+        assert probe.wait(timeout=8)==0
+    final = monitor.snapshot(root,query=no_services)["arms"]["candidate"]
+    assert final["summary"]["active_native_cases"]==0 and final["cases"][0]["native_dispatch"]["exit"]["worker_exit"]==0
+    files={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+    output=subprocess.check_output([sys.executable,"-I","-B",here/"maintain-public25-cpus.py","--output",root,"--once"],text=True)
+    assert json.loads(output)["mode"]=="read_only" and files=={p:p.stat().st_mtime_ns for p in root.rglob("*")}
+print("PASS direct native process ancestry, assigned CPU, PID reuse/boot rejection and actual process exit")

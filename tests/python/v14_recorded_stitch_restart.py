@@ -99,7 +99,7 @@ def audit(public, binary):
         raise AssertionError("The supervisor credited a different scientific job with the old output")
     assert retained_search_roots(public, second, identity(b)) == {}
     assert search(binary, second, second / "output") == 0
-    process_jobs(ROOT, public, binary, a[2]["binary"], a[2]["policy"], None, None, set())
+    process_jobs(ROOT, public, binary, a[2]["binary"], a[2]["policy"], None, set())
     for job, frozen in ((first, a), (second, b)):
         status = read(job / "worker-status.json")
         assert status["code"] == 0 and status["failure"] is None and status["frozen_search"]["manifest"] == frozen[1]

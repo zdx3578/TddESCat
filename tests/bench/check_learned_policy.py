@@ -261,7 +261,6 @@ def main(config, run):
         identity["binary_sha256"],
         policy_sha,
         6 * 1024**3,
-        None,
         set(),
     )
     with environment_server(

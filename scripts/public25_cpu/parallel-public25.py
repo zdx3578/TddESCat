@@ -19,6 +19,8 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve()
 REPOSITORY = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+import native_dispatch
 PAIR = ("lf52-271a04aa", "wa30-ee6fef47")
 GIB = 1024**3
 FLAGS = ("candidate", "baseline")
@@ -116,7 +118,7 @@ def checked(arm, rev, bundle):
     data = tomllib.loads(template.read_text())
     need(
         data["execution"]["max_public_commands"] == "unlimited"
-        and data["execution"]["memory_enforcement"] in ("native_process", "cgroup_v2"),
+        and data["execution"]["memory_enforcement"] == "native_process",
         "Wrong profile",
     )
     suite = api.read_task(tree / "config/acceptance/arc_public25.toml")
@@ -206,33 +208,6 @@ def cpu_assignment(pins, cpus):
     }
 
 
-class CaseSystemdProcesses:
-    # Scope processes inherit affinity today. Service processes are forked by
-    # systemd's user manager. Put taskset at the exec boundary of both types.
-    def __init__(self, cpu):
-        self.cpu = cpu
-
-    def __getattr__(self, name):
-        return getattr(subprocess, name)
-
-    def Popen(self, command, *args, **kwargs):
-        if (
-            isinstance(command, (list, tuple))
-            and command
-            and Path(command[0]).name == "systemd-run"
-            and "--" in command
-        ):
-            split = command.index("--") + 1
-            command = [
-                *command[:split],
-                "/usr/bin/taskset",
-                "--cpu-list",
-                str(self.cpu),
-                *command[split:],
-            ]
-        return subprocess.Popen(command, *args, **kwargs)
-
-
 def process_masks(root):
     # Inspect already-running descendants and never delay or pause the SDK.
     rows = []
@@ -262,14 +237,15 @@ def native_game(tree, case, campaign):
     import scripts.evaluate_public24 as evaluator
     import tests.bench.check_real_public as bench
 
-    from tddesc_tools import public_run, stitch
-
     allowed = sorted(os.sched_getaffinity(0))
     need(len(allowed) == 1, "Evaluator must have its dedicated CPU")
     cpu = allowed[0]
-    resources = CaseSystemdProcesses(cpu)
-    public_run.subprocess = resources
-    stitch.subprocess = resources
+    owned_case = case.parent if case.name == "transport-retry" else case
+    intent = read(owned_case / "grade/native-intent.json")
+    need(os.environ.get("TDDESC_PUBLIC25_LAUNCH_ID") == intent["launch_id"] and intent["assigned_cpu"] == cpu,
+         "Evaluator has no matching native dispatch")
+    need(tomllib.loads((case / "agent.toml").read_text())["execution"]["memory_enforcement"] == "native_process",
+         "The paired native campaign requires direct process supervision")
     original = bench.environment_server
 
     @contextmanager
@@ -385,6 +361,9 @@ def retained_baseline(source, stage, pin, identity, runtime):
         and Path(old_plan["runner_path"]).resolve(strict=True) == snapshot,
         "Qualification runner differs",
     )
+    helper_sha = file_sha(Path(native_dispatch.__file__))
+    need(old_plan.get("native_dispatch_sha256") == old.get("native_dispatch_sha256") ==
+         file_sha(snapshot.with_name("native_dispatch.py")) == helper_sha, "Qualification supervisor differs")
     for key, value in {**pin, **identity}.items():
         need(old.get(key) == value, "Baseline qualification differs: " + key)
     for game in pin["game_ids"]:
@@ -519,6 +498,7 @@ def arm_command(mode, arm, rev, bundle_name, output_name, game=None):
             workers=len(pin["game_ids"]),
             runner_guards=GUARDS,
             runner_sha256=file_sha(HERE),
+            native_dispatch_sha256=file_sha(Path(native_dispatch.__file__)),
         )
         api.atomic_json(stage / "manifest.json", manifest)
         api.atomic_json(
@@ -529,7 +509,8 @@ def arm_command(mode, arm, rev, bundle_name, output_name, game=None):
     manifest = read(path / "manifest.json")
     need(
         all(manifest[k] == v for k, v in pin.items())
-        and manifest["runner_sha256"] == file_sha(HERE),
+        and manifest["runner_sha256"] == file_sha(HERE)
+        and manifest["native_dispatch_sha256"] == file_sha(Path(native_dispatch.__file__)),
         "Worker pin differs",
     )
     need(game in pin["game_ids"], "Game outside arm scope")
@@ -537,18 +518,13 @@ def arm_command(mode, arm, rev, bundle_name, output_name, game=None):
     expected_cpu = read(output / "plan.json")["cpu_assignment"][f"{arm}/{game}"]
     allowed = sorted(os.sched_getaffinity(0))
     need(allowed == [expected_cpu], f"Wrong case CPU for {arm}/{game}: {allowed}")
-    with (case / "grade/runner-started.json").open("x") as started:
-        json.dump(
-            dict(
-                commit=rev,
-                pid=os.getpid(),
-                started=time.time(),
-                assigned_cpu=expected_cpu,
-                cpus_allowed=allowed,
-                runner_sha256=file_sha(HERE),
-            ),
-            started,
-        )
+    intent = read(case / "grade/native-intent.json")
+    need(intent["launch_id"] == os.environ.get("TDDESC_PUBLIC25_LAUNCH_ID") and intent["assigned_cpu"] == expected_cpu,
+         "A game must have a reserved native dispatch")
+    need(native_dispatch.publish(case / "grade/runner-started.json", dict(
+        commit=rev, pid=os.getpid(), process=native_dispatch.sample(os.getpid()), started=time.time(),
+        launch_id=intent["launch_id"], assigned_cpu=expected_cpu, cpus_allowed=allowed, runner_sha256=file_sha(HERE)
+    )), "This dispatch already started a game")
     try:
         row = with_admission(api, tree, output, case, game, runtime)
         need(row["game_id"] == game, "Result ID differs")
@@ -559,9 +535,11 @@ def arm_command(mode, arm, rev, bundle_name, output_name, game=None):
             worker_exit=1,
             error=f"{type(exc).__name__}: {exc}",
         )
+    row["launch_id"] = intent["launch_id"]
     row["verdict"] = api.game_verdict(row)
     api.atomic_json(case / "grade/runner-result.json", row)
     print(json.dumps(dict(game=game, verdict=row["verdict"])), flush=True)
+    return 0 if row.get("verified") is True else 1
 
 
 def room(output):
@@ -658,7 +636,7 @@ def observed_start(case, info):
             if admission["state"] in ("WAITING", "STARTING"):
                 return False
     return (
-        (public / "solver-isolation.json").is_file()
+        (public / "native-access.json").is_file()
         or disposition == "confirmed"
         or any(
             (attempt / "private" / n / "ready.json").exists()
@@ -703,6 +681,7 @@ def preparation_states(output, plan, jobs):
                 need(
                     all(manifest.get(k) == v for k, v in pin.items())
                     and manifest.get("runner_sha256") == plan["runner_sha256"]
+                    and manifest.get("native_dispatch_sha256") == plan["native_dispatch_sha256"]
                     and manifest["online_runtime"].get("enabled") is True
                     and manifest["online_runtime"].get("compiled") is True
                     and bool(manifest["compute"]["capabilities"]),
@@ -747,11 +726,25 @@ def pair_starts(state):
 def schedule(args, plan, jobs):
     order = [(arm, game) for arm in FLAGS for game in plan["arms"][arm]["game_ids"]]
     need(len(set(order)) == len(order) == 27, "Expected exactly 27 independent cases")
-    tag = sha256(str(args.output).encode()).hexdigest()[:12]
     casefile = args.output / "launcher.json"
     state = read(casefile) if casefile.exists() else dict(submitted={}, last_launch=0)
+    need(all(info.get("execution_mode") == "native_host" and info.get("launch_id")
+             for info in state["submitted"].values()), "Archived service campaigns are read-only")
     api = api_for(Path(plan["arms"]["candidate"]["root"]))
     attempts = state.setdefault("attempts", {})
+    monitors = {}
+    # A coordinator may have died after making the case reservation and before
+    # saving the aggregate launcher.json. The per-case intent owns that case.
+    for arm, game in order:
+        key = f"{arm}/{game}"
+        intent = native_dispatch.read(args.output / key / "grade/native-intent.json")
+        if intent:
+            info = state["submitted"].setdefault(key, dict(intent))
+            need(all(info.get(k) == v for k, v in intent.items()) and intent["assigned_cpu"] == plan["cpu_assignment"][key],
+                 f"Reserved dispatch differs for {key}")
+            attempts.setdefault(key, 1)
+        elif key in state["submitted"]:
+            raise ValueError(f"Missing durable dispatch intent for {key}")
     while True:
         prep = preparation_states(args.output, plan, jobs)
         ready = {a for a in FLAGS if prep[a]["state"] == "QUALIFIED"}
@@ -759,59 +752,31 @@ def schedule(args, plan, jobs):
         failed = {a for a in FLAGS if prep[a]["state"] == "FAILED"}
         state["preparations"] = prep
         results = {a: {} for a in FLAGS}
-        for a, g in order:
-            result = args.output / a / g / "grade/runner-result.json"
-            if result.exists():
-                results[a][g] = read(result)
-        # If the coordinator was interrupted after recording an intent, reconcile
-        # the service before considering another submission of that case.
-        if time.time() - state.get("last_reconciliation", 0) >= 120:
-            watched = subprocess.check_output(
-                [
-                    "systemctl",
-                    "--user",
-                    "list-units",
-                    f"pub25-{tag}-*.service",
-                    "--all",
-                    "--no-legend",
-                    "--plain",
-                    "--no-pager",
-                ],
-                text=True,
-            )
-            active = {
-                fields[0]
-                for line in watched.splitlines()
-                if len(fields := line.split()) >= 4
-                and fields[2] not in ("failed", "inactive")
-            }
-            for key, info in list(state["submitted"].items()):
-                a, g = key.split("/")
-                if (
-                    g in results[a]
-                    or time.time() - info["time"] < GUARDS["startup_grace_seconds"]
-                    or info["unit"] + ".service" in active
-                ):
-                    continue
-                case = args.output / a / g
-                if (
-                    not (case / "grade/runner-started.json").exists()
-                    and not (case / "public/commands").exists()
-                ):
-                    del state["submitted"][key]
-                    continue
-                # A missing process after its durable start may have transmitted a
-                # request. Keep its full public ledger and never redispatch its GUID.
-                row = {
-                    "game_id": g,
-                    "verified": False,
-                    "worker_exit": 1,
-                    "error": "Detached evaluator exited without a final row",
-                }
+        for key, info in state["submitted"].items():
+            arm, game = key.split("/")
+            grade = args.output / key / "grade"
+            monitor = monitors.get(key)
+            if monitor is not None and monitor.poll() is not None:
+                info["monitor_exit"] = monitor.returncode
+                del monitors[key]
+            grace = 0 if "monitor_exit" in info else GUARDS["startup_grace_seconds"]
+            done = native_dispatch.reconcile(grade, info, grace)
+            if not done:
+                continue
+            info.update(state=done["status"], exit=done)
+            result = grade / "runner-result.json"
+            row = native_dispatch.read(result)
+            if row is None or row.get("game_id") != game or row.get("launch_id") != info["launch_id"]:
+                row = dict(game_id=game, launch_id=info["launch_id"], verified=False, worker_exit=done["worker_exit"],
+                           error=done.get("error", "No matching evaluator result for this native dispatch"))
                 row["verdict"] = api.game_verdict(row)
-                api.atomic_json(case / "grade/runner-result.json", row)
-                results[a][g] = row
-            state["last_reconciliation"] = time.time()
+                if not result.exists():
+                    native_dispatch.publish(result, row)
+            elif done["status"] != "EXITED" or done["worker_exit"] != 0:
+                row = dict(row, verified=False, dispatch_exit=done["worker_exit"])
+                row["verdict"] = api.game_verdict(row)
+            results[arm][game] = row
+        state["last_reconciliation"] = time.time()
         for a in ready:
             api.atomic_json(
                 args.output / a / "public25.json",
@@ -877,9 +842,9 @@ def schedule(args, plan, jobs):
             elif living:
                 state["status"] = "ALL_QUALIFIED_CASES_DISPATCHED"
             else:
-                state["status"] = (
-                    "CLOSED_WITH_QUALIFICATION_FAILURE" if failed else "CLOSED"
-                )
+                state["status"] = ("CLOSED_WITH_QUALIFICATION_FAILURE" if failed else
+                                   "CLOSED_WITH_CASE_FAILURE" if any(row.get("verified") is not True
+                                       for rows in results.values() for row in rows.values()) else "CLOSED")
         elif (
             state["resources"]["memory_available_gib"] < GUARDS["memory_gib"]
             or state["resources"]["disk_available_gib"] < GUARDS["disk_gib"]
@@ -890,7 +855,6 @@ def schedule(args, plan, jobs):
             a, g = min(pending, key=lambda job: attempts.get("/".join(job), 0))
             key = f"{a}/{g}"
             attempts[key] = attempts.get(key, 0) + 1
-            unit = f"pub25-{tag}-{a}-{g.split('-')[0]}"
             case = args.output / a / g
             need(
                 not (case / "grade/runner-started.json").exists()
@@ -899,47 +863,23 @@ def schedule(args, plan, jobs):
             )
             rev = plan["arms"][a]["commit"]
             cpu = plan["cpu_assignment"][key]
-            command = [
-                "/usr/bin/taskset",
-                "--cpu-list",
-                str(cpu),
-                *child_command(a, rev, args.bundle, args.output, "_game", g),
-            ]
-            info = dict(unit=unit, time=time.time(), command=command, assigned_cpu=cpu)
-            # A stable unit ID fences concurrent submissions. Persist the intent before starting.
-            info["state"] = "SUBMITTING"
-            state["submitted"][f"{a}/{g}"] = info
+            command = child_command(a, rev, args.bundle, args.output, "_game", g)
+            grade = case / "grade"
+            info, first = native_dispatch.reserve(grade, command, cpu, plan["arms"][a]["root"])
+            state["submitted"][key] = dict(info, state="RESERVED")
             state["last_launch"] = info["time"]
             write(casefile, state)
-            proc = subprocess.run(
-                [
-                    "systemd-run",
-                    "--user",
-                    "--collect",
-                    f"--unit={unit}",
-                    f"--property=CPUAffinity={cpu}",
-                    "--service-type=exec",
-                    f"--property=WorkingDirectory={plan['arms'][a]['root']}",
-                    f"--property=StandardOutput=append:{case}/grade/runner.log",
-                    f"--property=StandardError=append:{case}/grade/runner.log",
-                    "--",
-                    *command,
-                ],
-                capture_output=True,
-                text=True,
-            )
-            info.update(
-                state="ACCEPTED" if not proc.returncode else "LAUNCH_FAILED",
-                diagnostic=(proc.stdout + proc.stderr).strip(),
-            )
-            if proc.returncode:
-                # No retry of a possibly running command. A fresh other case remains independent.
-                write(casefile, state)
-                print(info["diagnostic"], flush=True)
+            if first:
+                helper = Path(plan["runner_path"]).with_name("native_dispatch.py")
+                need(file_sha(helper) == plan["native_dispatch_sha256"], "Frozen native supervisor changed")
+                process = native_dispatch.launch(grade, info, helper)
+                if process is not None:
+                    monitors[key] = process
+                    state["submitted"][key].update(state="SUBMITTED", monitor_process=native_dispatch.generation(process.pid))
         state["pair_starts"] = pair_starts(state)
         write(casefile, state)
         if not living and not pending and not preparing:
-            return int(bool(failed))
+            return int(state["status"] != "CLOSED")
         if not (len(pending) > 1 and state["status"] == "DISPATCH_QUALIFIED_CASES"):
             time.sleep(GUARDS["poll_seconds"])
 
@@ -948,8 +888,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "_native_case":
         raise SystemExit(native_game(*(Path(a) for a in sys.argv[2:])))
     if len(sys.argv) > 1 and sys.argv[1] in ("_dry", "_prepare", "_game"):
-        arm_command(*sys.argv[1:])
-        return
+        raise SystemExit(arm_command(*sys.argv[1:]))
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=("dry", "run"))
     p.add_argument("--candidate", required=True)
@@ -964,6 +903,9 @@ def main():
     args = p.parse_args()
     args.bundle = args.bundle.resolve(strict=True)
     args.output = args.output.resolve()
+    archived = native_dispatch.read(args.output / "plan.json")
+    if args.mode == "run" and archived and archived.get("launcher_mode") != "direct_native_process":
+        raise ValueError("Archived service campaigns are read-only; inspect them with audit-live-public25.py")
     for rev in (args.candidate, args.baseline):
         need(re.fullmatch(r"[0-9a-f]{40}", rev), "Both commits must be complete SHAs")
     pins = {}
@@ -988,7 +930,8 @@ def main():
     pin_sha = file_sha(HERE)
     snapshot = args.output / "runner" / pin_sha / HERE.name
     plan = dict(
-        arms=pins,
+        launcher_mode="direct_native_process", arms=pins,
+        native_dispatch_sha256=file_sha(Path(native_dispatch.__file__)),
         cpu_assignment=cpu_assignment(pins, os.sched_getaffinity(0)),
         cpu_assignment_policy="one distinct host CPU per case in frozen manifest order",
         guards=GUARDS,
@@ -1000,36 +943,18 @@ def main():
         runner_path=str(snapshot),
     )
     if args.mode == "dry":
-        print(
-            json.dumps(
-                dict(
-                    plan=plan,
-                    case_count=27,
-                    resources=room(args.output.parent),
-                    sdk_starts=0,
-                    worker_commands=[
-                        [
-                            "/usr/bin/taskset",
-                            "--cpu-list",
-                            str(plan["cpu_assignment"][f"{a}/{g}"]),
-                            *child_command(
-                                a,
-                                getattr(args, a),
-                                args.bundle,
-                                args.output,
-                                "_game",
-                                g,
-                            ),
-                        ]
-                        for a in FLAGS
-                        for g in pins[a]["game_ids"]
-                    ],
-                    private_worker_entry="native_case_process using the verified host identities",
-                    systemd_run=shutil.which("systemd-run"),
-                ),
-                sort_keys=True,
-            )
-        )
+        workers = []
+        for arm, pin in pins.items():
+            for game in pin["game_ids"]:
+                cpu = plan["cpu_assignment"][f"{arm}/{game}"]
+                command = child_command(arm, getattr(args, arm), args.bundle, args.output, "_game", game)
+                monitor = ["/usr/bin/taskset", "--cpu-list", str(cpu), sys.executable, "-I", "-B", "-u",
+                           str(snapshot.with_name("native_dispatch.py")), str(args.output / arm / game / "grade")]
+                workers.append(dict(assigned_cpu=cpu, command=command, supervisor_prefix=monitor))
+        print(json.dumps(dict(plan=plan, case_count=len(workers), resources=room(args.output.parent), sdk_starts=0,
+                              workers=workers, worker_commands=[row["command"] for row in workers],
+                              private_worker_entry="native_case_process using the verified host identities",
+                              supervisor="detached native process"), sort_keys=True))
         return
     args.output.mkdir(parents=True, exist_ok=True)
     lock = (args.output / ".launcher.lock").open("a")
@@ -1043,11 +968,13 @@ def main():
         )
         write(args.output / "plan.json", plan)
     snapshot.parent.mkdir(parents=True, exist_ok=True)
-    if not snapshot.exists():
-        temporary = snapshot.with_suffix(".incoming")
-        shutil.copyfile(HERE, temporary)
-        os.replace(temporary, snapshot)
-    need(file_sha(snapshot) == pin_sha, "Archived runner checksum differs")
+    for source, target, expected in ((HERE, snapshot, pin_sha),
+                                     (Path(native_dispatch.__file__), snapshot.with_name("native_dispatch.py"), plan["native_dispatch_sha256"])):
+        if not target.exists():
+            temporary = target.with_suffix(".incoming")
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, target)
+        need(file_sha(target) == expected, "Archived runner checksum differs")
     launch_slots(args.output)
     jobs = start_preparations(args, plan)
     raise SystemExit(schedule(args, plan, jobs))

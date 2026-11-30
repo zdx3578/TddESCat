@@ -18,7 +18,7 @@ from .contracts import Contracts, schema_id
 from .isolation import (
     NativeAccessUnavailable, check_launch_access, host_policy, host_public,
     native_access_evidence, native_process, optional_time, persist_private, prepare_native_case, public_bytes, public_parent, public_stream, write_public_bytes,
-    remote_access_evidence, stop_native_process, stop_native_unit,
+    remote_access_evidence, stop_native_process,
 )
 from .run import julia_command, runtime_paths
 from .toolchain import REPOSITORY, configured_host_python
@@ -227,7 +227,7 @@ def search_obligation_handoff(public, job, frozen, contracts):
 
 
 def process_jobs(
-    root, public, binary, worker_sha, policy_sha, hard_memory, unit, serviced, *,
+    root, public, binary, worker_sha, policy_sha, hard_memory, serviced, *,
     memory_enforcement="native_process", runtime=None, stop_requested=None,
 ):
     queue = public / "learning"
@@ -295,7 +295,6 @@ def process_jobs(
                     binary,
                     hard_memory=hard_memory,
                     expected_policy=policy_sha,
-                    solver_unit=unit,
                     resume_search=tuple(resume),
                     memory_enforcement=memory_enforcement, runtime=runtime,
                     **({"stop_requested": stop_requested} if stop_requested is not None else {}),
@@ -401,8 +400,8 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
     public = host_public(runtime, public)
     data = tomllib.loads(config.read_text(encoding="utf-8"))
     enforcement = data["execution"]["memory_enforcement"]
-    if enforcement not in ("native_process", "cgroup_v2"):
-        raise ValueError("A supervised run requires native_process or cgroup_v2 enforcement")
+    if enforcement != "native_process":
+        raise ValueError("Supervised runs require memory_enforcement=native_process")
     if not public.is_dir():
         raise NativeAccessUnavailable(f"Missing provisioned native public run directory: {public}")
     url = data["environment"]["base_url"].rstrip("/")
@@ -437,8 +436,6 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         return SUPERVISOR_BLOCKED
     check_launch_access(root, runtime, public, url=None if recovery else url,
                         trusted_paths=[binary, *compute.values()], readable=paths)
-    if enforcement == "cgroup_v2" and not Path("/sys/fs/cgroup/cgroup.controllers").is_file():
-        raise RuntimeError("The learning solver requires cgroup v2")
     execution = data["execution"]
     solver_memory, hard_memory = (
         execution.get("solver_memory_bytes"),
@@ -461,14 +458,13 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
     worker_sha = identity["binary_sha256"]
     policy = (config.parent / data["learning"]["policy_file"]).resolve()
     policy_sha = sha256(policy.read_bytes()).hexdigest()
-    unit = f"tddesc-solver-{uuid4().hex}.scope" if enforcement == "cgroup_v2" else None
     account = host_policy(runtime)["solver"]
     state = {
         "state": "RUNNING",
-        "scope": unit,
+        "scope": None,
         "execution_mode": "native_host",
         "memory_enforcement": enforcement,
-        "memory_limit_kind": ("cgroup_v2_group" if unit else "process_address_space") if solver_memory else "none",
+        "memory_limit_kind": "process_address_space" if solver_memory else "none",
         "solver_uid": account["uid"],
         "solver_gid": account["gid"],
         "supervisor_pid": os.getpid(),
@@ -483,17 +479,12 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
         "policy_sha256": policy_sha,
         "runtime_deadline": None,
     }
-    prefix = None
-    if unit:
-        prefix = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
-                  *(["-p", f"MemoryMax={solver_memory}"] if solver_memory else []),
-                  "-p", "MemorySwapMax=0", "-p", "TasksMax=128", "--"]
     command = _solver_arguments(root, runtime, config, public, data, recovery=recovery, resume=resume)
     with (
         supervisor_liveness(public, state, recovery=existing),
         public_stream(public, public / ("recovery.log" if recovery else "solver.log"), "ab" if existing else "xb") as log,
-        native_process(runtime, "solver", command, cwd=public, memory=None if unit else solver_memory,
-                       cgroup_command=prefix, stdout=log, stderr=subprocess.STDOUT) as solver,
+        native_process(runtime, "solver", command, cwd=public, memory=solver_memory,
+                       stdout=log, stderr=subprocess.STDOUT) as solver,
     ):
         state["launcher_pid"] = solver.pid
         atomic_json(public / "supervision.json", state)
@@ -513,7 +504,6 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
                     worker_sha,
                     policy_sha,
                     hard_memory,
-                    unit,
                     serviced,
                     memory_enforcement=enforcement, runtime=runtime,
                     **({"stop_requested": tail_deferred} if background else {}),
@@ -521,11 +511,7 @@ def supervise(root, config, public, *, expected_paths=None, recovery=False, resu
                 sleep(0.05)
         finally:
             try:
-                try:
-                    if unit and solver.poll() is None:
-                        stop_native_unit(runtime, unit)
-                finally:
-                    stop_native_process(solver)
+                stop_native_process(solver)
             finally:
                 signal.signal(signal.SIGTERM, handler)
         code = solver.wait()

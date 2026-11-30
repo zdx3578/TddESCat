@@ -4,7 +4,6 @@ import JSON
 
 const ROOT = normpath(joinpath(@__DIR__, "..", ".."))
 const RUN = abspath(ARGS[1])
-const PYTHON = joinpath(ROOT, ".venv", "bin", "python")
 const WORKER = joinpath(ROOT, "target", "release", "tddesc-stitch")
 const CONFIG = joinpath(ROOT, "config", "stitch.toml")
 const TC = TddESCat
@@ -30,6 +29,12 @@ function frame_origins(signature, programs, library)
     return records
 end
 
+function run_fixture_worker(job, output, options...)
+    mkdir(output)
+    command = `$WORKER --manifest $(joinpath(job,"manifest.json")) --output $output $options`
+    return run(ignorestatus(command)).exitcode
+end
+
 function execute_stitch(signature, name, texts, library; slots=[], config=CONFIG, source_origins=nothing,
                         fault=nothing, input_scope_complete=true, intent="symbolic", tamper=nothing)
     job = joinpath(RUN, name * "-input")
@@ -46,7 +51,6 @@ function execute_stitch(signature, name, texts, library; slots=[], config=CONFIG
         manifest[key * "_file"] = Dict("path"=>file,"bytes"=>length(bytes),"sha256"=>TC.content_hash(bytes))
         TC.atomic_json(joinpath(job,"manifest.json"),manifest)
     end
-    command = `$PYTHON -m tddesc_tools.stitch --job $job --output $output --binary $WORKER`
-    isnothing(fault) || (command = `$command --test-fault $fault`)
-    return (; job, output, code=run(ignorestatus(command)).exitcode)
+    options = isnothing(fault) ? () : ("--test-fault", fault)
+    return (; job, output, code=run_fixture_worker(job,output,options...))
 end

@@ -124,7 +124,7 @@ function load_run_config(path::AbstractString)
         exec["redirect"] === false || throw(ArgumentError("Invalid retry or inflight policy"))
     enforcement = exec["memory_enforcement"]
     get(exec, "frozen_evaluation", false) isa Bool || throw(ArgumentError("Invalid execution.frozen_evaluation"))
-    enforcement in ("native_process", "cgroup_v2", "cooperative") || throw(ArgumentError("Invalid memory_enforcement"))
+    enforcement in ("native_process", "cooperative") || throw(ArgumentError("Invalid memory_enforcement"))
     for field in ("max_ordinary_actions", "solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes")
         if haskey(exec, field)
             positive_integer(get(exec, field, nothing)) || throw(ArgumentError("Invalid execution.$field"))

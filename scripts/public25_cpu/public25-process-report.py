@@ -2,11 +2,15 @@
 """Read public receipts and current Linux process affinity without contacting a game."""
 
 import argparse
+from functools import lru_cache
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_dispatch
 
 def mask(pid):
     try:
@@ -22,15 +26,26 @@ def read(path):
         return {}
 
 
-def process_records(threads=False):
+def process_records(threads=False, owners=None):
     rows = []
     tick_rate = os.sysconf("SC_CLK_TCK")
+    lookup = lru_cache(maxsize=None)(native_dispatch.generation)
     for proc in Path("/proc").iterdir():
         if not proc.name.isdigit():
             continue
         try:
             args = os.fsdecode((proc / "cmdline").read_bytes()).rstrip("\0").split("\0")
             pid = int(proc.name)
+            owner, subject = None, None
+            if owners is not None:
+                chain = native_dispatch.lineage(pid, lookup=lookup)
+                if not chain:
+                    continue
+                owner = next((owners[p["pid"]][1] for p in chain
+                              if p["pid"] in owners and native_dispatch.is_instance(owners[p["pid"]][0],p)), None)
+                if owner is None:
+                    continue
+                subject = chain[0]
             role = None
             if len(args) >= 8 and "_game" in args and args[1:2] == ["-u"]:
                 mode = args.index("_game")
@@ -40,7 +55,8 @@ def process_records(threads=False):
                     "worker",
                     Path(args[mode + 4]) / args[mode + 1] / args[mode + 5],
                 )
-            elif args[1:3] == ["-m", "tddesc_env.serve"] and "--work" in args:
+            elif ("--work" in args and (args[1:3] == ["-m", "tddesc_env.serve"]
+                  or any(arg.endswith("/python/src/tddesc_env/serve.py") for arg in args))):
                 role, case = "sdk", Path(args[args.index("--work") + 1]).parent.parent
             elif (
                 "--supervised" in args
@@ -54,18 +70,30 @@ def process_records(threads=False):
                 if pub is None:
                     continue
                 role, case = "stitch", pub.parent
-            if role is None:
+            if owner is not None:
+                if pid in owners and native_dispatch.is_instance(owners[pid][0],subject):
+                    role, case = "worker", owner
+                elif role is None:
+                    role, case = "child", owner
+                elif (case.parent if case.name == "transport-retry" else case) != owner:
+                    continue
+            elif role is None:
                 continue
             scope = (proc / "cgroup").read_text().strip().splitlines()
             item = dict(pid=pid, cpus=mask(pid), cgroup=scope, role=role)
             stats = (proc / "stat").read_text().rsplit(")", 1)[1].split()
             item.update(
                 start_ticks=int(stats[19]),
+                cpu_ticks=int(stats[11]) + int(stats[12]),
                 cpu_seconds=(int(stats[11]) + int(stats[12])) / tick_rate,
                 last_processor=int(stats[36]),
                 process_state=stats[0],
             )
-            for line in scope:
+            if subject:
+                item["boot_id"] = subject["boot_id"]
+                if item["start_ticks"] != subject["start_ticks"] or not native_dispatch.is_instance(subject,native_dispatch.generation(pid)):
+                    continue
+            for line in scope if owners is None else ():
                 if line.startswith("0::/"):
                     group = line[3:]
                     counters = Path("/sys/fs/cgroup") / group.lstrip("/") / "cpu.stat"
@@ -113,7 +141,16 @@ def process_records(threads=False):
 
 def summarize(root, threads):
     plan = read(root / "plan.json")
-    processes = process_records(threads)
+    direct = plan.get("launcher_mode") == "direct_native_process"
+    launches = read(root / "launcher.json").get("submitted", {})
+    records, owners = {}, {}
+    if direct:
+        for key in plan["cpu_assignment"]:
+            records[key] = native_dispatch.records(root / key / "grade", launches.get(key, {}))
+            if records[key].get("worker_live"):
+                owner = records[key]["worker"]["process"]
+                owners[owner["pid"]] = owner, root / key
+    processes = process_records(threads, owners if direct else None)
     rows = {}
     for key, cpu in plan["cpu_assignment"].items():
         case = root / key
@@ -160,6 +197,14 @@ def summarize(root, threads):
             and action.get("completion") == "confirmed",
             final_verdict=read(case / "grade/runner-result.json").get("verdict"),
         )
+        if direct:
+            record = records[key]
+            rows[key]["native_dispatch"] = record
+            result = read(case / "grade/runner-result.json")
+            if record.get("status") != "EXITED" or record.get("launch_id") != result.get("launch_id"):
+                rows[key]["final_verdict"] = None
+            elif record["exit"]["worker_exit"] != 0:
+                rows[key]["final_verdict"] = "UNVERIFIED"
     per_arm = {}
     for arm in plan["arms"]:
         selected = [r for k, r in rows.items() if k.startswith(arm + "/")]
@@ -192,6 +237,7 @@ def summarize(root, threads):
         per_arm[arm] = counts
     return dict(
         schema_version=1,
+        cpu_accounting="native_process_generations" if direct else "archived_cgroups",
         affinity_observation="all_threads" if threads else "process_leaders",
         clock_ticks_per_second=os.sysconf("SC_CLK_TCK"),
         observed_at=time.time(),
@@ -205,8 +251,27 @@ def summarize(root, threads):
 
 def sample_cpu(before, after):
     seconds = after["observed_at"] - before["observed_at"]
+    if seconds <= 0:
+        raise ValueError("CPU sample needs a positive elapsed interval")
+    direct = after.get("cpu_accounting") == "native_process_generations"
+    if direct != (before.get("cpu_accounting") == "native_process_generations") or before["campaign"] != after["campaign"]:
+        raise ValueError("CPU sample crosses campaigns or accounting methods")
     summary = {}
     for key, row in after["cases"].items():
+        if direct:
+            def process_ticks(case):
+                return {(p["boot_id"],p["pid"],p["start_ticks"]):p["cpu_ticks"] for p in case["processes"]}
+            old = process_ticks(before["cases"][key])
+            new = process_ticks(row)
+            common = old.keys() & new.keys()
+            ticks = sum(new[k] - old[k] for k in common)
+            if any(new[k] < old[k] for k in common):
+                raise ValueError("Native CPU counters decreased for the same process generation")
+            proc_seconds = ticks / after["clock_ticks_per_second"]
+            row["native_cpu_sample"] = dict(seconds=seconds, matched_generations=len(common),
+                new_generations=len(new.keys()-old.keys()), ended_generations=len(old.keys()-new.keys()),
+                matched_cpu_seconds=proc_seconds, sampled_cores=proc_seconds/seconds if common else None)
+            continue
         previous = {
             p["group"]: p["cgroup_usage_usec"]
             for p in before["cases"][key]["processes"]
@@ -244,11 +309,17 @@ def sample_cpu(before, after):
         )
     for arm in after["summary"]:
         samples = [
-            row["cgroup_cpu_sample"]
+            row["native_cpu_sample" if direct else "cgroup_cpu_sample"]
             for key, row in after["cases"].items()
             if key.startswith(arm + "/")
         ]
         cores = [r["sampled_cores"] for r in samples if r["sampled_cores"] is not None]
+        if direct:
+            summary[arm] = dict(sampled_cases=len(cores), cases_with_cpu_time=sum(c>0 for c in cores),
+                                aggregate_host_cores=sum(cores), matched_generations=sum(r["matched_generations"] for r in samples),
+                                new_generations=sum(r["new_generations"] for r in samples),
+                                ended_generations=sum(r["ended_generations"] for r in samples), seconds=seconds)
+            continue
         summary[arm] = {
             "sampled_cases": len(cores),
             "cases_with_cpu_time": sum(c > 0 for c in cores),

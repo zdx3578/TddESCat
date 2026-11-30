@@ -15,23 +15,11 @@ function check_solver_launch(config, public_dir)
         error("Solver process credentials differ from the configured host identity")
     expected = get(config.execution, "solver_memory_bytes", nothing)
     launch["solver_memory_bytes"] == expected || error("Supervisor memory budget differs from the solver configuration")
-    if mode == "cgroup_v2"
-        scope = launch["scope"]
-        groups = [chopprefix(line,"0::") for line in eachline("/proc/self/cgroup") if startswith(line,"0::")]
-        length(groups) == 1 && basename(only(groups)) == scope || error("Solver is outside the configured cgroup")
-        if !isnothing(expected)
-            relative = lstrip(only(groups), '/')
-            limit = strip(read(joinpath("/sys/fs/cgroup",relative,"memory.max"),String))
-            tryparse(Int,limit) == expected || error("Native cgroup does not enforce the configured memory limit")
-        end
-    elseif mode == "native_process"
-        if !isnothing(expected)
-            limits = match(r"^Max address space\s+(\S+)\s+(\S+)\s+bytes\s*$"m, read("/proc/self/limits", String))
-            !isnothing(limits) && all(v -> tryparse(Int,v) == expected, limits.captures) ||
-                error("Native address space limit differs from the configured budget")
-        end
-    else
-        error("Unsupported supervision mode for capture")
+    mode == "native_process" || error("Supervised runs require native_process")
+    if !isnothing(expected)
+        limits = match(r"^Max address space\s+(\S+)\s+(\S+)\s+bytes\s*$"m, read("/proc/self/limits", String))
+        !isnothing(limits) && all(v -> tryparse(Int,v) == expected, limits.captures) ||
+            error("Native address space limit differs from the configured budget")
     end
 end
 
@@ -246,8 +234,8 @@ function main(args)
         throw(ArgumentError("usage: run.jl --config <file> [--public-dir <dir>] | --replay <dir>"))
     end
     cfg = load_run_config(args[2])
-    cfg.execution["memory_enforcement"] in ("native_process", "cgroup_v2") ||
-        error("Current public runs require native process or cgroup supervision")
+    cfg.execution["memory_enforcement"] == "native_process" ||
+        error("Public runs require native_process supervision")
     supervised || return launch_supervisor(cfg,args;recovery,resume)
     public_dir = if length(args) == 4
         abspath(last(args))

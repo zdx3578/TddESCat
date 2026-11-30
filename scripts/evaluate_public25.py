@@ -39,7 +39,7 @@ def prepare_cases(output, games, template, suite, bundle):
     assert data["environment"]["game_selection"] == "explicit"
     assert data["environment"]["competition_mode"] is False
     assert "prior_evidence" not in data["learning"]
-    if data["execution"]["memory_enforcement"] not in ("native_process", "cgroup_v2"):
+    if data["execution"]["memory_enforcement"] != "native_process":
         raise ValueError("Formal gameplay requires an explicitly supervised native execution profile")
     engine_path = (template.parent / data["learning"]["engine"]).resolve()
     policy_path = (template.parent / data["learning"]["policy_file"]).resolve()

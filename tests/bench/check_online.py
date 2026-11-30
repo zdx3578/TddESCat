@@ -39,7 +39,7 @@ def online_config(
     execution = (
         'memory_enforcement = "cooperative"'
         if collection
-        else 'memory_enforcement = "cgroup_v2"'
+        else 'memory_enforcement = "native_process"'
     )
     frozen = "false" if prior is None or adapt else "true"
     policy_file = root / "config/stitch.toml" if policy_file is None else policy_file

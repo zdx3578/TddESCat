@@ -35,7 +35,7 @@ def main(config, run):
     evidence = {}
     held_since = None
 
-    def hold_first_job(*args):
+    def hold_first_job(*args, **kwargs):
         nonlocal held_since
         ready = path / "learning/job-000001/input/manifest.json"
         status = path / "learning/job-000001/worker-status.json"
@@ -46,7 +46,7 @@ def main(config, run):
             if len(events) < 4 and monotonic() - held_since < 15:
                 return
             evidence["confirmed_before_worker"] = len(events) - 1
-        process_jobs(*args)
+        process_jobs(*args, **kwargs)
 
     with environment_server(
         root,

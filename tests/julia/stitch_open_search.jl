@@ -18,7 +18,7 @@ function checked(job; fixed=true)
     rounds = read_stitch_rounds(job.job, job.output)
     @test rounds.summary["fixed_point"] == fixed
     @test rounds.summary["scope_refs"]["policy"] == TC.content_hash(read(POLICY))
-    @test TC.read_json(joinpath(job.output,"worker-policy.json"))["policy_sha256"] ==
+    @test TC.content_hash(read(joinpath(job.job,rounds.manifest["config_file"]["path"]))) ==
         rounds.summary["scope_refs"]["policy"]
     return rounds
 end

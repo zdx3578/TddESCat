@@ -121,7 +121,7 @@ def role_command(runtime, role, operation, args):
             operation, *map(str, args)]
 
 
-def native_process(runtime, role, command, *, memory=None, cgroup_command=None, **options):
+def native_process(runtime, role, command, *, memory=None, **options):
     if host_policy(runtime).get("mode") == "current_user":
         args = list(command)
         if memory is not None:
@@ -130,8 +130,6 @@ def native_process(runtime, role, command, *, memory=None, cgroup_command=None, 
             args = ["/usr/bin/prlimit", f"--as={memory}:{memory}", "--", *args]
     else:
         args = role_command(runtime, role, "exec", ["none" if memory is None else memory, *command])
-    if cgroup_command:
-        args = [*cgroup_command, *args]
     return subprocess.Popen(args, env=role_environment(runtime, role), **credential_options(runtime, role),
                             start_new_session=True, **options)
 
@@ -142,15 +140,6 @@ def optional_time(output=None):
         return [sys.executable, "-I", "-S", str(Path(__file__).with_name("native_usage.py")),
                 *([str(output)] if output is not None else ["-"])]
     return [executable, "-v", *(["-o", str(output)] if output is not None else []), "--"]
-
-
-def stop_native_unit(runtime, unit):
-    settings = {"env": role_environment(runtime, "solver"), **credential_options(runtime, "solver")}
-    try:
-        subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit], timeout=8, check=False, **settings)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["/usr/bin/systemctl", "--user", "kill", "--signal=KILL", unit],
-                       timeout=5, check=False, **settings)
 
 
 def stop_native_process(process):

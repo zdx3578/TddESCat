@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read one Public25 campaign, systemd user services, and its verified solver processes. No SDK calls."""
+"""Read a Public25 campaign, recorded native process generations and original receipts."""
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
@@ -8,6 +8,10 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import native_dispatch
 
 
 def timestamp():
@@ -168,21 +172,23 @@ def processes(proc=Path("/proc")):
             if (folder / "comm").read_text().strip() != "julia":
                 continue
             args = (folder / "cmdline").read_bytes().decode(errors="replace").rstrip("\0").split("\0")
-            if Path(args[0]).name != "julia" or "--supervised" not in args or "--public-dir" not in args:
+            if (Path(args[0]).name != "julia" or "--supervised" not in args or "--public-dir" not in args
+                    or "--recover-learning" in args):
                 continue
             target = args[args.index("--public-dir") + 1]
             script = args[args.index("--supervised") - 1]
             if not script.endswith("/scripts/run.jl"):
                 continue
             cgroups = (folder / "cgroup").read_text().splitlines()
-            scope = next(s for line in cgroups for s in line.split("/") if re.fullmatch(r"tddesc-solver-[0-9a-f]{32}\.scope", s))
+            scope = next((s for line in cgroups for s in line.split("/")
+                          if re.fullmatch(r"tddesc-solver-[0-9a-f]{32}\.scope", s)), None)
             tasks = [thread_sample(task) for task in (folder / "task").iterdir()]
             pid = int(folder.name)
             main = next(t for t in tasks if t["tid"] == pid)
             if main["state"] in ("Z", "X", "T", "t", None):
                 continue
             adjustable = [t for t in tasks if t["protected"] is False]
-            found[(scope, target, script)].append(dict(pid=pid, state=main["state"], Cpus_allowed_list=main["mask"],
+            found[(scope, target, script)].append(dict(pid=pid, state=main["state"], Cpus_allowed_list=main["mask"], lineage=native_dispatch.lineage(pid,proc),
                 thread_masks=dict(Counter(t["mask"] for t in tasks if t["mask"] is not None)),
                 unreadable_thread_masks=sum(t["mask"] is None for t in tasks),
                 adjustable_thread_masks=dict(Counter(t["mask"] for t in adjustable if t["mask"] is not None)),
@@ -192,6 +198,26 @@ def processes(proc=Path("/proc")):
         except (OSError, IndexError, KeyError, ValueError, StopIteration):
             continue
     return found
+
+
+def native_solvers(rows, case, supervision):
+    if (not case.get("worker_live") or supervision.get("execution_mode") != "native_host"
+            or supervision.get("state") != "RUNNING" or supervision.get("memory_enforcement") != "native_process"):
+        return []
+    actor = case["worker"]["process"]
+    verified = []
+    for row in rows:
+        ancestors = row["lineage"]
+        pids = [p["pid"] for p in ancestors]
+        try:
+            launcher = pids.index(supervision["launcher_pid"])
+            supervisor = pids.index(supervision["supervisor_pid"])
+            owner = next(i for i, p in enumerate(ancestors) if native_dispatch.is_instance(actor, p))
+        except (KeyError, ValueError, StopIteration):
+            continue
+        if launcher < supervisor <= owner:
+            verified.append(row)
+    return verified
 
 
 def snapshot(root, proc=Path("/proc"), query=systemd):
@@ -207,6 +233,7 @@ def snapshot(root, proc=Path("/proc"), query=systemd):
     report = dict(run=str(root), sample_started_utc=begin, proc_sample_utc=[read_procs_at, read_procs_end], arms={})
     groups = {}
     units = set()
+    direct = plan.get("launcher_mode") == "direct_native_process"
     for arm, pin in plan["arms"].items():
         aggregate = read(root / arm / "public25.json", {})
         official = {r["game_id"]: r for r in aggregate.get("games", []) if r.get("verdict") != "PENDING"}
@@ -215,11 +242,17 @@ def snapshot(root, proc=Path("/proc"), query=systemd):
             case = root / arm / game
             key = f"{arm}/{game}"
             launch = launcher.get("submitted", {}).get(key, {})
-            tag = sha256(str(root).encode()).hexdigest()[:12]
-            name = launch.get("unit") or f"pub25-{tag}-{arm}-{game.split('-')[0]}"
-            unit = name + ".service"
-            units.add(unit)
+            native = native_dispatch.records(case / "grade", launch, proc) if direct else None
+            unit = None
+            if not direct:
+                tag = sha256(str(root).encode()).hexdigest()[:12]
+                name = launch.get("unit") or f"pub25-{tag}-{arm}-{game.split('-')[0]}"
+                unit = name + ".service"
+                units.add(unit)
             row = official.get(game) or read(case / "grade/runner-result.json", {})
+            if direct and not (native["status"] == "EXITED" and native["exit"]["worker_exit"] == 0
+                               and native["launch_id"] == row.get("launch_id")):
+                row = {}
             active_attempt = row.get("selected_attempt", "original")
             attempts = {}
             for label, path in (("original", case), ("transport-retry", case / "transport-retry")):
@@ -228,16 +261,18 @@ def snapshot(root, proc=Path("/proc"), query=systemd):
                 public = path / "public"
                 supervised = read(public / "supervision.json", {})
                 scope = supervised.get("scope")
-                if scope:
+                if scope and not direct:
                     units.add(scope)
                 stats = receipt_counts(public, game, row if label == active_attempt else {})
-                solver = found.get((scope, str(public), str(Path(pin["root"]) / "scripts/run.jl")), [])
+                candidates = found.get((scope, str(public), str(Path(pin["root"]) / "scripts/run.jl")), [])
+                solver = native_solvers(candidates,native,supervised) if direct else candidates if scope else []
                 attempts[label] = dict(**stats, supervisor_scope=scope, solver_processes=solver)
-            entries.append(dict(game=game, unit=unit, assigned_cpu=plan.get("cpu_assignment", {}).get(key),
+            entries.append(dict(game=game, unit=unit, native_dispatch=native, assigned_cpu=plan.get("cpu_assignment", {}).get(key),
                                 attempts=attempts))
         groups[arm] = (pin, entries)
-    states, error = query(units)
-    report["systemd_sample_end_utc"] = timestamp()
+    states, error = query(units) if units else ({}, None)
+    if units:
+        report["systemd_sample_end_utc"] = timestamp()
     report["affinity_definition"] = ("live_games_matching_cpu and distinct_live_assigned_cpus count tasks whose "
         "affinity-adjustable threads all match the assigned CPU. The all-thread fields include PF_NO_SETAFFINITY "
         "threads. Unknown flags prevent a positive adjustable-thread result. Helper cpu_ticks are cumulative.")
@@ -278,7 +313,8 @@ def snapshot(root, proc=Path("/proc"), query=systemd):
                               if t["mask"] is not None and ("," in t["mask"] or "-" in t["mask"])]
             e["affinity"] = dict(adjustable_threads_match=user_match, all_threads_match=all_match,
                                  unknown_class_threads=unknown, wide_mask_protected_tids=wide_protected)
-            summary.update(dict(active_case_services=(e["service"] or {}).get("ActiveState") == "active", live_solver_games=bool(live),
+            summary.update(dict(active_case_services=(e["service"] or {}).get("ActiveState") == "active",
+                                active_native_cases=(e["native_dispatch"] or {}).get("worker_live") is True, live_solver_games=bool(live),
                                 live_solver_pids=len(live), live_games_matching_cpu=user_match is True,
                                 live_games_all_threads_matching_cpu=all_match is True,
                                 live_games_adjustable_mask_unknown=bool(live) and user_match is None,

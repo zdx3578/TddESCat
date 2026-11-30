@@ -155,20 +155,21 @@ end
     @test all(key -> measured["phases"][key]["peak_live_bytes"] > 0,
         ["load","graph","search","apply","extract","proof","serialize","commit"])
     resume_job = positive.job
-    worker = `$PYTHON -m tddesc_tools.stitch --job $resume_job --binary $WORKER`
     paused = joinpath(RUN,"paused-frontier")
-    @test run(ignorestatus(`$worker --output $paused --pause-search-after 4`)).exitcode == 22
+    @test run_fixture_worker(resume_job,paused,"--pause-search-after","4") == 22
     @test TC.read_json(joinpath(paused,"learning-summary.json"))["interrupted_phase"] == "search"
     checkpoint = joinpath(paused,"search-state")
     frontier = joinpath(checkpoint,"round-000001")
     @test isdir(frontier)
     pointer = TC.read_json(joinpath(frontier,"latest.json"))
     snapshot = only(filter(name->endswith(name,".json.zst"),readdir(frontier;join=true)))
-    @test pointer["schema_version"] == 3
+    @test pointer["schema_version"] == 4
+    @test pointer["input"] == TC.content_hash(read(joinpath(resume_job,"manifest.json")))
+    @test pointer["build"] == result.summary["scope_refs"]["build"]
     @test pointer["bytes"] == filesize(snapshot)
     @test open(io->read(io,4),snapshot) == UInt8[0x28,0xb5,0x2f,0xfd]
     restored_output = joinpath(RUN,"restored-frontier")
-    @test run(ignorestatus(`$worker --output $restored_output --resume-search $checkpoint`)).exitcode == 0
+    @test run_fixture_worker(resume_job,restored_output,"--resume-search",checkpoint) == 0
     resumed = read_stitch_rounds(resume_job,restored_output)
     @test resumed.summary["fixed_point"]
     @test resumed.summary["total_heap_pops"] == result.summary["total_heap_pops"]
@@ -184,7 +185,7 @@ end
     file = only(filter(name->startswith(name,"state-"),readdir(directory)))
     write(joinpath(directory,file),"{}")
     rejected = joinpath(RUN,"rejected-frontier")
-    @test run(ignorestatus(`$worker --output $rejected --resume-search $corrupt`)).exitcode != 0
+    @test run_fixture_worker(resume_job,rejected,"--resume-search",corrupt) != 0
     memory = execute("resource-stop",batch(0),empty;fault="resource-load")
     @test memory.code == 22
     @test TC.read_json(joinpath(memory.output,"learning-summary.json"))["termination_reason"] == "resource_failure"
