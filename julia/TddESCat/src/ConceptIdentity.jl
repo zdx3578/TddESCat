@@ -1,7 +1,13 @@
 # Preserve the v1 canonical bytes independently of the installed JSON writer.
 function canonical_string(io, value)
     write(io, UInt8('"'))
-    for byte in codeunits(value)
+    bytes = codeunits(value)
+    if !any(b -> b == 0x22 || b == 0x5c || b < 0x20 || b == 0x7f, bytes)
+        write(io, bytes)
+        write(io, UInt8('"'))
+        return
+    end
+    for byte in bytes
         if byte == 0x22 || byte == 0x5c
             write(io, 0x5c, byte)
         elseif byte == 0x08

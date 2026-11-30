@@ -332,6 +332,37 @@ function frozen_query_ref(definition_version, obligation, binding, before_ref, a
     return semantic_hash(JSON.parse(JSON.json(material)))
 end
 
+# An independent copy of a SHA-256 prefix can finish each definition using
+# the exact original bytes, including its bound scope.
+function query_hash_prefix(chunks...)
+    ctx=SHA.SHA256_CTX()
+    for chunk in chunks
+        SHA.update!(ctx,codeunits(chunk))
+    end
+    return ctx
+end
+
+function complete_query_hash(prefix, chunks...)
+    ctx=copy(prefix)
+    for chunk in chunks
+        SHA.update!(ctx,codeunits(chunk))
+    end
+    return bytes2hex(SHA.digest!(ctx))
+end
+
+function frozen_port_scope(version,binding,before_ref,action,context,port)
+    # These are exactly the sorted canonical fields before "obligation".
+    # Preserve JSON lowering for all protocol operands, including custom types.
+    common=(;action,before_ref,binding,context,definition_version=version)
+    body=canonical_bytes(JSON.parse(JSON.json(common)))
+    head=query_hash_prefix(chop(body;tail=1),",\"obligation\":{\"definition\":\"")
+    tail=string("\",\"port\":",port,"},\"phase\":-1,\"window\":\"final\"}")
+    return (;head,tail)
+end
+
+# Internal fixed-port overload. The inserted value is always a SHA-256 hex digest.
+frozen_query_ref(scope,definition) = complete_query_hash(scope.head,definition,scope.tail)
+
 predicate_meaning(p::EffectPortPredicate) = (;kind="effect_port",p.port,predicate=predicate_meaning(p.predicate))
 predicate_meaning(p::CompetingGuards) = (;kind="competing_guards",
     alternatives=[predicate_meaning.(branch) for branch in p.alternatives])
@@ -508,47 +539,67 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     operands = [isnothing(p) ? nothing : program_input(p) for p in parts]
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = NamedTuple[]
-    for terms in guard_alternatives(active.condition.atoms),
-            branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
-        (;truth,guard) = branch
-        predicate = content_hash(JSON.json(guard))
-        for (slot,part) in enumerate(parts)
-            channel = isnothing(part) ? string("unbound:",rule.id,":",slot) : channels[slot]
-            slice = need_slices ? slices[slot] : nothing
-            witness = need_slices ? witnesses[slot] : nothing
-            scoped = !partial || (!isnothing(slice) && !isnothing(witness) && count(==(channel),channels)==1)
-            local_truth = scoped ? truth : unknown_truth
-            images = isnothing(part) ? nothing : get(part,:images,nothing)
-            expected = isnothing(part) ? nothing : part.expected
-            numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel])
-            alternatives = isnothing(images) ? [(expression=nothing,value=expected)] : images
-            reads = unique([rule.training_event;guard_witnesses(active.condition,terms);
-                isnothing(part) ? String[] : get(part,:reads,String[]);isnothing(slice) ? String[] : [slice.before;slice.reads]])
-            for outcome in alternatives, semantics in (:sufficient,:total)
-                definition = content_hash(JSON.json([rule.id,channel,guard,outcome.expression,semantics]))
-                history_cell = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
-                qualification = semantic_hash([digest,definition,context,history_cell,operands[slot]])
-                previous = get(feedback,(definition,qualification),nothing)
-                revoked = !isnothing(previous) && previous.status==:refuted
-                revoked && isnothing(retired) && continue
-                applicability = get(outcome,:applicable,proven)
-                combined = !scoped ? unknown_truth : disproven in (local_truth,applicability) ? disproven :
-                    unknown_truth in (local_truth,applicability) ? unknown_truth : proven
-                holds = isnothing(outcome.value) ? nothing : combined == proven ? true :
-                    combined == disproven && semantics == :total ? false : nothing
-                operand = operands[slot]
-                question = (;definition,port=slot)
-                query_ref = frozen_query_ref(version,question,operand,before_ref,action,context,:final,-1)
-                all_reads = hasproperty(outcome,:reads) ? union(reads,outcome.reads) : reads
-                query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
-                    action,operand,window=:final,phase=-1,predicate,semantics,channel,context,guard=string(combined),holds,
-                    value=outcome.value,reads=all_reads,port=slot,source_slice=slice,binding=witness,numeric_scope,
-                    expression=outcome.expression,relation_reads=get(branch,:relations,()),
-                    definition_reads=union(rule.references,get(outcome,:definitions,())))
-                if revoked
-                    push!(retired,(;query,cause=previous.event))
-                else
-                    push!(queries,query)
+    history_cell = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
+    qual_prefix=query_hash_prefix("[",canonical_bytes(digest),",\"")
+    qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
+    ports=map(eachindex(parts)) do slot
+        part=parts[slot]
+        channel=isnothing(part) ? string("unbound:",rule.id,":",slot) : channels[slot]
+        slice=need_slices ? slices[slot] : nothing
+        witness=need_slices ? witnesses[slot] : nothing
+        scoped=!partial || (!isnothing(slice) && !isnothing(witness) && count(==(channel),channels)==1)
+        images=isnothing(part) ? nothing : get(part,:images,nothing)
+        expected=isnothing(part) ? nothing : part.expected
+        options=isnothing(images) ? [(expression=nothing,value=expected)] : images
+        alternatives=map(options) do outcome
+            (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(outcome.expression),
+                applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
+                definitions=union(rule.references,get(outcome,:definitions,())))
+        end
+        operand=operands[slot]
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,
+            numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel]),
+            reads=isnothing(part) ? String[] : get(part,:reads,String[]),
+            slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
+            definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
+            qualification_tail=string(qual_scope,canonical_bytes(operand),"]"),
+            frozen_scope=frozen_port_scope(version,operand,before_ref,action,context,slot))
+    end
+    for terms in guard_alternatives(active.condition.atoms)
+        witnesses_for_guard=guard_witnesses(active.condition,terms)
+        reads_by_port=[unique([rule.training_event;witnesses_for_guard;p.reads;p.slice_reads]) for p in ports]
+        for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
+            guard_bytes=JSON.json(branch.guard)
+            predicate=content_hash(guard_bytes)
+            relation_reads=get(branch,:relations,())
+            for p in ports
+                definition_prefix=query_hash_prefix(p.definition_head,guard_bytes,",")
+                reads=reads_by_port[p.slot]
+                for outcome in p.alternatives
+                    expr_prefix=copy(definition_prefix)
+                    SHA.update!(expr_prefix,codeunits(outcome.encoding))
+                    all_reads=isnothing(outcome.reads) ? reads : union(reads,outcome.reads)
+                    combined=!p.scoped ? unknown_truth : disproven in (branch.truth,outcome.applicability) ? disproven :
+                        unknown_truth in (branch.truth,outcome.applicability) ? unknown_truth : proven
+                    for semantics in (:sufficient,:total)
+                        definition=complete_query_hash(expr_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
+                        qualification=complete_query_hash(qual_prefix,definition,p.qualification_tail)
+                        previous=get(feedback,(definition,qualification),nothing)
+                        revoked=!isnothing(previous) && previous.status==:refuted
+                        revoked && isnothing(retired) && continue
+                        holds=isnothing(outcome.value) ? nothing : combined==proven ? true :
+                            combined==disproven && semantics==:total ? false : nothing
+                        query_ref=frozen_query_ref(p.frozen_scope,definition)
+                        query=(;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
+                            action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard=string(combined),holds,
+                            value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
+                            expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
+                        if revoked
+                            push!(retired,(;query,cause=previous.event))
+                        else
+                            push!(queries,query)
+                        end
+                    end
                 end
             end
         end
@@ -656,28 +707,41 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     return result
 end
 
+query_value_uses_hash_equality(value) = value isa Union{Integer,AbstractString,Nothing} ||
+    value isa Union{AbstractVector,Tuple,NamedTuple} && all(query_value_uses_hash_equality,value)
+
 function query_disagreement(queries)
-    domains = Dict{String,Dict{Any,Union{NamedTuple,Nothing}}}()
-    for query in queries
-        statements = get!(Dict{Any,Union{NamedTuple,Nothing}},domains,query.channel)
-        identity = (get(query,:definition,query),get(query,:context,nothing))
-        if !haskey(statements,identity)
-            statements[identity] = query
-        else
-            old = statements[identity]
-            if !isnothing(old) && (old.holds,old.value)!=(query.holds,query.value)
-                statements[identity] = nothing
-            end
-        end
+    domains=Dict{String,Dict{Any,Union{Nothing,Tuple{Any,Any}}}}()
+    for q in queries
+        statements=get!(Dict{Any,Union{Nothing,Tuple{Any,Any}}},domains,q.channel)
+        identity=(get(q,:definition,q),get(q,:context,nothing))
+        answer=(q.holds,q.value)
+        prior=get!(statements,identity,answer)
+        !isnothing(prior) && prior!=answer && (statements[identity]=nothing)
     end
-    best = 0
+    best=0
     for statements in values(domains)
-        alternatives = [q for q in values(statements) if !isnothing(q) && !isnothing(q.holds)]
-        isempty(alternatives) && continue
-        # Also consider a result outside the known predicted values.
-        outcomes = unique(Any[nothing;[q.value for q in alternatives]])
-        excluded = minimum(count(q -> (v == q.value) != q.holds,alternatives) for v in outcomes)
-        best = max(best,excluded)
+        counts=Dict{Any,Tuple{Int,Int}}()
+        positives=0
+        for answer in values(statements)
+            (isnothing(answer) || isnothing(first(answer))) && continue
+            holds,value=answer
+            yes,no=get(counts,value,(0,0))
+            counts[value]=(yes+holds,no+!holds)
+            positives+=holds
+        end
+        isempty(counts) && continue
+        # With an unseen outcome all positive claims fail. Matching this
+        # outcome removes its positive failures and adds its negative ones.
+        # Keep the old equality semantics even for values such as signed zero.
+        worst=if all(query_value_uses_hash_equality,keys(counts))
+            y,n=get(counts,nothing,(0,0))
+            positives+min(n-y,minimum(negative-positive for (positive,negative) in values(counts)))
+        else
+            outcomes=Iterators.flatten(((nothing,),keys(counts)))
+            minimum(sum(v==value ? no : yes for (value,(yes,no)) in counts) for v in outcomes)
+        end
+        best=max(best,worst)
     end
     return best
 end

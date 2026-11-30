@@ -8,6 +8,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from hashlib import sha256
@@ -138,7 +139,8 @@ def native_process(runtime, role, command, *, memory=None, cgroup_command=None, 
 def optional_time(output=None):
     executable = shutil.which("time", path="/usr/bin:/bin")
     if executable is None:
-        raise NativeAccessUnavailable("GNU time is required for native process resource accounting")
+        return [sys.executable, "-I", "-S", str(Path(__file__).with_name("native_usage.py")),
+                *([str(output)] if output is not None else ["-"])]
     return [executable, "-v", *(["-o", str(output)] if output is not None else []), "--"]
 
 

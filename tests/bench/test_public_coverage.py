@@ -3,16 +3,36 @@ import json
 import tomllib
 from hashlib import sha256
 from pathlib import Path
+import subprocess
+import sys
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from scripts import evaluate_public24, evaluate_public25
+from tddesc_tools.isolation import optional_time
 from tests.bench.public_coverage import PublicCoverage
 
 
 class PublicCoverageTest(TestCase):
+    def test_native_accounting_survives_an_absent_time_executable(self):
+        with TemporaryDirectory() as directory, patch("tddesc_tools.isolation.shutil.which", return_value=None):
+            output = Path(directory) / "solver-usage.txt"
+            exited = subprocess.run([*optional_time(output), sys.executable, "-I", "-c",
+                                     "print('ready'); raise SystemExit(7)"], capture_output=True, text=True)
+            self.assertEqual((exited.returncode, exited.stdout), (7, "ready\n"))
+            killed = subprocess.run([*optional_time(), sys.executable, "-I", "-c",
+                                     "import os, signal; os.kill(os.getpid(), signal.SIGTERM)"],
+                                    capture_output=True, text=True)
+            self.assertEqual(killed.returncode, 143)
+            for report in (output.read_text(), killed.stderr):
+                usage = dict(line.split(": ", 1) for line in report.splitlines())
+                self.assertGreater(int(usage["Maximum resident set size (kbytes)"]), 0)
+                self.assertGreater(float(usage["Elapsed time (seconds)"]), 0)
+                self.assertGreaterEqual(float(usage["User time (seconds)"]), 0)
+                self.assertGreaterEqual(float(usage["System time (seconds)"]), 0)
+
     def test_transport_retry_shares_the_per_game_ordinary_budget(self):
         for limit, expected_calls in ((2, 1), (3, 2)):
             with self.subTest(limit=limit), TemporaryDirectory() as directory:

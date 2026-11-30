@@ -8,6 +8,7 @@ import tomllib
 from hashlib import sha256
 from pathlib import Path
 
+from tddesc_tools.isolation import optional_time
 from tddesc_tools.run import append_assertion, read_task, write_json
 
 
@@ -44,7 +45,7 @@ def main(config, run):
         ]
         with log.open("wb") as stream:
             result = subprocess.run(
-                ["/usr/bin/time", "-v", "-o", str(usage), *command],
+                [*optional_time(usage), *command],
                 stdout=stream,
                 stderr=subprocess.STDOUT,
             )

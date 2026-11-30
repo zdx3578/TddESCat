@@ -179,7 +179,12 @@ end
     negative = [example(red,"red",TC.disproven),example(blue,"blue",TC.disproven)]
     predicate = TC.construct_relation([positive;negative])
     @test !isnothing(predicate)
-    @test all(row["pigments"] == [2,3] for row in predicate.certificate["candidates"])
+    rows = predicate.certificate["candidates"]
+    minimal = filter(row->"minimal_conjunction" in row["generators"],rows)
+    @test Set(row["connectivity"] for row in minimal) == Set([4,8])
+    @test all(row["pigments"] == [2,3] for row in minimal)
+    @test all(row->[2,3] ⊆ row["pigments"],rows)
+    @test length(unique(row["entry"]["stable_id"] for row in rows)) == length(rows)
     withheld = copy(base)
     withheld[9,11] = 2
     withheld[13,11] = 3
