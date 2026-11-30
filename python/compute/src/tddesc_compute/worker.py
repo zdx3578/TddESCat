@@ -86,7 +86,7 @@ def capabilities():
             "runtime": version("torch"),
             "domain": "finite_categorical_partial_observations",
             "numeric": "normalized_float",
-            "artifact": "categorical-product-mixture-v1",
+            "artifact": "normalized-categorical-circuit-v2",
         }
     except PackageNotFoundError:
         pass
@@ -97,6 +97,8 @@ def capabilities():
             "version": version("aalpy"),
             "domain": "confirmed_mealy_prefixes",
             "unseen_edges": "unknown",
+            "spectral_research": "controlled-empirical-hankel-svd",
+            "spectral_numeric": version("numpy"),
         }
     except PackageNotFoundError:
         pass

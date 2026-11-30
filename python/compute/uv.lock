@@ -454,6 +454,7 @@ circuit = [
 ]
 history = [
     { name = "aalpy" },
+    { name = "numpy" },
 ]
 
 [package.metadata]
@@ -461,6 +462,7 @@ requires-dist = [
     { name = "aalpy", marker = "extra == 'history'", specifier = "==2.0.0" },
     { name = "cvc5", specifier = "==1.4.2" },
     { name = "libcirkit", marker = "extra == 'circuit'", specifier = "==0.3.1" },
+    { name = "numpy", marker = "extra == 'history'", specifier = "==2.2.6" },
     { name = "torch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'circuit'", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "(platform_machine != 'x86_64' and extra == 'circuit') or (sys_platform != 'linux' and extra == 'circuit')", specifier = "==2.15.0" },
 ]

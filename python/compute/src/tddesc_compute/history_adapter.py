@@ -2,6 +2,8 @@
 
 from aalpy.learning_algs import run_RPNI
 
+from .spectral_history import spectral_history
+
 
 def learn_history(payload):
     episodes = payload.get("episodes", [])
@@ -11,6 +13,7 @@ def learn_history(payload):
     if len(initial) != 1:
         return {"status": "unknown", "reason": "initial_bindings_not_equivalent"}
     origin = next(iter(initial))
+    conflict = None
     for episode in episodes:
         prefix = []
         for step in episode["steps"]:
@@ -24,15 +27,18 @@ def learn_history(payload):
             events.add(event)
             prefix.append(action)
             key = tuple(prefix)
-            if key in examples and examples[key][0] != output:
-                return {
+            if key in examples and examples[key][0] != output and conflict is None:
+                conflict = {
                     "status": "conflict",
                     "prefix": list(prefix),
                     "read_events": [examples[key][1], event],
                 }
             examples[key] = (output, event)
+    spectral = spectral_history(episodes)
+    if conflict is not None:
+        return {**conflict, "spectral_research": spectral}
     if len(episodes) < 2 or len({value for value, _ in examples.values()}) < 2:
-        return {"status": "unknown", "reason": "insufficient_distinguishing_responses"}
+        return {"status": "unknown", "reason": "insufficient_distinguishing_responses", "spectral_research": spectral}
     result = run_RPNI(
         [(prefix, value) for prefix, (value, _) in examples.items()],
         automaton_type="mealy",
@@ -40,7 +46,7 @@ def learn_history(payload):
         print_info=False,
     )
     if result is None:
-        return {"status": "unknown", "reason": "no_consistent_automaton"}
+        return {"status": "unknown", "reason": "no_consistent_automaton", "spectral_research": spectral}
     states = {state.state_id: index for index, state in enumerate(result.states)}
     initial = states[result.initial_state.state_id]
     edges = {}
@@ -65,6 +71,7 @@ def learn_history(payload):
 
     return {
         "status": "learned",
+        "spectral_research": spectral,
         "origin": origin,
         "initial": initial,
         "edges": edges,

@@ -1,6 +1,10 @@
-"""Train and query an explicitly normalized CirKit mixture of categorical products."""
+"""Compile checked sum/product structures and train on grouped public observations."""
 
 from collections import defaultdict
+from functools import lru_cache
+from itertools import product
+
+import numpy as np
 import hashlib
 import json
 import math
@@ -10,10 +14,8 @@ from cirkit.pipeline import PipelineContext
 from cirkit.symbolic.circuit import Circuit
 from cirkit.symbolic.initializers import NormalInitializer
 from cirkit.symbolic.layers import CategoricalLayer, HadamardLayer, SumLayer
-from cirkit.symbolic.parameters import Parameter, SoftmaxParameter, TensorParameter
+from cirkit.symbolic.parameters import ConstantParameter, Parameter, SoftmaxParameter, TensorParameter
 from cirkit.utils.scope import Scope
-
-STRUCTURE = "categorical-product-mixture-v1"
 
 
 def normalized(shape):
@@ -23,31 +25,103 @@ def normalized(shape):
     )
 
 
+def product_structure(children):
+    if not children:
+        return {"kind": "one"}
+    if len(children) == 1:
+        return children[0]
+    return {"kind": "product", "children": children}
+
+
+def mixture_structure(dimensions, units):
+    component = product_structure([{"kind": "category", "variable": i} for i in range(len(dimensions))])
+    return component if units == 1 else {"kind": "sum", "children": [component] * units}
+
+
 class Mixture:
-    def __init__(self, dimensions, units):
+    def __init__(self, dimensions, units, structure=None):
+        validate_shape(dimensions, units)
         self.dimensions = tuple(dimensions)
         self.units = units
+        self.structure = structure if structure is not None else mixture_structure(dimensions, units)
         self.context = PipelineContext(backend="torch")
-        inputs = [
-            CategoricalLayer(Scope([index]), units, num_categories=size)
-            for index, size in enumerate(dimensions)
-        ]
-        layers = list(inputs)
-        edges = {}
-        predecessor = inputs[0]
-        if len(inputs) > 1:
-            predecessor = HadamardLayer(units, arity=len(inputs))
-            edges[predecessor] = inputs
-            layers.append(predecessor)
-        output = SumLayer(units, 1, weight=normalized((1, units)))
-        layers.append(output)
-        edges[output] = [predecessor]
-        self.compiled = self.context.compile(Circuit(layers, edges, [output]))
+        self.active = [i for i, size in enumerate(dimensions) if size > 1]
+        physical = {logical: i for i, logical in enumerate(self.active)}
+        layers, edges, sharing = [], {}, {}
+
+        def compile_node(node):
+            kind = node.get("kind")
+            if kind == "shared":
+                if set(node) != {"kind", "id", "child"} or not isinstance(node["id"], str) or not node["id"]:
+                    raise ValueError("A shared subdistribution requires a definition")
+                key, child = node["id"], node["child"]
+                if key in sharing:
+                    original, built = sharing[key]
+                    if child != original:
+                        raise ValueError("Shared circuit definitions differ")
+                    return built
+                built = compile_node(child)
+                sharing[key] = child, built
+                return built
+            if kind == "one" and set(node) == {"kind"}:
+                return set(), None
+            if kind in {"category", "indicator"}:
+                fields = {"kind", "variable"} | ({"value"} if kind == "indicator" else set())
+                i = node.get("variable")
+                if set(node) != fields or type(i) is not int or not 0 <= i < len(dimensions):
+                    raise ValueError("Invalid categorical variable")
+                size = dimensions[i]
+                probs = None
+                if kind == "indicator":
+                    v = node["value"]
+                    if type(v) is not int or not 0 <= v < size:
+                        raise ValueError("Indicator outside the declared domain")
+                    if size > 1:
+                        point = np.zeros((1, size), dtype=np.float32)
+                        point[0, v] = 1
+                        probs = Parameter.from_input(ConstantParameter(1, size, value=point))
+                if size == 1:
+                    return {i}, None
+                layer = CategoricalLayer(Scope([physical[i]]), 1, num_categories=size, probs=probs)
+                layers.append(layer)
+                return {i}, layer
+            if kind not in {"sum", "product"} or set(node) != {"kind", "children"}:
+                raise ValueError("Unsupported circuit node")
+            children = node["children"]
+            if not isinstance(children, list) or len(children) < 2:
+                raise ValueError("Sum and product require at least two operands")
+            built = [compile_node(child) for child in children]
+            scopes = [scope for scope, _ in built]
+            union = set().union(*scopes)
+            actual = [layer for _, layer in built if layer is not None]
+            if kind == "sum":
+                if not all(scope == union for scope in scopes):
+                    raise ValueError("Sum operands have different scopes")
+                if not actual:
+                    return union, None
+                layer = SumLayer(1, 1, arity=len(actual), weight=normalized((1, len(actual))))
+            else:
+                if not all(scopes) or sum(map(len, scopes)) != len(union):
+                    raise ValueError("Product operands must be a partition")
+                if len(actual) < 2:
+                    return union, actual[0] if actual else None
+                layer = HadamardLayer(1, arity=len(actual))
+            layers.append(layer)
+            edges[layer] = actual
+            return union, layer
+
+        scope, root = compile_node(self.structure)
+        if scope != set(range(len(dimensions))):
+            raise ValueError("The circuit root does not cover the variable schema")
+        self.compiled = None if root is None else self.context.compile(Circuit(layers, edges, [root]))
         self.views = {(): self.compiled}
 
     def mass(self, rows):
         if not rows:
             return torch.empty(0, dtype=torch.float64)
+        if self.compiled is None:
+            return torch.ones(len(rows), dtype=torch.float64)
+        rows = [[row[i] for i in self.active] for row in rows]
         groups = defaultdict(list)
         for index, row in enumerate(rows):
             groups[tuple(col for col, value in enumerate(row) if value is None)].append(
@@ -59,7 +133,7 @@ class Mixture:
             if circuit is None:
                 circuit = self.context.integrate(self.compiled, scope=Scope(missing))
                 self.views[missing] = circuit
-            if len(missing) == len(self.dimensions):
+            if len(missing) == len(self.active):
                 values = circuit().reshape(1).expand(len(indexes))
             else:
                 inputs = torch.tensor(
@@ -77,10 +151,11 @@ class Mixture:
     def artifact(self):
         parameters = {
             name: value.detach().tolist()
-            for name, value in self.compiled.state_dict().items()
+            for name, value in (self.compiled.state_dict() if self.compiled is not None else {}).items()
         }
         return {
-            "structure": STRUCTURE,
+            "structure": self.structure,
+            "format": "normalized-categorical-circuit-v2",
             "dimensions": list(self.dimensions),
             "units": self.units,
             "parameters": parameters,
@@ -89,10 +164,10 @@ class Mixture:
     @classmethod
     def restore(cls, artifact):
         validate_shape(artifact["dimensions"], artifact["units"])
-        if artifact["structure"] != STRUCTURE:
+        if artifact.get("format") != "normalized-categorical-circuit-v2":
             raise ValueError("Unknown circuit structure")
-        model = cls(artifact["dimensions"], artifact["units"])
-        expected = model.compiled.state_dict()
+        model = cls(artifact["dimensions"], artifact["units"], artifact["structure"])
+        expected = model.compiled.state_dict() if model.compiled is not None else {}
         data = artifact["parameters"]
         if set(data) != set(expected):
             raise ValueError("Circuit parameter layout mismatch")
@@ -104,15 +179,22 @@ class Mixture:
             torch.all(torch.isfinite(tensor)).item() for tensor in state.values()
         ):
             raise ValueError("Non-finite circuit parameter")
-        model.compiled.load_state_dict(state, strict=True)
+        trainable = {name for name, parameter in model.compiled.named_parameters() if parameter.requires_grad} if model.compiled is not None else set()
+        for name, tensor in state.items():
+            if tensor.shape != expected[name].shape:
+                raise ValueError("Circuit parameter shape mismatch")
+            if name not in trainable and not torch.equal(tensor, expected[name]):
+                raise ValueError("Circuit artifact changes a fixed structural buffer")
+        if model.compiled is not None:
+            model.compiled.load_state_dict(state, strict=True)
         return model
 
 
 def validate_shape(dimensions, units):
-    if not dimensions or not all(
-        type(size) is int and size >= 2 for size in dimensions
+    if not isinstance(dimensions,(list, tuple)) or not all(
+        type(size) is int and size >= 1 for size in dimensions
     ):
-        raise ValueError("Categorical dimensions must have at least two values")
+        raise ValueError("Each categorical domain must be nonempty")
     if type(units) is not int or units <= 0:
         raise ValueError("Invalid mixture width")
 
@@ -176,37 +258,70 @@ def stable_bytes(value):
     ).encode()
 
 
+def supported_assignment(node, row):
+    kind = node["kind"]
+    if kind == "indicator":
+        value = row[node["variable"]]
+        return value is None or value == node["value"]
+    if kind == "shared":
+        return supported_assignment(node["child"], row)
+    if kind == "sum":
+        return any(supported_assignment(child, row) for child in node["children"])
+    if kind == "product":
+        return all(supported_assignment(child, row) for child in node["children"])
+    return True
+
+
 def train(payload):
     dimensions, units = payload["dimensions"], payload["units"]
     validate_shape(dimensions, units)
     seen = encode_training(payload["samples"], dimensions)
     rows = [row for row in seen.values() if any(value is not None for value in row)]
-    if not rows:
+    if not rows and (dimensions or not seen):
         return {"status": "unknown", "reason": "no_observed_samples"}
+    if not dimensions:
+        rows = list(seen.values())
     steps = payload["steps"]
     if type(steps) is not int or steps <= 0:
         raise ValueError("Training requires a positive number of Adam steps")
-    torch.manual_seed(payload.get("seed", 0))
-    torch.set_num_threads(1)
+    policy = payload.get("policy", {"optimizer":"adam","rate":0.05,"threads":1,"device":"cpu"})
+    if set(policy) != {"optimizer","rate","threads","device"} or policy["optimizer"] != "adam" or policy["device"] != "cpu":
+        raise ValueError("Unsupported circuit training policy")
+    if type(policy["threads"]) is not int or policy["threads"] <= 0 or not math.isfinite(policy["rate"]) or policy["rate"] <= 0:
+        raise ValueError("Invalid circuit training policy")
+    seed = payload.get("seed",0)
+    torch.manual_seed(seed)
+    torch.set_num_threads(policy["threads"])
+    structure = payload.get("structure", mixture_structure(dimensions, units))
+    config = {"schema":payload.get("schema_sha256"),"structure":structure,"policy":policy,"seed":seed}
     prior = payload.get("resume")
-    training = hashlib.sha256(stable_bytes(list(seen.items()))).hexdigest()
+    training = hashlib.sha256(stable_bytes([list(seen.items()),config])).hexdigest()
     if prior is None:
-        model = Mixture(dimensions, units)
+        model = Mixture(dimensions, units, structure)
     else:
         if prior["training_sha256"] != training:
             raise ValueError("A changed encoding requires a complete new fit")
         model = Mixture.restore(prior["artifact"])
-        if model.dimensions != tuple(dimensions) or model.units != units:
+        if model.dimensions != tuple(dimensions) or model.units != units or model.structure != structure:
             raise ValueError("Training resume geometry changed")
-    optimizer = torch.optim.Adam(model.compiled.parameters(), lr=0.05)
-    if prior is not None:
+    refuted = [event for event, row in seen.items() if not supported_assignment(structure, row)]
+    if refuted:
+        return {"status": "conflict", "reason": "outside_declared_structural_support", "read_events": refuted}
+    params = [] if model.compiled is None else [p for p in model.compiled.parameters() if p.requires_grad]
+    optimizer = torch.optim.Adam(params, lr=policy["rate"]) if params else None
+    if prior is not None and optimizer is not None:
         restore_optimizer(optimizer, prior["optimizer"])
     for _ in range(steps):
-        optimizer.zero_grad(set_to_none=True)
+        if optimizer is not None:
+            optimizer.zero_grad(set_to_none=True)
         likelihood = model.mass(rows)
         if not torch.all(torch.isfinite(likelihood)).item():
             return {"status": "unknown", "reason": "nonfinite_likelihood"}
-        loss = -likelihood.clamp_min(torch.finfo(likelihood.dtype).tiny).log().mean()
+        if torch.any(likelihood <= 0).item():
+            return {"status": "unknown", "reason": "zero_or_underflowed_likelihood"}
+        loss = -likelihood.log().mean()
+        if optimizer is None:
+            break
         loss.backward()
         optimizer.step()
     restored_artifact = model.artifact()
@@ -220,28 +335,33 @@ def train(payload):
         "training_sha256": training,
         "negative_log_likelihood": float(loss.detach()),
         "artifact": restored_artifact,
-        "optimizer": numeric_state(optimizer.state_dict()),
+        "optimizer": numeric_state(optimizer.state_dict()) if optimizer is not None else {},
+        "training_policy": config,
+        "completed_steps": steps + (prior["completed_steps"] if prior is not None else 0),
+        "normalization": normalization,
         "parameter_sha256": hashlib.sha256(stable_bytes(restored_artifact)).hexdigest(),
     }
 
 
 def conditional(model, evidence, target):
     row = list(checked_row(evidence, model.dimensions))
-    if type(target) is not int or not 0 <= target < len(row) or row[target] is not None:
-        raise ValueError("Conditional query target must be an unbound column")
+    targets = [target] if type(target) is int else target
+    if not isinstance(targets, list) or not targets or any(
+        type(i) is not int or not 0 <= i < len(row) or row[i] is not None for i in targets
+    ) or len(set(targets)) != len(targets):
+        raise ValueError("Conditional targets must be distinct unbound columns")
     with torch.no_grad():
         denominator = float(model.mass([row])[0])
         if not math.isfinite(denominator):
             return {"status": "unknown", "reason": "numeric_failure"}
         if denominator <= 0:
             return {"status": "unknown", "reason": "zero_denominator"}
-        assignments = [
-            [
-                value if index == target else existing
-                for index, existing in enumerate(row)
-            ]
-            for value in range(model.dimensions[target])
-        ]
+        assignments = []
+        for values in product(*(range(model.dimensions[i]) for i in targets)):
+            assignment = row.copy()
+            for i, value in zip(targets, values, strict=True):
+                assignment[i] = value
+            assignments.append(assignment)
         numerator = model.mass(assignments)
         result = [float(value) / denominator for value in numerator]
         if not all(math.isfinite(value) and value >= 0 for value in result):
@@ -250,13 +370,18 @@ def conditional(model, evidence, target):
             return {"status": "unknown", "reason": "inconsistent_marginal"}
         return {
             "status": "supported",
-            "probabilities": result,
+            "probabilities": [p / sum(result) for p in result],
             "denominator": denominator,
         }
 
 
+@lru_cache(maxsize=8)
+def restored_model(encoded):
+    return Mixture.restore(json.loads(encoded))
+
+
 def query_model(payload):
-    model = Mixture.restore(payload["artifact"])
+    model = restored_model(stable_bytes(payload["artifact"]))
     target = payload["target"]
     return {
         "status": "supported",
