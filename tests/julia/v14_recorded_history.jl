@@ -7,7 +7,7 @@ function audit_recorded_history(paths,destination,host,limit)
     store=T.RunStore(destination)
     agenda,memory=T.RelationAgenda(),T.ResponseLearning()
     @assert readchomp(Cmd([T.native_python_path(host),"-I","-c","import sys; print(sys.prefix==sys.base_prefix)"]))=="True"
-    worker=T.ComputeWorker(Cmd([host,"-I","-m","tddesc_compute.worker"]))
+    worker=T.ComputeWorker(T.native_compute_worker_command(host))
     scores=NamedTuple[]
     artifacts=NamedTuple[]
     proposals=NamedTuple[]

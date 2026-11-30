@@ -37,8 +37,8 @@ end
     @test !TC.relation_read_current(read,evaluation("event-d",[];view="unrelated"))
 end
 
-function with_worker(f,path,args...)
-    worker = TC.ComputeWorker(Cmd([path,args...]))
+function with_worker(f,command::Cmd)
+    worker = TC.ComputeWorker(command)
     try
         f(worker)
     finally
@@ -217,7 +217,7 @@ end
 end
 
 @testset "Author ATDD finite Boolean execution" begin
-    with_worker(joinpath(ROOT,"target/release/factor-kernel")) do worker
+    with_worker(Cmd([joinpath(ROOT,"target/release/factor-kernel")])) do worker
         request(op,payload=nothing) = TC.compute_request!(worker,"finite-domain",op,payload)
         value(op,payload=nothing) = TC.require_compute_value(request(op,payload))
         @test value("capabilities")["backend"] == "atddc"
@@ -296,7 +296,7 @@ end
 end
 
 @testset "cvc5 verified constraints" begin
-    with_worker(TC.configured_host_python("compute_python";root=ROOT),"-m","tddesc_compute.worker") do worker
+    with_worker(TC.native_compute_worker_command(;root=ROOT)) do worker
         first = TC.compute_request!(worker,"resource","capabilities")
         @test first.value["backend"] == "cvc5"
         var = TC.constraint_variable("v")

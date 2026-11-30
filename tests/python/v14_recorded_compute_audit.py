@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 ROOT=Path(__file__).resolve().parents[2]
-sys.path[:0]=[str(ROOT),str(ROOT/"python/src")]
+sys.path[:0]=[str(ROOT),str(ROOT/"python/src"),str(ROOT/"python/compute/src")]
 from tests.bench.v14_computation_process import (
     authenticated, check_frozen_future_tests, circuit_observation, class_cells, close, enumerated, historical_output,
     history_matrix, load, numerical_journal, raw_class,
@@ -88,7 +88,17 @@ def audit(path,histories):
                     else:
                         assert "scopes" not in h
             history.append({"source":str(archive),"cutoff":h["snapshot"],"raw_outputs_reproduced":verified,"spectrum":history_matrix(h)})
+    partial=None
+    point=record.get("partial_fit") or {}
+    if point.get("score"):
+        selected=point["score"]
+        feedback=load(path/"partial-fit/learning/circuit-feedback"/(selected["event"]+".json"))
+        prediction=load(path/"partial-fit/decisions"/(selected["command"]+".json"))["circuit_prediction"]
+        assert prediction["digest"]==selected["prediction"] and prediction["model_ref"]==point["report"]
+        partial=circuit_observation(path,ledger,blob,selected["event"],prediction,feedback,values,cache)
+        assert partial["partial"] and not partial["live"] and partial["verified"] and partial["accuracy"] is None
     return {"source":str(public),"qualification":"ordered_recorded_recomputation","forecasts":forecasts,
+            "partial_fit":partial,
             "posterior_enumerated":extra,"real_journal":numerical_journal(path,blob,ledger),"histories":history,
             "future_test_feedback":measured_future}
 

@@ -2,17 +2,70 @@
 # receipt archives. No score from this program is a live prospective validation.
 include("v14_recorded_click_programs.jl")
 
+function audit_partial_circuit(memory,store,agenda,worker,context,decision,before;intervention=nothing)
+    id=T.response_digest(memory.ensemble.job)
+    journal=T.read_json(T.circuit_job_path(store,id))["journal"]
+    while !isnothing(journal)
+        history=T.circuit_blob(store,journal)
+        report=T.circuit_blob(store,history["ref"])
+        structures=getindex.(report["job"]["structures"],"identity")
+        missing=[i for i in structures if get(get(report["members"],i,Dict()),"status","unfinished")=="unfinished"]
+        complete=[i for i in structures if get(get(report["members"],i,Dict()),"status","unfinished")=="fitted"]
+        if !isempty(missing) && !isempty(complete)
+            # Read the actual optimizer journal between member completions.
+            partial=T.ResponseLearning()
+            partial.schema=memory.schema
+            partial.level=memory.level
+            partial.observations=memory.observations
+            @assert T.activate_circuit!(partial,store,report,history["ref"],agenda,worker)
+            designs=T.evaluate_circuit_designs(partial,agenda,context,decision,worker;before_ref=before)
+            found=filter(d->any(m->m.forecast["status"]=="supported",d.members),collect(values(designs)))
+            @assert !isempty(found)
+            for design in found
+                @assert isnothing(design.declared_model_information) && design.covered_weight<1
+                @assert design.qualification=="supported_subset_with_unresolved_members"
+                @assert Set(m.id for m in design.members if get(m.forecast,"reason",nothing)=="unfinished_point_fit")==Set(missing)
+                @assert issetequal(structures,[getproperty.(design.members,:id);design.construction_conflicts])
+            end
+            score=nothing
+            if !isnothing(intervention)
+                previous,after=intervention
+                event=after.event
+                @assert previous.event["event_id"]==before==event["before_ref"]
+                item=(;action=after.observation.action,rank=0)
+                frozen=T.freeze_circuit_prediction(partial,agenda,context,decision,item,worker,before,event["command_ref"],
+                                                  designs;provenance="ordered_recorded_recomputation")
+                audit=T.RunStore(T.store_path(store,"partial-fit"))
+                @assert T.write_blob(audit,T.read_blob(store,history["ref"]))==history["ref"]
+                T.atomic_json(T.store_path(audit,"decisions",event["command_ref"]*".json"),(;circuit_prediction=frozen))
+                next=deepcopy(agenda)
+                T.observe_relations!(next,previous,after,T.observed_effects(previous,after),nothing,NamedTuple[],nothing)
+                feedback=T.settle_circuit_prediction!(partial,audit,frozen,next;event)
+                @assert feedback["qualification"]=="ordered_recorded_recomputation"
+                @assert isnothing(feedback["accuracy"]) && isnothing(feedback["log_probability"]) && !feedback["structure_growth"]
+                @assert all(m->m["status"] in ("unknown","out_of_domain"),filter(m->m["id"] in missing,feedback["members"]))
+                @assert any(m->m["status"]=="scored",feedback["members"])
+                score=(;event=event["event_id"],command=event["command_ref"],prediction=frozen.digest)
+            end
+            return (;job=id,journal,report=history["ref"],missing,fitted=complete,designs=length(found),score)
+        end
+        journal=history["prior"]
+    end
+    error("The original optimizer ledger lacked a partially fitted ensemble")
+end
+
 function audit_recorded_circuit(public,destination,host;cut=12,limit=24)
     catalog = T.read_json(joinpath(@__DIR__,"../../config/official-public25-sources.json"))
     game,entries = confirmed_prefix(public,limit,catalog)
     store,agenda,memory = T.RunStore(destination),T.RelationAgenda(),T.ResponseLearning()
     @assert readchomp(Cmd([T.native_python_path(host),"-I","-c","import sys; print(sys.prefix==sys.base_prefix)"]))=="True"
-    command = Cmd([host,"-I","-m","tddesc_compute.worker"])
+    command = T.native_compute_worker_command(host)
     fit = T.ComputeWorker(command)
     query = T.ComputeWorker(command)
     scores = NamedTuple[]
     concurrent=nothing
     interrupted=nothing
+    partial_fit=nothing
     try
         T.declare_compute_backend!(fit,"fit","cvc5",["train_circuit"])
         T.declare_compute_backend!(query,"query","cvc5",["query_circuit"])
@@ -30,6 +83,10 @@ function audit_recorded_circuit(public,destination,host;cut=12,limit=24)
             decision = (;groups,ranked=choices)
             context = T.relation_context(before.observation)
             ref = before.event["event_id"]
+            if isnothing(partial_fit) && !isnothing(memory.ensemble)
+                partial_fit=audit_partial_circuit(memory,store,agenda,query,context,decision,ref;
+                                                  intervention=(before,after))
+            end
             simultaneous=isnothing(concurrent) && !isnothing(memory.scope) && !isempty(memory.unfinished)
             if simultaneous
                 T.run_circuit_job!(memory,store,fit,first(memory.unfinished))
@@ -92,9 +149,10 @@ function audit_recorded_circuit(public,destination,host;cut=12,limit=24)
         @assert status.circuit==:restored && !isnothing(restored.scope)
         @assert restored.evaluations==memory.evaluations
         archived = T.circuit_blob(store,memory.checkpoint_ref)
+        @assert !isnothing(partial_fit) && !isnothing(partial_fit.score)
         report = (;game,source=public,qualification="ordered_offline_recomputation",fit_pid=getpid(fit.process),
             query_pid=getpid(query.process),snapshot=archived["job"]["snapshot"],job=archived["id"],
-            concurrent,interrupted,training_events=length(archived["job"]["samples"]),members=length(archived["members"]),scores,status)
+            concurrent,interrupted,partial_fit,training_events=length(archived["job"]["samples"]),members=length(archived["members"]),scores,status)
         T.atomic_json(T.store_path(store,"readback.json"),report)
         return report
     finally

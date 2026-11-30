@@ -1,4 +1,5 @@
 using Test, TddESCat
+include("v14_recorded_circuit.jl")
 const StateLearn = TddESCat
 
 function record_state_sample!(agenda,memory,id,unchanged;attempt=1,preceding=0,context="origin",
@@ -45,51 +46,98 @@ end
     @test all(s->StateLearn.circuit_scope(s.tree)==Set(0:length(m.schema)-1),structures)
 end
 
-@testset "CirKit structure competition, whole-prefix replay and recovery" begin
-    root = normpath(joinpath(@__DIR__,"..",".."))
-    executable=joinpath(root,"python","compute",".venv","bin","python")
-    worker=StateLearn.ComputeWorker(`$executable -m tddesc_compute.worker`)
+function response_worker()
+    worker=StateLearn.ComputeWorker(StateLearn.native_compute_worker_command())
+    StateLearn.declare_compute_backend!(worker,"state regression","cvc5",
+                                        ["train_circuit","sample_circuit","query_circuit","learn_history"])
+    return worker
+end
+
+function current_designs(memory,agenda,worker,before,items)
+    decision=(;groups=[],ranked=items)
+    return StateLearn.evaluate_circuit_designs(memory,agenda,"origin",decision,worker;before_ref=before)
+end
+
+@testset "CirKit member checkpoints, independent designs and restoration" begin
+    worker=response_worker()
     try
         mktempdir() do path
-            store = StateLearn.RunStore(path)
-            agenda,m = StateLearn.RelationAgenda(),StateLearn.ResponseLearning()
+            store=StateLearn.RunStore(path)
+            agenda,m=StateLearn.RelationAgenda(),StateLearn.ResponseLearning()
             for i in 1:30
-                id = i%3==0 ? 2 : 1
+                id=i%3==0 ? 2 : 1
                 record_state_sample!(agenda,m,id,id==2;attempt=i)
             end
-            StateLearn.request_response_model!(m,worker,agenda,"event-30",4)
-            @test !isnothing(m.job)
-            pending = StateLearn.response_artifact_refs(m)
-            @test pending.pending.snapshot=="event-30"
+            StateLearn.request_response_model!(m,worker,agenda,"event-30",4;store)
+            pending=StateLearn.response_artifact_refs(m)
+            @test !isnothing(m.job) && pending.pending.snapshot=="event-30"
+            jobid=pending.pending.id
+            queued=StateLearn.read_circuit_job(store,jobid)
+            @test queued["job"]["construction_events"]==StateLearn.relation_ref.(agenda.samples)
             wait(m.job)
             StateLearn.collect_response_model!(m,store,agenda)
-            @test m.scope=="event-30"
             refs=StateLearn.response_artifact_refs(m)
-            @test !isnothing(refs.circuit) && isnothing(refs.pending)
+            report=StateLearn.circuit_blob(store,refs.circuit)
+            job=report["job"]
+            @test isnothing(refs.pending) && m.scope==m.ensemble.read_scope
+            @test job["snapshot"]=="event-30" && report["id"]==jobid && job==queued["job"]
+            @test getindex.(job["samples"],"event")==job["construction_events"]
+            ids=getindex.(job["structures"],"identity")
+            @test length(ids)>=2 && Set(ids)==Set(keys(report["members"]))
+            @test all(r->r["status"] in ("fitted","conflict","unfinished"),values(report["members"]))
+            parameters=Dict(model.id=>model.parameters for model in m.ensemble.models)
+            @test length(parameters)>=2
+            for model in m.ensemble.models
+                @test model.model["events"]==job["construction_events"]
+                @test model.model["completed_steps"]==job["fitting"]["steps"]
+                @test report["members"][model.id]["parameters"]==model.parameters
+            end
+            @test isempty(m.evaluations)
+
+            items=[(;action=Dict("id"=>id)) for id in (1,2)]
+            partial=audit_partial_circuit(m,store,agenda,worker,"origin",(;groups=[],ranked=items),"event-30")
+            @test partial.job==jobid && !isempty(partial.missing) && !isempty(partial.fitted)
+            designs=current_designs(m,agenda,worker,"event-30",items)
+            values_by_action=StateLearn.circuit_design_scores(designs)
+            @test length(values_by_action)==2 && maximum(values(values_by_action))>0
+            for d in values(designs)
+                @test d.intervention_control=="unqualified" && isempty(d.calibration.same_frozen_weights)
+                @test isempty(d.weight_events) && d.before_ref=="event-30"
+                @test Set(member.id for member in d.members)==Set(keys(parameters))
+                scored=filter(x->x.forecast["status"]=="supported" && x.weight_status=="supported",d.members)
+                weights=getproperty.(scored,:weight)
+                @test d.structure_information≈StateLearn.model_information(weights./sum(weights),
+                                                  [x.forecast["probabilities"] for x in scored])
+            end
             restarted=StateLearn.ResponseLearning()
             status=StateLearn.restore_response_artifacts!(restarted,store,agenda,worker;refs=pending)
             @test status.circuit==:restored && "circuit_same_input" in status.resumed
-            @test restarted.circuit_ref==m.circuit_ref && length(restarted.observations)==30
-            artifact=StateLearn.parse_json(String(StateLearn.read_blob(store,refs.circuit)))
-            @test length(artifact["models"])>=2
-            @test artifact["model"]["sample_count"]==24 && length(artifact["calibration"]["events"])==6
-            @test artifact["calibration"]["intervention_control"]=="unqualified"
-            published=StateLearn.circuit_experiment_scores(m,agenda;context="origin")
-            @test length(published)==2 && maximum(values(published))>0
-            @test isempty(StateLearn.circuit_experiment_scores(m,agenda;context="another"))
+            @test restarted.ensemble.job==job && length(restarted.observations)==30
+            @test Dict(model.id=>model.parameters for model in restarted.ensemble.models)==parameters
             recovered=StateLearn.ResponseLearning()
             @test StateLearn.restore_response_artifacts!(recovered,store,agenda,worker;refs).circuit==:restored
-            @test StateLearn.circuit_experiment_scores(recovered,agenda;context="origin")==published
-            @test recovered.frontier==m.frontier
-            StateLearn.request_response_model!(recovered,worker,agenda,"resumed-cut",4;resume=true,policy=(steps=4,))
+            @test recovered.frontier==m.frontier && recovered.ensemble.job==job
+            @test StateLearn.restore_response_artifacts!(StateLearn.ResponseLearning(),store,agenda,nothing;refs).circuit==:rebuild
+            wrong=StateLearn.ResponseLearning()
+            stale=repeat("f",64)
+            status=StateLearn.restore_response_artifacts!(wrong,store,agenda,worker;refs=merge(refs,(schema=stale,)))
+            @test status.circuit==:rebuild && isnothing(wrong.ensemble)
+            queued_wrong=StateLearn.ResponseLearning()
+            status=StateLearn.restore_response_artifacts!(queued_wrong,store,agenda,worker;refs=merge(pending,(schema=stale,)))
+            @test status.circuit==:rebuild && isempty(status.resumed) && isempty(queued_wrong.unfinished)
+            obligations=StateLearn.read_json.(readdir(StateLearn.store_path(store,"learning","circuit-obligations");join=true))
+            @test any(row->get(row,"job",nothing)==jobid && get(row,"expected_schema",nothing)==stale &&
+                row["reason"]=="changed_response_dependencies" && StateLearn.circuit_blob(store,row["checkpoint"])["id"]==jobid,obligations)
+
+            StateLearn.request_response_model!(recovered,worker,agenda,"new-frontier",4;store,resume=true,policy=(steps=4,))
             wait(recovered.job)
             StateLearn.collect_response_model!(recovered,store,agenda)
-            continued=StateLearn.parse_json(String(StateLearn.read_blob(store,recovered.checkpoint_ref)))
-            prior=Dict(StateLearn.response_digest(s["tree"])=>model["completed_steps"] for (s,model) in zip(artifact["structures"],artifact["models"]))
-            @test all(model["completed_steps"]==prior[StateLearn.response_digest(s["tree"])]+4 for (s,model) in zip(continued["structures"],continued["models"]) if haskey(prior,StateLearn.response_digest(s["tree"])))
-            @test continued["events"]==artifact["events"]
-            @test StateLearn.restore_response_artifacts!(StateLearn.ResponseLearning(),store,agenda,nothing;refs).circuit==:rebuild
-            @test StateLearn.restore_response_artifacts!(StateLearn.ResponseLearning(),store,agenda,worker;refs=merge(refs,(schema="invalid",))).circuit==:rebuild
+            continued=StateLearn.circuit_blob(store,recovered.checkpoint_ref)
+            @test continued["id"]!=jobid && continued["job"]["construction_events"]==job["construction_events"]
+            @test continued["job"]["cursor"]==job["next"] && continued["job"]["fitting"]["steps"]==4
+            @test all(m->m["completed_steps"]==4,[m for m in values(continued["members"]) if m["status"]=="fitted"])
+            @test StateLearn.circuit_blob(store,refs.circuit)==report
+
             m.history.needed=true
             StateLearn.request_history_model!(m,worker,agenda,"event-30",1)
             wait(m.history.job)
@@ -100,23 +148,16 @@ end
             @test status.history==:restored && restored.spectral==m.spectral
             @test StateLearn.history_walk(restored.history.model,[(input="unexecuted",output="?",event="heldout")]).status==:unknown
             record_state_sample!(agenda,m,1,true;attempt=31)
-            @test m.scope=="event-30" && isnothing(m.history.model)
-            fresh=StateLearn.ResponseLearning()
-            @test StateLearn.restore_response_artifacts!(fresh,store,agenda,worker;refs=StateLearn.response_artifact_refs(m)).circuit==:restored
-            @test StateLearn.circuit_experiment_scores(fresh,agenda;context="origin")==StateLearn.circuit_experiment_scores(m,agenda;context="origin")
-            bad=(;context="origin",action=(1,-1,-1),conditions=[0],probabilities=[[0.0,1.0],[0.5,0.5]])
-            @test !StateLearn.valid_response_support([bad],(context="origin",action=(1,-1,-1),conditions=[0],values=[0,0]),[2],(1,2))
-
+            @test m.ensemble.job==job && isnothing(m.history.model)
+            @test isempty(m.evaluations) # Merely observing data cannot create a preregistered score.
         end
     finally
         close(worker)
     end
 end
 
-@testset "Joint residual creates a structure and consumes live held-out predicates" begin
-    root = normpath(joinpath(@__DIR__,"..",".."))
-    executable=joinpath(root,"python","compute",".venv","bin","python")
-    worker=StateLearn.ComputeWorker(`$executable -m tddesc_compute.worker`)
+@testset "Joint residual produces distinct responses for current predicate bindings" begin
+    worker=response_worker()
     try
         mktempdir() do path
             m,agenda=StateLearn.ResponseLearning(),StateLearn.RelationAgenda()
@@ -131,24 +172,33 @@ end
                 x,y=(i%4 in (1,3)),(i%4 in (2,3))
                 record_state_sample!(agenda,m,1,!xor(x,y);attempt=i+2,declarations=forecast(x,y))
             end
-            StateLearn.request_response_model!(m,worker,agenda,"xor-cut",8)
-            wait(m.job)
             store=StateLearn.RunStore(path)
+            StateLearn.request_response_model!(m,worker,agenda,"xor-cut",8;store)
+            wait(m.job)
             StateLearn.collect_response_model!(m,store,agenda)
-            @test m.scope=="xor-cut"
-            a=StateLearn.parse_json(String(StateLearn.read_blob(store,m.circuit_ref)))
-            i=only(findall(s->s["source"]=="joint-conditional-residual",a["structures"]))
-            @test a["weights"][i]>a["prior"][i]
-            @test a["calibration"]["accepted"]
-            @test length(a["structures"][i]["tree"]["children"])==4
-            known = [(;action=Dict("id"=>1),forecasts=forecast(true,false))]
-            scores=StateLearn.circuit_experiment_scores(m,agenda;context="origin",decision=(groups=[],ranked=known))
-            cell=only(r for r in m.summaries if r.conditions==[0,1,0])
-            @test scores[(1,-1,-1)]==cell.information
-            @test cell.probabilities[i][2]>.9
-            @test any(s->s["source"]=="shared-response-factors",a["structures"])
+            report=StateLearn.circuit_blob(store,m.circuit_ref)
+            job=report["job"]
+            @test job["snapshot"]=="xor-cut" && m.scope==m.ensemble.read_scope
+            learned=only(filter(s->s["source"]=="joint-conditional-residual",job["structures"]))
+            @test length(learned["tree"]["children"])==4
+            @test any(s->s["source"]=="shared-response-factors",job["structures"])
+            @test haskey(report["members"],learned["identity"])
+            function conditional(x,y)
+                item=(;action=Dict("id"=>1),forecasts=forecast(x,y))
+                d=only(values(current_designs(m,agenda,worker,"event-97",[item])))
+                member=only(filter(row->row.id==learned["identity"],d.members))
+                @test d.conditions==[0,Int(x),Int(y)] && d.intervention_control=="unqualified"
+                @test isempty(d.calibration.same_frozen_weights) && isempty(d.weight_events)
+                cell=StateLearn.public_history_cell(agenda,"origin",agenda.previous)
+                @test d.reads==sort!(unique([cell.reads;"published-x";"published-y"]))
+                @test member.forecast["status"]=="supported"
+                return member.forecast["probabilities"]
+            end
+            @test conditional(true,false)[2]>.8
+            @test conditional(true,true)[1]>.8
+            @test isempty(m.evaluations)
             independent_set = Set(getproperty.(agenda.samples,:attempt))
-            @test length(independent_set)==length(a["events"])==97
+            @test length(independent_set)==length(job["construction_events"])==97
             @test all(isnothing,StateLearn.response_encoding(m,agenda,first(agenda.samples)).conditions[2:end])
         end
     finally

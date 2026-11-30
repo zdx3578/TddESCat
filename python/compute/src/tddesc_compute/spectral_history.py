@@ -133,9 +133,40 @@ def spectral_history(episodes, counterexamples=()):
     result["construction_episode_count"]=len(training)
     def probability(p,q):
         return measure(p,q)["observed_probability"]
-    eligible=[q for q in columns if probability(root,q) is not None]
-    result["measured_basis_columns"]=[columns.index(q) for q in eligible]
-    basis=[p for p in row_keys if all(probability(p,q) is not None for q in eligible)]
+    # An unmeasured expansion must not invalidate a closed, shorter observation
+    # block. Window availability depends on commanded inputs, never their outputs.
+    words = [tuple(a for a, _ in q) for q in columns]
+    incomplete = {h:{(size, tail) for size, tail, _ in gaps} for h, gaps in truncated.items()}
+
+    def known_word(prefix, word):
+        gaps = incomplete.get(prefix, ())
+        return word in cells[prefix] and not any((len(word), word[:n]) in gaps for n in range(1, len(word)))
+
+    indices = [j for j, word in enumerate(words) if known_word(root, word)]
+    full_words = {words[j] for j in indices}
+    basis = [prefix for prefix in row_keys if all(known_word(prefix, word) for word in full_words)]
+    if indices:
+        actions = sorted({action for action, _ in singles})
+        initial_actions = [action for action in actions if known_word(root, (action,))]
+        # Preserve the full basis whenever even one complete shifted row exists.
+        full_shift = any(known_word(prefix, (action,)) and
+                         all(known_word(prefix, (action,) + word) for word in full_words)
+                         for prefix in basis for action in actions)
+        if not full_shift and initial_actions:
+            missing = {word:[a for a in initial_actions if not known_word(root, (a,) + word)]
+                       for word in full_words}
+            selected = [j for j in indices if not missing[words[j]]]
+            if selected and len(selected) < len(indices):
+                result["basis_selection"] = {
+                    "method":"observed_initial_shift_subblock", "initial_actions":initial_actions,
+                    "deferred_columns":[{"column":j, "missing_root_shifts":missing[words[j]]}
+                                        for j in indices if missing[words[j]]],
+                }
+                indices = selected
+                selected_words = {words[j] for j in indices}
+                basis = [prefix for prefix in row_keys if all(known_word(prefix, word) for word in selected_words)]
+    eligible = [columns[j] for j in indices]
+    result["measured_basis_columns"] = indices
     result["complete_prefixes"]=len(basis)
     if not eligible or root not in basis:
         return {**result,"reason":"missing_complete_initial_test_block"}

@@ -194,6 +194,12 @@ function declare_compute_backend!(worker,entry,expected,required)
     return worker
 end
 
+function native_compute_worker_command(path=nothing;root=normpath(joinpath(@__DIR__,"../../..")))
+    python=configured_host_python("compute_python",path;root)
+    launcher=joinpath(root,"python","compute","src","tddesc_compute","launch.py")
+    return Cmd([python,"-I",launcher])
+end
+
 function with_compute(f,config)
     backends = Dict{String,ComputeWorker}()
     try
@@ -203,7 +209,7 @@ function with_compute(f,config)
             for (name,path) in config.compute
                 command = if endswith(name,"_python")
                     get!(commands,path) do
-                        Cmd([configured_host_python("compute_python",path),"-I","-m","tddesc_compute.worker"])
+                        native_compute_worker_command(path)
                     end
                 else
                     Cmd([path])

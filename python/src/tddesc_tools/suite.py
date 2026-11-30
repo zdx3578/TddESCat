@@ -48,7 +48,8 @@ def learning_build_identity(root, runtime, *, compute_paths=None):
         if not path.is_file():
             pins[name] = None
             continue
-        command = (str(path), "-I", "-m", "tddesc_compute.worker") if name.endswith("_python") else (str(path),)
+        launcher = root / "python/compute/src/tddesc_compute/launch.py"
+        command = (str(path), "-I", str(launcher)) if name.endswith("_python") else (str(path),)
         if command not in known:
             if name.endswith("_python"):
                 native_python(path, runtime["compute_python"]["version"])

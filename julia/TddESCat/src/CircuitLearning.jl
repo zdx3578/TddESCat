@@ -228,6 +228,7 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
         invalidate_response_scores!(memory)
         if old != memory.schema
             memory.frontier = big(0)
+            memory.submitted = 0
             memory.checkpoint_ref = nothing
             memory.training_checkpoint = nothing
             empty!(memory.catalogue)
@@ -514,6 +515,20 @@ function read_circuit_job(store,id)
     return report
 end
 
+function defer_circuit_job!(memory,store,report,reason;expected_schema=nothing)
+    id=report["id"]
+    filter!(!=(id),memory.unfinished)
+    if !isnothing(memory.pending) && response_field(memory.pending,:id)==id
+        memory.pending=nothing
+    end
+    job=report["job"]
+    current=response_digest(memory.schema)
+    ref=read_json(circuit_job_path(store,id))["ref"]
+    obligation=(;job=id,reason,frozen_schema=job["schema_digest"],expected_schema,current_schema=current,
+                frozen_worker=job["worker_pin"],frozen_config=job["config_digest"],checkpoint=ref)
+    atomic_json(store_path(store,"learning","circuit-obligations",id*"-"*response_digest(obligation)*".json"),obligation)
+end
+
 function resume_point_fit!(store,worker,job,members,key,payload)
     member=get!(()->Dict{String,Any}("status"=>"unfinished"),members,key)
     prior=haskey(member,"artifact") ? circuit_blob(store,member["artifact"]) : nothing
@@ -546,7 +561,14 @@ end
 function run_circuit_job!(memory,store,worker,id)
     report = read_circuit_job(store,id)
     job = report["job"]
-    job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest || return
+    if job["worker_pin"]!=worker.pin || job["config_digest"]!=worker.config_digest
+        defer_circuit_job!(memory,store,report,"changed_compute_backend")
+        return
+    end
+    if job["schema_digest"]!=response_digest(memory.schema) || job["level"]!=memory.level
+        defer_circuit_job!(memory,store,report,"changed_response_dependencies")
+        return
+    end
     memory.pending = (;id,snapshot=job["snapshot"])
     memory.job = @async begin
         members = report["members"]
@@ -656,31 +678,50 @@ function store_response_record(store,folder,result)
     return ref
 end
 
+function circuit_inputs_match(memory,agenda,job)
+    job["level"]==memory.level && job["schema_digest"]==response_digest(memory.schema) || return false
+    sources = job["construction_events"]
+    !isempty(sources) && length(agenda.samples)>=length(sources) &&
+        relation_ref.(agenda.samples[1:length(sources)])==sources || return false
+    rows = [response_encoding(memory,agenda,r) for r in agenda.samples[1:length(sources)] if r.level==memory.level]
+    return response_digest(rows)==job["events_digest"] && !last(agenda.samples).advanced
+end
+
 function activate_circuit!(memory,store,report,ref,agenda,worker)
     job = report["job"]
     isnothing(worker) && return false
     job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest &&
-        job["level"]==memory.level && job["schema_digest"]==response_digest(memory.schema) || return false
-    sources = job["construction_events"]
-    length(agenda.samples)>=length(sources) && relation_ref.(agenda.samples[1:length(sources)])==sources || return false
-    rows = [response_encoding(memory,agenda,r) for r in agenda.samples[1:length(sources)] if r.level==memory.level]
-    response_digest(rows)==job["events_digest"] && !last(agenda.samples).advanced || return false
+        circuit_inputs_match(memory,agenda,job) || return false
     active = memory.ensemble
     if !isnothing(active) && active.job["schema_digest"]==job["schema_digest"] &&
             (length(active.job["construction_events"]),parse(BigInt,active.job["cursor"])) >
-            (length(sources),parse(BigInt,job["cursor"]))
+            (length(job["construction_events"]),parse(BigInt,job["cursor"]))
         return false
     end
-    fitted = [(;id=s["identity"],prior=s["prior"],log_prior=get(s,"log_prior",log(s["prior"])),parameters=m["parameters"],
-        model=circuit_blob(store,m["artifact"]),posterior=get(m,"parameter_status",nothing)=="qualified" ? circuit_blob(store,m["posterior"]) : nothing,
-        posterior_ref=get(m,"parameter_status",nothing)=="qualified" ? m["posterior"] : nothing) for s in job["structures"]
-        for m in [get(report["members"],s["identity"],Dict())] if get(m,"status",nothing)=="fitted"]
+    models=NamedTuple[]
+    conflicts=String[]
+    for s in job["structures"]
+        id=s["identity"]
+        member=get(report["members"],id,Dict())
+        status=get(member,"status","unfinished")
+        if status=="conflict"
+            push!(conflicts,id)
+            continue
+        end
+        model=status=="fitted" ? circuit_blob(store,member["artifact"]) : nothing
+        posterior_ref=get(member,"parameter_status",nothing)=="qualified" ? member["posterior"] : nothing
+        push!(models,(;id,prior=s["prior"],log_prior=get(s,"log_prior",log(s["prior"])),
+            parameters=get(member,"parameters",nothing),model,posterior_ref,
+            posterior=isnothing(posterior_ref) ? nothing : circuit_blob(store,posterior_ref)))
+    end
+    fitted=filter(m->!isnothing(m.model),models)
     isempty(fitted) && return false
     all(m->m.model["parameter_sha256"]==m.parameters &&
         m.model["events"]==[s["event"] for s in job["samples"]],fitted) || error("Circuit member identity changed")
     integrated = all(m->!isnothing(m.posterior),fitted)
-    read_scope = response_digest((;job=report["id"],members=[(m.id,m.parameters,integrated ? m.posterior_ref : nothing) for m in fitted]))
-    memory.ensemble = (;job,models=fitted,read_scope,integrated)
+    read_scope = response_digest((;job=report["id"],members=[(m.id,m.parameters,
+        isnothing(m.model) ? "unfinished_point_fit" : integrated ? m.posterior_ref : nothing) for m in models]))
+    memory.ensemble = (;job,models,conflicts,read_scope,integrated)
     memory.scope = read_scope
     memory.circuit_ref = ref
     memory.targets = Int.(job["targets"])
@@ -717,14 +758,16 @@ function collect_response_model!(memory,store,agenda;service_open=false)
     report = circuit_blob(store,ref)
     job = report["job"]
     response_digest(job)==report["id"] || error("Circuit settlement lost its frozen owner")
-    if job["schema_digest"]==response_digest(memory.schema)
-        prior = isnothing(memory.checkpoint_ref) ? nothing : circuit_blob(store,memory.checkpoint_ref)["job"]
-        if isnothing(prior) || (job["submitted"],parse(BigInt,job["cursor"])) >= (prior["submitted"],parse(BigInt,prior["cursor"]))
-            memory.checkpoint_ref=ref
-        end
-        memory.frontier=max(memory.frontier,parse(BigInt,job["next"]))
+    if !activate_circuit!(memory,store,report,ref,agenda,memory.worker) && !circuit_inputs_match(memory,agenda,job)
+        defer_circuit_job!(memory,store,report,"changed_response_dependencies")
+        service_open && service_response_continuation!(memory,store,agenda)
+        return
     end
-    activate_circuit!(memory,store,report,ref,agenda,memory.worker)
+    prior = isnothing(memory.checkpoint_ref) ? nothing : circuit_blob(store,memory.checkpoint_ref)["job"]
+    if isnothing(prior) || (job["submitted"],parse(BigInt,job["cursor"])) >= (prior["submitted"],parse(BigInt,prior["cursor"]))
+        memory.checkpoint_ref=ref
+    end
+    memory.frontier=max(memory.frontier,parse(BigInt,job["next"]))
     # All outcomes, including an empty ensemble, have a durable identified owner.
     # Partial numerical/worker failures keep their actual input and surviving siblings.
     memory.pending = nothing
@@ -847,6 +890,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     # Cache only the mathematical conditional. Weights, provenance, and the live
     # binding are attached again for each distinct design and public predecessor.
     for m in ensemble.models
+        isnothing(m.model) && continue
         fresh = [r for r in rows if !haskey(memory.design_cache,(ensemble.read_scope,m.id,r))]
         isempty(fresh) && continue
         evidence = [Any[r...;fill(nothing,length(job["schema"])-length(r))] for (r,_) in fresh]
@@ -868,6 +912,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         for m in ensemble.models
             forecast = if m.id in basis.excluded
                 Dict("status"=>"revoked_in_scope")
+            elseif isnothing(m.model)
+                Dict("status"=>"unknown","reason"=>"unfinished_point_fit")
             elseif !isempty(inpt.outside)
                 Dict("status"=>"out_of_domain","reason"=>"observed_input_outside_schema")
             else
@@ -916,7 +962,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             input_definitions=[(v.kind,v.id) for v in memory.schema if v.phase=="before"]))
         results[key] = (;inpt...,question_scope,calibration,before_ref,scope=ensemble.read_scope,stratum,weight_version,comparison_domain,weight_events=basis.prior_events,
             model_ref=memory.circuit_ref,construction_cutoff=job["snapshot"],schema_digest=job["schema_digest"],
-            targets=job["schema"][targets],baseline=job["baseline"],members,structure_information=info,parameter_information,
+            targets=job["schema"][targets],baseline=job["baseline"],members,construction_conflicts=ensemble.conflicts,
+            structure_information=info,parameter_information,
             declared_model_information=total,covered_weight,unresolved,value=ensemble.integrated ? subtotal : info,metric,qualification,unit="nats",
             target="declared-structure-ensemble",parameter=ensemble.integrated ? "qualified-conditional-HMC" : "point-fit",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
@@ -960,10 +1007,18 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     end
     publication = circuit_blob(store,p["model_ref"])
     job = publication["job"]
+    identities=Set(s["identity"] for s in job["structures"])
     response_digest(job)==publication["id"] && p["schema_digest"]==job["schema_digest"] &&
         job["schema"][Int.(job["targets"])]==p["targets"] && job["baseline"]==p["baseline"] &&
-        all(m->get(publication["members"][m["id"]],"parameters",nothing)==m["parameters"],p["members"]) ||
+        all(m->m["id"] in identities &&
+            get(get(publication["members"],m["id"],Dict()),"parameters",nothing)==m["parameters"],p["members"]) ||
         error("Frozen predictions changed their model contract")
+    if haskey(p,"construction_conflicts")
+        conflicts=Set(id for (id,m) in publication["members"] if m["status"]=="conflict")
+        Set(p["construction_conflicts"])==conflicts &&
+            Set(m["id"] for m in p["members"])==setdiff(identities,conflicts) ||
+            error("Frozen forecast silently dropped a competing circuit member")
+    end
     id ∉ job["construction_events"] && id ∉ p["weight_events"] || error("A construction event cannot validate its model")
     row = last(agenda.samples)
     relation_ref(row)==id && row.effects.before_id==p["before_ref"] || error("Missing observed response for frozen decision")
@@ -1125,7 +1180,27 @@ function spectral_history_state(model,prefix;scopes=nothing)
         get!(Dict{String,Float64},edges,action)[outcome]=sum((transpose(op)*current).*omega)
     end
     filter!(pair->!isnothing(normalized_probability_total(collect(values(last(pair))))),edges)
-    return (;kind="observed_predictive_state",value=current,edges,obligations=String[],
+    obligations=String[]
+    if haskey(model,"basis_selection")
+        deferred=model["basis_selection"]["deferred_columns"]
+        if isempty(prefix.steps)
+            for row in deferred
+                append!(obligations,row["missing_root_shifts"])
+            end
+        else
+            node=foldl((parent,s)->response_digest([parent,s.input,s.output]),prefix.steps;init=model["prefix_root"])
+            index=findfirst(row->row["prefix_id"]==node,model["matrix"])
+            if !isnothing(index)
+                measured=Set(cell["column"] for cell in model["matrix"][index]["cells"] if !isnothing(cell["observed_probability"]))
+                for row in deferred
+                    column=row["column"]
+                    column in measured || push!(obligations,first(first(model["tests"][column+1]["steps"])))
+                end
+            end
+        end
+        sort!(unique!(obligations))
+    end
+    return (;kind="observed_predictive_state",value=current,edges,obligations,
         reads=[s.event for s in prefix.steps],qualification="independent_recorded_episode_observational")
 end
 
@@ -1365,7 +1440,13 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
         end
     end
     isnothing(spectral) && isempty(next_tests) && return nothing
-    return (;scope=memory.spectral_ref,state=spectral,edges=isnothing(spectral) ? Dict() : spectral.edges,next_tests)
+    edges=isnothing(spectral) ? Dict() : copy(spectral.edges)
+    if !isnothing(spectral)
+        for action in spectral.obligations
+            delete!(edges,action)
+        end
+    end
+    return (;scope=memory.spectral_ref,state=spectral,edges,next_tests)
 end
 
 function history_test_proposals(model,decision)
@@ -1466,23 +1547,25 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         memory.evaluation_refs[event] = ref
     end
     checkpoint = response_field(refs,:checkpoint)
-    if !isnothing(checkpoint)
+    if same_schema && !isnothing(checkpoint)
         r = circuit_blob(store,checkpoint)
         job = r["job"]
-        if r["format"]=="circuit-job/v3" && response_digest(job)==r["id"] &&
-                job["schema_digest"]==response_digest(memory.schema) && !isnothing(worker) &&
+        if r["format"]=="circuit-job/v3" && response_digest(job)==r["id"] && circuit_inputs_match(memory,agenda,job) && !isnothing(worker) &&
                 job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest
             memory.checkpoint_ref = checkpoint
             memory.catalogue = NamedTuple[merge((tree=s["tree"],source=s["source"],prior=s["prior"],identity=s["identity"],
                 generated_at=s["generated_at"],source_events=s["source_events"]),haskey(s,"log_prior") ? (log_prior=s["log_prior"],) : (;))
                 for s in job["structures"]]
+        else
+            memory.frontier=big(0)
+            memory.submitted=0
         end
     end
     circuit,history = :absent,:absent
     circuit_ref = response_field(refs,:circuit)
     if !isnothing(circuit_ref)
         r = circuit_blob(store,circuit_ref)
-        circuit = r["format"]=="circuit-job/v3" && response_digest(r["job"])==r["id"] &&
+        circuit = same_schema && r["format"]=="circuit-job/v3" && response_digest(r["job"])==r["id"] &&
             activate_circuit!(memory,store,r,circuit_ref,agenda,worker) ? :restored : :rebuild
         circuit==:rebuild && (memory.submitted=0)
     end
@@ -1534,8 +1617,22 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     resumed = String[]
     requests = unique([isnothing(pending) ? String[] : [response_field(pending,:id)];memory.unfinished])
     for id in requests
+        original = read_circuit_job(store,id)
+        job = original["job"]
+        if !same_schema || !circuit_inputs_match(memory,agenda,job)
+            # Keep the frozen job and its last numerical checkpoint addressable.
+            # Its outstanding work cannot enter the current model's active queue.
+            defer_circuit_job!(memory,store,original,"changed_response_dependencies";expected_schema=response_field(refs,:schema))
+            circuit==:absent && (circuit=:rebuild)
+            continue
+        end
         if isnothing(worker)
             id in memory.unfinished || push!(memory.unfinished,id)
+            continue
+        end
+        if job["worker_pin"]!=worker.pin || job["config_digest"]!=worker.config_digest
+            defer_circuit_job!(memory,store,original,"changed_compute_backend")
+            circuit==:absent && (circuit=:rebuild)
             continue
         end
         run_circuit_job!(memory,store,worker,id)

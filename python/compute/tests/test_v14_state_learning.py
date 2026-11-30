@@ -75,6 +75,14 @@ class StateLearning(unittest.TestCase):
         self.assertAlmostEqual(psr["heldout_log_loss"], math.log(2))
         self.assertTrue(set(psr["training_events"]).isdisjoint(psr["validation_events"]))
         self.assertTrue(all(abs(op["matrix"][0][0] - .5) < 1e-8 for op in psr["operators"]))
+        active = set(psr["measured_basis_columns"])
+        self.assertEqual({len(psr["tests"][j]["steps"]) for j in active}, {1, 2})
+        deferred = psr["basis_selection"]["deferred_columns"]
+        self.assertEqual({row["column"] for row in deferred}, set(range(len(psr["tests"]))) - active)
+        self.assertTrue(deferred)
+        self.assertTrue(all(len(psr["tests"][row["column"]]["steps"]) == 3 and
+                            row["missing_root_shifts"] == ["A"] for row in deferred))
+        self.assertEqual(psr["intervention_control"], "unqualified")
         reply = learn_history({"episodes": [episode(0, [0]), episode(1, [1])]})
         self.assertEqual(reply["spectral_research"]["status"], "incomplete")
         with self.assertRaisesRegex(ValueError, "Duplicate event"):

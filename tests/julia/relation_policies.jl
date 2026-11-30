@@ -101,8 +101,7 @@ end
 end
 
 @testset "A synthesized branch reads the role established by the preparation" begin
-    python = TC.configured_host_python("compute_python")
-    if isfile(python)
+    let command = TC.native_compute_worker_command()
         agenda,entries = TC.RelationAgenda(),Any[]
         function scene(selected=nothing;origins=(8,24),signals=(0x03,0x08))
             frame = fill(0x00,64,64)
@@ -128,7 +127,7 @@ end
             end
             append!(entries,[root,prepared,closed])
         end
-        worker = TC.ComputeWorker(`$python -m tddesc_compute.worker`)
+        worker = TC.ComputeWorker(command)
         try
             corpus = TC.policy_corpus(agenda,entries;solver=worker,snapshot="bound-branch")
             @test !isnothing(corpus)
@@ -274,9 +273,8 @@ end
         nothing,NamedTuple[],nothing)
     @test TC.trajectory_counterexamples(reads,cutoff,agenda) == ["changed-response"]
 
-    python = TC.configured_host_python("compute_python")
-    if isfile(python)
-        worker = TC.ComputeWorker(`$python -m tddesc_compute.worker`)
+    let command = TC.native_compute_worker_command()
+        worker = TC.ComputeWorker(command)
         try
             compiled = TC.policy_corpus(agenda,entries;solver=worker,snapshot="fixture")
             @test !isnothing(compiled)

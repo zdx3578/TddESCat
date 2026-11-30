@@ -15,7 +15,7 @@ function audit_numeric_restart(public,directory,host,limit)
         T.observe_response!(memory,agenda)
     end
     worker()=begin
-        w=T.ComputeWorker(Cmd([T.native_python_path(host),"-I","-m","tddesc_compute.worker"]))
+        w=T.ComputeWorker(T.native_compute_worker_command(host))
         T.declare_compute_backend!(w,"numeric-restart","cvc5",["train_circuit","sample_circuit"])
         w
     end

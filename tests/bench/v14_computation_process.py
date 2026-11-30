@@ -241,7 +241,8 @@ def admitted(node, assignment):
     if kind in ("one","category"):
         return True
     if kind=="indicator":
-        return assignment[node["variable"]]==node["value"]
+        value=assignment[node["variable"]]
+        return value is None or value==node["value"]
     if kind=="shared":
         return admitted(node["child"],assignment)
     if kind in ("sum","product"):
@@ -333,8 +334,32 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     posterior_used = False
     weight_unknown=[]
     conditioning={}
+    structures={s["identity"]:s["tree"] for s in job["structures"]}
+    if "construction_conflicts" in p:
+        removed=set(p["construction_conflicts"])
+        remaining=[m["id"] for m in p["members"]]
+        insist(len(remaining)==len(set(remaining)) and set(remaining)==structures.keys()-removed
+               and removed=={i for i,m in report["members"].items() if m["status"]=="conflict"},
+               "Frozen designs omitted a declared competitor without a construction conflict")
+        for i in removed:
+            proof=report["members"][i].get("result") or {}
+            contradicted=[s["event"] for s in job["samples"] if not admitted(structures[i],s["values"])]
+            insist(contradicted and set(contradicted)==set(proof.get("read_events",()))
+                   and proof.get("reason")=="outside_declared_structural_support",
+                   "Declared construction conflict lacks matching observed impossibilities")
     for member, outcome in zip(p["members"],feedback["members"],strict=True):
-        m = report["members"][member["id"]]
+        m = report["members"].get(member["id"],{})
+        if m.get("status","unfinished")=="unfinished":
+            insist(member["id"]==outcome["id"] and member["id"] in structures
+                   and member["parameters"]==m.get("parameters") and member["forecast"]=={
+                       "status":"unknown","reason":"unfinished_point_fit"}
+                   and outcome["status"] in ("unknown","out_of_domain")
+                   and any(row["id"]==member["id"] for row in p["unresolved"])
+                   and feedback["accuracy"] is None and feedback["log_probability"] is None
+                   and not feedback["structure_growth"] and p["declared_model_information"] is None,
+                   "An unfinished point fit disappeared from the frozen distribution or earned a score")
+            partial=True
+            continue
         stored = blob(m["artifact"])
         insist(stored["events"] == [s["event"] for s in job["samples"]] and member["parameters"] == m["parameters"] ==
                stored["parameter_sha256"] and member["id"]==outcome["id"], "Foreign circuit member")
@@ -579,9 +604,26 @@ def history_matrix(model):
                    and (p is None and c["observed_probability"] is None or close(p,c["observed_probability"])),
                    "PSR measured a different future")
             measured+=1
-    eligible=[q for q in tests if mass(root,q) is not None]
-    insist([tests.index(q) for q in eligible]==spec["measured_basis_columns"],"PSR basis includes missing observations")
-    hs=[h for h in visits if all(mass(h,q) is not None for q in eligible)]
+    eligible = [q for q in tests if mass(root,q) is not None]
+    hs = [h for h in visits if all(mass(h,q) is not None for q in eligible)]
+    if selection := spec.get("basis_selection"):
+        pairs = [q[0] for q in tests if len(q) == 1]
+        insist(not any(mass(h,(pair,)) is not None and all(mass(h,(pair,)+q) is not None for q in eligible)
+                       for h in hs for pair in pairs), "PSR discarded columns despite a complete full-block shift")
+        actions = sorted({a for a,o in pairs if mass(root,((a,o),)) is not None})
+        missing_by_column = {}
+        for q in eligible:
+            pending = sorted({a for a,o in pairs if a in actions and mass(root, ((a,o),)+q) is None})
+            if pending:
+                missing_by_column[tests.index(q)] = pending
+        insist(selection == {"method":"observed_initial_shift_subblock", "initial_actions":actions,
+                             "deferred_columns":[{"column":j, "missing_root_shifts":pending}
+                                                 for j,pending in missing_by_column.items()]},
+               "PSR changed its missing measured shifted tests")
+        eligible = [q for q in eligible if tests.index(q) not in missing_by_column]
+        insist(bool(eligible) and bool(missing_by_column), "Empty or redundant partial PSR basis")
+        hs = [h for h in visits if all(mass(h,q) is not None for q in eligible)]
+    insist([tests.index(q) for q in eligible] == spec["measured_basis_columns"], "PSR basis includes missing observations")
     rank=None
     if eligible and root in hs:
         h=np.asarray([[1.0,*[mass(k,q) for q in eligible]] for k in hs])
@@ -652,7 +694,8 @@ def history_matrix(model):
         insist(tested==spec["scored_validation_events"] and losses and close(sum(losses)/len(losses),spec["heldout_log_loss"]),
                "PSR holdout loss differs")
     return {"status":spec["status"],"reason":spec.get("reason"),"rank":rank,"independent":tested,
-            "multi_step":sum(len(t)>1 for t in tests),"measured":measured,"unknown":missing,
+            "multi_step":sum(len(t)>1 for t in eligible), "proposed_multi_step":sum(len(t)>1 for t in tests),
+            "measured":measured,"unknown":missing,
             "counterexample_tests":sum("counterexample" in t["source"] for t in spec["tests"]),
             "actual_test_followups":list(future_sets.values()),"checked_shifts":checked_shifts}
 
