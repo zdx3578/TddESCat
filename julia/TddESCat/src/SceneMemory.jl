@@ -196,7 +196,7 @@ function observe_boundary_motion!(rules, spatial, frame, move)
     a,b = footprint_shift
     witness = BoundaryMotion((dx*a+dy*b,dx*b-dy*a),move.event)
     rows = get!(Vector{BoundaryMotion},rules,pigment)
-    any(r->r.alignment == witness.alignment,rows) || push!(rows,witness)
+    any(r->r.alignment == witness.alignment && r.event == witness.event,rows) || push!(rows,witness)
 end
 
 function boundary_projection(rules, spatial, frame, at)
@@ -204,11 +204,13 @@ function boundary_projection(rules, spatial, frame, at)
     possible = []
     for ((dx,dy),pigment) in tags
         rows = get(rules,pigment,BoundaryMotion[])
-        length(rows) == 1 || continue
-        a,b = only(rows).alignment
+        isempty(rows) && continue
+        all(r->r.alignment == first(rows).alignment,rows) || continue
+        a,b = first(rows).alignment
         stride = spatial_grid(spatial)
         offset = (a*dx-b*dy,a*dy+b*dx) .* stride
-        push!(possible,(offset=offset,event=only(rows).event))
+        reads = sort!(unique(r.event for r in rows))
+        push!(possible,(;offset,event=first(reads),reads))
     end
     length(possible) == 1 || return nothing
     return only(possible)

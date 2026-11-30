@@ -1,0 +1,403 @@
+using Test, TddESCat
+const M = TddESCat
+
+@testset "Preimages agree with independent per-input enumeration" begin
+    states = Set(0:4)
+    rows = [(0,2,["a"]), (0,3,["b"]), (1,3,["c"]), (2,1,["d"]), (4,3,["e"])]
+    covered = Set([0,1,3,4])
+    failed = Set([4])
+    relation = M.finite_relation(states,states,rows;covered,failed)
+    weights = Dict(0=>Dict(2=>1//4,3=>3//4),1=>Dict(3=>1//1),2=>Dict(1=>1//1),4=>Dict(3=>1//1))
+    enabled = Dict(i=>Set([1]) for i in states)
+    effects = Dict((s,1)=>M.transition_view(relation,s;weights=get(weights,s,nothing)) for s in states)
+    model = M.PlanningModel(states,enabled,effects,Dict(s=>Set([s]) for s in states),Dict{String,String}())
+    for n in 0:31
+        goal = Set(s for s in states if !iszero(n & (1 << s)))
+        outcomes(s) = [t for (p,t,_) in rows if p == s]
+        possible = Set(s for s in states if any(in(goal),outcomes(s)))
+        safe = Set(s for s in covered if s ∉ failed && !isempty(outcomes(s)) && all(in(goal),outcomes(s)))
+        mass = Dict(s=>sum((p for (t,p) in weights[s] if t in goal);init=0//1) for s in intersect(covered,keys(weights)) if s ∉ failed)
+        @test M.possible_precondition(relation,goal,states,states) == possible
+        @test M.safe_precondition(relation,goal,states,states,states) == safe
+        @test M.probability_precondition(relation,goal,states,states,states,weights).mass == mass
+        observed = M.observable_successors(model,states,1;goal)
+        @test (observed.possible,observed.guaranteed,observed.probabilities) == (possible,safe,mass)
+        @test !observed.complete && observed.branches[1] == Set([1]) && "d" in observed.dependencies
+    end
+    second = M.finite_relation(states,states,[(2,4,["u"]),(3,4,["v"])])
+    sequence = M.compose_relations(relation,second;max_work=20)
+    @test Set(sequence.relation.proofs[(0,4)]) == Set([Set(["a","u"]),Set(["b","v"])])
+    @test !(4 in M.safe_precondition(sequence,Set([4]),states,states,states))
+end
+
+@testset "Global bindings check independent ternary enumeration and scoped guards" begin
+    pairs(name,l,r,allowed;complete=true) = (;ref=name,rows=[Dict(l=>x,r=>y) for (x,y) in allowed],complete)
+    eq = [(0,0),(1,1)]
+    ne = [(0,1),(1,0)]
+    fs = [pairs("ab","a","b",eq),pairs("bc","b","c",eq),pairs("ca","c","a",ne)]
+    @test all(!isempty(M.joint_bindings(fs[[i,j]]).rows) for i in 1:3 for j in i+1:3)
+    @test !any(a==b && b==c && c!=a for a in 0:1 for b in 0:1 for c in 0:1)
+    joined = M.joint_bindings(fs)
+    @test joined.complete && isempty(joined.rows) && Set(joined.conflict.inputs) == Set(["ab","bc","ca"])
+    @test !M.joint_bindings(fs;max_work=2).complete
+    @test !M.joint_bindings([fs[1:2];pairs("ca","c","a",ne;complete=false)]).complete
+    localrule = (ref="rule",guard=M.disproven,kind=:sufficient,query="bounded-effect",rows=[Dict("bounded-effect"=>true)],complete=true)
+    @test M.joint_bindings([localrule]).rows == [Dict()]
+    @test M.joint_bindings([merge(localrule,(kind=:total,))]).rows == [Dict("bounded-effect"=>false)]
+    @test !M.joint_bindings([merge(localrule,(guard=M.unknown_truth,))]).complete
+end
+
+@testset "Source substitutions preserve variable sharing, sorts and phase" begin
+    op = M.Call
+    sig = M.evidence_signature()
+    n(i) = M.Literal("Integer",i)
+    r = M.anti_unify(op("vec",n(2),n(2)),op("vec",n(4),n(4)),sig)
+    @test M.render_term(r.pattern) == "(vec ?#0 ?#0)" && r.sorts == ["Integer"]
+    @test M.render_term(M.instantiate_term(r.pattern,r.left_args)) == "(vec i2 i2)"
+    @test M.render_term(M.instantiate_term(r.pattern,r.right_args)) == "(vec i4 i4)"
+    mixed = M.anti_unify(op("vec",n(2),n(2)),op("vec",n(4),n(5)),sig)
+    @test M.render_term(mixed.pattern) == "(vec ?#0 ?#1)"
+    @test isnothing(M.anti_unify(M.Slot(0),M.Slot(0),sig;left_slots=["RoleBefore"],right_slots=["RoleAfter"]))
+end
+
+@testset "Induced abstract interventions are refined to executable public commands" begin
+    states = Set(1:4)
+    a,b = (6,2,1),(6,5,1)
+    enabled = Dict(1=>Set([a]),2=>Set([b]),3=>Set{typeof(a)}(),4=>Set{typeof(a)}())
+    effects = Dict((1,a)=>M.SuccessorScope(Set([3]),M.proven,true,Set(["r1"])),
+        (2,b)=>M.SuccessorScope(Set([4]),M.proven,true,Set(["r2"])))
+    obs = Dict(s=>Set([s<3 ? :start : :goal]) for s in states)
+    model = M.PlanningModel(states,enabled,effects,obs,Dict("r1"=>"1","r2"=>"1"))
+    goal = Set([3,4])
+    query = Dict(s=>(s in goal) for s in states)
+    view = M.induce_control_abstraction(model,[query])
+    @test view.status == :qualified && all(x->x.sufficient,view.facts) && length(view.quotient.states)==2
+    for s in (1,2)
+        result = M.solve_policy(model,Set([s]),goal)
+        @test result.backend == "validated_quotient" && result.policy.action == only(enabled[s])
+        @test M.revalidate_policy(model,result.policy,Set([s])) == "ready"
+    end
+    @test isnothing(M.solve_policy(model,Set([1,2]),goal).policy)
+    bad = M.PlanningModel(states,enabled,merge(effects,Dict((2,b)=>M.SuccessorScope(Set([2]),M.proven,true,Set(["r2"])))),obs,model.versions)
+    broken = M.induce_control_abstraction(bad,[query])
+    @test broken.alpha[1] != broken.alpha[2] && !isempty(broken.revisions)
+    pending = M.PlanningModel(states,enabled,merge(effects,Dict((2,b)=>M.SuccessorScope(Set([4]),M.proven,false,Set(["r2"])))),obs,model.versions)
+    blocked = M.induce_control_abstraction(pending,[query])
+    @test blocked.status == :unknown && 2 in blocked.unresolved && "r2" in blocked.reads
+end
+
+@testset "A new relational predicate binds an intermediate role and transfers" begin
+    function example(colors,id,verdict)
+        frame = repeat(reshape(UInt8.(colors),1,:),3,1)
+        groups = M.color_components(frame).groups
+        support = only(g for g in groups if first(g)[3] == 4)
+        sample = M.MotionExample(id,"before-"*id,1,frame,frame,[0])
+        return M.AssociationExample(sample,M.MotionBinding(support,M.anchor(support)),verdict)
+    end
+    pos = example([4,2,9,3,7],"chain+",M.proven)
+    neg = example([4,2,3,9,7],"chain-",M.disproven)
+    held = example([7,3,9,2,4],"chain-held",M.proven)
+    before = [M.observed_relation_context(x.sample.before,x.binding,x.sample.before_id) for x in (pos,neg)]
+    @test M.observed_neighbor_counts(before[1],4) == M.observed_neighbor_counts(before[2],4)
+    condition = M.construct_relation([pos,neg])
+    @test !isnothing(condition) && all(r->r["path_length"] > 1,condition.certificate["candidates"])
+    @test M.evaluate_predicate(condition,held.sample.before,held.binding,(0,0),[0]) == M.proven
+    @test M.evaluate_predicate(condition,neg.sample.before,neg.binding,(0,0),[0]) == M.disproven
+end
+
+@testset "Catlab preserves explicit typed incidence and checks a joint binding" begin
+    function span(name,pre,post,bindings)
+        ports = [(ref="event",sort="Event",phase="event"),(ref=pre,sort="RoleBefore",phase="before"),
+            (ref=post,sort="RoleAfter",phase="after")]
+        (;ref=name,event="event",before=pre,after=post,ports,incidence=[("event",pre),(pre,post)],rows=bindings,complete=true)
+    end
+    split = [span("one","input","left",[Dict("input"=>1,"left"=>2)]),
+        span("two","input","right",[Dict("input"=>1,"right"=>3)]),
+        span("three","second","right",[Dict("second"=>1,"right"=>3)])]
+    result = M.join_effect_roles(split)
+    @test result.status == :bound && result.roles[1][1] == result.roles[2][1]
+    @test result.roles[3][2] == result.roles[2][2] && result.roles[1][1] != result.roles[3][1]
+    @test all(x->length(x) == 2,result.roles)
+    bad = copy(split)
+    bad[2] = span("conflict","input","right",[Dict("input"=>0,"right"=>3)])
+    conflict = M.join_effect_roles(bad)
+    @test conflict.status == :conflict && conflict.conflict.factor == "conflict"
+    @test M.join_effect_roles(split;max_work=1).status == :unknown
+    @test M.join_effect_roles(split;distinct=[("input","second")]).status == :conflict
+end
+
+@testset "Worlds compete after internal context and simultaneous constraints" begin
+    guard(kind,verdict) = (ref="guard",kind,query="effect",guard=verdict,
+        rows=[Dict("effect"=>true)],complete=true)
+    out = (ref="observed",rows=[Dict("identity"=>1)],complete=true)
+    worlds = [(ref="A",factors=[out,guard(:total,M.proven)]),
+        (ref="B",factors=[out,guard(:total,M.disproven)]),
+        (ref="C",factors=[out,guard(:sufficient,M.disproven)])]
+    choices = M.competing_query(worlds,"effect")
+    @test choices.consensus == M.unknown_truth
+    @test [choices.answers[id].truth for id in ("A","B","C")] == [M.proven,M.disproven,M.unknown_truth]
+    @test all(!isempty(a.local_result.rows) for a in values(choices.answers))
+    @test M.competing_query(worlds[1:1],"effect").consensus == M.proven
+    @test all(a.truth == M.unknown_truth for a in values(M.competing_query(worlds,"remote").answers))
+    p = (ref="p",rows=[Dict("x"=>1),Dict("x"=>2),Dict("x"=>3)],complete=true)
+    q = (ref="q",rows=[Dict("x"=>1,"y"=>4),Dict("x"=>2,"y"=>5)],complete=true)
+    result = M.joint_bindings([p,q];max_work=2)
+    saved = M.parse_json(M.canonical_bytes(result.cursor))
+    resumed = M.joint_bindings([p,q];max_work=2,cursor=saved)
+    while !isnothing(resumed.cursor)
+        resumed = M.joint_bindings([p,q];max_work=2,cursor=M.parse_json(M.canonical_bytes(resumed.cursor)))
+    end
+    @test resumed.rows == [Dict("x"=>1,"y"=>4),Dict("x"=>2,"y"=>5)]
+    altered = merge(q,(rows=[Dict("x"=>1,"y"=>7)],))
+    @test M.joint_bindings([p,altered];max_work=2,cursor=saved).remainder.reason == :invalidated
+end
+
+@testset "Observable abstraction failure returns a real experiment and refines a subsequent decision" begin
+    frames = [fill(UInt8(0),4,6) for _ in 1:4]
+    frames[1][2,2] = frames[2][2,2] = 4
+    frames[3][2,3] = frames[4][2,4] = 7
+    action = (1,-1,-1)
+    act = Dict("id"=>1)
+    states = [M.ProjectedState(f,[1],[i]) for (i,f) in enumerate(frames)]
+    domain = Set(1:4)
+    controls = Dict(s=>(s<3 ? Set([action]) : Set{typeof(action)}()) for s in domain)
+    effects = Dict((1,action)=>M.SuccessorScope(Set([3]),M.proven,true,Set(["r"])),
+        (2,action)=>M.SuccessorScope(Set([4]),M.proven,true,Set(["s"])))
+    model = M.PlanningModel(domain,controls,effects,Dict(s=>Set([M.frame_key(frames[s])]) for s in domain),
+        Dict("r"=>"r-v1","s"=>"s-v1"))
+    gaps = NamedTuple[]
+    function revision(w)
+        peer = w.left==w.source ? w.right : w.left
+        for cmd in w.actions
+            push!(gaps,(state=w.source,action=cmd,reason="abstract_intervention_disagreement",other=peer))
+        end
+    end
+    goal = Set([3])
+    M.solve_policy(model,Set([1]),goal;on_revision=revision)
+    @test !isempty(gaps)
+    decision = (ranked=[(action=act,reason="ordinary")],)
+    sem = M.ObservedGoal(0x04,[(0,0)],[(2,2,0x07)],nothing,0)
+    projection = M.GoalProjection(model,states,Dict(),goal,gaps,0,0)
+    knowledge = M.OnlineKnowledge()
+    receipt(i) = (game_id="held-independent",levels_completed=0,frames=[frames[i]])
+    offer = M.abstraction_experiment(projection,decision,sem;knowledge,obs=receipt(1))
+    @test !isnothing(offer) && offer.item.action==act && offer.note["phase"]=="intervention"
+    snapshot = M.parse_json(M.canonical_bytes(offer.note))
+    feedback = M.observe_abstraction_trial!(knowledge.projections,snapshot,act,"e-observed",receipt(1),receipt(3),[1])
+    @test feedback["verdicts"]==["compatible","counterexample"] && feedback["separator"]["kind"]=="history_suffix"
+    @test M.observe_abstraction_trial!(knowledge.projections,snapshot,act,"e-observed",receipt(1),receipt(3),[1]) === feedback
+    @test isnothing(M.abstraction_experiment(projection,decision,sem;knowledge,obs=receipt(1)))
+    refined = M.abstraction_queries(knowledge.projections,receipt(1),states)
+    @test refined.reads == ["e-observed"] && only(refined.queries)[1] && !only(refined.queries)[2]
+    empty!(gaps)
+    M.solve_policy(model,Set([1]),goal;on_revision=revision,queries=refined.queries)
+    @test isempty(gaps)
+    counter = M.observe_abstraction_trial!(knowledge.projections,snapshot,act,"e-disputed",receipt(1),receipt(4),[1])
+    @test counter["verdicts"] == ["counterexample","compatible"]
+    @test M.disproved_projection(knowledge.projections,receipt(1),states[1],action,"r","r-v1",frames[3]) == "e-disputed"
+    @test isnothing(M.disproved_projection(knowledge.projections,receipt(1),states[2],action,"s","s-v1",frames[4]))
+    @test isnothing(M.disproved_projection(knowledge.projections,receipt(1),states[1],action,"r","r-v2",frames[3]))
+end
+
+@testset "P13 six separately typed orders match independent finite enumerators" begin
+    subsets = [[i for i in 1:3 if !iszero(bits & (1<<(i-1)))] for bits in 0:7]
+    symbols(axis,i) = axis==:object ? ("piece",i,"whole") : axis==:mechanism ? (1,"public-effect",i) : i
+    for axis in (:set,:attribute,:condition,:object,:mechanism)
+        for a in subsets,b in subsets
+            x,y = (M.order_value(axis,"declared-model",[symbols(axis,c) for c in v]) for v in (a,b))
+            # Another enumerator checks violations directly over the domain.
+            expected = !any(t->t in a && t ∉ b,1:3)
+            @test (M.order_truth(x,y)==M.proven)==expected
+        end
+    end
+    sequences = [Int[],[1],[2],[1,1],[1,2],[2,1],[1,2,1]]
+    for a in sequences,b in sequences
+        x,y=(M.order_value(:time,"acknowledged",v) for v in (a,b))
+        @test (M.order_truth(x,y)==M.proven)==(length(a)<=length(b) && a==b[1:length(a)])
+        words = [[b[j] for j in eachindex(b) if !iszero(mask & (1<<(j-1)))] for mask in 0:(1<<length(b))-1]
+        @test (M.order_truth(x,y;mode=:subsequence)==M.proven)==(a in words)
+    end
+    x = M.order_value(:condition,"frameA",[1];possible=[1,2])
+    @test M.order_truth(x,M.order_value(:condition,"frameA",[1]))==M.unknown_truth
+    @test M.order_truth(x,M.order_value(:condition,"frameA",[1,2]))==M.proven
+    @test M.order_truth(x,M.order_value(:condition,"frameB",[1,2]))==M.unknown_truth
+end
+
+@testset "P14 shared-variable search with unindexed, certified and unresolved ranges" begin
+    idx=M.AssociationOrders()
+    values = [M.order_value(a,"world",[1]) for a in (:set,:object,:mechanism)]
+    for (v,bindings) in zip(values,([Dict("x"=>1,"y"=>1),Dict("x"=>2,"y"=>2)],
+            [Dict("y"=>1,"h"=>1),Dict("y"=>2,"h"=>2)],[Dict("h"=>1,"x"=>2),Dict("h"=>2,"x"=>1)]))
+        for (i,row) in pairs(bindings)
+            M.revise_order!(idx,string(v.axis,i),v,row;indexed=i!=2,reads=["event"*string(i)])
+        end
+        M.close_order_domain!(idx,v.axis,v.domain)
+    end
+    clauses = [(value=v,) for v in values]
+    result=M.query_orders(idx,clauses)
+    @test isempty(result.rows) && result.complete
+    @test all(!isempty(M.query_orders(idx,clauses[[i,j]]).rows) for i in 1:3 for j in i+1:3)
+    vague = M.order_value(:mechanism,"world",[];possible=nothing)
+    M.revise_order!(idx,"maybe",vague,Dict("x"=>1,"h"=>1);indexed=false)
+    partial = M.query_orders(idx,clauses)
+    @test !partial.complete && partial.unknown == [Dict("x"=>1,"y"=>1,"h"=>1)]
+    M.revise_order!(idx,"maybe",last(values),Dict("x"=>1,"h"=>1);indexed=false)
+    answer = M.query_orders(idx,clauses)
+    @test answer.complete && answer.rows == [Dict("x"=>1,"y"=>1,"h"=>1)]
+    @test !M.query_orders(idx,[(value=M.order_value(:object,"unindexed-domain",[]),)]).complete
+end
+
+@testset "P15 content collisions, versioned work, concurrent updates and four physical plans" begin
+    idx=M.AssociationOrders()
+    collide=M.AssociationOrders(digest=_ -> "same")
+    probes=[M.order_value(:set,"scope",[j]) for j in 1:3]
+    for (i,x) in pairs(repeat(probes,12)),index in (idx,collide)
+        M.revise_order!(index,string(i),x,Dict("item"=>i);reads=[string(i)])
+    end
+    for index in (idx,collide)
+        M.close_order_domain!(index,:set,"scope")
+    end
+    qs=[(value=first(probes),)]
+    oracle=Set(1:3:36)
+    work=Dict()
+    timings=NamedTuple[]
+    for indexed in (false,true),compressed in (false,true)
+        result=M.query_orders(idx,qs;indexed,compressed)
+        @test result.complete && Set(row["item"] for row in result.rows)==oracle
+        work[(indexed,compressed)]=result.work
+        seconds=sort!([@elapsed(M.query_orders(idx,qs;indexed,compressed)) for _ in 1:7])
+        bytes=@allocated M.query_orders(idx,qs;indexed,compressed)
+        push!(timings,(;indexed,compressed,comparisons=result.work,median_seconds=seconds[4],allocated_bytes=bytes))
+    end
+    println("order_index_compression_2x2 = ",M.JSON.json(timings))
+    @test work[(false,false)]==36 && work[(false,true)]==3 && work[(true,false)]==12 && work[(true,true)]==1
+    collision = M.query_orders(collide,qs;compressed=false)
+    @test collision.work==36 && Set(r["item"] for r in collision.rows)==oracle
+    page = M.query_orders(collide,qs;max_work=1,compressed=false)
+    @test !page.complete && only(page.rows)["item"]==1
+    saved = M.parse_json(M.canonical_bytes(page.cursor))
+    # A definition in an unrelated universe does not revoke a live subscription.
+    M.revise_order!(collide,"outside",M.order_value(:set,"other",[1]),Dict("item"=>37))
+    clone=M.restore_orders(M.parse_json(M.canonical_bytes(M.order_checkpoint(collide)));digest=_ -> "same")
+    resumed=M.query_orders(clone,qs;max_work=100,compressed=false,cursor=saved)
+    other_plan=M.restore_orders(M.order_checkpoint(clone))
+    @test M.query_orders(other_plan,qs;max_work=100,compressed=false,cursor=saved).status==:invalidated
+    @test resumed.complete && Set(r["item"] for r in resumed.rows)==oracle
+    @sync begin
+        Threads.@spawn M.revise_order!(collide,"1",probes[2],Dict("item"=>1))
+        Threads.@spawn M.revise_order!(collide,"2",probes[1],Dict("item"=>2))
+    end
+    @test M.query_orders(collide,qs;max_work=100,compressed=false,cursor=saved).status==:invalidated
+    @test Set(r["item"] for r in M.query_orders(collide,qs).rows)==union(setdiff(oracle,[1]),[2])
+end
+
+@testset "Order-backed production recall retains cross-shape effects, evidence weights and missing dependencies" begin
+    function example(id,support,history,act=1)
+        frame = zeros(UInt8,8,8)
+        for (x,y) in support
+            frame[y+1,x+1] = 3
+        end
+        changed = copy(frame)
+        for (x,y) in support
+            changed[y+1,x+1] = 7
+        end
+        shape = only(s for s in M.public_components(frame) if first(s)[3]==3)
+        return M.AssociationExample(M.MotionExample(id,"pre-"*id,act,frame,changed,history),
+            M.MotionBinding(shape,M.anchor(shape)),M.proven)
+    end
+    square=example("square",[(1,1),(1,2),(2,1),(2,2)],[1,2])
+    line=example("line",[(3,4),(4,4),(5,4)],[2])
+    other=example("other",[(1,1),(1,2)],[2],3)
+    idx=M.AssociationIndex()
+    for e in (line,other,square,square)
+        M.index_association!(idx,e)
+    end
+    rows=M.recall_associations(idx,square)
+    @test Set(v.sample.event_id for v in rows)==Set(["square","line"]) && length(rows)==2
+    value=M.observed_orders(square,M.support_features(square.sample.before,square.binding.support)).mechanism
+    matches=M.query_orders(idx.orders,[(value=value,)])
+    @test Set(row["event"] for row in matches.rows)==Set(["line","square"])
+    @test M.orders_current(idx.orders,matches)
+    touched=M.invalidate_order_read!(idx.orders,"pre-line")
+    @test length(touched)==6 && !M.orders_current(idx.orders,matches)
+    revised=M.query_orders(idx.orders,[(value=value,)])
+    @test only(revised.rows)["event"]=="square" && only(revised.unknown)["event"]=="line"
+end
+
+@testset "First receipt synthesizes competing compound supports, separates by dispatch and revises" begin
+    click(x,y)=Dict("id"=>6,"x"=>x,"y"=>y)
+    function scene(extra=false)
+        f=zeros(UInt8,9,15)
+        f[2,2]=2
+        extra && (f[2,11]=2)
+        f[4,4]=f[4,6]=3
+        return f
+    end
+    obs(f,a)=M.PublicObservation("role-scope","session",[f],"NOT_FINISHED",0,3,a,[6],nothing)
+    left,right=click(1,1),click(10,1)
+    source=scene()
+    after=copy(source)
+    after[source.==3].=7
+    agenda=M.RelationAgenda()
+    prev,next=obs(source,left),obs(after,left)
+    groups(o)=M.public_components(last(o.frames))
+    M.observe_transitions!(agenda.transitions,prev,next,"e1","e0",nothing,groups(prev),groups(next))
+    search=M.expand_transition_frontier!(agenda.transitions,24)
+    @test !isnothing(search) && length(search.added)>=3
+    rules=[c.rule for c in values(agenda.transitions.candidates) if c.rule isa M.SupportTransform]
+    @test any(r->length(r.selectors)>1,rules) && any(r->r.total,rules)
+    ground=M.EndpointView(source,groups(prev))
+    replay=M.EndpointView(after,groups(next))
+    for r in rules
+        x=M.endpoint_input(r,ground,(1,1))
+        @test M.endpoint_agreement(r,M.endpoint_expectation(r,x,ground,(1,1)),ground,replay).status==:established
+    end
+    frame=scene(true)
+    teststate=obs(frame,left)
+    decision=(groups=groups(teststate),ranked=[(action=left,reason="base"),(action=right,reason="base")])
+    context=M.relation_context(teststate)
+    proposal=M.transition_experiment(agenda,teststate,decision,context)
+    @test proposal.action==right && proposal.separation>0
+    offer=M.task_arbitration(first(decision.ranked),nothing,nothing,proposal,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true)
+    @test offer.choice.action==right
+    returned=obs(copy(frame),right)
+    checked=M.observe_transitions!(agenda.transitions,teststate,returned,"e2","e1",proposal,
+        groups(teststate),groups(returned);context)
+    @test any(c->c.status==:refuted,checked.checks) && any(c->c.status==:established,checked.checks)
+    revised=M.transition_experiment(agenda,returned,decision,context)
+    @test !isnothing(revised) && revised.action==left
+    @test all(t->agenda.transitions.candidates[t.key].rule isa M.SupportTransform,
+        filter(t->t.expected.kind==:support_transform,revised.transitions))
+end
+
+@testset "A replayable search combines heterogeneous input roles and preserves its unfinished frontier" begin
+    source=zeros(UInt8,7,9)
+    source[2,2]=source[2,4]=2
+    source[2,3]=3
+    dest=copy(source)
+    dest[2,2:4].=6
+    before=M.EndpointView(source,M.public_components(source))
+    after=M.EndpointView(dest,M.public_components(dest))
+    memory=M.TransitionMemory()
+    trigger=(0,1,M.primitive_profile(1))
+    M.queue_supports!(memory,before,after,trigger,0,(0,0),"joint-source","reset","ctx")
+    M.expand_transition_frontier!(memory,5)
+    restored=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(memory))))
+    l,r=M.expand_transition_frontier!(memory,35),M.expand_transition_frontier!(restored,35)
+    @test l.added==r.added && Set(keys(memory.candidates))==Set(keys(restored.candidates))
+    worlds=[c.rule for c in values(memory.candidates) if c.rule isa M.JointSupportTransform]
+    @test !isempty(worlds)
+    for rule in worlds[1:1]
+        input=M.endpoint_input(rule,before,(0,0))
+        claim=M.endpoint_expectation(rule,input,before,(0,0))
+        checked=M.endpoint_agreement(rule,claim,before,after)
+        @test checked.status==:established && all(c->!isempty(c.actual.ports),checked.actual.parts)
+        # A single after-component can be the output of several input parts.
+        incidence=unique(vcat([c.actual.ports for c in checked.actual.parts]...))
+        @test length(unique(first.(incidence)))>length(unique(last.(incidence)))
+        bad=copy(dest)
+        bad[2,3]=5
+        @test M.endpoint_agreement(rule,claim,before,M.EndpointView(bad,M.public_components(bad))).status==:refuted
+    end
+end

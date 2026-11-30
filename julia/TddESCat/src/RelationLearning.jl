@@ -3,12 +3,20 @@ function selected_relation_corpus(predicate)
     count(row->row["verdict"] == "proven",comparisons) >= 2 || return nothing
     signature = deepcopy(predicate.signature)
     registry,_ = registry_from(signature,[])
-    source = first(predicate.programs)
     slots = [Dict("index"=>i-1,"sort"=>"SceneBefore","time_role"=>"before","role_constraints"=>[])
         for i in eachindex(comparisons)]
-    programs = [replace(source,render_term(Slot(0))=>render_term(Slot(i-1))) for i in eachindex(comparisons)]
+    programs = String[]
+    evidence = Any[]
+    roots = Int[]
+    for source in predicate.programs
+        push!(roots,length(programs))
+        for (i,row) in enumerate(comparisons)
+            push!(programs,replace(source,render_term(Slot(0))=>render_term(Slot(i-1))))
+            push!(evidence,row)
+        end
+    end
     origins = Dict{String,Any}[]
-    for (index,(text,row)) in enumerate(zip(programs,comparisons))
+    for (index,(text,row)) in enumerate(zip(programs,evidence))
         walk_wire(decode_program(text,registry)) do _,path
             push!(origins,Dict("program_index"=>index-1,"expression_path"=>path,
                 "occurrence_id"=>"relation-occ-" * join([index-1;path],"."),
@@ -16,71 +24,106 @@ function selected_relation_corpus(predicate)
                 "slot_bindings_ref"=>row["before_ref"],"support_ref"=>row["before_ref"]))
         end
     end
-    return (;signature,slots,programs,origins,comparisons)
+    return (;signature,slots,programs,origins,comparisons,roots)
+end
+
+function current_relation_predicates(knowledge)
+    models = Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)))
+    return Dict(p.certificate_sha=>p for model in models for term in model.condition.atoms
+        for atom in guard_leaves(term) for p in (inner_predicate(atom),) if p isa RelationPredicate)
+end
+
+function prepare_relation_learning!(knowledge,config,store,repo_root)
+    predicates = current_relation_predicates(knowledge)
+    for key in sort!(collect(keys(predicates)))
+        haskey(knowledge.relation_publications,key) && continue
+        predicate = predicates[key]
+        isempty(predicate.macro_refs) || continue
+        corpus = selected_relation_corpus(predicate)
+        isnothing(corpus) && continue
+        settings = read_json(store_path(store,"supervision.json"))
+        policy = read(config.learning["policy_file"],String)
+        content_hash(policy) == settings["policy_sha256"] || error("Changed learning policy")
+        current = read_published_stitch(store_path(store,"publication"))
+        base = isnothing(current) ? LibrarySnapshot() : current.snapshot
+        isnothing(current) || merge_semantic_signature!(corpus.signature,published_signature(current))
+        knowledge.learning_jobs += 1
+        job = store_path(store,"learning","job-" * lpad(knowledge.learning_jobs,6,'0'))
+        snapshot = "association-" * key
+        refs = unique([row["event_ref"] for row in corpus.comparisons])
+        atomic_json(joinpath(job,"relation-corpus.json"),Dict("certificate"=>key,
+            "events"=>refs,"source_programs"=>corpus.programs,"roots"=>corpus.roots))
+        manifest = freeze_stitch_job(joinpath(job,"input"),basename(job),snapshot,base,corpus.signature,
+            corpus.programs,corpus.origins,corpus.slots;repo_root,config_text=policy,
+            engine_identity=settings["engine_identity"],intent="relation",consumer="relation-predicate",obligation_refs=refs)
+        return (;job,key,snapshot,corpus,manifest)
+    end
+    return nothing
+end
+
+function activate_relation_publications!(knowledge)
+    rewrite(p::MotionPredicate) = p
+    rewrite(p::EffectPortPredicate) = EffectPortPredicate(p.port,rewrite(p.predicate))
+    rewrite(g::CompetingGuards) = CompetingGuards([MotionPredicate[rewrite(p) for p in terms] for terms in g.alternatives])
+    function rewrite(p::RelationPredicate)
+        evidence = get(knowledge.relation_publications,p.certificate_sha,nothing)
+        isnothing(evidence) && return p
+        return RelationPredicate(p.candidates,evidence.programs,evidence.signature,p.certificate,
+            p.certificate_sha,evidence.library,evidence.definitions)
+    end
+    function activate(model)
+        g = model.condition
+        condition = GuardSearch(MotionPredicate[rewrite(p) for p in g.atoms],g.support,g.excluded,g.unresolved,
+            g.complete,g.feasible,g.visited)
+        return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes)
+    end
+    map!(activate,knowledge.active,knowledge.active)
+    for (key,model) in knowledge.observed_conditions
+        knowledge.observed_conditions[key] = activate(model)
+    end
+end
+
+function collect_relation_learning!(knowledge,store,prepared,status)
+    (;key,job,snapshot,manifest,corpus) = prepared
+    status["policy_sha256"] == manifest["config_file"]["sha256"] || error("Relation worker policy differs")
+    directory = store_path(store,"publication")
+    eligible = haskey(current_relation_predicates(knowledge),key)
+    id = nothing
+    reason = if !eligible
+        "source_revised"
+    elseif status["code"] != 0
+        "worker_incomplete"
+    else
+        checked = read_stitch_rounds(joinpath(job,"input"),joinpath(job,"output"))
+        checked.text == corpus.programs || error("Relation corpus changed since freeze")
+        final = isempty(checked.verified) ? nothing : last(checked.verified)
+        roots = isnothing(final) ? [] : [c for c in final["calls"] if c["program_index"] in corpus.roots && isempty(c["call_path"])]
+        if isempty(roots)
+            knowledge.relation_publications[key] = nothing
+            "no_reusable_relation_root"
+        else
+            id = publish_stitch!(directory,checked;current_evidence=snapshot)
+            released = read_published_stitch(directory;publication=id)
+            bundle = released.bundle
+            calls = [c for c in bundle["calls"] if c["program_index"] in corpus.roots]
+            knowledge.relation_publications[key] = (programs=String[bundle["rewritten_programs"][i+1] for i in corpus.roots],
+                signature=bundle["signature"],library=released.snapshot.entries,
+                definitions=unique(String[c["definition_ref"] for c in calls]))
+            merge!(knowledge.definition_depths,bundle["definition_depths"])
+            activate_relation_publications!(knowledge)
+            "published"
+        end
+    end
+    atomic_json(joinpath(job,"assessment.json"),Dict("result"=>reason,"publication"=>id,"status"=>status))
+    return id
 end
 
 function train_prior_relations!(knowledge,config,store,repo_root)
-    settings = read_json(store_path(store,"supervision.json"))
-    policy = read(config.learning["policy_file"],String)
-    content_hash(policy) == settings["policy_sha256"] || error("Session policy changed since launch")
-    publications = Dict{String,Any}()
-    directory = store_path(store,"publication")
-    for (index,model) in enumerate(knowledge.active)
-        atoms = model.condition.atoms
-        relation_index = findfirst(atom->atom isa RelationPredicate,atoms)
-        isnothing(relation_index) && continue
-        predicate = atoms[relation_index]
-        corpus = selected_relation_corpus(predicate)
-        isnothing(corpus) && continue
-        if !haskey(publications,predicate.certificate_sha)
-            current = read_published_stitch(directory)
-            base = isnothing(current) ? LibrarySnapshot() : current.snapshot
-            isnothing(current) || merge_semantic_signature!(corpus.signature,current.bundle["signature"])
-            knowledge.learning_jobs += 1
-            job = store_path(store,"learning","job-" * lpad(knowledge.learning_jobs,6,'0'))
-            snapshot = "association-" * predicate.certificate_sha
-            refs = [row["event_ref"] for row in corpus.comparisons]
-            atomic_json(joinpath(job,"relation-corpus.json"),Dict("certificate"=>predicate.certificate_sha,
-                "events"=>refs,"source_programs"=>corpus.programs))
-            manifest = freeze_stitch_job(joinpath(job,"input"),basename(job),snapshot,base,corpus.signature,
-                corpus.programs,corpus.origins,corpus.slots;repo_root,config_text=policy,
-                engine_identity=settings["engine_identity"],intent="relation",consumer="relation-predicate",obligation_refs=refs)
-            status = wait_worker(job,store_path(store))
-            status["policy_sha256"] == manifest["config_file"]["sha256"] || error("Relation worker policy differs")
-            if status["code"] != 0
-                atomic_json(joinpath(job,"assessment.json"),Dict("result"=>"worker_incomplete","status"=>status))
-                continue
-            end
-            checked = read_stitch_rounds(joinpath(job,"input"),joinpath(job,"output"))
-            final = last(checked.verified)
-            root_call = findfirst(call->call["program_index"] == 0 && isempty(call["call_path"]),final["calls"])
-            if isnothing(root_call)
-                atomic_json(joinpath(job,"assessment.json"),Dict("result"=>"no_reusable_relation_root","status"=>status))
-                continue
-            end
-            id = publish_stitch!(directory,checked;current_evidence=snapshot)
-            released = read_published_stitch(directory;publication=id)
-            rewrite = first(released.bundle["rewritten_programs"])
-            root = only(call["definition_ref"] for call in released.bundle["calls"]
-                if call["program_index"] == 0 && isempty(call["call_path"]))
-            merge!(knowledge.definition_depths,released.bundle["definition_depths"])
-            evidence = Dict("program"=>rewrite,"library"=>released.snapshot.entries,
-                "signature"=>released.bundle["signature"],"definition"=>root,"publication"=>id)
-            publications[predicate.certificate_sha] = evidence
-            atomic_json(joinpath(job,"assessment.json"),Dict("result"=>"published","publication"=>id,
-                "definition"=>root,"status"=>status))
-        end
-        learned = publications[predicate.certificate_sha]
-        programs = copy(predicate.programs)
-        programs[1] = learned["program"]
-        replaced = RelationPredicate(predicate.candidates,programs,learned["signature"],predicate.certificate,
-            predicate.certificate_sha,learned["library"],String[learned["definition"]])
-        condition = model.condition
-        updated = copy(atoms)
-        updated[relation_index] = replaced
-        active = GuardSearch(updated,condition.support,condition.excluded,condition.unresolved,
-            condition.complete,condition.feasible,condition.visited)
-        knowledge.active[index] = ActiveMechanism(model.rule,active,model.counterexamples,model.unknown,model.meter_scopes)
+    while true
+        prepared = prepare_relation_learning!(knowledge,config,store,repo_root)
+        isnothing(prepared) && return
+        status = wait_worker(prepared.job,store_path(store))
+        collect_relation_learning!(knowledge,store,prepared,status)
+        status["code"] == 0 || return
     end
-    return nothing
 end

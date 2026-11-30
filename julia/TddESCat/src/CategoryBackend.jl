@@ -59,31 +59,59 @@ function bounded_glue_matches(left, right, interface; distinct=Tuple{String,Stri
     return (; rows, complete=true, work)
 end
 
-function join_effect_roles(count)
-    count > 0 || throw(ArgumentError("An effect span must be nonempty"))
-    graph = Catlab.Graph(1)
-    event = 1
-    interface = Catlab.Graph(1)
+"""Compute the pushout of witnessed event, state, action and effect interfaces.
+Vertex identity is a semantic variable reference. A pixel binding is a value
+checked by the independent joint assignment after the structural colimit.
+"""
+function join_effect_roles(contracts::AbstractVector;distinct=Tuple{String,String}[],max_work=typemax(Int))
+    isempty(contracts) && throw(ArgumentError("An effect span must be nonempty"))
+    graph = Catlab.Graph(0)
+    vertices = Dict{String,Int}()
+    types = Dict{String,Tuple{String,String}}()
     roles = Tuple{Int,Int}[]
-    for _ in 1:count
-        piece = Catlab.Graph(3)
-        Catlab.add_edge!(piece, 1, 2)
-        Catlab.add_edge!(piece, 1, 3)
-        Catlab.add_edge!(piece, 2, 3)
-        left = Catlab.ACSetTransformation(interface, graph; V=[event], cat=SUPPORT_CATEGORY)
-        right = Catlab.ACSetTransformation(interface, piece; V=[1], cat=SUPPORT_CATEGORY)
-        all(check_schema_map(map).natural for map in (left, right)) || error("Unnatural effect span")
-        joined = glue_patterns(left, right)
-        to_join, new_roles = Catlab.legs(joined)
+    factors = NamedTuple[]
+    for c in contracts
+        refs = unique(String[p.ref for p in c.ports])
+        local_ids = Dict(ref=>i for (i,ref) in enumerate(refs))
+        piece = Catlab.Graph(length(refs))
+        for p in c.ports
+            meaning = (p.sort,p.phase)
+            if get!(types,p.ref,meaning) != meaning
+                return (;status=:conflict,conflict=(contract=c.ref,variable=p.ref,reason=:sort_or_phase))
+            end
+        end
+        for (from,to) in c.incidence
+            Catlab.add_edge!(piece,local_ids[from],local_ids[to])
+        end
+        shared = filter(ref->haskey(vertices,ref),refs)
+        interface = Catlab.Graph(length(shared))
+        left = Catlab.ACSetTransformation(interface,graph;V=[vertices[ref] for ref in shared],cat=SUPPORT_CATEGORY)
+        right = Catlab.ACSetTransformation(interface,piece;V=[local_ids[ref] for ref in shared],cat=SUPPORT_CATEGORY)
+        all(check_schema_map(m).natural for m in (left,right)) || error("Unnatural effect interface")
+        joined = glue_patterns(left,right)
+        prior,mapped = Catlab.legs(joined)
         graph = Catlab.ob(joined)
-        event = to_join[:V](event)
-        event == new_roles[:V](1) || error("The effect span lost the common event")
-        roles = [(to_join[:V](old), to_join[:V](new)) for (old, new) in roles]
-        push!(roles, (new_roles[:V](2), new_roles[:V](3)))
+        for (ref,i) in vertices
+            vertices[ref] = prior[:V](i)
+        end
+        roles = [(prior[:V](l),prior[:V](r)) for (l,r) in roles]
+        for (ref,i) in local_ids
+            id = mapped[:V](i)
+            get!(vertices,ref,id) == id || error("The colimit changed a shared variable")
+        end
+        push!(roles,(vertices[c.before],vertices[c.after]))
+        push!(factors,merge((;ref=c.ref,rows=c.rows,complete=c.complete),
+            (;guard=get(c,:guard,proven),kind=get(c,:kind,:sufficient),query=get(c,:query,nothing))))
     end
-    length(unique([event; [role for pair in roles for role in pair]])) == Catlab.nv(graph) ||
-        error("Unexpected role identification in effect span")
-    return (; roles, event)
+    common = "witnessed-effect-incidence"
+    lifted = [(vertices[u],vertices[v]) for contract in contracts for (u,v) in contract.incidence]
+    mapped = [(graph[e,:src],graph[e,:tgt]) for e in Catlab.parts(graph,:E)]
+    order_truth(order_value(:object,common,lifted),order_value(:object,common,mapped)) == proven ||
+        error("Role pushout lost declared incidence")
+    declarations = unique([collect(distinct);[(a,b) for c in contracts for (a,b) in get(c,:distinct,())]])
+    binding = joint_bindings(factors;distinct=declarations,max_work)
+    status = !isempty(binding.rows) ? :bound : binding.complete ? :conflict : :unknown
+    return (;status,roles,event=vertices[first(contracts).event],vertices,types,binding,conflict=binding.conflict)
 end
 
 function check_schema_map(map)

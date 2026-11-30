@@ -3,6 +3,7 @@ uuid = "a2579a8f-6581-4de1-88f1-71cacdeaf14e"
 version = "0.1.0"
 
 [deps]
+CodecZlib = "944b1d66-785c-5afd-91f1-9de20f533193"
 ACSets = "227ef7b5-1206-438b-ac65-934d6da304b8"
 AlgebraicRewriting = "725a01d3-f174-5bbd-84e1-b9417bad95d9"
 Catlab = "134e5e36-593f-5add-ad60-77f754baafbe"
@@ -24,6 +25,7 @@ Compose = {rev = "139021151ab8cc4bafb3b8fe88c4fd659f734cf3", url = "https://gith
 Galley = {rev = "8eefbb52c64c9dd1f7cad39e30c9541a9ab9dc56", url = "https://github.com/finch-tensor/Galley.jl"}
 
 [compat]
+CodecZlib = "=0.7.9"
 ACSets = "=0.2.29"
 AlgebraicRewriting = "=0.5.0"
 Catlab = "=0.17.6"

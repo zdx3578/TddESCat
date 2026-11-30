@@ -26,9 +26,10 @@ const CONFIG = load_run_config(first(ARGS))
         left,right = TC.click_action((9,11)),TC.click_action((39,11))
         for index in 1:30
             start_attempt()
-            dispatch(index % 3 == 0 ? right : left)
+            dispatch(Dict("id"=>7))
+            dispatch(iseven(index) ? right : left)
         end
-        @test memory.dimensions == (7,2,4) && length(memory.roles) == 2
+        @test memory.dimensions == (7,2,64,64,4) && length(memory.roles) == 2
         cut = rec.before_ref
         TC.with_compute(CONFIG) do workers
             TC.request_response_model!(memory,workers["circuit_python"],agenda,cut,8)
@@ -40,12 +41,11 @@ const CONFIG = load_run_config(first(ARGS))
         start_attempt()
         dispatch(Dict("id"=>7))
         dispatch(Dict("id"=>7))
-        layout = Dict(role=>index-1 for (index,role) in enumerate(memory.roles))
-        @test TC.response_encoding(agenda,last(agenda.samples),false,layout).values[2] === nothing
+        @test TC.response_encoding(memory,agenda,last(agenda.samples)).values[2] === nothing
         obs = rec.observation
         groups = TC.public_components(last(obs.frames))
         context = TC.relation_context(obs)
-        scores = TC.circuit_experiment_scores(memory,agenda)
+        scores = TC.circuit_experiment_scores(memory,agenda;context,decision=(;groups))
         @test all(key->key isa Tuple && first(key) == 6,keys(scores)) && length(scores) == 2
         @test !haskey(scores,6)
         @test TC.experimental_response_score(scores,TC.click_action((0,0)),groups) == 0.0
@@ -54,19 +54,25 @@ const CONFIG = load_run_config(first(ARGS))
         @test TC.experimental_response_score(scores,baseline,groups) < TC.experimental_response_score(scores,chosen,groups)
         ranked = [(;action,rank=(i,0),reason="ordinary_public_candidate") for (i,action) in enumerate(candidates)]
         decision = (;ranked,groups)
-        proposal = TC.relation_experiment(agenda,obs,decision,nothing,context;uncertainty=scores,circuit_ref=cut)
+        other = TC.relation_experiment(agenda,obs,decision,nothing,context;uncertainty=scores,circuit_ref=cut)
+        proposal = TC.circuit_information_proposal(decision,scores,cut)
         @test proposal.action == chosen && proposal.obligation.baseline == baseline
+        @test proposal.information > 0
+        @test all(isfinite,values(scores))
         @test proposal.obligation.circuit == cut
-        arbitration = TC.task_arbitration(first(ranked),nothing,nothing,proposal,nothing;
+        arbitration = TC.task_arbitration(first(ranked),nothing,nothing,other,nothing;circuit=proposal,
             program=false,continuing_contact=false,conditional=false,object_probes=true)
-        @test arbitration.choice.action == chosen
+        @test arbitration.choice.action == chosen && arbitration.choice.source==:circuit
+        @test arbitration.choice.question in arbitration.served
         task = TC.relation_task_record(proposal)
         prediction = TC.relation_prediction(rec,proposal,nothing,task)
         dispatch(chosen;prediction,proposal)
         @test rec.observation.action == chosen
         @test close_scorecard!(rec)["completion"] == "confirmed"
         TC.atomic_json(TC.store_path(store,"circuit-role.json"),
-            (;task,baseline,chosen,event=rec.before_ref,artifact=cut))
+            (;task,baseline,chosen,event=rec.before_ref,artifact=cut,context,
+                arbitration=(;arbitration.choice,arbitration.ready,arbitration.served,arbitration.candidates),
+                model_information=[(;action=TC.concrete_action(key),nats=value) for (key,value) in scores]))
         @test last(recover_run(store)).event["event_id"] == rec.before_ref
     end
 end

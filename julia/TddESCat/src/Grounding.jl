@@ -63,6 +63,9 @@ struct ReceiptRegions
     transients::Union{Nothing,Set{UInt8}}
 end
 
+# Older callers provide complete regions but no transient observation witness.
+ReceiptRegions(event,frames,differences,topology) = ReceiptRegions(event,frames,differences,topology,nothing)
+
 function region_partition_change(before,after,left::FrameRegions,right::FrameRegions)
     size(before) == size(after) || return (;status="incompatible_frame_domains",splits=[],merges=[])
     removed = BitSet()

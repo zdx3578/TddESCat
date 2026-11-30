@@ -1,0 +1,64 @@
+"""Two acceptance entrants share one campaign and cannot manufacture a passed P44."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Lock
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from scripts import evaluate_public25 as campaign, v14_public_validation as oracle
+
+
+class PublicCampaignTest(unittest.TestCase):
+    def test_concurrent_entry_and_untrusted_win_rows(self):
+        root = Path(__file__).resolve().parents[2]
+        suite = campaign.read_task(root / "config/acceptance/arc_public25.toml")
+        official = campaign.official_bundle(root, suite)
+        if not official.is_dir():
+            self.skipTest("official public catalog unavailable")
+        with TemporaryDirectory() as directory:
+            scratch = Path(directory)
+            subprocess.run(["git", "init", "-q", str(scratch)], check=True)
+            subprocess.run(["git","-c","user.name=acceptance","-c","user.email=acceptance@localhost",
+                            "commit","--allow-empty","-qm","isolated campaign test"],cwd=scratch,check=True)
+            for path in ("config", "target", "python"):
+                (scratch/path).symlink_to(root/path, target_is_directory=True)
+            profile = root / "config/v14_public25.toml"
+            synthetic_identity = {"isolated_test_build": True}
+            counted, lock = [], Lock()
+            def reported(case, game, runtime):
+                with lock:
+                    counted.append(game)
+                return {"game_id":game,"worker_exit":0,"verified":True,"state":"WIN","scorecard_win":True}
+            def entrant(i):
+                args = SimpleNamespace(agent=profile, output=scratch / f"request-{i}", bundle=official, workers=2)
+                return campaign.shared_public_campaign(args)
+            with (patch.object(campaign, "ROOT", scratch),
+                  patch.object(campaign,"learning_build_identity",return_value=synthetic_identity),
+                  patch.object(campaign,"verify_compute_profile",return_value={"capabilities":{}}),
+                  patch.object(campaign,"build_identity",return_value={"isolated_test_worker":True}),
+                  patch.object(campaign,"evaluate_game",side_effect=reported)):
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(entrant, (1,2)))
+            self.assertEqual(results[0], results[1])
+            self.assertCountEqual(counted, suite["game_ids"])
+            status, selected = results[0]
+            self.assertEqual(status,0)
+            manifest=json.loads((selected/"manifest.json").read_bytes())
+            self.assertEqual(manifest["ordinary_action_budget"],"unlimited")
+            self.assertIsNone(manifest["wall_clock_budget_seconds"])
+            with patch.object(oracle,"learning_build_identity",return_value=synthetic_identity):
+                out = scratch/"raw-audit.json"
+                fail = oracle.audit(scratch,SimpleNamespace(campaign=selected,output=out,agent=profile,bundle=official))
+            audit=json.loads(out.read_bytes())
+            self.assertEqual(fail,1)
+            self.assertTrue(audit["fixed_current_build"])
+            self.assertEqual((audit["P44"],audit["wins"],len(audit["unverified"])),("FAIL",0,25))
+
+
+if __name__ == "__main__":
+    unittest.main()

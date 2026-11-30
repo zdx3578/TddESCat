@@ -111,20 +111,16 @@ function assess_motion!(policy::FrozenMotionPolicy, sample::MotionExample, judgm
     return (status=response_verdict(judgment, actual), actual=actual, revision=nothing)
 end
 
-function factor_query(rows, abstraction, query)
-    known = Dict()
-    unknown_rows = []
-    for row in rows
-        value = query(row)
-        if isnothing(value) || value === unknown_truth
-            push!(unknown_rows, row)
-            continue
-        end
-        key = abstraction(row)
-        if haskey(known, key) && known[key].value != value
-            return (witness=(known[key].row, row), unknown=unknown_rows)
-        end
-        known[key] = (; row, value)
+function factor_query(rows,abstraction,query)
+    data = collect(rows)
+    values = Dict(i=>query(row) for (i,row) in pairs(data))
+    classes = Dict(i=>abstraction(row) for (i,row) in pairs(data))
+    factored = factor_query(classes,values;max_work=max(1,length(data)))
+    keys_with_conflict = sort!(collect(keys(factored.disagreements));by=repr)
+    witness = if !isempty(keys_with_conflict)
+        pair = factored.disagreements[first(keys_with_conflict)]
+        (data[pair.left],data[pair.right])
     end
-    return (witness=nothing, unknown=unknown_rows)
+    unknown = [row for (i,row) in pairs(data) if isnothing(values[i]) || values[i] === unknown_truth]
+    return (;witness,unknown,sufficient=factored.sufficient,complete=factored.complete)
 end

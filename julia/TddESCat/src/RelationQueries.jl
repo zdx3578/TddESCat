@@ -23,13 +23,14 @@ struct RelationRead
     name::String
     scope::RelationScope
     pattern::Tuple
-    digest::String
+    digest::Union{Nothing,String}
 end
 
 struct RelationPostings
     rows::Vector{Pair{Tuple,String}}
     columns::Dict{Int,Dict{Any,BitSet}}
     ranges::Dict{Tuple,NamedTuple}
+    expressions::Dict{Tuple{String,String},NamedTuple}
 end
 
 struct RelationEvaluation
@@ -41,15 +42,16 @@ struct RelationEvaluation
     atoms::Dict{String,RelationTable}
     reads::Dict{Tuple{String,Tuple},RelationRead}
     postings::IdDict{RelationTable,RelationPostings}
+    withdrawn::Set{String}
 end
 
 RelationEvaluation(scope, sequences, cutoff; slot=0) =
-    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict())
+    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Set{String}())
 
 function table_postings(evaluation,table)
     scope_identity(table.scope) == scope_identity(evaluation.scope) || error("Relation postings belong to another scope")
     return get!(evaluation.postings,table) do
-        RelationPostings(collect(table.rows),Dict(),Dict())
+        RelationPostings(collect(table.rows),Dict(),Dict(),Dict())
     end
 end
 
@@ -91,6 +93,46 @@ function relation_witness!(evaluation, kind, refs; detail=nothing, events=String
     id = "witness-" * semantic_hash(record)
     get!(evaluation.witnesses,id,record) == record || error("Relation witness digest collision")
     return id
+end
+
+"""Check a proof against live premises and count each underlying event once."""
+function relation_support(evaluation,id;memo=Dict{String,NamedTuple}())
+    return get!(memo,id) do
+        node = evaluation.witnesses[id]
+        if id in evaluation.withdrawn || !isdisjoint(node["event_reads"],evaluation.withdrawn)
+            return (;valid=false,events=Set{String}())
+        end
+        parents = [relation_support(evaluation,k;memo) for k in node["parents"]]
+        alternative = node["kind"] in ("or","distinct_member")
+        valid = alternative ? any(p->p.valid,parents) : all(p->p.valid,parents)
+        events = Set{String}()
+        if valid
+            union!(events,node["event_reads"])
+            for parent in parents
+                parent.valid && union!(events,parent.events)
+            end
+        end
+        return (;valid,events)
+    end
+end
+
+function withdraw_relation_premises!(evaluation,refs)
+    for ref in refs
+        haskey(evaluation.sequence_by_event,ref) || haskey(evaluation.witnesses,ref) ||
+            throw(ArgumentError("Unknown relation premise"))
+        push!(evaluation.withdrawn,ref)
+    end
+    empty!(evaluation.postings)
+end
+
+function live_relation_table(evaluation,table)
+    isempty(evaluation.withdrawn) && return table
+    memo = Dict{String,NamedTuple}()
+    rows = filter(entry->relation_support(evaluation,last(entry);memo).valid,table.rows)
+    complete = !isnothing(table.completion_ref) &&
+        relation_support(evaluation,table.completion_ref;memo).valid && length(rows)==length(table.rows)
+    return RelationTable(table.columns,table.scope,rows,table.enumerated && complete,
+        table.domain_complete && complete,table.witnesses_complete,complete ? table.completion_ref : nothing)
 end
 
 function relation_columns(values)
@@ -359,7 +401,7 @@ relation_sorted_range_digest(table,selected) = semantic_hash([table.columns,tabl
     table.domain_complete,table.witnesses_complete,selected])
 
 function read_relation_range!(evaluation::RelationEvaluation,name,pattern::Tuple)
-    table = evaluation.atoms[name]
+    table = live_relation_table(evaluation,evaluation.atoms[name])
     matching = relation_matching_rows(evaluation,table,pattern)
     read = RelationRead(name,table.scope,pattern,relation_range_digest(table,pattern;matching))
     evaluation.reads[(name,pattern)] = read
@@ -367,14 +409,15 @@ function read_relation_range!(evaluation::RelationEvaluation,name,pattern::Tuple
 end
 
 function relation_read_current(read::RelationRead,evaluation::RelationEvaluation)
+    scope_identity(read.scope) == scope_identity(evaluation.scope) || return false
     table = get(evaluation.atoms,read.name,nothing)
-    return !isnothing(table) && scope_identity(read.scope) == scope_identity(table.scope) &&
-        read.digest == relation_range_digest(table,read.pattern)
+    isnothing(table) && return isnothing(read.digest)
+    return !isnothing(read.digest) && read.digest == relation_range_digest(live_relation_table(evaluation,table),read.pattern)
 end
 
 function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     positive_integer(limit) || throw(ArgumentError("Invalid relation page size"))
-    table = evaluation.atoms[name]
+    table = live_relation_table(evaluation,evaluation.atoms[name])
     index = table_postings(evaluation,table)
     range = get!(index.ranges,pattern) do
         rows = Tuple{Tuple,String}[(row,ref) for (row,ref) in relation_matching_rows(evaluation,table,pattern)]
@@ -401,7 +444,40 @@ function evaluate_relation(term, evaluation, signature; slots, library=[])
     registry, definitions = registry_from(signature,library)
     wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
     wire_sort(wire,registry;slots)
+    memo = if isnothing(COMPRESSION_RUN[]) || isempty(evaluation.atoms)
+        nothing
+    else
+        table_postings(evaluation,first(values(evaluation.atoms))).expressions
+    end
+    identity = isnothing(memo) ? "" : semantic_hash([signature,[e["stable_id"] for e in library],slots])
     function evaluate(node)
+        isnothing(memo) && return apply(node)
+        name = node["operator"]
+        if !haskey(definitions,name) && registry[name]["descriptor"]["kind"] == "Atom"
+            return apply(node)
+        end
+        key = (identity,wire_text(node))
+        previous = get(memo,key,nothing)
+        if !isnothing(previous) && all(read->relation_read_current(read,evaluation),previous.reads)
+            deps = String[identity,semantic_hash(scope_identity(evaluation.scope))]
+            append!(deps,[semantic_hash([read.name,read.pattern,read.digest]) for read in previous.reads])
+            same(a,b) = a.columns == b.columns && a.rows == b.rows &&
+                a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
+                a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
+            # The materialized table points into this very evaluation's proof
+            # DAG. Reads include witnessed absences and incomplete domains.
+            chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node),
+                ()->previous.table,same;consumer="finite-relation-query")
+            for read in previous.reads
+                evaluation.reads[(read.name,read.pattern)] = read
+            end
+            return chosen.value
+        end
+        table = apply(node)
+        memo[key] = (;table,reads=collect(values(evaluation.reads)))
+        return table
+    end
+    function apply(node)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
@@ -417,9 +493,13 @@ function evaluate_relation(term, evaluation, signature; slots, library=[])
                 error("Atom context must read from the declared scene binding")
             layout["phase"] == evaluation.scope.phase || error("Atom would read from another phase")
             name = layout["name"]
-            haskey(evaluation.atoms,name) ?
-                read_relation_range!(evaluation,name,ntuple(_ -> nothing,length(header))) :
+            pattern = ntuple(_ -> nothing,length(header))
+            if haskey(evaluation.atoms,name)
+                read_relation_range!(evaluation,name,pattern)
+            else
+                evaluation.reads[(name,pattern)] = RelationRead(name,evaluation.scope,pattern,nothing)
                 RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing)
+            end
         else
             apply_relation_operator(evaluation,operation,evaluate.(node["args"]),layout)
         end

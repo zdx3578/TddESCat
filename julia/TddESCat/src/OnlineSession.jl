@@ -42,10 +42,12 @@ mutable struct OnlineKnowledge
     trial_archive::Dict{Tuple,Vector{PublicTrial}}
     condition_archive::Dict{Tuple,Dict{String,ActiveMechanism}}
     receipt::Union{Nothing,ReceiptRegions}
+    query_feedback::Dict{Tuple{String,String},NamedTuple}
+    relation_publications::Dict{String,Any}
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing)
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict())
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
@@ -135,6 +137,11 @@ end
 function trial_meters(effects)
     result = Dict(meter_identity(binding)=>binding for binding in effects.live_meters)
     for effect in effects.effects
+        if effect.family == :count
+            for b in get(effect.context,:domain,CountDomain()).exclusions
+                result[meter_identity(b)] = b
+            end
+        end
         effect.family == :measurement && (result[effect.context.instance] = effect.context.binding)
     end
     return collect(values(result))
@@ -208,7 +215,8 @@ function fit_role_boundary(rule,trials)
     return (;predicate=RoleBoundary(sort!(atoms),colors,reads),support=unique(r.event for r in positives))
 end
 
-function fit_joint_condition(rule, trials, limits)
+function fit_joint_condition(rule, trials, limits;frontier=nothing)
+    rule = refine_measurement_scope(rule,trials)
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
     for trial in trials
@@ -226,41 +234,47 @@ function fit_joint_condition(rule, trials, limits)
         scope = chosen[i].meter_scope
         isnothing(scope) || push!(scopes,scope)
     end
+    alternatives = Vector{MotionPredicate}[]
     role = fit_role_boundary(rule,trials)
     if !isnothing(role)
         role_truth(i) = evaluate_predicate(role.predicate,rows[i].before,only(chosen[i].roles).binding,(0,0),())
         if all(i->role_truth(i) == proven,support) && all(i->role_truth(i) == disproven,broken)
-            condition = GuardSearch(MotionPredicate[role.predicate],unique([ids[support];setdiff(role.support,ids[broken])]),
-                ids[broken],String[],true,true,length(role.predicate.offsets))
-            return ActiveMechanism(rule,condition,ids[broken],unknowns,scopes)
+            push!(alternatives,MotionPredicate[role.predicate])
         end
     end
-    if isempty(broken)
-        condition = GuardSearch(MotionPredicate[],ids[support],String[],String[],true,!isempty(support),1)
-        return ActiveMechanism(rule,condition,ids[broken],unknowns,scopes)
-    end
     default = findfirst(e->e.family == :translation,rule.effects)
-    if get(limits,:association,false)
+    if get(limits,:association,false) && !isempty(support)
+        indices = sort!([support;broken])
         for slot in eachindex(rule.effects)
-            indices = findall(t->t.verdict != unknown_truth,chosen)
             all(i->!isnothing(chosen[i].roles[slot].binding),indices) || continue
             examples = [AssociationExample(rows[i],chosen[i].roles[slot].binding,chosen[i].verdict) for i in indices]
             query = construct_relation(examples)
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
-            atom = slot == default ? query : EffectPortPredicate(slot,query)
-            condition = GuardSearch(MotionPredicate[atom],ids[support],ids[broken],String[],true,true,length(query.programs))
-            return ActiveMechanism(rule,condition,ids[broken],unknowns,scopes)
+            push!(alternatives,MotionPredicate[slot == default ? query : EffectPortPredicate(slot,query)])
         end
     end
     pool = effect_predicate_pool(rule,rows,chosen,support,limits)
     components = [color_components(row.before) for row in rows]
     test = (atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id)
-    found = search_guards(ids,support,broken,pool.pool,test)
-    updated = GuardSearch(found.atoms,found.support,found.excluded,found.unresolved,
-        found.complete && pool.complete,found.feasible,found.visited)
+    found = search_guards(ids,support,broken,pool.pool,test;frontier,max_work=get(limits,:guard_work,nothing))
+    found.feasible && append!(alternatives,guard_alternatives(found.atoms))
+    if isempty(broken) && !isempty(support)
+        # The unconditional explanation and each evidenced sufficient literal
+        # agree at the source. A crossed context can distinguish them later.
+        for atom in sort(pool.pool;by=predicate_key)
+            all(i->test(atom,i)==proven,support) && push!(alternatives,MotionPredicate[atom])
+        end
+    end
+    feasible = !isempty(alternatives)
+    validated = isempty(alternatives) ? Int[] : [i for i in support if all(
+        terms->all(atom->test(atom,i)==proven,terms),alternatives)]
+    role_support = isnothing(role) || !any(atoms->role.predicate in atoms,alternatives) ? String[] : role.support
+    updated = GuardSearch(feasible ? pack_guards(alternatives) : MotionPredicate[],unique([ids[validated];role_support]),
+        feasible ? ids[broken] : String[],feasible ? ids[setdiff(support,validated)] : ids[broken],
+        found.complete && pool.complete,feasible,found.visited,found.frontier)
     return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes)
 end
 
@@ -280,12 +294,15 @@ function update_joint_condition(current, rule, trial, trials, limits)
             return ActiveMechanism(rule,condition,String[],current.unknown,scopes)
         end
     end
-    return fit_joint_condition(rule,trials,limits)
+    return fit_joint_condition(rule,trials,limits;frontier=isnothing(current) ? nothing : current.condition.frontier)
 end
 
 function active_id(model::ActiveMechanism)
     fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
     isempty(model.meter_scopes) || push!(fields,sort!(collect(model.meter_scopes);by=repr))
+    for effect in model.rule.effects
+        isempty(effect.readings) || push!(fields,effect.readings)
+    end
     return "mechanism-" * content_hash(JSON.json(fields))
 end
 
@@ -312,7 +329,9 @@ function archive_trial!(knowledge, trial, limits)
     old = Dict(model.rule.id=>model for model in knowledge.active)
     for rule in knowledge.rules
         current = get(old,rule.id,nothing)
-        if isnothing(current) || rule.action_id == trial.action["id"]
+        if !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
+            current = fit_joint_condition(rule,knowledge.trials,limits;frontier=current.condition.frontier)
+        elseif isnothing(current) || rule.action_id == trial.action["id"]
             current = update_joint_condition(current,rule,trial,knowledge.trials,limits)
         end
         push!(updated,current)
@@ -327,7 +346,7 @@ function mechanism_key(rule; composing=false)
     portable_pigment = !isnothing(rule.click) && rule.click.local_pigment
     meaning = [rule.action_id,
         [(item.family,item.template,portable_pigment ? nothing : item.position,item.family == :selection ? Int[] : item.values,
-          item.visibility,item.enclosed,isnothing(item.measurement) ? nothing :
+          item.visibility,meter_identity.(item.count_domain.exclusions),item.enclosed,isnothing(item.measurement) ? nothing :
             (meter_layout(item.measurement),meter_window(item.measurement.face.box),item.measurement.face.fill))
             for item in rule.effects],
         any(effect->effect.family == :count,rule.effects) ? rule.anchors : Pixel[],
@@ -359,6 +378,69 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     truth == proven && return result
     return (truth, fragments=result.fragments, reason=
         truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
+end
+
+# Each declaration owns one effect query. A sufficient rule with a false guard
+# abstains, while a total rule with the same guard predicts absence of this effect.
+function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing)
+    parts = selected.fragments
+    active.condition.feasible && !any(isnothing,parts) || return NamedTuple[]
+    selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown",
+        "competing_measurement_successors","measurement_interaction_unproved") || return NamedTuple[]
+    queries = NamedTuple[]
+    for terms in guard_alternatives(active.condition.atoms),
+            branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components)
+        (;truth,guard) = branch
+        predicate = content_hash(JSON.json(guard))
+        for part in parts
+            channel = scope_key(part)
+            images = get(part,:images,nothing)
+            alternatives = isnothing(images) ? [(expression=nothing,value=part.expected)] : images
+            for outcome in alternatives, semantics in (:sufficient,:total)
+                definition = content_hash(JSON.json([active.rule.id,channel,guard,outcome.expression,semantics]))
+                get(get(feedback,(definition,context),(;)),:status,nothing) == :refuted && continue
+                holds = truth == proven ? true : truth == disproven && semantics == :total ? false : nothing
+                push!(queries,(;definition,predicate,semantics,channel,context,guard=string(truth),holds,value=outcome.value,
+                    reads=unique([active.rule.training_event;active.condition.support;get(part,:reads,String[])])))
+            end
+        end
+    end
+    return queries
+end
+
+function query_disagreement(queries)
+    domains = Dict{String,Vector{NamedTuple}}()
+    for query in queries
+        isnothing(query.holds) || push!(get!(Vector{NamedTuple},domains,query.channel),query)
+    end
+    best = 0
+    for alternatives in values(domains)
+        # Also consider a result outside the known predicted values.
+        outcomes = unique(Any[nothing;[q.value for q in alternatives]])
+        excluded = minimum(count(q -> (v == q.value) != q.holds,alternatives) for v in outcomes)
+        best = max(best,excluded)
+    end
+    return best
+end
+
+function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true)
+    checks = NamedTuple[]
+    for group in forecasts
+        observed = any(q->!isnothing(q.holds),group.claims) ?
+            measure_joint(group.choice,after;effects,groups).actual : Dict()
+        for claim in group.claims
+            actual = get(observed,claim.channel,nothing)
+            status = isnothing(claim.holds) ? (claim.guard == "disproven" && claim.semantics == :sufficient ?
+                :inapplicable : :unknown) : isnothing(actual) ? :unknown :
+                ((actual == claim.value) == claim.holds ? :supported : :refuted)
+            row = (;claim.definition,claim.channel,claim.context,actual,status,event=effects.event_id)
+            push!(checks,row)
+            if learn && status in (:supported,:refuted)
+                knowledge.query_feedback[(claim.definition,claim.context)] = row
+            end
+        end
+    end
+    return checks
 end
 
 function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing)
@@ -425,6 +507,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
+    guard_components = isnothing(regions) ? nothing : last(regions.frames)
     if programs_pending
         for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions)
             action in values.actions || push!(values.actions,action)
@@ -436,9 +519,14 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     judged = []
     models_by_action = Dict{Int,Vector{ActiveMechanism}}()
-    for model in knowledge.active
+    published = Set(relation_condition_key(model.rule) for model in knowledge.active)
+    for model in Iterators.flatten((knowledge.active,
+            (m for (key,m) in knowledge.observed_conditions if key ∉ published)))
         push!(get!(Vector{ActiveMechanism},models_by_action,model.rule.action_id),model)
     end
+    scene = hasproperty(observation,:levels_completed) ? relation_context(observation) :
+        content_hash(JSON.json([frame_key(values.frame),sort(observation.available_actions)]))
+    context = content_hash(JSON.json([scene,last(history,min(length(history),goal_history_width(knowledge)))]))
     versions = Dict{String,String}()
     version(model) = get!(() -> active_id(model),versions,model.rule.id)
     click_roles = Dict{String,NamedTuple}()
@@ -448,6 +536,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     no_models = ActiveMechanism[]
     for action in values.actions
         supports = []
+        forecasts = NamedTuple[]
+        meter_predictions = NamedTuple[]
         reasons = String[]
         blocked_parents = Set{String}()
         blocked_resources = Set{Tuple}()
@@ -464,7 +554,11 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source)
-            for atom in model.condition.atoms
+            selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments))
+            claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
+                source=guard_source,transients,components=guard_components)
+            isempty(claims) || push!(forecasts,(choice=(model=model.rule,fragments=selected.fragments),claims,qualification=selected.reason))
+            for term in model.condition.atoms, atom in guard_leaves(term)
                 inner_predicate(atom) isa RelationPredicate || continue
                 selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown") || continue
                 push!(relation_reads,merge(predicate_record(atom),Dict("truth"=>string(selected.truth),
@@ -478,7 +572,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 binding = resource_binding(model.rule,selected.fragments)
                 isnothing(binding) || push!(blocked_resources,binding)
             end
-            selected.truth == proven || continue
+            selected.truth == proven && relation_condition_key(model.rule) in published || continue
             expected = plan_channels(selected.fragments)
             isnothing(expected) && continue
             push!(supports,(; model, selected.fragments, expected))
@@ -546,7 +640,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        push!(judged,(; action, chosen, reason, rejected, follow, experiment,projection,projection_contract,
+        separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts))
+        push!(judged,(; action, chosen, reason, rejected, follow, experiment,forecasts,meter_predictions,separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count)))
     end
@@ -554,7 +649,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     return (; ranked=judged, values.click_count, values.groups)
 end
 
-function coverage_record(decision, item, effects, assessment)
+function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
+                         public_input=nothing,history=(),frames=nothing,program=nothing)
     scope = if isnothing(item.chosen)
         "unresolved"
     elseif !item.chosen.model.condition.complete
@@ -572,18 +668,37 @@ function coverage_record(decision, item, effects, assessment)
     if 6 in (candidate.action["id"] for candidate in decision.ranked)
         push!(obligations,"unprobed_click_coordinates")
     end
+    verdicts = Dict((c.definition,c.channel,c.context)=>c.status for c in checks)
+    units = NamedTuple[]
+    for f in get(item,:forecasts,()), q in f.claims
+        part = findfirst(p->!isnothing(p) && scope_key(p)==q.channel,f.choice.fragments)
+        binding = isnothing(part) ? nothing : program_input(f.choice.fragments[part])
+        push!(units,(;q.definition,q.channel,q.context,guard=q.predicate,q.semantics,
+            role=binding,pre_action_references=q.reads,expected=q.value,asserted=q.holds,
+            verdict=get(verdicts,(q.definition,q.channel,q.context),:unknown)))
+    end
+    domain = isnothing(public_input) ? nothing : (;scene=relation_context(public_input),
+        level=public_input.levels_completed,available=sort(public_input.available_actions),
+        parameter_count=sum(id->id==6 ? 4096 : 1,public_input.available_actions;init=0))
     return Dict("qualification"=>scope,"candidate_status"=>item.reason,
-        "checked_queries"=>sort!(collect(keys(assessment.assessments))),
+        "checked_queries"=>sort!(collect(keys(assessment.assessments))),"queries"=>units,
+        "intervention"=>effects.event_id,"before"=>effects.before_id,"action"=>item.action,"domain"=>domain,
+        "pre_action_history"=>history,"ordered_frames"=>frames,"role_alternatives"=>effects.alternatives,
+        "unexplained_pixels"=>length(effects.residual),"unresolved_measurements"=>effects.uncertain_meters,
+        "confirmation_group"=>isnothing(confirmation) ? nothing : confirmation.origin,
+        "decision_source"=>isnothing(service) ? nothing : service.choice.source,
+        "served_questions"=>isnothing(service) ? () : service.served,
+        "program_use"=>isnothing(program) ? nothing : get(program,"execution",get(program,"status",nothing)),
         "obligations"=>unique!(obligations))
 end
 
 function recovery_reads(rec, model)
     own_sources = [model.rule.training_event; model.condition.support; model.counterexamples]
-    for atom in model.condition.atoms
+    for p in model.condition.atoms, atom in guard_leaves(p)
         atom isa RoleBoundary && append!(own_sources,atom.reads)
     end
     count = maximum((atom isa HistorySuffix ? length(atom.actions) : atom isa RecentAction ? 1 : 0
-        for atom in model.condition.atoms);init=0)
+        for p in model.condition.atoms for atom in guard_leaves(p));init=0)
     recent = min(count,length(rec.confirmed_refs))
     tail = @view rec.confirmed_refs[end-recent+1:end]
     return sort!(unique([rec.before_ref; own_sources; tail]))
@@ -595,8 +710,9 @@ relation_condition_key(rule) = semantic_hash([mechanism_key(rule;composing=true)
 function add_condition_support!(knowledge,key,model,ref)
     guard = model.condition
     condition = GuardSearch(guard.atoms,unique([guard.support;ref]),guard.excluded,guard.unresolved,
-        guard.complete,guard.feasible,guard.visited)
-    knowledge.observed_conditions[key] = ActiveMechanism(model.rule,condition,model.counterexamples,
+        guard.complete,guard.feasible,guard.visited,guard.frontier)
+    rule = refine_measurement_scope(model.rule,knowledge.trials)
+    knowledge.observed_conditions[key] = ActiveMechanism(rule,condition,model.counterexamples,
         model.unknown,model.meter_scopes)
 end
 
@@ -611,10 +727,18 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
         source = agenda.producers[observed.producer.key].rule
         key = relation_condition_key(source)
         direct = role_contrasts(source,trial)
-        if !haskey(knowledge.observed_conditions,key) && any(r->r.verdict,direct) &&
+        if !haskey(knowledge.observed_conditions,key) && !(any(r->r.verdict,direct) && any(r->!r.verdict,direct))
+            learned = fit_joint_condition(source,knowledge.trials,limits)
+            if (learned.condition.feasible && !isempty(learned.condition.support)) || !isnothing(learned.condition.frontier)
+                knowledge.observed_conditions[key] = learned
+                push!(revisions,(;producer=observed.producer.key,event=observed.event,previous=nothing,
+                    version=active_id(learned),support=learned.condition.support,excluded=learned.condition.excluded,
+                    atoms=predicate_record.(learned.condition.atoms),status=:proposed))
+            end
+        elseif !haskey(knowledge.observed_conditions,key) && any(r->r.verdict,direct) &&
                 any(r->!r.verdict,direct)
             learned = fit_joint_condition(source,knowledge.trials,limits)
-            if any(atom->atom isa RoleBoundary,learned.condition.atoms)
+            if !isnothing(role_boundary_condition(learned.condition))
                 knowledge.observed_conditions[key] = learned
                 push!(revisions,(;producer=observed.producer.key,event=observed.event,previous=nothing,
                     version=active_id(learned),support=learned.condition.support,excluded=learned.condition.excluded,
@@ -623,11 +747,14 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
         end
     end
     for (key,earlier) in collect(knowledge.observed_conditions)
-        at = findfirst(atom->atom isa RoleBoundary,earlier.condition.atoms)
-        isnothing(at) && continue
+        if !isnothing(earlier.condition.frontier)
+            earlier = fit_joint_condition(earlier.rule,knowledge.trials,limits;frontier=earlier.condition.frontier)
+            knowledge.observed_conditions[key] = earlier
+        end
+        atom = role_boundary_condition(earlier.condition)
+        isnothing(atom) && continue
         rows = role_contrasts(earlier.rule,trial)
         isempty(rows) && continue
-        atom = earlier.condition.atoms[at]
         # Unknown observations are open. A directly observed disagreement
         # with an admissible appearance triggers re-fitting before the next step.
         contradicted = any(rows) do r
@@ -662,7 +789,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
             push!(revised,key)
             fitted = fit_joint_condition(test.rule,knowledge.trials,limits)
             verified = fitted.condition.feasible && ref in fitted.condition.excluded
-            if verified
+            if verified || !isnothing(fitted.condition.frontier)
                 knowledge.observed_conditions[key] = fitted
             else
                 delete!(knowledge.observed_conditions,key)
@@ -784,7 +911,7 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
     base = isnothing(current) ? LibrarySnapshot() : current.snapshot
     corpus = relation_corpus(pairs;previous_signature=isnothing(current) ? nothing : current.bundle["signature"],
         observations=knowledge.observations)
-    isnothing(current) || merge_semantic_signature!(corpus.signature,current.bundle["signature"])
+    isnothing(current) || merge_semantic_signature!(corpus.signature,published_signature(current))
     atomic_json(joinpath(job,"observations.json"),Dict("scope_complete"=>corpus.complete,
         "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
         "dispositions"=>corpus.dispositions, "scope"=>motion_guard_limits(config)))
@@ -885,6 +1012,9 @@ function collect_online_job!(knowledge,config,rec,job,status,publications,progra
     if job.kind == :effect
         publication = collect_effect_learning!(knowledge,config,rec.store,job.prepared,status)
         isnothing(publication) || push!(publications,publication)
+    elseif job.kind == :relation
+        publication = collect_relation_learning!(knowledge,rec.store,job.prepared,status)
+        isnothing(publication) || push!(publications,publication)
     elseif job.kind == :policy
         assessment = collect_policy_learning!(knowledge,rec.store,job.prepared,status;
             available_after=rec.before_ref,live_agenda)
@@ -901,18 +1031,486 @@ function collect_online_job!(knowledge,config,rec,job,status,publications,progra
     end
 end
 
+"""Apply one frozen decision to its confirmed public receipt, including offline replay."""
+Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
+                                        @nospecialize(state),@nospecialize(ticket),config,responses,backends;
+                                        frozen,remaining,elapsed)
+    (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
+        confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,
+        contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
+        measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
+        relation_policy_cursor,attempted_relation_policies,policy_experiment_after,spatial,
+        spatial_origin,visual,consumed_depth) = state
+    (;item,program_selected,program_attempt,relation_policy,decision_record,arbitration,
+        confirmation,certified_repeat,comparison,experiment,intervention,spatial_choice,
+        visual_ticket,relation_proposal,policy_gap,projected,projection_choice,program_note,
+        program_forecast,contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
+        conditional_response,prediction,task) = ticket
+    decision = ticket.decision
+    entry,obs,event = before,before.observation,resulting.event
+    id = event["command_ref"]
+    decision_record["command_id"] == id && decision_record["action"] == event["action"] &&
+        before.event["event_id"] == decision_record["before_ref"] == event["before_ref"] ||
+        error("Frozen decision and confirmed intervention differ")
+    limits = mechanism_limits(config)
+    relation_tasks = !frozen
+    sequence_enabled = !frozen && get(config.learning,"sequences",false)
+    history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
+    synthesis_work = get(something(config.search,Dict()),"synthesis_work_per_receipt",8)
+    program_selected && !isnothing(program_attempt) && push!(program_attempts,program_attempt)
+    if !isnothing(relation_policy)
+        scope = relation_policy.cursor.policy.body["scope"]
+        push!(attempted_relation_policies,(scope,relation_policy.context))
+    end
+    referenced_definitions = get(decision_record,"definition_refs",String[])
+    decision_depth = maximum((knowledge.definition_depths[id] for id in referenced_definitions); init=0)
+    consumed_depth = max(consumed_depth,decision_depth)
+    settle_service!(service,arbitration,event)
+    if !isnothing(confirmation) && isnothing(certified_repeat)
+        persist_effect_confirmation!(store,interrupt_effect_confirmation!(confirmations,"intervening_public_event"))
+        isnothing(effect_comparisons) || (effect_comparisons.pending = nothing)
+    end
+    confirmation_feedback = observe_effect_confirmation!(confirmations,entry,resulting,item.action;
+        selected=certified_repeat,history,
+        controlled_contrast=!isnothing(comparison) && comparison.stage == :one_condition)
+    persist_effect_confirmation!(store,confirmation_feedback)
+    register_evidence_obligation!(store,resulting;frozen)
+    if relation_tasks
+        record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"])
+    end
+    isnothing(experiment) || record_experiment_service!(experiments,store,experiment,event)
+    sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
+    before_regions = knowledge.receipt
+    after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
+    after_groups = last(after_regions.frames).groups
+    effects = observed_effects(entry,resulting;meters=measurement,before_regions,after_regions)
+    intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
+        learn=!frozen,ordinal=count+1)
+    knowledge.observations[effects.event_id] = effects
+    if sequence_enabled
+        push!(sequence_events,resulting)
+    end
+    spatial_feedback = nothing
+    visual_feedback = nothing
+    contact_feedback = nothing
+    visual_observation = nothing
+    site_transitions = NamedTuple[]
+    motion_revision = nothing
+    if !isnothing(spatial)
+        contact_feedback = observe_visual_contact!(visual,spatial,entry,resulting;learn=!frozen)
+        if obs.levels_completed == resulting.observation.levels_completed
+            spatial_feedback = observe_spatial!(spatial,entry,resulting,effects)
+            site_transitions = update_contact_sites!(visual,spatial,resulting)
+            visual_observation = observe_visual!(visual,spatial,entry,resulting,spatial_feedback,effects)
+            if !isnothing(spatial_feedback)
+                origin = locate_role(sample.before,spatial)
+                key = (origin,item.action["id"])
+                if haskey(spatial.conditions,key)
+                    evidence = motion_evidence(spatial,origin,item.action["id"],sample.before,last(history);current=true)
+                    motion_revision = (origin,action=item.action["id"],status=evidence.status,
+                        reads=evidence.reads,variables=sort!(collect(keys(spatial.conditions[key]));by=repr))
+                end
+            end
+            pose = get(something(spatial_choice,(;)),:pose,nothing)
+            region_probe = get(something(spatial_choice,(;)),:region_probe,nothing)
+            if !isnothing(pose)
+                verdict = if isnothing(spatial_feedback)
+                    "unknown"
+                else
+                    agreement = spatial_feedback.continuable && spatial_feedback.after == spatial_choice.destination &&
+                        spatial_feedback.orientation_before == pose.before &&
+                        spatial_feedback.orientation_after == pose.after
+                    agreement ? "supported" : "refuted"
+                end
+                visual_feedback = (contract="observed_role_orientation",expected=pose,verdict)
+            elseif !isnothing(region_probe) && spatial_choice.destination == region_probe.point
+                verdict = isnothing(spatial_feedback) ? "unknown" :
+                    spatial_feedback.after == region_probe.point ? "supported" : "refuted"
+                visual_feedback = (contract="observed_region_overlap",expected=region_probe,verdict)
+            elseif !isnothing(visual.field) && !isnothing(get(something(spatial_choice,(;)),:expected,nothing))
+                actual = visual_value(last(resulting.observation.frames),visual.field)
+                if isnothing(spatial_feedback) || isnothing(actual)
+                    visual_feedback = (actual=actual,verdict="unknown")
+                else
+                    agreement = spatial_feedback.after == spatial_choice.destination &&
+                        actual == spatial_choice.expected
+                    visual_feedback = (actual=actual,point=spatial_feedback.after,
+                        verdict=agreement ? "supported" : "refuted")
+                end
+            end
+            settle_visual_plan!(visual,visual_ticket,spatial_choice,resulting.observation,spatial_feedback,visual_feedback)
+        else
+            begin_visual_level!(visual,spatial)
+            spatial = rebind_spatial(spatial,last(resulting.observation.frames),effects.event_id)
+            spatial_origin = relation_context(resulting.observation)
+        end
+    end
+    query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;learn=!frozen)
+    assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
+        measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
+            effects,groups=after_groups)
+    relation_feedback = if relation_tasks
+        observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
+            relation_proposal;groups=decision.groups,after_groups,after_regions,
+            confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
+        expanded = expand_transition_frontier!(relations.transitions,synthesis_work)
+        if !isnothing(expanded)
+            atomic_json(store_path(store,"learning","synthesis",effects.event_id * ".json"),
+                (;event=effects.event_id,cursor=relations.transitions.cursor,expanded...))
+        end
+        finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
+        if !isnothing(exploration_frontier)
+            refined = frontier_observe!(exploration_frontier,relations)
+            if !isnothing(refined)
+                observation = merge(observation,(history_refinement=refined,))
+                if refined.status=="refined"
+                    samples = [(;event=relation_ref(row),cell=public_history_cell(relations,row.context,row.preceding))
+                        for row in relations.samples if relation_ref(row) in refined.evidence]
+                    proof = bind_confirmation_history!(confirmations,first(samples).cell.definition,
+                        [(;s.event,cell=content_hash(JSON.json(s.cell.value))) for s in samples])
+                    for h in proof
+                        persist_effect_confirmation!(store,effect_confirmation_record(confirmations.groups[h.origin]))
+                    end
+                    observation = merge(observation,(confirmation_history=proof,))
+                end
+            end
+            route = confirm_frontier_route!(exploration_frontier,relations,relation_proposal)
+            isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
+        end
+        observation
+    end
+    policy_conflicts = relation_tasks && !frozen ? invalidate_policy_reads!(knowledge,relations) : NamedTuple[]
+    if !isnothing(policy_gap) && policy_gap.truth == :disproven
+        relation_policy_cursor = nothing
+    end
+    if relation_tasks && haskey(backends,"circuit_python")
+        refinement = get(relation_feedback,:history_refinement,nothing)
+        batch = config.learning["batch_confirmed_events"]
+        worker = backends["circuit_python"]
+        observe_response!(responses,relations;refinement,declarations=get(item,:forecasts,()),checks=query_checks)
+        request_history_model!(responses,worker,relations,event["event_id"],batch;priority=!isnothing(refinement))
+        request_response_model!(responses,worker,relations,event["event_id"],batch;
+            policy=get(config.learning,"circuit_policy",nothing))
+    end
+    policy_experiment_after = nothing
+    relation_policy_feedback = if !isnothing(relation_policy)
+        feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting)
+        relation_policy_cursor = feedback.cursor
+        policy_experiment_after = feedback.experiment_after
+        (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
+            definition=relation_policy.cursor.policy.definition)
+    end
+    if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
+        relation_policy_cursor = nothing
+    end
+    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id)
+    if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
+        definitions = Set(policy_note["definitions"])
+        open = get(program_frontier,policy_note["origin"],nothing)
+        if !isnothing(open) && !isnothing(open.binding_gap)
+            sample.event_id in open.binding_gap.observations || push!(open.binding_gap.observations,sample.event_id)
+        end
+        policy_note["observation_receipt"] = (;event=sample.event_id,action=item.action,
+            judgments=filter(q->q.definition in definitions,query_checks),
+            selections=[effect_record(e) for e in effects.effects if e.family == :selection && local_output_observed(effects,e)])
+    end
+    abstraction_feedback = observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
+        sample.event_id,obs,resulting.observation,history)
+    projection_feedback = if !isnothing(projected)
+        local_feedback = projection_choice === item.chosen ? assessment :
+            measure_joint((model=projection_choice.model.rule,fragments=projection_choice.fragments),sample.after;
+                effects,groups=after_groups)
+        check_projection!(knowledge.projections,projected,sample.before,sample.after,effects,
+            local_feedback,limits.history_lengths;frozen)
+    end
+    settled_cursor = program_selected ? program_cursor : nothing
+    if program_selected
+        use_scope = program_note["use_scope"]
+        program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups) : assessment
+        settled = program_receipt!(program_cursor,item,program_assessment,effects)
+        program_note["query_judgments"] = settled.checks
+        response = settled.response
+        if !isnothing(program_cursor.repair) && response in ("advance","completed")
+            repaired = program_cursor.repair
+            program_note["repaired_interface"] = repaired
+            previous = program_refutations[repaired.scope]
+            program_refutations[repaired.scope] = (;previous.event,previous.queries,repaired_event=sample.event_id)
+            program_cursor.repair = nothing
+        end
+        suffix_valid = true
+        if !isnothing(program_forecast) && !isnothing(projection_feedback) && !projection_feedback.matching
+            # Refute just this full-frame continuation. A local step can
+            # have delivered every interface value it promised.
+            program_note["projection_feedback"] = "goal_projection_refuted"
+            suffix_valid = false
+        end
+        if response in ("advance","completed") && !isnothing(program_forecast) && length(program_forecast.path) == 1
+            here = last(resulting.observation.frames)
+            context = [history;item.action["id"]]
+            achieved = if hasproperty(program_forecast,:public_goal) && isnothing(program_forecast.continuation)
+                goal_truth(program_forecast.public_goal,here,context) == proven
+            elseif hasproperty(program_forecast,:contact_target)
+                !isnothing(planned_contact_step(contact_domain,program_forecast.contact_target,
+                    resulting.observation,sample.event_id))
+            elseif !isnothing(program_forecast.role)
+                locate_role(here,program_forecast.role) == program_forecast.target
+            else
+                suffix_valid && here == last(program_forecast.path).frame
+            end
+            program_note["preparation_established"] = achieved
+            program_note["public_outcome"] = resulting.observation.levels_completed > obs.levels_completed ||
+                resulting.observation.state == "WIN"
+            if achieved
+                response = "completed"
+                program_note["terminated_at_goal"] = true
+                contact_pending = get(program_forecast,:contact_target,nothing)
+            else
+                suffix_valid = false
+            end
+        end
+        if response in ("advance","completed") && !suffix_valid && !get(program_note,"preparation_established",false)
+            program_note["local_feedback"] = response
+            response = "goal_projection_refuted"
+        end
+        program_note["feedback"] = response
+        if response != "advance"
+            if response == "effect_refuted"
+                queries = sort!([c.query for c in settled.checks if c.result == "refuted"])
+                program_refutations[use_scope] = (;event=sample.event_id,queries)
+                gap = reopen_program_interface!(program_cursor,obs,settled,use_scope;programs=knowledge.programs)
+                if !isnothing(gap)
+                    program_note["interface_revision"] = gap
+                    if gap.scope == use_scope
+                        program_refutations[use_scope] = (;event=sample.event_id,queries,suspended=program_cursor)
+                    else
+                        program_refutations[use_scope] = (;event=sample.event_id,queries,revision_scope=gap.scope)
+                    end
+                end
+            elseif response in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved")
+                program_note["observation_obligation"] = (;scope=use_scope,event=sample.event_id,reason=response,
+                    queries=[c.query for c in settled.checks if c.result != "supported" || c.binding != :observed])
+                isnothing(program_attempt) || delete!(program_attempts,program_attempt)
+            end
+            program_note["withdrawn_suffix"] = response == "completed" ? Int[] :
+                collect(settled.step+1:length(program_cursor.program.steps))
+            if response == "effect_refuted"
+                delete!(program_frontier,program_execution_ref(program_cursor))
+            else
+                remember_program_prefix!(program_frontier,program_cursor)
+            end
+            isnothing(program_cursor.repair) && (program_cursor = nothing)
+        else
+            remember_program_prefix!(program_frontier,program_cursor)
+        end
+    end
+    program_interruptions = transport_program_frontier!(program_frontier,settled_cursor,effects,after_groups;frame=sample.after)
+    if !isnothing(program_cursor) && any(r->r.origin == program_execution_ref(program_cursor),program_interruptions)
+        program_cursor = nothing
+    end
+    transported = Base.IdSet()
+    for prior in values(program_refutations)
+        hasproperty(prior,:suspended) || continue
+        suspended = prior.suspended
+        suspended in transported && continue
+        push!(transported,suspended)
+        (!isnothing(suspended.repair) && suspended.repair.event != sample.event_id && isnothing(suspended.binding_gap)) || continue
+        transport = transport_program_outputs!(suspended,effects,after_groups;frame=sample.after)
+        if transport == :unresolved
+            suspended.binding_gap = (event=sample.event_id,step=suspended.next_step,observations=String[])
+            suspended.repair = merge(suspended.repair,(binding=:unresolved,binding_event=sample.event_id))
+        end
+    end
+    if !isnothing(plan)
+        if !isempty(assessment.assessments) && all(==("supported"),values(assessment.assessments))
+            continuation = plan
+        else
+            policy_note["feedback"] = "withdrawn_after_feedback"
+        end
+    end
+    if !isnothing(goal_cursor)
+        feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment)
+        policy_note["feedback"] = feedback.status
+        if !isnothing(feedback.invalidation)
+            feedback.invalidation["event_ref"] = sample.event_id
+            policy_note["invalidation"] = feedback.invalidation
+        end
+        goal_pending = feedback.next
+    end
+    level_changed = obs.levels_completed != resulting.observation.levels_completed
+    level_changed && (contact_pending = nothing)
+    if level_changed
+        program_cursor = nothing
+        close_program_context!(program_frontier,program_refutations,sample.event_id)
+    end
+    new_scene = trial_domain(obs) != trial_domain(resulting.observation)
+    old = if frozen
+        Dict()
+    elseif new_scene
+        previous = Dict(m.rule.id=>m for m in knowledge.active)
+        # A scene transition is evidence for a public outcome. Its local
+        # geometry has a separate domain and cannot train either scene's rule.
+        boundary = (:transition,trial_domain(obs),trial_domain(resulting.observation))
+        push!(get!(Vector{PublicTrial},knowledge.trial_archive,boundary),PublicTrial(sample,item.action,effects))
+        activate_trial_domain!(knowledge,resulting.observation,limits)
+        previous
+    else
+        archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits)
+    end
+    observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
+        revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
+    !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
+    frozen || persist_relation_certificates!(store,
+        Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))))
+    revisions = []
+    for model in knowledge.active
+        prior = get(old,model.rule.id,nothing)
+        isnothing(prior) && continue
+        active_id(prior) != active_id(model) || continue
+        push!(revisions,Dict("withdrawn"=>active_id(prior),"replacement"=>active_id(model),
+            "restored"=>!prior.condition.feasible && model.condition.feasible,
+            "event_ref"=>sample.event_id,"counterexamples"=>model.counterexamples,
+            "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
+    end
+    monitored_policy = isnothing(pending_policy) ? policy_task : merge(pending_policy,(recheck=false,))
+    policy_result = policy_task_feedback(monitored_policy,contact_feedback,entry,resulting,site_transitions,visual)
+    if !isnothing(policy_result) && policy_result.result == :awaiting_visible_result
+        pending_policy = policy_task
+    elseif !isnothing(pending_policy) && policy_result.result == :continue &&
+            !haskey(visual.site_entries,pending_policy.site)
+        policy_result = merge(policy_result,(result=:invalidated_variant,))
+    end
+    if !isnothing(policy_result) && policy_result.result in (:refuted_branch,:invalidated_variant)
+        if policy_result.result == :refuted_branch
+            policy_refutations[monitored_policy.use_scope] = effects.event_id
+        end
+        if !isnothing(contact_feedback) && contact_feedback.outcome == :blocked
+            policy_counterexample = (definition=monitored_policy.definition,
+                event=contact_feedback.event,origin=contact_feedback.origin,action=contact_feedback.action,
+                site=contact_feedback.point)
+        end
+    end
+    if !isnothing(policy_result) && policy_result.result ∉ (:awaiting_visible_result,:continue)
+        pending_policy = nothing
+    end
+    comparison_feedback = if !isnothing(effect_comparisons)
+        settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining,
+            context=comparison_context,conditional=conditional_response,
+            allow_seed=!(!isnothing(certified_repeat) && isnothing(comparison)),
+            confirmation_done=!isnothing(confirmation_feedback) && confirmation_feedback.status == "completed",
+            local_checks=comparison_local_checks(relation_proposal,relation_feedback))
+    end
+    if !isnothing(effect_comparisons) && !isnothing(confirmation_feedback) &&
+            confirmation_feedback.status != "pending" && confirmation_feedback.remaining > 0
+        effect_comparisons.pending = nothing
+    end
+    atomic_json(store_path(store,"checks",id * ".json"),
+        Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
+            "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
+            "read_events"=>isnothing(prediction) ? [sample.before_id] : prediction.payload["event_reads"],
+            "expected"=>isnothing(item.chosen) ? Dict() : item.chosen.expected,
+            "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,
+            "effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
+            "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment;checks=query_checks,
+                service=arbitration,confirmation=confirmation_feedback,public_input=obs,history,
+                frames=length(resulting.observation.frames),program=program_note),
+            "policy"=>policy_note,"program"=>program_note,"projection"=>projection_feedback,
+            "task_feedback"=>advancement_feedback(task,entry,resulting,contact_feedback),
+            "intervention_feedback"=>intervention_feedback,
+            "repeat_confirmation"=>confirmation_feedback,
+            "effect_comparison"=>comparison_feedback,
+            "public_relation_feedback"=>relation_feedback,
+            "observed_condition_revisions"=>observed_condition_revisions,
+            "relation_policy_feedback"=>relation_policy_feedback,"relation_policy_invalidations"=>policy_conflicts,
+            "learned_policy_feedback"=>policy_result,"program_interruptions"=>program_interruptions,
+            "spatial_feedback"=>spatial_feedback,
+            "visual_feedback"=>visual_feedback,"contact_feedback"=>contact_feedback,
+            "site_transitions"=>site_transitions,
+            "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
+            "visual_observation"=>visual_observation,"motion_revision"=>motion_revision))
+    publish_receipt_regions!(knowledge,store,resulting,after_regions)
+    attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
+    push!(history,item.action["id"])
+    frozen || push!(pairs,(entry,resulting))
+    entry = resulting
+    count += 1
+    policy_needs_review |= !isnothing(contact_feedback) || !isempty(site_transitions)
+    return (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
+        pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
+        spatial_origin,consumed_depth)
+end
+
+Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry,
+        @nospecialize(state),@nospecialize(ticket),config;frozen)
+    (;effect_comparisons,sequence_events,continuation,goal_pending,program_cursor,contact_pending,
+        pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
+        measurement,attempts,program_attempts,program_frontier,program_refutations,intervention_memory,visual,relations,
+        exploration_frontier,knowledge) = state
+    event,obs = reset_entry.event,entry.observation
+    ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
+        error("Reset settlement lost its public predecessor")
+    (;failed,retry) = ticket
+    limits = mechanism_limits(config)
+    sequence_enabled = !frozen && get(config.learning,"sequences",false)
+    isnothing(effect_comparisons) || (effect_comparisons = EffectComparisons())
+    register_evidence_obligation!(store,reset_entry;frozen)
+    reset_regions = receipt_regions(reset_entry;previous=entry,previous_regions=knowledge.receipt)
+    frozen || activate_trial_domain!(knowledge,reset_entry.observation,limits)
+    entry = reset_entry
+    sequence_enabled && push!(sequence_events,entry)
+    continuation = nothing
+    goal_pending = nothing
+    program_cursor = nothing
+    contact_pending = nothing
+    pending_policy = nothing
+    policy_counterexample = nothing
+    relation_policy_cursor = nothing
+    policy_experiment_after = nothing
+    close_program_context!(program_frontier,program_refutations,event["event_id"])
+    fresh_binding = failed || reset_entry.observation.levels_completed != obs.levels_completed
+    reset_context = relation_context(reset_entry.observation)
+    if fresh_binding
+        if !isnothing(spatial)
+            begin_visual_level!(visual,spatial)
+            retain_motion = reset_entry.observation.state == "NOT_FINISHED" && reset_context == spatial_origin
+            spatial = rebind_spatial(spatial,last(reset_entry.observation.frames),event["event_id"];retain_motion)
+        end
+        measurement = MeterContext()
+        empty!(attempts)
+        empty!(program_attempts)
+        rebind_interventions!(intervention_memory)
+    else
+        isnothing(visual) || begin_visual_attempt!(visual)
+        intervention_memory.prior_observation = nothing
+    end
+    spatial_origin = reset_context
+    begin_relation_attempt!(relations,retry;observation=reset_entry.observation)
+    isnothing(exploration_frontier) || (exploration_frontier.route = nothing)
+    atomic_json(store_path(store,"attempts",event["command_ref"] * ".json"),(;
+        event=event["event_id"],prior=event["before_ref"],attempt=relations.attempt,revision=relations.restart,
+        previous_level=obs.levels_completed,level=reset_entry.observation.levels_completed,
+        full_reset=reset_entry.observation.full_reset,session=reset_entry.observation.guid,rebound=fresh_binding,
+        spatial_role_rebound=fresh_binding && !isnothing(spatial) && !isempty(spatial.role),
+        spatial_offset_hypotheses=fresh_binding && !isnothing(spatial) ? length(spatial.offsets) : 0))
+    publish_receipt_regions!(knowledge,store,reset_entry,reset_regions)
+    history = [0]
+
+    return (;entry,history,effect_comparisons,continuation,goal_pending,program_cursor,contact_pending,pending_policy,
+        policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,measurement)
+end
+
 function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}())
     attempts = Dict{Tuple{Int,Int,Int},Int}()
     history = [0]
     pairs = []
     experiments = ExperimentSchedule()
+    service = ServiceRound()
     intervention_memory = InterventionMemory()
     relations = RelationAgenda()
     confirmations = start_effect_confirmations!(rec.store)
     effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
-    exploration_frontier = isnothing(rec.limit) ? PublicFrontier(history_widths) : nothing
+    exploration_frontier = PublicFrontier(history_widths)
     responses = ResponseLearning()
     factor_role_memo = Dict{Tuple,NamedTuple}()
     role_backend = isnothing(config.learning) ? :native : Symbol(get(config.learning,"competing_role_backend","native"))
@@ -923,7 +1521,8 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     contact_pending = nothing
     program_cursor = nothing
     program_attempts = Set{Tuple{String,String,String}}()
-    refuted_steps = Set{String}()
+    program_frontier = Dict{String,ProgramCursor}()
+    program_refutations = Dict{String,NamedTuple}()
     inflight = nothing
     sequence_enabled = !frozen && get(config.learning,"sequences",false)
     sequence_events = sequence_enabled ? Any[entry] : Any[]
@@ -933,7 +1532,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     completed_cohorts = Set{String}()
     submitted_policies = Set{String}()
     policy_needs_review = false
-    blocked_policies = Set{String}()
+    policy_refutations = Dict{String,String}()
     pending_policy = nothing
     policy_counterexample = nothing
     relation_policy_cursor = nothing
@@ -949,7 +1548,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     spatial = !isnothing(config.planning) && get(config.planning,"autonomous",false) ? SpatialLearning() : nothing
     spatial_origin = isnothing(spatial) ? nothing : relation_context(rec.observation)
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
-    relation_tasks = !frozen && !isnothing(visual) && relation_goals
+    relation_tasks = !frozen
     goal = composing ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     frozen || activate_trial_domain!(knowledge,rec.observation,limits)
@@ -958,7 +1557,23 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     register_evidence_obligation!(rec.store,entry;frozen)
-    relation_tasks && publish_receipt_regions!(knowledge,rec.store,entry)
+    publish_receipt_regions!(knowledge,rec.store,entry)
+    build = cognitive_build(rec.store,config)
+    current_state() = (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
+        confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,
+        contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
+        measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
+        relation_policy_cursor,attempted_relation_policies,policy_experiment_after,spatial,
+        spatial_origin,visual,consumed_depth)
+    current_jobs() = (;publications,submitted_programs,completed_cohorts,submitted_policies,
+        last_sequence_check,last_relation_policy_check,last_job,program_jobs,
+        inflight=isnothing(inflight) ? nothing : basename(inflight.job),
+        pending_synthesis=!isnothing(pending_synthesis))
+    function checkpoint(entry,ticket=nothing)
+        checkpoint_cognition!(rec.store,entry.event,(;run=(;state=current_state(),jobs=current_jobs(),ticket)),
+            build;response_refs=response_artifact_refs(responses))
+    end
+    checkpoint(entry)
     ready_at = time_ns()
     while public_budget_available(rec) && !rec.frozen
         if !isnothing(inflight) && isfile(joinpath(inflight.job,"worker-status.json"))
@@ -974,7 +1589,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         decision_started = time_ns()
         obs = rec.observation
         confirmation_origin = confirmations.pending
-        confirmation = repeat_confirmation_candidate!(confirmations,obs,rec.before_ref)
+        close_confirmation_boundary!(confirmations,obs,rec.before_ref)
+        live_history = isnothing(confirmations.pending) && any(g->!isnothing(g.history_test) && !isnothing(g.revisit),
+            values(confirmations.groups)) ? public_history_cell(relations,relation_context(obs),relations.previous) : nothing
+        confirmation = repeat_confirmation_candidate!(confirmations,obs,rec.before_ref;history_cell=live_history)
         persist_pending_confirmation!(rec.store,confirmations,confirmation_origin)
         if !isnothing(confirmation_origin) && isnothing(confirmation) && !isnothing(effect_comparisons)
             effect_comparisons.pending = nothing
@@ -985,56 +1603,20 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         failed = obs.state == "GAME_OVER"
         retry = failed && relation_tasks ? failure_retry!(relations;frontier=exploration_frontier) : nothing
         failed && isnothing(retry) && break
-        exhausted = !isnothing(visual) && !isnothing(visual.resource) &&
-            read_meter(last(obs.frames),visual.resource) == 0
+        exhausted = !isnothing(visual) && visual_exhaustion_proven(visual,obs)
         if failed || (exhausted && isnothing(confirmation))
             failed || may_retry_visual_attempt!(visual,spatial,obs.levels_completed) || break
             persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,"public_reset"))
+            ticket = (;kind=:reset,before=entry.event["event_id"],failed,retry)
+            checkpoint(entry,ticket)
             reset = reset!(rec,obs.game_id)
             reset["completion"] == "confirmed" || break
             event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
             reset_entry = (;event,observation=rec.observation)
-            isnothing(effect_comparisons) || (effect_comparisons = EffectComparisons())
-            register_evidence_obligation!(rec.store,reset_entry;frozen)
-            reset_regions = relation_tasks ? receipt_regions(reset_entry;previous=entry,previous_regions=knowledge.receipt) : nothing
-            frozen || activate_trial_domain!(knowledge,rec.observation,limits)
-            entry = reset_entry
-            sequence_enabled && push!(sequence_events,entry)
-            continuation = nothing
-            goal_pending = nothing
-            program_cursor = nothing
-            contact_pending = nothing
-            pending_policy = nothing
-            policy_counterexample = nothing
-            relation_policy_cursor = nothing
-            policy_experiment_after = nothing
-            fresh_binding = failed || rec.observation.levels_completed != obs.levels_completed
-            reset_context = relation_context(rec.observation)
-            if fresh_binding
-                begin_visual_level!(visual,spatial)
-                retain_motion = rec.observation.state == "NOT_FINISHED" && reset_context == spatial_origin
-                spatial = rebind_spatial(spatial,last(rec.observation.frames),rec.before_ref;retain_motion)
-                measurement = MeterContext()
-                empty!(attempts)
-                empty!(program_attempts)
-                empty!(refuted_steps)
-                empty!(blocked_policies)
-                rebind_interventions!(intervention_memory)
-            else
-                begin_visual_attempt!(visual)
-                intervention_memory.prior_observation = nothing
-            end
-            spatial_origin = reset_context
-            begin_relation_attempt!(relations,retry;observation=rec.observation)
-            isnothing(exploration_frontier) || (exploration_frontier.route = nothing)
-            atomic_json(store_path(rec.store,"attempts",reset["command_id"] * ".json"),(;
-                event=rec.before_ref,prior=event["before_ref"],attempt=relations.attempt,revision=relations.restart,
-                previous_level=obs.levels_completed,level=rec.observation.levels_completed,
-                full_reset=rec.observation.full_reset,session=rec.observation.guid,rebound=fresh_binding,
-                spatial_role_rebound=fresh_binding && !isempty(spatial.role),
-                spatial_offset_hypotheses=fresh_binding ? length(spatial.offsets) : 0))
-            isnothing(reset_regions) || publish_receipt_regions!(knowledge,rec.store,reset_entry,reset_regions)
-            history = [0]
+            settled = settle_cognitive_reset!(rec.store,entry,reset_entry,current_state(),ticket,config;frozen)
+            (;entry,history,effect_comparisons,continuation,goal_pending,program_cursor,contact_pending,pending_policy,
+        policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,measurement) = settled
+            checkpoint(entry)
             ready_at = time_ns()
             continue
         end
@@ -1044,7 +1626,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         isnothing(confirmation) && !isnothing(goal) && goal_truth(goal,last(obs.frames)) == proven && break
         programs_pending = !isempty(knowledge.programs)
         object_probes = !isnothing(visual) && !composing && 6 in obs.available_actions
-        relation_tasks && knowledge.receipt.event != rec.before_ref &&
+        knowledge.receipt.event != rec.before_ref &&
             error("Decision would consume a different grounded receipt")
         ranking_started = time_ns()
         competition = (worker=get(backends,"factor_kernel",nothing),memo=factor_role_memo,
@@ -1062,7 +1644,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         item = first(decision.ranked)
         policy_note = nothing
         goal_cursor = nothing
-        if composing && isnothing(confirmation)
+        if composing
             selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;meters)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
@@ -1073,7 +1655,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             goal_cursor = selection.cursor
             policy_note = selection.note
             goal_pending = nothing
-        elseif isnothing(confirmation) && !isnothing(continuation)
+        elseif !isnothing(continuation)
             restored = recheck_condition_plan(knowledge,continuation,decision.ranked)
             policy_note = Dict("operation"=>"revalidate_suffix","status"=>restored.status,
                 "parent_command"=>continuation.command,"action"=>continuation.target.action)
@@ -1085,27 +1667,40 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         learned_goal = if relation_goals && !isnothing(visual)
             learned_advancement(visual,obs.action["id"],rec.before_ref)
         end
-        selected_policy = isnothing(confirmation) && isnothing(pending_policy) ? active_policy(knowledge.policies,learned_goal) : nothing
-        if !isnothing(selected_policy) && selected_policy.policy.definition in blocked_policies
-            selected_policy = nothing
+        selected_policy = isnothing(pending_policy) ? active_policy(knowledge.policies,learned_goal) : nothing
+        policy_scope = if !isnothing(selected_policy)
+            semantic_hash([selected_policy.policy.definition,selected_policy.policy.publication,
+                learned_goal.model,relation_context(obs),last(history,min(length(history),maximum(history_widths))),
+                sort!(collect(learned_goal.targets))])
         end
-        spatial_choice = if isnothing(confirmation) && !isnothing(spatial)
-            planned = autonomous_visual_plan(visual,spatial,obs,decision,rec.before_ref;
-                goal=learned_goal,relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,
-                refuted=policy_counterexample)
-            isnothing(planned) ? spatial_experiment(spatial,obs,decision;regions=knowledge.receipt) : planned
+        haskey(policy_refutations,something(policy_scope,"")) && (selected_policy = nothing)
+        visual_ticket = if !isnothing(spatial)
+            refresh_visual_facts!(visual,spatial,obs,rec.before_ref)
+            peek_visual_plan(visual,spatial,obs,decision,rec.before_ref;goal=learned_goal,
+                relationship=isnothing(selected_policy) ? nothing : selected_policy.relation,refuted=policy_counterexample)
+        end
+        spatial_choice = if !isnothing(visual_ticket)
+            isnothing(visual_ticket.proposal) ? spatial_experiment(spatial,obs,decision;regions=knowledge.receipt) :
+                visual_ticket.proposal
         end
         spatial_baseline = spatial_choice
         baseline_action = isnothing(spatial_choice) ? item.action : Dict("id"=>spatial_choice.id)
         continuing_contact = false
-        contact_domain = if isnothing(confirmation) && relation_goals && !isnothing(spatial) && programs_pending
+        contact_domain = if relation_goals && !isnothing(spatial)
             contact_goal_domain(visual,spatial,obs)
         end
-        if isnothing(confirmation) && !isnothing(contact_pending)
+        shared_goals = relation_tasks ?
+            public_preparations(relations,obs,learned_goal,contact_domain) : PublicPreparation[]
+        remaining = remaining_public_actions(rec)
+        goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
+            coordinates,meters,remaining)
+        if composing && !isnothing(get(selection,:distinction,nothing))
+            push!(goal_offers,selection.distinction)
+        end
+        if !isnothing(contact_pending)
             verified_contact = planned_contact_step(contact_domain,contact_pending,obs,rec.before_ref)
             if !isnothing(verified_contact)
                 spatial_choice = verified_contact
-                visual.continuation = nothing
                 continuing_contact = true
             end
             contact_pending = nothing
@@ -1113,118 +1708,153 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         programs_started = time_ns()
         program_note = nothing
         program_forecast = nothing
-        previous_program = program_cursor
         program_attempt = nothing
-        if programs_pending && isnothing(confirmation)
-            constrained = composing || !isnothing(spatial)
-            remaining = remaining_public_actions(rec)
-            primitive_limit = isnothing(goal_cursor) ? remaining :
-                length(projected_trace(goal_cursor))
-            contact_limit = if isnothing(contact_domain) || isnothing(spatial_choice) ||
-                    isnothing(visual.continuation) || spatial_choice.reason != "learned_visual_contact"
-                0
-            else
-                1 + length(visual.continuation.steps)
-            end
-            needs = relation_goals && !isnothing(goal) ?
-                goal_producer_needs(knowledge,goal,obs,history,coordinates,meters) : []
-            function eligible(cursor)
-                next = current_program_step(cursor,decision)
-                isnothing(next) && return nothing
-                constrained || return (;next,forecast=nothing)
-                forecast = if relation_goals && !isnothing(goal)
-                    program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,
-                        primitive_limit,needs)
-                elseif contact_limit > 1
-                    program_prepares_contact(knowledge,contact_domain,obs,history,cursor,coordinates,meters,
-                        min(primitive_limit,contact_limit),rec.before_ref,spatial_choice.contact)
+        program_offers = NamedTuple[]
+        if programs_pending
+            goals = isnothing(goal) ? shared_goals : [goal;shared_goals]
+            goals_and_needs = [(;goal=g,needs=goal_producer_needs(knowledge,g,obs,history,coordinates,meters)) for g in goals]
+            needs = [n for g in goals_and_needs for n in g.needs]
+            state = semantic_hash([obs.levels_completed,frame_key(last(obs.frames)),obs.available_actions,
+                last(history,min(length(history),maximum(history_widths)))])
+            function offer(cursor,forecast,first_item;experimental=false)
+                next = isnothing(forecast) ? first_item : first(forecast.path).item
+                scope = program_use_scope(cursor,next,obs,history,maximum(history_widths))
+                haskey(program_refutations,scope) && return
+                p = cursor.program
+                revision = isnothing(next.projection_contract) ? active_id(program_choice(next).model) : next.projection_contract.version
+                contract = semantic_hash([p.definition,p.publication,cursor.next_step,scope])
+                key = (contract,state,revision)
+                cursor.next_step == 1 && key in program_attempts && return
+                note = Dict{String,Any}("definition"=>p.definition,"publication"=>p.publication,"depth"=>p.depth,
+                    "index"=>cursor.next_step,"length"=>length(p.steps),"training_events"=>p.sources,
+                    "available_after"=>p.available_after,"ordinary_action"=>first(decision.ranked).action,
+                    "baseline_action"=>baseline_action,"use_scope"=>scope,
+                    "purpose"=>experimental ? "test_program_interface" : "execute_program")
+                if !isnothing(forecast)
+                    note["goal"] = goal_program_record(forecast)
+                    note["relation_contract"] = program_relation_contract(p,forecast)
                 end
-                if isnothing(forecast)
-                    forecast = goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,
-                        visual,spatial_choice,primitive_limit,goal_cursor)
-                end
-                isnothing(forecast) && return nothing
-                return (;next=first(forecast.path).item,forecast)
+                push!(program_offers,(item=next,note=note,cursor=cursor,forecast=forecast,attempt=key))
             end
-            selected_program = nothing
-            if isnothing(program_cursor)
-                state = content_hash(JSON.json([obs.levels_completed,last(obs.frames),obs.available_actions]))
-                considered = Set{String}()
-                for program in programs_for_relations(knowledge,needs)
-                    constrained || length(program.steps) <= remaining || continue
-                    any(step->program_step_key(step) in refuted_steps,program.steps) && continue
-                    if contact_limit <= 1 && !isnothing(spatial_choice) &&
-                            first(program.steps)["action"]["id"] != spatial_choice.id
+            cursors = isnothing(program_cursor) ? ProgramCursor[] : [program_cursor]
+            for c in values(program_frontier)
+                any(==(c),cursors) || push!(cursors,c)
+            end
+            for prior in values(program_refutations)
+                hasproperty(prior,:suspended) || continue
+                open = prior.suspended
+                isnothing(open.repair) && continue
+                any(c->!isnothing(c.repair) && c.repair.scope == open.repair.scope,cursors) ||
+                    push!(cursors,open)
+            end
+            for p in programs_for_relations(knowledge,needs)
+                !isnothing(program_cursor) && p === program_cursor.program && continue
+                push!(cursors,ProgramCursor(p,1,Any[]))
+            end
+            for cursor in cursors
+                if !isnothing(cursor.binding_gap)
+                    append!(goal_offers,program_binding_offers(cursor,decision))
+                    continue
+                end
+                if !isnothing(cursor.repair)
+                    append!(goal_offers,program_repair_offers(cursor,relations,knowledge,obs,history,decision,
+                        coordinates,meters,remaining))
+                    # Some rival prerequisites may now hold while others
+                    # still need preparation. Both experiments stay visible.
+                    if !program_repair_ready(cursor,last(obs.frames))
+                        isempty(cursor.repair.conditions) && append!(goal_offers,program_binding_offers(cursor,decision))
                         continue
                     end
-                    contract = semantic_hash([program.definition,program_step_key.(program.steps),program.shared])
-                    contract in considered && continue
-                    push!(considered,contract)
-                    cursor = ProgramCursor(program,1,Any[])
-                    candidate = eligible(cursor)
-                    isnothing(candidate) && continue
-                    projected = candidate.next.projection_contract
-                    revision = isnothing(projected) ? active_id(candidate.next.chosen.model) : projected.version
-                    key = (contract,state,revision)
-                    key in program_attempts && continue
-                    program_attempt = key
-                    program_cursor = cursor
-                    selected_program = candidate
-                    break
                 end
-            else
-                selected_program = eligible(program_cursor)
-            end
-            if !isnothing(program_cursor)
-                definition = program_cursor.program
-                program_note = Dict("definition"=>definition.definition,"publication"=>definition.publication,
-                    "depth"=>definition.depth,"index"=>program_cursor.next_step,
-                    "length"=>length(definition.steps),"training_events"=>definition.sources,
-                    "available_after"=>definition.available_after,
-                    "ordinary_action"=>first(decision.ranked).action,"baseline_action"=>baseline_action)
-                if isnothing(selected_program)
-                    program_note["feedback"] = "withdrawn_before_unproved_step"
-                    program_note["withdrawn_suffix"] = collect(program_cursor.next_step:length(definition.steps))
-                    program_cursor = nothing
-                else
-                    item = selected_program.next
-                    program_forecast = selected_program.forecast
-                    if !isnothing(program_forecast)
-                        program_note["goal"] = goal_program_record(program_forecast)
-                        program_note["relation_contract"] =
-                            program_relation_contract(program_cursor.program,program_forecast)
+                next = current_program_step(cursor,decision)
+                if isnothing(next)
+                    probe = program_interface_probe(cursor,decision,knowledge)
+                    if isnothing(probe)
+                        append!(goal_offers,program_binding_offers(cursor,decision))
+                    else
+                        offer(cursor,nothing,probe;experimental=true)
+                    end
+                    continue
+                end
+                if !isnothing(cursor.repair)
+                    offer(cursor,nothing,merge(next,(reason="test_repaired_program_interface",));experimental=true)
+                    continue
+                end
+                previous_count = length(program_offers)
+                for target in goals_and_needs
+                    goal_truth(target.goal,last(obs.frames),history) == proven && continue
+                    result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
+                        coordinates,meters,remaining,target.needs)
+                    if !isnothing(result)
+                        if target.goal isa PublicPreparation
+                            reads = unique([result.regression.reads;target.goal.reads])
+                            result = merge(result,(public_goal=target.goal,regression=merge(result.regression,(;reads)),))
+                        end
+                        offer(cursor,result,next)
                     end
                 end
+                if !isnothing(contact_domain)
+                    baseline = isnothing(spatial_choice) ? nothing : get(spatial_choice,:contact,nothing)
+                    result = program_prepares_contact(knowledge,contact_domain,obs,history,cursor,coordinates,
+                        meters,remaining,rec.before_ref,baseline)
+                    isnothing(result) || offer(cursor,result,next)
+                end
+                if length(program_offers) == previous_count
+                    if !isnothing(goal) || !isnothing(spatial_choice)
+                        preview = isnothing(visual_ticket) ? nothing : visual_ticket
+                        result = goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,
+                            preview,spatial_choice,remaining,goal_cursor)
+                        if isnothing(result)
+                            offer(cursor,nothing,next;experimental=true)
+                        else
+                            offer(cursor,result,next)
+                        end
+                    else
+                        full = length(cursor.program.steps)-cursor.next_step+1 <= remaining
+                        offer(cursor,nothing,next;experimental=!isempty(goals) || !full)
+                    end
+                end
+            end
+            if !isnothing(program_cursor) && isnothing(program_cursor.repair) &&
+                    !any(p->p.cursor === program_cursor,program_offers)
+                p = program_cursor.program
+                program_note = Dict{String,Any}("definition"=>p.definition,"publication"=>p.publication,"depth"=>p.depth,
+                    "index"=>program_cursor.next_step,"length"=>length(p.steps),"training_events"=>p.sources,
+                    "available_after"=>p.available_after,"ordinary_action"=>first(decision.ranked).action,
+                    "baseline_action"=>baseline_action,"feedback"=>"withdrawn_before_unproved_step",
+                    "observation_obligation"=>"rebind_required_program_inputs",
+                    "withdrawn_suffix"=>collect(program_cursor.next_step:length(p.steps)))
+                program_cursor = nothing
             end
         end
         tasks_started = time_ns()
-        intervention = if object_probes && isnothing(confirmation)
+        intervention = if object_probes
             choose_intervention(intervention_memory,click_scene,obs,decision.ranked,attempts;
                 explore=!frozen,goal_learning=relation_goals,confirmed_count=count,
                 agenda=relation_tasks ? relations : nothing,groups=decision.groups,
                 meters,condition_view)
         end
-        experiment = if isnothing(confirmation) && !frozen && !composing
-            if object_probes
-                mixed_prefix_experiment(experiments,obs.levels_completed,obs.available_actions,history)
-            elseif isnothing(program_cursor) && isnothing(spatial_choice)
-                select_experiment!(experiments,rec.store,decision.ranked,obs.available_actions,rec.before_ref;
-                    level=obs.levels_completed,history)
-            end
+        experiment = if !frozen
+            prefix = object_probes ? mixed_prefix_experiment(experiments,obs.levels_completed,obs.available_actions,history) : nothing
+            isnothing(prefix) ? select_experiment!(experiments,rec.store,decision.ranked,obs.available_actions,rec.before_ref;
+                level=obs.levels_completed,history) : prefix
         end
         context = relation_tasks ? relation_context(obs) : nothing
-        relation_choice = if relation_tasks && isnothing(confirmation)
+        circuit_scores = relation_tasks && !isnothing(responses.scope) ? circuit_experiment_scores(responses,relations;context,decision) : Dict()
+        circuit_offer = relation_tasks ? circuit_information_proposal(decision,circuit_scores,responses.scope) : nothing
+        relation_choice = if relation_tasks
             proposed = relation_experiment(relations,obs,decision,intervention,context;meters,
-                uncertainty=circuit_experiment_scores(responses,relations),circuit_ref=responses.scope,
+                uncertainty=circuit_scores,
+                circuit_ref=responses.scope,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed),
                 frontier=exploration_frontier)
             isnothing(proposed) ? partition_experiment(relations,click_scene,obs,context,knowledge.receipt) : proposed
         end
-        relation_policy = if isnothing(confirmation) && relation_tasks && isnothing(relations.restart)
+        relation_policy = if relation_tasks && isnothing(relations.restart)
             relation_policy_choice(knowledge.policies,relation_policy_cursor,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_choice)
         end
-        policy_gap = if isnothing(confirmation) && !isnothing(relation_policy_cursor) && isnothing(relation_policy)
+        policy_gap = if !isnothing(relation_policy_cursor) && isnothing(relation_policy)
             prior = relation_policy_cursor
             policy_interface_gap(prior,obs,decision,relations)
         end
@@ -1241,31 +1871,59 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
-        arbitration = task_arbitration(item,spatial_choice,intervention,relation_choice,experiment;
-            program=isnothing(confirmation) && !isnothing(program_cursor),continuing_contact,
+        endpoint = relation_tasks && get(something(relation_choice,(;)),:intent,nothing) != :test_endpoint_transform ?
+            transition_experiment(relations,obs,decision,context) : nothing
+        proofs = IdDict{Any,Any}()
+        function declared_proofs(proposal)
+            get!(proofs,proposal) do
+                role = haskey(backends,"factor_kernel") ?
+                    role_factor_proof!(backends["factor_kernel"],proposal,obs,rec.before_ref;memo=factor_role_memo) : nothing
+                resource = haskey(backends,"solver_python") ?
+                    resource_constraint_proof!(backends["solver_python"],proposal,rec.before_ref) : nothing
+                admitted = (isnothing(role) || compute_has_value(role) && get(role.value,"entailed",false) === true) &&
+                    (isnothing(resource) || resource.status == :proven)
+                (;role,resource,admitted)
+            end
+        end
+        contrast_rows = filter(row->row.separation>0,decision.ranked)
+        contrast = isempty(contrast_rows) ? nothing : argmax(row->row.separation,contrast_rows)
+        arbitration = task_arbitration(item,spatial_choice,intervention,relation_choice,experiment;contrast,circuit=circuit_offer,qualify=p->declared_proofs(p).admitted,
+            program=false,program_offers,goal_offers,continuing_contact,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
-            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,comparison)
+            continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,comparison,endpoint,service)
         prediction_started = time_ns()
         selected = arbitration.choice
-        selected.source in (:effect_comparison,:repeat_confirmation) || (comparison = nothing)
+        if !isnothing(comparison) && selected.action != comparison.action
+            comparison = nothing
+        end
+        certified_repeat = !isnothing(confirmation) && selected.action == confirmation.action ? confirmation : nothing
         comparison_task = isnothing(comparison) ? nothing : comparison_record(comparison,obs)
-        program_selected = selected.source == :program
+        program_selected = !isnothing(arbitration.program_offer)
+        goal_selected = !isnothing(arbitration.goal_offer)
+        if goal_selected
+            g = arbitration.goal_offer
+            item,policy_note,goal_cursor = g.item,g.note,g.cursor
+            hasproperty(g,:repair_cursor) && (program_cursor = g.repair_cursor)
+        end
         if program_selected
+            p = arbitration.program_offer
+            item,program_note,program_cursor,program_forecast,program_attempt = p.item,p.note,p.cursor,p.forecast,p.attempt
             if !isnothing(program_forecast)
                 hasproperty(program_forecast,:contact_target) && (spatial_choice = nothing)
-                goal_cursor = nothing
-                policy_note = nothing
+                if !goal_selected
+                    goal_cursor = nothing
+                    policy_note = nothing
+                end
             end
-        elseif !isnothing(program_cursor)
-            program_cursor = previous_program
-            program_attempt = nothing
-            program_note = nothing
-            program_forecast = nothing
         end
-        isnothing(arbitration.frontier_task) || (relation_choice = arbitration.frontier_task)
-        if selected.action != item.action || selected.source in (:spatial,:intervention,:relation,:relation_policy,:repeat_confirmation,:effect_comparison)
+        if selected.source == :frontier
+            relation_choice = arbitration.frontier_task
+        elseif selected.source == :endpoint
+            relation_choice = endpoint
+        end
+        if selected.action != item.action || (!program_selected && !goal_selected && selected.source != :base)
             choice = findfirst(row->row.action == selected.action,decision.ranked)
             if isnothing(choice)
                 decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;
@@ -1275,26 +1933,25 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
             item = merge(decision.ranked[choice],(reason=selected.reason,))
         end
-        if selected.source ∉ (:spatial,:program)
-            if !isnothing(spatial_choice)
-                visual.continuation = nothing
-                spatial_choice = nothing
-            end
+        if !isnothing(spatial_choice) && selected.action != Dict("id"=>spatial_choice.id)
+            spatial_choice = nothing
         end
-        if selected.source ∉ (:base,:program)
+        if !goal_selected && :base ∉ arbitration.sources
             policy_note = nothing
             goal_cursor = nothing
         end
-        selected.source == :experiment || (experiment = nothing)
-        selected.source in (:repeat_confirmation,:effect_comparison) && (intervention = nothing)
+        (:experiment in arbitration.sources) || (experiment = nothing)
         !isnothing(intervention) && selected.action == intervention.action || (intervention = nothing)
         object_probes && (intervention = executed_intervention(intervention,click_scene,item.action))
         intervention_goal = isnothing(intervention) ? nothing : intervention.goal
-        selected.source == :relation_policy || (relation_policy = nothing)
+        (:relation_policy in arbitration.sources) || (relation_policy = nothing)
+        served_circuit = !isnothing(circuit_offer) && any(p->p.source==:circuit && p.question in arbitration.served,arbitration.candidates)
         relation_proposal = if relation_tasks
             if !isnothing(relation_policy)
                 relation_policy.proposal
-            elseif selected.source == :relation
+            elseif served_circuit && arbitration.choice.source==:circuit
+                circuit_offer
+            elseif !isnothing(relation_choice) && relation_choice.action == selected.action
                 relation_choice
             else
                 tests = isnothing(intervention) ? nothing : get(intervention,:tests,nothing)
@@ -1307,15 +1964,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;context)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
-        role_proof = if !isnothing(relation_proposal) && haskey(backends,"factor_kernel")
-            role_factor_proof!(backends["factor_kernel"],relation_proposal,obs,rec.before_ref;memo=factor_role_memo)
-        end
-        resource_proof = if !isnothing(relation_proposal) && haskey(backends,"solver_python")
-            resource_constraint_proof!(backends["solver_python"],relation_proposal,rec.before_ref)
-        end
+        checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
+        role_proof,resource_proof = checked.role,checked.resource
         relation_task = isnothing(relation_proposal) ? nothing : relation_task_record(relation_proposal)
         task = advancement_task(learned_goal,visual,spatial,obs,spatial_choice)
-        policy_task = policy_task_record(selected_policy,learned_goal,spatial_choice,blocked_policies)
+        policy_task = policy_task_record(selected_policy,learned_goal,spatial_choice)
+        isnothing(policy_task) || (policy_task = merge(policy_task,(use_scope=policy_scope,)))
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
@@ -1359,7 +2013,28 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if !isnothing(projected)
             append!(plan_reads,[projected.training;projected.reads])
         end
+        claims = [q for group in item.forecasts for q in group.claims]
+        for claim in claims
+            append!(plan_reads,claim.reads)
+        end
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
+        if program_selected && hasproperty(item,:program_probe)
+            prediction = freeze_program_probe(rec,item,plan_reads,prediction)
+        end
+        if !isempty(claims)
+            if isnothing(prediction)
+                prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}(
+                    "model_version"=>"competing-effects-" * content_hash(JSON.json(sort!(unique(q.definition for q in claims)))),
+                    "binding"=>[],"action"=>item.action,"guard_truth"=>"unknown","query_scope"=>String[],
+                    "predicted_values"=>Dict{String,Any}(),"event_reads"=>unique([rec.before_ref;plan_reads]),
+                    "enumeration_complete"=>false,"assumptions"=>["unverified_competing_effects"]))
+            end
+            for claim in claims
+                prediction.payload["predicted_values"]["claim-" * claim.definition] =
+                    (;claim.holds,claim.value,claim.channel,claim.guard,claim.semantics,claim.context)
+            end
+            prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
+        end
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
         conditional_response = isnothing(effect_comparisons) ? nothing : controlled_response(effect_comparisons,obs,item.action)
         isnothing(conditional_response) || (prediction = add_response_prediction(rec,item,prediction,"controlled-response",conditional_response))
@@ -1409,9 +2084,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        if !isempty(item.forecasts)
+            decision_record["effect_declarations"] = claims
+        end
         comparisons = [(;row.action,row.role_comparisons) for row in decision.ranked if !isempty(row.role_comparisons)]
         isempty(comparisons) || (decision_record["competing_bindings"] = comparisons)
-        selected.source == :repeat_confirmation && (decision_record["repeat_confirmation"] = confirmation)
+        isnothing(certified_repeat) || (decision_record["repeat_confirmation"] = certified_repeat)
         isnothing(conditional_response) || (decision_record["controlled_response"] = conditional_response)
         if !isnothing(comparison_task)
             decision_record["effect_comparison"] = merge(comparison_task,(;baseline=arbitration.without_comparison.action))
@@ -1421,7 +2099,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
         if relation_tasks
             decision_record["grounding_read"] = (event=knowledge.receipt.event,
                 response_blob=entry.event["response_blob"])
-            decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates)
+            if served_circuit
+                decision_record["circuit_experiment"] = (;circuit_offer.action,circuit_offer.information,circuit_offer.obligation)
+            end
+            decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
@@ -1443,7 +2124,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             decision_record["spatial_baseline"] = spatial_baseline
         end
         isnothing(item.experiment) || (decision_record["experiment"] = item.experiment)
-        isnothing(experiment) || (decision_record["experiment_obligation"] = experiment)
+        isnothing(experiment) || (decision_record["experiment_obligation"] = Base.structdiff(experiment,(;preview=nothing)))
         isnothing(visual) || (decision_record["site_surveys"] = take_site_surveys!(visual))
         isnothing(program_note) || (decision_record["program"] = program_note)
         if !isnothing(projected)
@@ -1455,12 +2136,12 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             decision_record["mechanism_version"] = active_id(model)
             decision_record["binding_views"] = binding_view.(model.rule.effects)
             decision_record["condition_atoms"] = predicate_record.(model.condition.atoms)
-            decision_record["relations"] = predicate_record.(filter(p->inner_predicate(p) isa RelationPredicate,model.condition.atoms))
-            relation_macros = [ref for p in model.condition.atoms if inner_predicate(p) isa RelationPredicate for ref in inner_predicate(p).macro_refs]
+            decision_record["relations"] = [predicate_record(p) for term in model.condition.atoms for p in guard_leaves(term) if inner_predicate(p) isa RelationPredicate]
+            relation_macros = [ref for term in model.condition.atoms for p in guard_leaves(term) if inner_predicate(p) isa RelationPredicate for ref in inner_predicate(p).macro_refs]
             decision_record["definition_refs"] = unique([model.rule.references;relation_macros])
         end
         if program_selected
-            decision_record["definition_refs"] = unique([decision_record["definition_refs"];program_cursor.program.definition])
+            decision_record["definition_refs"] = unique([get(decision_record,"definition_refs",String[]);program_cursor.program.definition])
         end
         if !isnothing(policy_task)
             decision_record["definition_refs"] = unique([get(decision_record,"definition_refs",String[]);
@@ -1475,6 +2156,18 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             policy_counterexample = nothing
         end
         atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record)
+        state = current_state()
+        # Only the declared action and observable groups are read by the
+        # receipt reducer. Exclude live proof workers and ranking caches.
+        decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
+        service_ticket = (;arbitration.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked)
+        ticket = (;kind=:action,item,program_selected,program_attempt,relation_policy,decision_record,confirmation,
+        certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
+        relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
+        contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
+        conditional_response,prediction,task,decision=decision_input,
+            arbitration=service_ticket)
+        checkpoint(entry,ticket)
         args = item.action["id"] == 6 ? (x=item.action["x"],y=item.action["y"]) : (;)
         start = time_ns()
         command = submit_action!(rec,item.action["id"];args...,prediction)
@@ -1484,266 +2177,16 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                 command["completion"];command=command["command_id"],status=:blocked))
             break
         end
-        program_selected && !isnothing(program_attempt) && push!(program_attempts,program_attempt)
-        if !isnothing(relation_policy)
-            scope = relation_policy.cursor.policy.body["scope"]
-            push!(attempted_relation_policies,(scope,relation_policy.context))
-        end
-        referenced_definitions = get(decision_record,"definition_refs",String[])
-        decision_depth = maximum((knowledge.definition_depths[id] for id in referenced_definitions); init=0)
-        consumed_depth = max(consumed_depth,decision_depth)
-        ready_at = time_ns()
+        previous = entry
         event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
-        resulting = (; event,observation=rec.observation)
-        confirmation_feedback = observe_effect_confirmation!(confirmations,entry,resulting,item.action;
-            selected=selected.source == :repeat_confirmation ? confirmation : nothing,
-            controlled_contrast=!isnothing(comparison) && comparison.stage == :one_condition)
-        persist_effect_confirmation!(rec.store,confirmation_feedback)
-        register_evidence_obligation!(rec.store,resulting;frozen)
-        if relation_tasks
-            record_experiment_prefix!(experiments,obs.levels_completed,obs.available_actions,history,item.action,event["event_id"])
-        end
-        isnothing(experiment) || record_experiment_service!(experiments,rec.store,experiment,event)
-        sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
-        before_regions = knowledge.receipt
-        after_regions = relation_tasks ? receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt) : nothing
-        after_groups = isnothing(after_regions) ? nothing : last(after_regions.frames).groups
-        effects = observed_effects(entry,resulting;meters=measurement,before_regions,after_regions)
-        intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
-            learn=!frozen,ordinal=count+1)
-        knowledge.observations[effects.event_id] = effects
-        if sequence_enabled
-            push!(sequence_events,resulting)
-        end
-        spatial_feedback = nothing
-        visual_feedback = nothing
-        contact_feedback = nothing
-        visual_observation = nothing
-        site_transitions = NamedTuple[]
-        motion_revision = nothing
-        if !isnothing(spatial)
-            contact_feedback = observe_visual_contact!(visual,spatial,entry,resulting;learn=!frozen)
-            if obs.levels_completed == resulting.observation.levels_completed
-                spatial_feedback = observe_spatial!(spatial,entry,resulting,effects)
-                site_transitions = update_contact_sites!(visual,spatial,resulting)
-                visual_observation = observe_visual!(visual,spatial,entry,resulting,spatial_feedback,effects)
-                if !isnothing(spatial_feedback)
-                    origin = locate_role(sample.before,spatial)
-                    key = (origin,item.action["id"])
-                    if haskey(spatial.conditions,key)
-                        evidence = motion_evidence(spatial,origin,item.action["id"],sample.before,last(history);current=true)
-                        motion_revision = (origin,action=item.action["id"],status=evidence.status,
-                            reads=evidence.reads,variables=sort!(collect(keys(spatial.conditions[key]));by=repr))
-                    end
-                end
-                pose = get(something(spatial_choice,(;)),:pose,nothing)
-                region_probe = get(something(spatial_choice,(;)),:region_probe,nothing)
-                if !isnothing(pose)
-                    verdict = if isnothing(spatial_feedback)
-                        "unknown"
-                    else
-                        agreement = spatial_feedback.continuable && spatial_feedback.after == spatial_choice.destination &&
-                            spatial_feedback.orientation_before == pose.before &&
-                            spatial_feedback.orientation_after == pose.after
-                        agreement ? "supported" : "refuted"
-                    end
-                    visual_feedback = (contract="observed_role_orientation",expected=pose,verdict)
-                elseif !isnothing(region_probe) && spatial_choice.destination == region_probe.point
-                    verdict = isnothing(spatial_feedback) ? "unknown" :
-                        spatial_feedback.after == region_probe.point ? "supported" : "refuted"
-                    visual_feedback = (contract="observed_region_overlap",expected=region_probe,verdict)
-                elseif !isnothing(visual.field) && !isnothing(get(something(spatial_choice,(;)),:expected,nothing))
-                    actual = visual_value(last(resulting.observation.frames),visual.field)
-                    if isnothing(spatial_feedback) || isnothing(actual)
-                        visual_feedback = (actual=actual,verdict="unknown")
-                    else
-                        agreement = spatial_feedback.after == spatial_choice.destination &&
-                            actual == spatial_choice.expected
-                        visual_feedback = (actual=actual,point=spatial_feedback.after,
-                            verdict=agreement ? "supported" : "refuted")
-                    end
-                end
-            else
-                begin_visual_level!(visual,spatial)
-                spatial = rebind_spatial(spatial,last(resulting.observation.frames),effects.event_id)
-                spatial_origin = relation_context(resulting.observation)
-            end
-        end
-        assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
-            measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
-                effects,groups=after_groups)
-        relation_feedback = if relation_tasks
-            observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
-                relation_proposal;groups=decision.groups,after_groups,after_regions,
-                confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
-            finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
-            if !isnothing(exploration_frontier)
-                refined = frontier_observe!(exploration_frontier,relations)
-                isnothing(refined) || (observation = merge(observation,(history_refinement=refined,)))
-                route = confirm_frontier_route!(exploration_frontier,relations,relation_proposal)
-                isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
-            end
-            observation
-        end
-        policy_conflicts = relation_tasks && !frozen ? invalidate_policy_reads!(knowledge,relations) : NamedTuple[]
-        if !isnothing(policy_gap) && policy_gap.truth == :disproven
-            relation_policy_cursor = nothing
-        end
-        if relation_tasks && haskey(backends,"circuit_python")
-            refinement = get(relation_feedback,:history_refinement,nothing)
-            batch = config.learning["batch_confirmed_events"]
-            worker = backends["circuit_python"]
-            observe_response!(responses,relations;refinement)
-            request_history_model!(responses,worker,relations,rec.before_ref,batch;priority=!isnothing(refinement))
-            request_response_model!(responses,worker,relations,rec.before_ref,batch)
-        end
-        policy_experiment_after = nothing
-        relation_policy_feedback = if !isnothing(relation_policy)
-            feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting)
-            relation_policy_cursor = feedback.cursor
-            policy_experiment_after = feedback.experiment_after
-            (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
-                definition=relation_policy.cursor.policy.definition)
-        end
-        if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
-            relation_policy_cursor = nothing
-        end
-        projection_feedback = if !isnothing(projected)
-            local_feedback = projection_choice === item.chosen ? assessment :
-                measure_joint((model=projection_choice.model.rule,fragments=projection_choice.fragments),sample.after;
-                    effects,groups=after_groups)
-            check_projection!(knowledge.projections,projected,sample.before,sample.after,effects,
-                local_feedback,limits.history_lengths;frozen)
-        end
-        if program_selected
-            unproved = !isnothing(program_forecast) && !projection_feedback.matching
-            response = unproved ? "goal_projection_refuted" : program_feedback!(program_cursor,item,assessment,effects)
-            if response == "advance" && !isnothing(program_forecast) && length(program_forecast.path) == 1
-                response = "completed"
-                program_note["terminated_at_goal"] = true
-            end
-            program_note["feedback"] = response
-            if response != "advance"
-                if response ∉ ("completed","goal_projection_refuted")
-                    failed = program_cursor.program.steps[program_cursor.next_step]
-                    push!(refuted_steps,program_step_key(failed))
-                end
-                program_note["withdrawn_suffix"] = response == "completed" ? Int[] :
-                    collect(program_cursor.next_step+1:length(program_cursor.program.steps))
-                if response == "completed" && !isnothing(program_forecast)
-                    contact_pending = get(program_forecast,:contact_target,nothing)
-                end
-                program_cursor = nothing
-            end
-        elseif !isempty(assessment.assessments) && all(==("supported"),values(assessment.assessments))
-            delete!(refuted_steps,program_step_key(item.action,item.chosen.model.rule.effects))
-        end
-        if !isnothing(plan)
-            if !isempty(assessment.assessments) && all(==("supported"),values(assessment.assessments))
-                continuation = plan
-            else
-                policy_note["feedback"] = "withdrawn_after_feedback"
-            end
-        end
-        if !isnothing(goal_cursor)
-            feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment)
-            policy_note["feedback"] = feedback.status
-            if !isnothing(feedback.invalidation)
-                feedback.invalidation["event_ref"] = sample.event_id
-                policy_note["invalidation"] = feedback.invalidation
-            end
-            goal_pending = feedback.next
-        end
-        level_changed = obs.levels_completed != resulting.observation.levels_completed
-        level_changed && (contact_pending = nothing)
-        level_changed && (program_cursor = nothing)
-        level_changed && empty!(refuted_steps)
-        level_changed && empty!(blocked_policies)
-        new_scene = trial_domain(obs) != trial_domain(resulting.observation)
-        old = if frozen
-            Dict()
-        elseif new_scene
-            previous = Dict(m.rule.id=>m for m in knowledge.active)
-            # A scene transition is evidence for a public outcome. Its local
-            # geometry has a separate domain and cannot train either scene's rule.
-            boundary = (:transition,trial_domain(obs),trial_domain(resulting.observation))
-            push!(get!(Vector{PublicTrial},knowledge.trial_archive,boundary),PublicTrial(sample,item.action,effects))
-            activate_trial_domain!(knowledge,resulting.observation,limits)
-            previous
-        else
-            archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits)
-        end
-        observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
-            revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
-        frozen || persist_relation_certificates!(rec.store,
-            Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))))
-        revisions = []
-        for model in knowledge.active
-            prior = get(old,model.rule.id,nothing)
-            isnothing(prior) && continue
-            active_id(prior) != active_id(model) || continue
-            push!(revisions,Dict("withdrawn"=>active_id(prior),"replacement"=>active_id(model),
-                "restored"=>!prior.condition.feasible && model.condition.feasible,
-                "event_ref"=>sample.event_id,"counterexamples"=>model.counterexamples,
-                "outstanding"=>[model.condition.unresolved; model.condition.excluded; model.unknown]))
-        end
-        monitored_policy = isnothing(pending_policy) ? policy_task : merge(pending_policy,(recheck=false,))
-        policy_result = policy_task_feedback(monitored_policy,contact_feedback,entry,resulting,site_transitions,visual)
-        if !isnothing(policy_result) && policy_result.result == :awaiting_visible_result
-            pending_policy = policy_task
-        elseif !isnothing(pending_policy) && policy_result.result == :continue &&
-                !haskey(visual.site_entries,pending_policy.site)
-            policy_result = merge(policy_result,(result=:invalidated_variant,))
-        end
-        if !isnothing(policy_result) && policy_result.result in (:refuted_branch,:invalidated_variant)
-            push!(blocked_policies,monitored_policy.definition)
-            if !isnothing(contact_feedback) && contact_feedback.outcome == :blocked
-                policy_counterexample = (definition=monitored_policy.definition,
-                    event=contact_feedback.event,origin=contact_feedback.origin,action=contact_feedback.action,
-                    site=contact_feedback.point)
-            end
-        end
-        if !isnothing(policy_result) && policy_result.result ∉ (:awaiting_visible_result,:continue)
-            pending_policy = nothing
-        end
-        comparison_feedback = if !isnothing(effect_comparisons)
-            settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining_public_actions(rec),
-                context=comparison_context,conditional=conditional_response,
-                allow_seed=!(selected.source == :repeat_confirmation && isnothing(comparison)),
-                local_checks=comparison_local_checks(relation_proposal,relation_feedback))
-        end
-        if !isnothing(effect_comparisons) && !isnothing(confirmation_feedback) &&
-                confirmation_feedback.status != "pending" && confirmation_feedback.remaining > 0
-            effect_comparisons.pending = nothing
-        end
-        atomic_json(store_path(rec.store,"checks",id * ".json"),
-            Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
-                "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
-                "read_events"=>isnothing(prediction) ? [sample.before_id] : prediction.payload["event_reads"],
-                "expected"=>isnothing(item.chosen) ? Dict() : item.chosen.expected,
-                "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,
-                "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment),
-                "policy"=>policy_note,"program"=>program_note,"projection"=>projection_feedback,
-                "task_feedback"=>advancement_feedback(task,entry,resulting,contact_feedback),
-                "intervention_feedback"=>intervention_feedback,
-                "repeat_confirmation"=>confirmation_feedback,
-                "effect_comparison"=>comparison_feedback,
-                "public_relation_feedback"=>relation_feedback,
-                "observed_condition_revisions"=>observed_condition_revisions,
-                "relation_policy_feedback"=>relation_policy_feedback,"relation_policy_invalidations"=>policy_conflicts,
-                "learned_policy_feedback"=>policy_result,
-                "spatial_feedback"=>spatial_feedback,
-                "visual_feedback"=>visual_feedback,"contact_feedback"=>contact_feedback,
-                "site_transitions"=>site_transitions,
-                "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
-                "visual_observation"=>visual_observation,"motion_revision"=>motion_revision))
-        isnothing(after_regions) || publish_receipt_regions!(knowledge,rec.store,resulting,after_regions)
-        attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
-        push!(history,item.action["id"])
-        frozen || push!(pairs,(entry,resulting))
-        entry = resulting
-        count += 1
-        policy_needs_review |= !isnothing(contact_feedback) || !isempty(site_transitions)
+        resulting = (;event,observation=rec.observation)
+        settled = settle_confirmed_intervention!(rec.store,previous,resulting,state,ticket,config,responses,backends;
+            frozen,remaining=remaining_public_actions(rec),elapsed)
+        (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
+        pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
+        spatial_origin,consumed_depth) = settled
+        ready_at = time_ns()
+        checkpoint(entry)
         if !frozen && isnothing(inflight)
             count_for_batch = config.learning["batch_confirmed_events"]
             prepared = nothing
@@ -1794,6 +2237,10 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                     last_job = :program
                 end
             end
+            if isnothing(prepared) && last_job != :relation
+                prepared = prepare_relation_learning!(knowledge,config,rec.store,repo_root)
+                isnothing(prepared) || (last_job = :relation)
+            end
             if isnothing(prepared) && length(pairs) >= count_for_batch
                 batch = pairs[1:count_for_batch]
                 deleteat!(pairs,1:count_for_batch)
@@ -1812,6 +2259,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
             end
         end
     end
+    checkpoint(entry)
     stop_reason = rec.frozen ? "session_quarantined" : !public_budget_available(rec) ? "public_action_limit" : "online_loop_stopped"
     persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,stop_reason;status=:blocked))
     if !isnothing(spatial) && !rec.frozen && !isnothing(rec.card_id)
@@ -1862,6 +2310,7 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
     end
     projection_scopes = frozen ? length(knowledge.projections.scopes) :
         persist_projection_scopes!(rec.store,knowledge.projections)
+    checkpoint(entry)
     outcome = (; actions=count, publications, state=rec.observation.state, models=length(knowledge.active),
         levels_completed=rec.observation.levels_completed, win_levels=rec.observation.win_levels,
         frozen_before=frozen_version, frozen_after=after_version, consumed_definition_depth=consumed_depth,
@@ -1878,42 +2327,49 @@ function recover_learning!(store, config, repo_root)
     config.learning === nothing && error("The run does not have a learning policy")
     session = read_json(store_path(store,"learning","session.json"))
     sources = recover_run(store)
+    restored = recover_cognitive_watermarks!(store,sources,config;frozen=session["frozen"])
     recover_effect_confirmations!(store,sources)
     prior = prior_trials(config)
-    knowledge = OnlineKnowledge()
-    append!(knowledge.trials,prior.trials)
-    merge!(knowledge.observations,prior.observations)
-    replay_effects!(knowledge.observations,[sources])
-    pairs = copy(prior.pairs)
-    previous = nothing
-    history = Int[]
-    view = nothing
-    limits = mechanism_limits(config)
-    for item in sources
-        register_evidence_obligation!(store,item; frozen=session["frozen"])
-        action = item.observation.action
-        current_view = if action["id"] == 0 && isnothing(item.event["before_ref"])
-            receipt_regions(item)
-        else
-            receipt_regions(item;previous,previous_regions=view)
+    if isnothing(restored)
+        knowledge = OnlineKnowledge()
+        append!(knowledge.trials,prior.trials)
+        merge!(knowledge.observations,prior.observations)
+        replay_effects!(knowledge.observations,[sources])
+        pairs = copy(prior.pairs)
+        previous = nothing
+        history = Int[]
+        view = nothing
+        limits = mechanism_limits(config)
+        for item in sources
+            register_evidence_obligation!(store,item; frozen=session["frozen"])
+            action = item.observation.action
+            current_view = if action["id"] == 0 && isnothing(item.event["before_ref"])
+                receipt_regions(item)
+            else
+                receipt_regions(item;previous,previous_regions=view)
+            end
+            if action["id"] == 0
+                empty!(history)
+            elseif !session["frozen"]
+                !isnothing(previous) && item.event["before_ref"] == previous.event["event_id"] ||
+                    error("Recovered action lacks its observed preconditions")
+                push!(pairs,(previous,item))
+                from,to = trial_domain(previous.observation),trial_domain(item.observation)
+                trial = PublicTrial(motion_example(previous,item;history,previous_regions=view),action,
+                    knowledge.observations[item.event["event_id"]])
+                destination = from == to ? knowledge.trials :
+                    get!(Vector{PublicTrial},knowledge.trial_archive,(:transition,from,to))
+                push!(destination,trial)
+            end
+            activate_trial_domain!(knowledge,item.observation,limits)
+            view = current_view
+            push!(history,action["id"])
+            previous = item
         end
-        if action["id"] == 0
-            empty!(history)
-        elseif !session["frozen"]
-            !isnothing(previous) && item.event["before_ref"] == previous.event["event_id"] ||
-                error("Recovered action lacks its observed preconditions")
-            push!(pairs,(previous,item))
-            from,to = trial_domain(previous.observation),trial_domain(item.observation)
-            trial = PublicTrial(motion_example(previous,item;history,previous_regions=view),action,
-                knowledge.observations[item.event["event_id"]])
-            destination = from == to ? knowledge.trials :
-                get!(Vector{PublicTrial},knowledge.trial_archive,(:transition,from,to))
-            push!(destination,trial)
-        end
-        activate_trial_domain!(knowledge,item.observation,limits)
-        view = current_view
-        push!(history,action["id"])
-        previous = item
+    else
+        knowledge = restored.state.knowledge
+        pairs = copy(prior.pairs)
+        append!(pairs,[(a,b) for (a,b) in zip(sources,Iterators.drop(sources,1)) if b.observation.action["id"] != 0])
     end
     jobs = learning_jobs(store)
     knowledge.learning_jobs = isempty(jobs) ? 0 : parse(Int,split(basename(last(jobs)),'-')[2])
@@ -1925,9 +2381,10 @@ function recover_learning!(store, config, repo_root)
     cutoff = isempty(sources) ? nothing : last(sources).event["event_id"]
     if session["frozen"] && isfile(store_path(store,"learning","evaluation-boundary.json"))
         recover_program_jobs!(knowledge,config,store,repo_root,records,cutoff;published_only=true)
-        return (;pending=summarize_learning!(store),programs=pending_program_jobs(store))
+        return (;pending=summarize_learning!(store),programs=pending_program_jobs(store),
+            cognition=isnothing(restored) ? nothing : restored.report)
     end
-    replay_projection_feedback!(knowledge.projections,store_path(store),sources,
+    isnothing(restored) && replay_projection_feedback!(knowledge.projections,store_path(store),sources,
         knowledge.observations,mechanism_limits(config).history_lengths)
     persist_projection_scopes!(store,knowledge.projections)
     by_event = Dict(pair[2].event["event_id"]=>pair for pair in pairs)
@@ -1972,7 +2429,12 @@ function recover_learning!(store, config, repo_root)
             atomic_json(store_path(store,"learning","program-cohorts.json"),program_cohort_ledger(store,corpus))
         end
     end
-    return (;pending=summarize_learning!(store),programs=pending_program_jobs(store))
+    if !isnothing(restored)
+        checkpoint_cognition!(store,last(sources).event,(;run=(;state=restored.state,jobs=restored.jobs,ticket=restored.ticket)),
+            restored.build;response_refs=restored.response_refs)
+    end
+    return (;pending=summarize_learning!(store),programs=pending_program_jobs(store),
+            cognition=isnothing(restored) ? nothing : restored.report)
 end
 
 

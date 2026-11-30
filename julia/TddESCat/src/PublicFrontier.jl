@@ -45,6 +45,13 @@ function relation_history_key(agenda,context,index;scope=history_scope(agenda,co
         for i in prior for row in (agenda.samples[i],))
 end
 
+function public_history_cell(agenda,context,index;scope=history_scope(agenda,context))
+    prior = frontier_prior(agenda,index,scope.width)
+    value = relation_history_key(agenda,context,index;scope)
+    definition = content_hash(JSON.json(("public_pre_action_suffix",context,scope.width,scope.receipts)))
+    return (;definition,value,reads=[relation_ref(agenda.samples[i]) for i in prior],scope)
+end
+
 frontier_state(agenda,context,index) = (context,relation_history_key(agenda,context,index))
 
 function frontier_options!(search,context,ranked,intervention)
@@ -154,7 +161,6 @@ function frontier_observe!(search,agenda)
     key in options || push!(options,key)
     all_visits = push!(get!(Vector{Int},search.visits,context),index)
     bucket = index_frontier_observation!(search,agenda,index)
-    context in search.unresolved && return nothing
     contrasted = first(bucket)
     frontier_outcome(agenda.samples[contrasted]) == frontier_outcome(row) && return nothing
     old = history_scope(agenda,context)
@@ -167,6 +173,7 @@ function frontier_observe!(search,agenda)
     if isnothing(refined)
         push!(search.unresolved,context)
     else
+        delete!(search.unresolved,context)
         agenda.history_scopes[context] = scope
         filter!(pair->first(first(pair)) != context,search.outcomes)
         for past in all_visits

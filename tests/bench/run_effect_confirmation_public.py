@@ -182,8 +182,9 @@ def run(args):
                 assert result["groups"][0]["status"] == "outcome_unknown"
                 assert commands[-1]["completion"] == "outcome_unknown"
             elif service.mode in ("click-once", "click-always", "transient"):
-                assert result["ordinary_events"] == 4 and result["completed_groups"] == 1
-                assert len(result["groups"][0]["confirmations"]) == 2
+                assert result["ordinary_events"] == 4
+                repeats = len(result["groups"][0]["confirmations"])
+                assert repeats == {"transient": 1, "click-once": 2, "click-always": 3}[service.mode]
             results.append({"mode": service.mode, "wire_commands": len(commands),
                             "actual_actions_executed": service.count, "audit": result})
         summary = {"scope": "local_public_http_dispatch_and_recovery", "no_remote_game_access": True,

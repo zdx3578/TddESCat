@@ -25,8 +25,10 @@ end
 mutable struct ProjectionMemory
     identities::Dict{String,String}
     scopes::Dict{String,ProjectionScope}
+    abstraction_trials::Dict{String,Dict{String,Any}}
 end
 
+ProjectionMemory(identities,scopes) = ProjectionMemory(identities,scopes,Dict{String,Dict{String,Any}}())
 ProjectionMemory() = ProjectionMemory(Dict(),Dict())
 
 function projection_identity(memory,rule)

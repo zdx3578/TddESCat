@@ -1,8 +1,12 @@
 using Test
+import TddESCat as ProductionConfirmation
 
 # Execute the production collector function against a deterministic public
 # transport. The full learning stack is not required for this dispatch check.
 module TddESCat
+    using SHA
+    import JSON
+    import Main.ProductionConfirmation: frame_key,confirmation_response,content_hash
     const written = Dict{String,Any}()
     json_value(value::NamedTuple) = Dict(string(key)=>json_value(item) for (key,item) in pairs(value))
     json_value(value::AbstractDict) = Dict(string(key)=>json_value(item) for (key,item) in value)
@@ -131,7 +135,8 @@ end
             [fill(UInt8(0),2,2)]
         public_observation(action;frames)
     end
-    @test getindex.(rec.calls,"id") == [1,1,1,2]
+    @test getindex.(rec.calls,"id") == [1,1,2,1]
+    @test group(rec)["confirmed_repeats"] == 1
     @test group(rec)["observations"][1]["changed_frames"] == [1]
     silent = collected() do step,action,before
         public_observation(action)
@@ -149,7 +154,7 @@ end
     @test length(rec.entries) == 2
     report = group(rec)
     @test report["confirmed_repeats"] == 0
-    @test report["remaining"] == 2
+    @test report["remaining"] == 1
     @test report["status"] == "blocked"
     @test report["reason"] == "outcome_unknown"
     @test report["blocked_command"] == TddESCat.command_id(2)

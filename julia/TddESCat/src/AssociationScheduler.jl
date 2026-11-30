@@ -90,9 +90,10 @@ mutable struct ExperimentSchedule
     deferred::Vector{PublicActionKey}
     prefixes::Dict{Tuple,Dict{Int,Tuple{Int,String}}}
     deferred_once::Bool
+    receipts::Set{String}
 end
 
-ExperimentSchedule() = ExperimentSchedule(0,1,PublicActionKey[],PublicActionKey[],Dict(),false)
+ExperimentSchedule() = ExperimentSchedule(0,1,PublicActionKey[],PublicActionKey[],Dict(),false,Set{String}())
 concrete_action(key::PublicActionKey) = key[1] == 6 ?
     Dict("id"=>key[1],"x"=>key[2],"y"=>key[3]) : Dict("id"=>key[1])
 
@@ -135,32 +136,24 @@ end
 
 function select_experiment!(schedule, store, ranked, available, before_ref;level=nothing,history=Int[])
     isempty(available) && return nothing
-    schedule.cursor <= length(schedule.queue) || begin
-        schedule.round += 1
-        deferred = filter(key->key[1] in available,schedule.deferred)
-        filter!(key->key[1] ∉ available,schedule.deferred)
-        initial = PublicActionKey[action_key(item.action) for item in ranked]
-        clicks = 6 in available ? PublicActionKey[(6,x,y) for y in 0:63 for x in 0:63] : PublicActionKey[]
-        other = PublicActionKey[(id,-1,-1) for id in available if id != 6]
-        schedule.queue = unique!([deferred; initial; other; clicks])
-        schedule.cursor = 1
-        atomic_json(store_path(store,"experiments","round-" * string(schedule.round) * ".json"),
-            Dict("round"=>schedule.round,"before_ref"=>before_ref,"obligations"=>schedule.queue))
-    end
+    queue,round,cursor = schedule.queue,schedule.round,schedule.cursor
     skipped = PublicActionKey[]
-    while schedule.cursor <= length(schedule.queue) && schedule.queue[schedule.cursor][1] ∉ available
-        push!(skipped,schedule.queue[schedule.cursor])
-        schedule.cursor += 1
+    while cursor <= length(queue) && first(queue[cursor]) ∉ available
+        push!(skipped,queue[cursor])
+        cursor += 1
     end
-    if !isempty(skipped)
-        unique!(append!(schedule.deferred,skipped))
-        atomic_json(store_path(store,"experiments","blocked-" * before_ref * "-" * string(schedule.round) * ".json"),
-            Dict("before_ref"=>before_ref,"round"=>schedule.round,"obligations"=>skipped,
-                "reason"=>"action_unavailable"))
+    fresh = cursor > length(queue)
+    if fresh
+        deferred = filter(key->first(key) in available,schedule.deferred)
+        initial = PublicActionKey[action_key(item.action) for item in ranked if item.action["id"] in available]
+        clicks = 6 in available ? PublicActionKey[(6,x,y) for y in 0:63 for x in 0:63] : PublicActionKey[]
+        primitives = PublicActionKey[(id,-1,-1) for id in available if id != 6]
+        queue = unique!([deferred;initial;primitives;clicks])
+        round += 1
+        cursor = 1
     end
-    schedule.cursor <= length(schedule.queue) ||
-        return select_experiment!(schedule,store,ranked,available,before_ref;level,history)
-    key = schedule.queue[schedule.cursor]
+    key = queue[cursor]
+    preview = (;origin=before_ref,round,cursor,queue=fresh ? queue : nothing,skipped)
     prefix = experiment_prefix_key(level,available,history)
     past = get(schedule.prefixes,prefix,nothing)
     if !schedule.deferred_once && first(key) != 6 && !isnothing(past)
@@ -168,19 +161,41 @@ function select_experiment!(schedule, store, ranked, available, before_ref;level
         visits(action) = first(get(past,action,(0,"")))
         preferred = argmin(action->(visits(action),action),alternatives)
         if visits(preferred) < visits(first(key))
-            return prefix_probe(schedule,prefix,past,first(key),preferred)
+            return merge(prefix_probe(schedule,prefix,past,first(key),preferred),(;round,cursor,preview))
         end
     end
-    return (;round=schedule.round,cursor=schedule.cursor,action=concrete_action(key))
+    return (;round,cursor,action=concrete_action(key),preview)
 end
 
 function record_experiment_service!(schedule, store, item, event)
     event["action"] == item.action || error("Experiment receipt differs from the selected obligation")
+    path = store_path(store,"experiments","service-" * event["event_id"] * ".json")
+    if isfile(path)
+        read_json(path)["action"] == item.action || error("Conflicting experiment replay")
+    end
+    event["event_id"] in schedule.receipts && return nothing
+    preview = get(item,:preview,nothing)
+    if !isnothing(preview)
+        event["before_ref"] == preview.origin || error("Experiment preview is stale")
+        if !isnothing(preview.queue)
+            schedule.queue = preview.queue
+            filter!(key->key ∉ preview.queue,schedule.deferred)
+            atomic_json(store_path(store,"experiments","round-" * string(preview.round) * ".json"),
+                Dict("round"=>preview.round,"before_ref"=>preview.origin,"obligations"=>preview.queue))
+        end
+        schedule.cursor,schedule.round = preview.cursor,preview.round
+        if !isempty(preview.skipped)
+            unique!(append!(schedule.deferred,preview.skipped))
+            atomic_json(store_path(store,"experiments","blocked-" * preview.origin * "-" * string(preview.round) * ".json"),
+                Dict("before_ref"=>preview.origin,"round"=>preview.round,"obligations"=>preview.skipped,"reason"=>"action_unavailable"))
+        end
+    end
     obligation = get(item,:obligation,nothing)
     independent = get(item,:independent,false)
     atomic_json(store_path(store,"experiments","service-" * event["event_id"] * ".json"),
         Dict("event_ref"=>event["event_id"],"before_ref"=>event["before_ref"],"action"=>item.action,
             "round"=>item.round,"cursor"=>item.cursor,"prefix_obligation"=>obligation,"independent"=>independent))
+    push!(schedule.receipts,event["event_id"])
     independent && return nothing
     if isnothing(obligation)
         schedule.cursor += 1

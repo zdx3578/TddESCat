@@ -5,16 +5,19 @@ mutable struct ComputeWorker
     process::Base.Process
     request_id::Int
     lock::ReentrantLock
-    available::Bool
+    @atomic available::Bool
+    lifecycle::ReentrantLock
+    shutdown_grace::Float64
     capabilities::Union{Nothing,Dict{String,Any}}
     pin::String
     config_digest::String
 end
 
-function ComputeWorker(command::Cmd;config_digest=bytes2hex(sha256(read(@__FILE__))))
+function ComputeWorker(command::Cmd;config_digest=bytes2hex(sha256(read(@__FILE__))),shutdown_grace=2.0)
+    seconds(shutdown_grace) || throw(ArgumentError("Invalid compute shutdown grace"))
     pin = strip(read(`$command --identity`,String))
     occursin(r"^[0-9a-f]{64}$",pin) || error("Invalid compute backend build identity")
-    return ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,nothing,pin,config_digest)
+    return ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,ReentrantLock(),Float64(shutdown_grace),nothing,pin,config_digest)
 end
 
 function compute_wire(io,value)
@@ -103,6 +106,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             result = parse_json(readline(worker.process))
             result["protocol"] == COMPUTE_PROTOCOL && result["request_id"] == id &&
                 result["snapshot"] == snapshot || error("Compute response identity mismatch")
+            (@atomic worker.available) || return unavailable_computation("invalidated",scope,"worker generation was closed")
             decoded = decode_compute_result(result,scope)
             if decoded.execution_status == "completed"
                 expected = [Dict("field"=>k,"sha256"=>compute_digest(input[k])) for k in sort!(collect(keys(input)))]
@@ -111,16 +115,33 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             return decoded
         catch e
             e isa InterruptException && rethrow()
-            worker.available = false
+            (@atomic worker.available) || return unavailable_computation("invalidated",scope,"worker generation was closed")
+            @atomic worker.available = false
             return unavailable_computation("failed",scope,sprint(showerror,e))
         end
     end
 end
 
 function Base.close(worker::ComputeWorker)
-    lock(worker.lock) do
-        worker.available = false
-        isopen(worker.process) && close(worker.process)
+    lock(worker.lifecycle) do
+        @atomic worker.available = false
+        # A slow pure query may own the request lock. Its frozen request can
+        # be restored. Stop this process before joining that lock.
+        busy = !trylock(worker.lock)
+        busy || unlock(worker.lock)
+        if busy && process_running(worker.process)
+            kill(worker.process)
+        elseif isopen(worker.process.in)
+            close(worker.process.in)
+        end
+        if process_running(worker.process) &&
+                timedwait(()->process_exited(worker.process),worker.shutdown_grace;pollint=0.02)==:timed_out
+            kill(worker.process,Base.SIGKILL)
+        end
+        wait(worker.process)
+        lock(worker.lock) do
+            isopen(worker.process) && close(worker.process)
+        end
     end
 end
 
@@ -139,9 +160,10 @@ function with_compute(f,config)
     backends = Dict{String,ComputeWorker}()
     try
         if !isnothing(config.compute)
+            shutdown_grace = get(config.execution,"compute_shutdown_grace_seconds",2.0)
             for (name,path) in config.compute
                 command = endswith(name,"_python") ? Cmd([path,"-m","tddesc_compute.worker"]) : Cmd([path])
-                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))))
+                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends[name] = worker
                 if name == "circuit_python"
                     declare_compute_backend!(worker,name,"cvc5",["train_circuit","query_circuit"])
@@ -158,7 +180,7 @@ function with_compute(f,config)
             if haskey(config.compute,"solver_python") && !isnothing(config.learning) &&
                     get(config.learning,"sequences",false)
                 command = Cmd([config.compute["solver_python"],"-m","tddesc_compute.worker"])
-                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))))
+                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))),shutdown_grace)
                 backends["policy_synthesis"] = worker
                 declare_compute_backend!(worker,"policy_synthesis","cvc5",["synthesize_guard"])
             end

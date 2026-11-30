@@ -16,6 +16,18 @@ from uuid import uuid4
 from .contracts import Contracts, schema_id
 
 KIND_IDS = {
+    "v14_program_control": ("program_query_feedback",),
+    "v14_program_process": ("public_program_revision",),
+    "v14_domain_process": ("public_domain_revision",),
+    "v14_construction": ("competing_mechanisms",),
+    "v14_active_control": ("frozen_interventions",),
+    "v14_joint_models": ("abstract_control",),
+    "v14_inherited": ("inherited_exact_computation",),
+    "v14_process": ("public_effect_discrimination", "restored_scientific_state"),
+    "v14_public_replay": ("P43",),
+    "v14_public_win": ("P44", "P45", "P46"),
+    "v14_state_learning": ("learned_probabilistic_state",),
+    "v14_state_http": ("public_circuit_choice", "public_history_choice"),
     "protocol": tuple(f"P{i:02}" for i in range(1, 9)),
     "fixture": tuple(f"M{i:02}" for i in range(1, 15)),
     "evidence": ("capture_replay",),
@@ -64,6 +76,18 @@ KIND_IDS = {
     "relation_policies": ("public_trajectory_policy",),
 }
 MODULES = {
+    "v14_program_control": "tests.bench.check_kernel",
+    "v14_program_process": "tests.bench.check_v14_process",
+    "v14_domain_process": "tests.bench.v14_domain_audit",
+    "v14_construction": "tests.bench.check_kernel",
+    "v14_active_control": "tests.bench.check_kernel",
+    "v14_joint_models": "tests.bench.check_kernel",
+    "v14_inherited": "tests.bench.check_kernel",
+    "v14_process": "tests.bench.check_v14_process",
+    "v14_public_replay": "tests.bench.v14_public_acceptance",
+    "v14_public_win": "tests.bench.v14_public_acceptance",
+    "v14_state_learning": "tests.bench.check_kernel",
+    "v14_state_http": "tests.bench.check_unified_relations",
     "protocol": "tests.protocol.test_faults",
     "fixture": "tests.bench.check_fixtures",
     "evidence": "tests.bench.check_evidence",
@@ -145,8 +169,13 @@ def read_task(path):
     paths = {"agent_config", "environment_config", "judge_config"}
     kind = data.get("kind")
     required = common.copy()
-    if kind in ("arc_offline", "autonomous_offline", "arc_public25"):
+    if kind in ("arc_offline", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
         required.add("offline_bundle")
+    if kind in ("v14_public_replay", "v14_public_win"):
+        field = "actions_per_game" if kind == "v14_public_replay" else "workers"
+        required.update(("agent_config", field))
+        if type(data.get(field)) is not int or data[field] <= 0 or field == "workers" and data[field] > 25:
+            raise ValueError(f"Invalid {field} for {kind}")
     if kind == "arc_public25":
         required.update(("game_ids", "environment_config", "actions_per_game"))
     if kind == "learned_policy":
@@ -174,7 +203,7 @@ def read_task(path):
         data[field] = (path.parent / value).resolve()
         if not data[field].is_file():
             raise ValueError(f"Missing {field}: {data[field]}")
-    if kind in ("arc_offline", "autonomous_offline", "arc_public25"):
+    if kind in ("arc_offline", "autonomous_offline", "arc_public25", "v14_public_replay", "v14_public_win"):
         if not isinstance(data["offline_bundle"], str) or not data["offline_bundle"]:
             raise ValueError("Invalid offline_bundle")
         data["offline_bundle"] = (path.parent / data["offline_bundle"]).resolve()
@@ -305,6 +334,10 @@ def run_task(root, config_path, task, run_dir, runtime):
             if agent.get("planning", {}).get("relation_goals", False):
                 expected = (*expected, "autonomous_learned_policy")
     official_local = kind in (
+        "v14_process",
+        "v14_program_process",
+        "v14_domain_process",
+        "v14_state_http",
         "fixture",
         "evidence",
         "motion",
@@ -334,6 +367,9 @@ def run_task(root, config_path, task, run_dir, runtime):
         "relation_policies",
     )
     offline_arc = kind in ("arc_offline", "autonomous_offline", "arc_public25")
+    # The public campaign coordinator owns isolated per-game processes and the
+    # shared host lock. Its independent verifier reads their retained receipts.
+    managed_public = kind in ("v14_public_replay", "v14_public_win")
     isolated = (
         official_local
         or offline_arc
@@ -341,7 +377,7 @@ def run_task(root, config_path, task, run_dir, runtime):
     )
     environment = (
         "official_offline_http"
-        if offline_arc
+        if offline_arc or managed_public
         else "synthetic_official_http"
         if official_local
         else "protocol_stub"
@@ -371,7 +407,7 @@ def run_task(root, config_path, task, run_dir, runtime):
         "locks": locks,
         "environment": environment,
         "isolation": "linux_namespaces"
-        if isolated or kind in ("stitch", "real_public")
+        if isolated or managed_public or kind in ("stitch", "real_public")
         else "local_development",
         "started_at": now(),
     }
@@ -483,6 +519,8 @@ def run_task(root, config_path, task, run_dir, runtime):
         "status": "PASS" if passed else "BLOCKED" if blocked else "FAIL",
         "evidence_scope": {
             "arc_public25": "environment",
+            "v14_public_replay": "environment",
+            "v14_public_win": "environment",
             "fixture": "environment",
             "protocol": "protocol",
         }.get(kind, "evidence"),
@@ -529,6 +567,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--run-dir", type=Path)
+    parser.add_argument("--jobs", type=int, default=1, help="Maximum independent suite tasks in flight")
     parser.add_argument(
         "--prerequisite", type=Path, help="The upstream run's public/acceptance.json"
     )
@@ -536,6 +575,8 @@ def main():
     config_path = args.config.resolve()
     header = tomllib.loads(config_path.read_text(encoding="utf-8"))
     suite = "tasks" in header
+    if args.jobs < 1 or (not suite and args.jobs!=1):
+        parser.error("--jobs requires a suite and a positive concurrency limit")
     task = read_task(config_path) if not suite else None
     if not suite and task["kind"] not in MODULES:
         parser.error(f"Unsupported task kind: {task['kind']}")
@@ -550,7 +591,7 @@ def main():
     if suite:
         from .suite import run_suite
 
-        sys.exit(run_suite(root, config_path, run_dir, runtime, args.prerequisite))
+        sys.exit(run_suite(root, config_path, run_dir, runtime, args.prerequisite, jobs=args.jobs))
     sys.exit(run_task(root, config_path, task, run_dir, runtime))
 
 

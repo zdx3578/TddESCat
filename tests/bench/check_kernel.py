@@ -21,6 +21,12 @@ def main(config, run):
     task = read_task(config)
     kind = task["kind"]
     scripts = {
+        "v14_program_control": ("program_query_feedback", ("v14_program_control.jl",)),
+        "v14_construction": ("competing_mechanisms", ("v14_construction.jl", "endpoint_transforms.jl", "guard_repair.jl")),
+        "v14_active_control": ("frozen_interventions", ("v14_active_control.jl", "effect_confirmation.jl", "collect_effect_confirmation.jl", "online_effect_confirmation_dispatch.jl", "measurement.jl")),
+        "v14_joint_models": ("abstract_control", ("v14_joint_models.jl",)),
+        "v14_state_learning": ("learned_probabilistic_state", ("v14_state_learning.jl",)),
+        "v14_inherited": ("inherited_exact_computation", ("v13_exact.jl","v14_compute_lifecycle.jl")),
         "semantic": ("semantic_kernel", ("semantic_kernel.jl", "guard_repair.jl")),
         "stitch": ("stitch_bridge", ("stitch_rounds.jl", "stitch_open_search.jl")),
         "planning": ("finite_policy", ("finite_policy.jl",)),
@@ -62,6 +68,16 @@ def main(config, run):
             append_assertion(
                 run, identifier, False, evidence, f"test_exit:{result.returncode}"
             )
+            return 1
+    if kind == "v14_state_learning":
+        log = run / "grade/python_state_learning.log"
+        command = [str(root / "python/compute/.venv/bin/python"), "-m", "unittest", "discover",
+                   "-s", str(root / "python/compute/tests")]
+        with log.open("wb") as stream:
+            result = subprocess.run(command, cwd=root, stdout=stream, stderr=subprocess.STDOUT)
+        evidence.append(log.relative_to(run).as_posix())
+        if result.returncode:
+            append_assertion(run, identifier, False, evidence, f"test_exit:{result.returncode}")
             return 1
     if kind == "stitch_growth":
         evidence.append("public/rust-jobs/stitch_growth/growth.json")

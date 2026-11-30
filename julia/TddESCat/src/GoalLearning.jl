@@ -16,7 +16,7 @@ function goal_sample(contact::ContactSample, before, after;attempt=0)
     advanced = after.observation.levels_completed > before.observation.levels_completed
     advanced == (contact.outcome == :progress) || error("Contact and public advancement disagree")
     return GoalSample(contact,contact.outcome in (:entered,:progress),advanced,
-        advanced && after.observation.state == "WIN",attempt)
+        after.observation.state == "WIN",attempt)
 end
 
 function goal_sample_record(sample::GoalSample)
@@ -86,4 +86,170 @@ function update_contact_sites!(control, spatial, resulting)
         status in (:disappeared,:changed) && (control.site_completions[entry] = last(changes))
     end
     return changes
+end
+
+
+"""A witnessed preparation for a public goal. Its observation is a separate query from WIN or advancement."""
+struct PublicPreparation
+    definition::String
+    level::Int
+    actions::Vector{Int}
+    outcome_action::Dict{String,Int}
+    condition::NamedTuple
+    reads::Vector{String}
+    domain
+    source_level::Int
+end
+PublicPreparation(id,level,actions,action,condition,reads,domain) =
+    PublicPreparation(id,level,actions,action,condition,reads,domain,level)
+
+function public_preparations(agenda,obs,learned,domain)
+    goals = PublicPreparation[]
+    function remember(action,condition,refs;model=nothing,source_level=obs.levels_completed)
+        reads = unique(collect(String,refs))
+        scope = semantic_hash([obs.levels_completed,source_level,sort(obs.available_actions),action,
+            merge(condition,(kind=string(condition.kind),)),sort(reads)])
+        push!(goals,PublicPreparation(scope,obs.levels_completed,sort(obs.available_actions),action,condition,reads,model,source_level))
+    end
+    if !isnothing(learned) && !isnothing(domain)
+        for action in sort(domain.actions)
+            condition = (;kind=:admissible_contact,model=learned.model,targets=sort!(collect(learned.targets)))
+            remember(Dict("id"=>action),condition,learned.reads;model=domain)
+        end
+    end
+    for outcome in agenda.outcomes
+        outcome.result in (:advancement,:win) || continue
+        row = agenda.samples[outcome.index]
+        row.available == obs.available_actions || Set(row.available) == Set(obs.available_actions) || continue
+        action = row.effects.action
+        key = action_key(action)
+        key[1] in obs.available_actions || continue
+        source = relation_ref(row)
+        # Exact context is an observable experimental preparation, not a
+        # sufficiency claim about every scene sharing a learned output.
+        if row.level == obs.levels_completed
+            remember(action,(kind=:observed_context,context=row.context),[row.effects.before_id,source])
+        end
+        for witness in agenda.outcome_relations
+            witness.outcome == outcome.index || continue
+            for (at,producer) in witness.steps
+                sample = agenda.samples[at]
+                sample.next_context == row.context || continue
+                refs = unique([relation_ref(sample);source;relation_ref.(agenda.samples[witness.comparisons])])
+                for effect in sample.effects.effects
+                    local_output_observed(sample.effects,effect) || continue
+                    !isempty(effect.after) && effect.family in (:translation,:pigment,:selection) || continue
+                    remember(action,(kind=:role_output,role=effect.after,producer),refs;source_level=row.level)
+                end
+            end
+        end
+        # A checked final endpoint has its own scope even when a whole-frame
+        # projection is unavailable. Rebind the public click-relative origin.
+        row.preceding > 0 || continue
+        prior = agenda.samples[row.preceding]
+        prior.attempt == row.attempt && prior.next_context == row.context || continue
+        origin = prior.effects.action["id"] == 6 ? (prior.effects.action["x"],prior.effects.action["y"]) : (0,0)
+        for ((trigger,phase,color,edge,fixed),readings) in agenda.transitions.readings
+            phase == 0 || continue
+            reading = get(readings,relation_ref(prior),nothing)
+            isnothing(reading) && continue
+            box = offset_box(reading.output,origin)
+            remember(action,(kind=:solid_rectangle,box,color=Int(color)),[reading.refs;source];source_level=row.level)
+        end
+    end
+    return unique(g->g.definition,goals)
+end
+
+goal_target(goal::PublicPreparation) = goal.condition
+goal_binding(goal::PublicPreparation) = (;goal.definition,goal.level,goal.actions,goal.condition,goal.outcome_action)
+goal_query_record(goal::PublicPreparation) = Dict("relation"=>"public_advancement","definition"=>goal.definition,
+    "preparation"=>goal.condition,"goal_action"=>goal.outcome_action,"reads"=>goal.reads,
+    "outcome_query"=>"level_increased_or_win","source_level"=>goal.source_level,"level"=>goal.level)
+
+function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
+    c = goal.condition
+    fact = if c.kind == :observed_context
+        current = relation_context((levels_completed=goal.level,frames=[frame],available_actions=goal.actions))
+        current == c.context ? proven : disproven
+    elseif c.kind == :template_membership
+        (c.template in program_shape_facts(frame)) == c.present ? proven : disproven
+    elseif c.kind == :role_output
+        c.role in public_components(frame) ? proven : disproven
+    elseif c.kind == :solid_rectangle
+        box_in_frame(c.box,frame) ? (get(EndpointView(frame,public_components(frame)).rectangles,c.box,nothing) ==
+            c.color ? proven : disproven) : unknown_truth
+    else
+        isempty(history) && return (preparation=unknown_truth,)
+        for target in c.targets
+            reachable = feasible_contact(goal.domain,frame,last(history),goal.definition;
+                target=(point=target,action=goal.outcome_action["id"]))
+            !isnothing(reachable) && reachable.rank == 0 && return (preparation=proven,)
+        end
+        unknown_truth
+    end
+    return (preparation=fact,)
+end
+
+function endpoint_preparation_offers(goal,agenda,obs,decision,history)
+    goal.condition.kind == :solid_rectangle || return NamedTuple[]
+    view = EndpointView(last(obs.frames),decision.groups)
+    offers = NamedTuple[]
+    context = relation_context(obs)
+    box,color = goal.condition.box,goal.condition.color
+    for item in decision.ranked
+        trials = transition_trials(agenda.transitions,obs,item.action,view,context)
+        relevant = filter(trials) do t
+            p = t.expected
+            hasproperty(p,:frame_index) && return false
+            return hasproperty(p,:box) ? p.color == color && p.source != box :
+                box in get(p,:boxes,())
+        end
+        function establishes(t)
+            p = t.expected
+            hasproperty(p,:box) && return p.box == box && p.color == color
+            i = findfirst(==(box),p.boxes)
+            return !isnothing(i) && p.colors[i] == color
+        end
+        any(establishes,relevant) || continue
+        # Distinguishing an unverified or disagreeing producer remains an
+        # experiment. A comparison can serve that same public action.
+        ready = all(t->establishes(t) && agenda.transitions.candidates[t.key].supported,relevant)
+        reads = unique([goal.reads;[ref for t in relevant for ref in t.reads]])
+        note = Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
+            "goal"=>goal_query_record(goal),"event_reads"=>reads,
+            "endpoint_queries"=>[(;t.key,t.version,t.signature,t.expected) for t in relevant])
+        push!(offers,(;item=merge(item,(reason="regress_public_endpoint",)),note,cursor=nothing))
+    end
+    return offers
+end
+
+
+function settle_public_goal!(note,action,previous,next,event)
+    isnothing(note) && return
+    goal = get(note,"goal",nothing)
+    goal isa AbstractDict && get(goal,"relation",nothing) == "public_advancement" || return
+    executed = get(note,"operation",nothing)
+    query = goal["preparation"]
+    advanced = next.state == "WIN" || next.levels_completed > previous.levels_completed
+    status = if executed == "apply_public_goal_producer" && action == goal["goal_action"]
+        advanced ? :public_goal_observed : :no_immediate_advancement
+    elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal")
+        frame = last(next.frames)
+        if query.kind == :template_membership
+            (query.template in program_shape_facts(frame)) == query.present ? :preparation_observed : :preparation_absent
+        elseif query.kind == :solid_rectangle
+            matching = get(EndpointView(frame,public_components(frame)).rectangles,query.box,nothing) == query.color
+            matching ? :preparation_observed : :preparation_absent
+        elseif query.kind == :role_output
+            query.role in public_components(frame) ? :preparation_observed : :preparation_absent
+        elseif query.kind == :observed_context
+            relation_context(next) == query.context ? :preparation_observed : :preparation_absent
+        else
+            :requires_contact_rebinding
+        end
+    else
+        return
+    end
+    note["public_goal_feedback"] = (;scope=goal["definition"],event,action,query_status=status,
+        observed_advance=advanced,terminal=next.state,window=:this_receipt)
 end

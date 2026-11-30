@@ -80,12 +80,14 @@ end
 function explore!(rec)
     attempts = zeros(Int, 7)
     click_cursor = 0
+    history = [rec.observation.action["id"]]
     confirmations = TddESCat.start_effect_confirmations!(rec.store)
     entry = (event=TddESCat.read_json(TddESCat.store_path(rec.store,"events",rec.before_ref * ".json")),
         observation=rec.observation)
     while TddESCat.public_budget_available(rec) && !rec.frozen
         obs = rec.observation
         origin = confirmations.pending
+        TddESCat.close_confirmation_boundary!(confirmations,obs,rec.before_ref)
         confirmation = TddESCat.repeat_confirmation_candidate!(confirmations,obs,rec.before_ref)
         TddESCat.persist_pending_confirmation!(rec.store,confirmations,origin)
         available = obs.available_actions
@@ -117,7 +119,8 @@ function explore!(rec)
         end
         after = (event=TddESCat.read_json(TddESCat.store_path(rec.store,"events",rec.before_ref * ".json")),
             observation=rec.observation)
-        feedback = TddESCat.observe_effect_confirmation!(confirmations,entry,after,action;selected=confirmation)
+        feedback = TddESCat.observe_effect_confirmation!(confirmations,entry,after,action;selected=confirmation,history)
+        push!(history,id)
         TddESCat.persist_effect_confirmation!(rec.store,feedback)
         TddESCat.atomic_json(TddESCat.store_path(rec.store,"checks",command * ".json"),
             (;event_ref=rec.before_ref,action=copy(action),repeat_confirmation=feedback))

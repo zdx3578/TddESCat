@@ -77,7 +77,7 @@ def repeat_support(outcomes):
     if misses:
         grade = "mixed" if matches else "refuted"
     elif matches:
-        grade = "supported_twice" if matches == 2 else "supported_once"
+        grade = "supported_twice" if matches >= 2 else "supported_once"
     else:
         grade = "unresolved" if outcomes else "seed_only"
     return dict(grade=grade, matches=matches, refutations=misses,
@@ -246,8 +246,7 @@ def check_conditional_result(controlled, result, actual, ref, counters, withdraw
 
 def audit(public, *, require_complete=False, reconstruct_confidence=False):
     public = Path(public)
-    # The lifecycle audit independently verifies the actual two-repeat request
-    # sequence before the narrower pixel/available-action study is considered.
+    # Reconstruct the applicable repeat obligations from public wire traffic.
     core = audit_action_confirmations(public, require_complete=require_complete)
     core_groups = {group["origin"]: group for group in core["groups"]}
     previous = pending = None
@@ -262,7 +261,8 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
     policy_file = public / "effect-confirmations/policy.json"
     policy = load(policy_file) if policy_file.is_file() else {}
     confirm_absence = policy.get("confirm_controlled_absence") is True
-    confidence_required = policy.get("repeat_confidence_version") == 1
+    dynamic = policy.get("schema_version")==2
+    confidence_required = policy.get("repeat_confidence_version") in (1,2)
     compute_confidence = confidence_required or reconstruct_confidence
     resets = 0
     counters = Counter({
@@ -301,6 +301,10 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
         trial = decision.get("effect_comparison")
         require("effect_comparison" in checks, f"Missing comparison feedback field {ref}")
         result = checks["effect_comparison"]
+        repeat = decision.get("repeat_confirmation")
+        if dynamic and pending and not repeat:
+            require(core_groups[pending[0]]["status"] == "interrupted", f"Lost pending comparison {ref}")
+            pending = None
         require(
             checks["event_ref"] == ref
             and decision["before_ref"] == previous[0]
@@ -333,8 +337,14 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
             continue
         require(isinstance(result, dict) and bool(result), f"Invalid comparison feedback {ref}")
         if result.get("status") == "confirmation_without_study":
-            origin = metadata_confirmation(ref, action, decision, trial, pending,
-                processed, core_groups, responses)
+            if dynamic and repeat and repeat.get("mode")=="revisit":
+                origin = repeat["origin"]
+                require(ref in core_groups[origin].get("revisits",[]) and trial is None and pending is None,
+                        f"Invalid followup to an interrupted experiment {ref}")
+                counters["comparable_revisits"] += 1
+            else:
+                origin = metadata_confirmation(ref, action, decision, trial, pending,
+                    processed, core_groups, responses)
             actual = pixel_response(before, obs)
             require(result.get("event") == ref and result.get("actual") == actual,
                 f"Unmodeled confirmation response differs {ref}")
@@ -458,17 +468,20 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
                 if confidence_required:
                     require(result.get("confidence") == snapshot, f"Receipt confidence differs {ref}")
                 snapshots[seed] = snapshot
-                if len(events) == 2:
+                completed_series = pending and core_groups[seed]["status"]=="completed" and core_groups[seed]["confirmations"][-1]==ref
+                if (completed_series if dynamic else len(events)==2):
                     twice = {c["key"] for c in snapshot["contracts"] if c["grade"] == "supported_twice"}
                     if confidence_required:
                         local_matches = twice
                     counters["groups_with_version_matched_local_support"] += bool(twice)
                     counters["groups_with_local_counterexample"] += any(c["refutations"] for c in snapshot["contracts"])
                     counters["response_confidence/" + snapshot["response"]["grade"]] += 1
-            if pending and ordinal == 2:
+            complete = pending and (core_groups[seed]["status"]=="completed" and
+                core_groups[seed]["confirmations"][-1]==ref if dynamic else ordinal==2)
+            if complete:
                 require(result["status"] == "completed", f"Incomplete series {ref}")
                 require(
-                    set(result["twice_supported_local"]) == local_matches,
+                    set(result["twice_supported_local"]) == (local_matches if ordinal>=2 else set()),
                     f"Local confirmations differ {ref}",
                 )
                 counters["complete_series"] += 1
@@ -500,7 +513,7 @@ def audit(public, *, require_complete=False, reconstruct_confidence=False):
                         result["status"] == "pending",
                         f"Changed effect was discarded {ref}",
                     )
-                    pending = (seed, key, 2) if pending else (ref, action, 1)
+                    pending = (seed, key, ordinal+1) if pending else (ref, action, 1)
             else:
                 require(
                     result["status"] == "no_change",

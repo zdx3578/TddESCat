@@ -133,7 +133,7 @@ function prepare_policy_learning!(knowledge,config,store,root,control;
     key in completed && return nothing
     current = read_published_stitch(store_path(store,"publication"))
     base = isnothing(current) ? LibrarySnapshot() : current.snapshot
-    isnothing(current) || merge_semantic_signature!(corpus.signature,current.bundle["signature"])
+    isnothing(current) || merge_semantic_signature!(corpus.signature,published_signature(current))
     library = scoped_search_library(base,corpus.signature,corpus.programs,corpus.slots)
     knowledge.learning_jobs += 1
     job = store_path(store,"learning","job-" * lpad(knowledge.learning_jobs,6,'0'))
@@ -302,9 +302,8 @@ function active_policy(policies,goal)
     return nothing
 end
 
-function policy_task_record(selected,goal,choice,blocked)
+function policy_task_record(selected,goal,choice)
     (isnothing(selected) || isnothing(choice)) && return nothing
-    selected.policy.definition in blocked && return nothing
     plan = get(choice,:contact,nothing)
     isnothing(plan) && return nothing
     expected = selected.relation == "public_advancement" ? :progress :
@@ -315,20 +314,24 @@ function policy_task_record(selected,goal,choice,blocked)
         available_after=selected.policy.available_after,source=selected.policy.training,
         relation=selected.relation,condition_depth=1,repeat_depth=1,
         before=goal.before,targets=sort!(collect(goal.targets)),site=plan.point,
-        recheck=choice.executes_contact,reads=selected.reads,model=goal.model)
+        recheck=choice.executes_contact,action=choice.id,reads=selected.reads,model=goal.model)
 end
 
 function policy_task_feedback(record,contact,before,after,changes,control)
     isnothing(record) && return nothing
     crossed = after.observation.levels_completed > before.observation.levels_completed
-    same_site = !isnothing(contact) && contact.point == record.site
-    result = if record.recheck && same_site && crossed
+    won = after.observation.state == "WIN"
+    same_site = !isnothing(contact) && contact.point == record.site &&
+        contact.action == get(record,:action,contact.action)
+    result = if record.recheck && same_site && (crossed || won)
         record.relation == "public_advancement" ? :stopped : :refuted_branch
-    elseif record.recheck && (!same_site || contact.outcome == :blocked)
+    elseif record.recheck && !same_site
+        :unresolved_contact_binding
+    elseif record.recheck && contact.outcome == :blocked
         :refuted_branch
     elseif record.recheck && same_site && record.relation == "public_advancement"
         :refuted_branch
-    elseif crossed
+    elseif crossed || won
         :invalidated_variant
     elseif any(row->row.point == record.site && row.status in (:changed,:disappeared),changes)
         expected = setdiff(Set(record.targets),[record.site])
@@ -339,6 +342,6 @@ function policy_task_feedback(record,contact,before,after,changes,control)
     else
         :continue
     end
-    return (;result,event=after.event["event_id"],advanced=crossed,definition=record.definition,
+    return (;result,event=after.event["event_id"],advanced=crossed,won,definition=record.definition,
         relation=record.relation,site=record.site)
 end

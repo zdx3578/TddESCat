@@ -1,0 +1,33 @@
+schema_version = 1
+suite_id = "v14_m1"
+artifact_root = "../../runs"
+
+[[tasks]]
+id = "construction"
+config = "v14_construction.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "active_control"
+config = "v14_active_control.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "public_process"
+config = "v14_process.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "inherited_exact"
+config = "v14_inherited.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "program_control"
+config = "v14_program_control.toml"
+required = true
+depends_on = []

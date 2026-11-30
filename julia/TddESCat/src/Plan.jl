@@ -1,10 +1,3 @@
-struct SuccessorScope{S}
-    states::Set{S}
-    domain::Truth
-    complete::Bool
-    dependencies::Set{String}
-end
-
 struct PlanningModel{S,A,O}
     states::Set{S}
     enabled::Dict{S,Set{A}}
@@ -25,36 +18,68 @@ function common_actions(model::PlanningModel{S,A,O},belief) where {S,A,O}
     return reduce(intersect,(get(model.enabled,state,Set{A}()) for state in belief))
 end
 
-function observable_successors(model::PlanningModel{S,A,O},belief,action) where {S,A,O}
+function transition_view(model::PlanningModel{S,A,O},state,action) where {S,A,O}
+    state in model.states || throw(ArgumentError("Planning input escaped its domain"))
+    action in get(model.enabled,state,Set{A}()) ||
+        return SuccessorScope(Set{S}(),disproven,true,Set{String}())
+    scope = get(model.effects,(state,action),nothing)
+    isnothing(scope) && return SuccessorScope(Set{S}(),unknown_truth,false,Set{String}())
+    issubset(scope.states,model.states) || throw(ArgumentError("Planning successor escaped its domain"))
+    return scope
+end
+
+function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states) where {S,A,O}
     observations = Dict{O,Set{S}}()
     reads = Set{String}()
-    action in common_actions(model,belief) ||
-        return (branches=observations,complete=false,reason="action_unavailable",dependencies=reads)
+    reason = "exhausted"
+    possible,guaranteed = Set{S}(),Set{S}()
+    probabilities = Dict{S,Real}()
     for state in belief
-        scope = get(model.effects,(state,action),nothing)
-        if isnothing(scope) || scope.domain != proven || !scope.complete || isempty(scope.states)
-            return (branches=observations,complete=false,reason="unknown_successor_scope",dependencies=reads)
-        end
-        issubset(scope.states,model.states) || error("Successor escaped model scope")
+        scope = transition_view(model,state,action)
         union!(reads,scope.dependencies)
+        answer = transition_goal(scope,goal)
+        answer.possible && push!(possible,state)
+        answer.guaranteed && push!(guaranteed,state)
+        isnothing(answer.mass) || (probabilities[state] = answer.mass)
+        if scope.domain != proven || !scope.complete || scope.failed || isempty(scope.states)
+            reason = !(action in get(model.enabled,state,Set{A}())) ? "action_unavailable" : "unknown_successor_scope"
+        end
         for successor in scope.states
             labels = get(model.observations,successor,Set{O}())
-            isempty(labels) && return (branches=observations,complete=false,
-                reason="unknown_observation",dependencies=reads)
+            isempty(labels) && (reason = "unknown_observation")
             for label in labels
                 push!(get!(Set{S},observations,label),successor)
             end
         end
     end
-    return (branches=observations,complete=true,reason="exhausted",dependencies=reads)
+    return (branches=observations,complete=!isempty(belief) && reason=="exhausted",reason,dependencies=reads,
+        possible,guaranteed,probabilities)
 end
 
-function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing) where {S,A,O}
+function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[]) where {S,A,O}
     (isnothing(depth) || strict_integer(depth) && depth >= 0) &&
         (isnothing(max_work) || positive_integer(max_work)) || throw(ArgumentError("Invalid policy query limit"))
     issubset(belief,model.states) && issubset(goal,model.states) ||
         throw(ArgumentError("Policy query is outside the model"))
     isempty(belief) && return (status="belief_needs_revision",policy=nothing,work=0)
+    if abstract && isnothing(max_work)
+        query = Dict(s=>(s in goal) for s in model.states)
+        features = [(Set(observation(o) for o in get(model.observations,s,Set{O}())),query[s],
+            Tuple(get(q,s,nothing) for q in queries)) for s in model.states]
+        if !allunique(features)
+            view = induce_control_abstraction(model,[query,queries...];observation,query_reads)
+            isnothing(on_revision) || foreach(on_revision,view.revisions)
+            if view.status == :qualified && length(view.quotient.states) < length(model.states)
+                high = solve_policy(view.quotient,Set(view.alpha[s] for s in belief),
+                    Set(view.alpha[s] for s in goal);depth,abstract=false)
+                if !isnothing(high.policy)
+                    policy = lift_abstract_policy(model,view,high.policy,Set{S}(belief))
+                    isnothing(policy) || return merge(high,(;policy,backend="validated_quotient",
+                        abstraction=view,work=high.work+view.work))
+                end
+            end
+        end
+    end
     if isnothing(depth) && isnothing(max_work)
         determined = policy_from_deterministic_plan(model,belief,goal)
         isnothing(determined) || return determined
@@ -79,7 +104,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                     break
                 end
                 work += 1
-                successor = observable_successors(model,selected,action)
+                successor = observable_successors(model,selected,action;goal)
                 if !successor.complete
                     missing = true
                     continue
@@ -93,7 +118,10 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                         length(beliefs)
                     end
                 end
-                push!(edges[index],(;action,children,dependencies=successor.dependencies))
+                # A calibrated joint distribution can break ties between equally safe
+                # plans. Uncalibrated alternatives keep their deterministic order.
+                mass = length(successor.probabilities) == length(selected) ? minimum(values(successor.probabilities)) : nothing
+                push!(edges[index],(;action,children,dependencies=successor.dependencies,mass))
             end
         end
         index += 1
@@ -108,7 +136,8 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             available = filter(edge->!isempty(edge.children) &&
                 all(haskey(nodes,j) for j in values(edge.children)),edges[i])
             isempty(available) && continue
-            edge = argmin(edge->(maximum(j->ranks[j],values(edge.children)),repr(edge.action)),available)
+            calibrated = all(edge->!isnothing(edge.mass),available)
+            edge = argmin(edge->(maximum(j->ranks[j],values(edge.children)),calibrated ? -edge.mass : 0,repr(edge.action)),available)
             rank = 1 + maximum(j->ranks[j],values(edge.children))
             branches = Dict(label=>nodes[j] for (label,j) in edge.children)
             reads = Dict(ref=>model.versions[ref] for ref in edge.dependencies)
@@ -193,9 +222,6 @@ function propose_condition_plan(item,command)
         (1,second)=>SuccessorScope(Set([2]),proven,true,Set([target_id])))
     model = PlanningModel(domain,available,forward,
         Dict(0=>Set(["condition_closed"]),1=>Set(["condition_observed"]),2=>Set(["bounded_effect"])),versions)
-    projection = factor_query(Dict(0=>"condition_closed",1=>"condition_observed",2=>"bounded_effect"),
-        Dict(0=>false,1=>false,2=>true);max_work=length(domain)^2)
-    projection.sufficient || return nothing
     planned = solve_policy(model,Set([0]),Set([2]))
     isnothing(planned.policy) && return nothing
     return (; command,target,model,policy=planned.policy)

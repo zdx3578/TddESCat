@@ -421,7 +421,7 @@ def main(config, run):
                 ]
             else:
                 assert observed[:2] == [2, 1]
-                assert notes[1]["feedback"] == "effect_refuted_or_unknown", notes
+                assert notes[1]["feedback"] == "effect_refuted", notes
                 assert notes[1]["withdrawn_suffix"] == [3, 4]
                 assert all(note is None for note in notes[2:])
             reports[name] = {"actions": observed, "program": notes}

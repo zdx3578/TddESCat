@@ -121,17 +121,31 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
     local_observed = [(x-origin[1],y-origin[2],before[y+1,x+1]) for (x,y,_) in required]
     key = (size(before),Tuple(local_required),Tuple(local_observed))
     cached = isnothing(memo) || !worker.available ? nothing : get(memo,key,nothing)
-    reused = !isnothing(cached)
-    checked = if reused
-        cached
-    else
+    function evaluate_role()
         encoding = finite_encoding((0:size(before,2)-1,0:size(before,1)-1,UInt8(0):UInt8(15)))
         proof = factor_membership_proof!(worker,snapshot,encoding,local_required,local_observed)
-        result = (;proof,proved_at=snapshot,proof_origin=origin)
-        if !isnothing(memo) && compute_has_value(proof)
-            memo[key] = result
-        end
+        return (;proof,proved_at=snapshot,proof_origin=origin)
+    end
+    reused = !isnothing(cached)
+    checked = if !reused
+        result = evaluate_role()
+        !isnothing(memo) && compute_has_value(result.proof) && (memo[key] = result)
         result
+    elseif isnothing(COMPRESSION_RUN[])
+        cached
+    else
+        function agrees(a,b)
+            compute_has_value(a.proof) && compute_has_value(b.proof) || return nothing
+            return a.proof.result_kind==b.proof.result_kind && a.proof.value==b.proof.value &&
+                a.proof.semantic_status==b.proof.semantic_status &&
+                a.proof.completeness==b.proof.completeness
+        end
+        # Proofs keep their original receipt. Only the translated finite
+        # algebraic query, under this live worker, is reused.
+        choice = compression_choice(:algebra,"translated-role-entailment",[semantic_hash(key),cached.proved_at],
+            evaluate_role,()->cached,agrees;consumer="role-proof-admission",current=()->worker.available)
+        reused = choice.alternate
+        choice.value
     end
     return merge(checked.proof,(;reused,origin,proof_scope="translated_bound_role",receipt=snapshot,
         checked.proved_at,checked.proof_origin))

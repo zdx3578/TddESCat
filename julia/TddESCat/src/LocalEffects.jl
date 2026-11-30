@@ -24,6 +24,50 @@ struct PublicEffects
 end
 
 effect_points(shape) = Set((x, y) for (x,y,_) in shape)
+"""The same public measurement interpretation delimits discrete members in every phase."""
+struct CountDomain
+    exclusions::Vector{MeterBinding}
+end
+
+CountDomain() = CountDomain(MeterBinding[])
+function count_exclusions(domain,template)
+    isempty(template) && return MeterBinding[]
+    pigment = first(template)[3]
+    all(cell->cell[3]==pigment,template) || return MeterBinding[]
+    width,height = maximum(first,template)+1,maximum(c->c[2],template)+1
+    length(template)==width*height || return MeterBinding[]
+    return filter(domain.exclusions) do binding
+        box = binding.face.box
+        pigment in (binding.face.fill,binding.blank) &&
+            (meter_axis(box)==1 ? height==box.height && width<=box.width :
+                width==box.width && height<=box.height)
+    end
+end
+
+count_domain_ref(domain,template) = semantic_hash(["discrete-component-count",template,
+    sort!(meter_identity.(count_exclusions(domain,template)))])
+
+function in_display(shape, binding)
+    return all(cell -> in_window(binding.face.box, cell[1], cell[2]), shape)
+end
+
+function discrete_members(domain::CountDomain, template, frame, groups, meters)
+    candidates = filter(shape -> shape_template(shape) == template, groups)
+    live = Dict(meter_identity(b) => b for b in meters)
+    excluded = Set{MotionShape}()
+    relevant = count_exclusions(domain,template)
+    for binding in relevant
+        members = filter(shape -> in_display(shape,binding), candidates)
+        # A lost or rebound interpretation changes the domain, even on an empty frame.
+        current = get(live,meter_identity(binding),nothing)
+        (isnothing(current) || isnothing(read_meter(frame,current))) && return nothing
+        union!(excluded,members)
+    end
+    known = Set(meter_identity(b) for b in relevant)
+    any(b -> meter_identity(b) ∉ known && any(s -> in_display(s,b),candidates), meters) && return nothing
+    return filter(shape -> shape ∉ excluded,candidates)
+end
+
 function group_by_shape(groups)
     by_shape = Dict{MotionShape,Vector{MotionShape}}()
     for shape in groups
@@ -167,7 +211,11 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
         measured = meter_readings!(meters,before,current.observation.frames,before_groups,
             sample.before_id,sample.event_id)
         readings,live_meters,uncertain_meters = measured.readings,measured.live,measured.unresolved
-        isempty(uncertain_meters) || push!(alternatives,"measurement_visibility_unresolved")
+        if !isempty(uncertain_meters)
+            push!(alternatives,"measurement_visibility_unresolved")
+            public_delta["unresolved_meter_windows"] = [meter_window(b.face.box) for b in values(meters.bindings)
+                if meter_identity(b) in uncertain_meters]
+        end
     end
     for row in readings
         binding = row.binding
@@ -179,15 +227,14 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
                 before_value=from,after_value=to,response_values=row.values[2:end],
                 reads=unique([binding.face.source,binding.calibrated_at,sample.before_id,sample.event_id]))))
     end
+    count_domain = CountDomain(sort!(collect(values(meters.bindings));by=meter_identity))
+    count_before, count_after = before_groups, after_groups
     # A certified display profile already explains these supports. Keep the
     # same pixels out of the discrete-component and pigment interpretations.
     if !isempty(readings)
-        inside_display(shape) = any(readings) do row
-            box = row.binding.face.box
-            all(cell->in_window(box,cell[1],cell[2]),shape)
-        end
-        filter!(shape->!inside_display(shape),before_groups)
-        filter!(shape->!inside_display(shape),after_groups)
+        inside_display(shape) = any(row -> in_display(shape,row.binding), readings)
+        before_groups = filter(!inside_display,before_groups)
+        after_groups = filter(!inside_display,after_groups)
     end
     B, A = group_by_shape(before_groups), group_by_shape(after_groups)
     static_support = Set(intersect(before_groups,after_groups))
@@ -205,6 +252,7 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
                 context=(unmatched_before=length(departed), stationary=length(old) - 1)))
         else
             push!(alternatives, "competing_support_correspondences")
+            append!(get!(Vector{MotionShape},public_delta,"competing_supports"),[departed;arrived])
         end
     end
     seen_outline = Set{Pixel}()
@@ -219,8 +267,10 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
         union!(seen_outline, effect_points(first))
     end
     for key in sort!(collect(union(keys(B), keys(A))))
-        old, new = get(B, key, MotionShape[]), get(A, key, MotionShape[])
-        length(old) == length(new) && continue
+        length(get(B,key,())) == length(get(A,key,())) && continue
+        old = discrete_members(count_domain,key,before,count_before,count_domain.exclusions)
+        new = discrete_members(count_domain,key,after,count_after,count_domain.exclusions)
+        (isnothing(old) || isnothing(new) || length(old) == length(new)) && continue
         departed = reduce(vcat, filter(s -> s ∉ static_support, old); init=ColorCell[])
         arrived = reduce(vcat, filter(s -> s ∉ static_support, new); init=ColorCell[])
         # A contour changing while part of the same support stays visible does not
@@ -232,7 +282,7 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
         isempty(witnesses) && continue
         affected = local_effect(:count, reduce(vcat, old; init=ColorCell[]),
             reduce(vcat, new; init=ColorCell[]), [length(new) - length(old)], changed;
-            context=(prototype=collect(key), before_count=length(old), after_count=length(new), visibility=witnesses))
+            context=(prototype=collect(key), domain=count_domain, before_count=length(old), after_count=length(new), before_members=old,after_members=new,visibility=witnesses))
         isempty(affected.changed) || push!(effects, affected)
     end
     if action["id"] == 6
@@ -252,6 +302,7 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
             end
         elseif !isempty(changed) && (!isempty(from) || !isempty(to))
             push!(alternatives, "ambiguous_selection_binding")
+            public_delta["possible_selection_targets"] = [r.target for r in [from;to]]
         end
     end
     if haskey(public_delta,"response_trace")
@@ -265,6 +316,13 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
     if !isempty(contrasts)
         public_delta["scene_translation_contrasts"] = contrasts
         push!(alternatives,SHARED_SCENE_TRANSLATION)
+    end
+    if length(current.observation.frames) > 1 && !isempty(effects)
+        groups_by_phase = isnothing(after_regions) ? public_components.(current.observation.frames) :
+            [r.groups for r in after_regions.frames]
+        public_delta["phase_outputs"] = [(query=local_effect_key(e),values=[
+            local_phase_value(e,frame,groups_by_phase[i],count_domain.exclusions,i)
+            for (i,frame) in enumerate(current.observation.frames)]) for e in effects]
     end
     covered = Set(pixel for effect in effects for pixel in effect.changed)
     return PublicEffects(sample.event_id, sample.before_id, action, frame_before, frame_after,
@@ -285,6 +343,101 @@ function endpoint_effects_observed(output::PublicEffects)
         end
         return false
     end
+end
+
+function local_effect_key(e)
+    binding = if e.family == :measurement
+        e.context.instance
+    elseif e.family == :count
+        count_domain_ref(e.context.domain,e.context.prototype)
+    end
+    return semantic_hash([string(e.family),binding,e.before,e.after,e.values])
+end
+function local_phase_value(e,frame,groups,meters,i)
+    if e.family == :measurement
+        values = get(e.context,:response_values,[])
+        return checkbounds(Bool,values,i) ? values[i] : nothing
+    elseif e.family == :count
+        members = discrete_members(e.context.domain,e.context.prototype,frame,groups,meters)
+        return isnothing(members) ? nothing : length(members)
+    elseif e.family == :translation
+        e.after in groups && e.before ∉ groups && return Tuple(e.values)
+        e.before in groups && e.after ∉ groups && return (0,0)
+    elseif e.family == :pigment
+        observed = filter(g->effect_points(g)==effect_points(e.after),groups)
+        length(observed) == 1 && return Int(first(only(observed))[3])
+    elseif e.family == :selection
+        bound = enclosure_pairs(groups)
+        length(bound) == 1 && return anchor(only(bound).target)
+    end
+    return nothing
+end
+
+function local_output_observed(output,effect;phase=output.frame_after)
+    0 <= phase <= output.frame_after || return false
+    # Coordinates and identified object slots belong to the pre-action scene.
+    haskey(output.public_delta,"levels_completed") && return false
+    if phase < output.frame_after
+        # A final endpoint observed later cannot supply a missing phase.
+        rows = get(output.public_delta,"phase_outputs",())
+        found = findfirst(r->r.query == local_effect_key(effect),rows)
+        (isnothing(found) || isnothing(rows[found].values[phase+1])) && return false
+    end
+    required = union(effect_points(effect.before),effect_points(effect.after),effect.changed)
+    for alt in output.alternatives
+        if alt == "intermediate_frames_require_separate_interpretation"
+            trace = get(output.public_delta,"response_trace",())
+            (isempty(trace) || any(row->!(row["changed_pixels"] isa Int),trace[1:min(phase+1,length(trace))])) && return false
+        elseif alt == "ambiguous_selection_binding"
+            effect.family == :selection && return false
+        elseif alt == "competing_support_correspondences"
+            supports = get(output.public_delta,"competing_supports",nothing)
+            isnothing(supports) && return false
+            any(s->!isdisjoint(effect_points(s),required),supports) && return false
+        elseif alt == "measurement_visibility_unresolved"
+            if effect.family == :measurement
+                effect.context.instance in output.uncertain_meters && return false
+            elseif effect.family == :count
+                any(b->meter_identity(b) in output.uncertain_meters,effect.context.domain.exclusions) && return false
+            else
+                windows = get(output.public_delta,"unresolved_meter_windows",nothing)
+                isnothing(windows) && return false
+                any(any(b[1]-1 <= x <= b[1]+b[3] && b[2]-1 <= y <= b[2]+b[4] for (x,y) in required)
+                    for b in windows) && return false
+            end
+        elseif alt == SHARED_SCENE_TRANSLATION
+            if effect.family == :translation
+                alternatives = filter(r->r.delta == Tuple(effect.values),get(output.public_delta,"scene_translation_contrasts",[]))
+                (isempty(alternatives) || any(r->isnothing(r.witness),alternatives)) && return false
+            end
+        else
+            return false
+        end
+    end
+    !output.complete && isempty(output.alternatives) && return false
+    isempty(output.residual) && return true
+    effect.family == :count && return false
+    if effect.family == :measurement
+        box = effect.context.binding.face.box
+        return all(output.residual) do (x,y)
+            !(box.x-1 <= x <= box.x+box.width && box.y-1 <= y <= box.y+box.height)
+        end
+    end
+    return isdisjoint(required,output.residual)
+end
+
+function local_query_observation(output,effect,phase=output.frame_after)
+    local_output_observed(output,effect;phase) || return nothing
+    if haskey(output.public_delta,"phase_outputs")
+        rows = output.public_delta["phase_outputs"]
+        found = findfirst(r->r.query == local_effect_key(effect),rows)
+        return isnothing(found) ? nothing : rows[found].values[phase+1]
+    end
+    effect.family == :translation && return Tuple(effect.values)
+    effect.family == :measurement && return effect.context.after_value
+    effect.family == :count && return effect.context.after_count
+    effect.family == :pigment && return last(effect.values)
+    return effect.family == :selection ? anchor(effect.after) : nothing
 end
 
 scene_translation_unresolved(output::PublicEffects) = SHARED_SCENE_TRANSLATION in output.alternatives
@@ -349,6 +502,67 @@ function compose_effects(terms, lo=firstindex(terms), hi=lastindex(terms))
     return Call("pair", compose_effects(terms, lo, middle), compose_effects(terms, middle + 1, hi))
 end
 
+function observed_effect_interfaces(output)
+    component_ids,phases = Dict{Symbol,IdDict}(:before=>IdDict(),:after=>IdDict()),(:before,:after)
+    event = "event-" * output.event_id
+    action = "action-" * output.event_id
+    state = (before="state-" * output.before_id,after="state-" * output.event_id)
+    prefix = "public-prefix-through-" * output.before_id
+    interfaces = NamedTuple[]
+    for (index,effect) in enumerate(output.effects)
+        ports = [(ref=event,sort="Event",phase="event"),(ref=action,sort="PublicCommand",phase="event"),
+            (ref=state.before,sort="SceneBefore",phase="before"),(ref=state.after,sort="SceneAfter",phase="after"),
+            (ref=prefix,sort="PublicHistoryPrefix",phase="before")]
+        edges = [(event,action),(event,state.before),(event,state.after),(prefix,state.before)]
+        data = Dict{String,Any}(event=>output.event_id,action=>semantic_hash(output.action),
+            state.before=>(output.before_id,output.frame_before),state.after=>(output.event_id,output.frame_after),
+            prefix=>output.before_id)
+        distinct = Tuple{String,String}[]
+        function observed_component(shape,phase)
+            ids = component_ids[phase]
+            return get!(ids,shape) do
+                string(phase,"-component-",length(ids)+1)
+            end
+        end
+        ids = map(phases) do phase
+            after = phase == :after
+            shape = after ? effect.after : effect.before
+            label = after ? :after_variable : :before_variable
+            name = if hasproperty(effect.context,label)
+                string(phase,"-declared-",getproperty(effect.context,label))
+            elseif effect.family == :measurement
+                string(phase,"-measurement-",effect.context.instance)
+            elseif effect.family == :count
+                string(phase,"-count-",count_domain_ref(get(effect.context,:domain,CountDomain()),effect.context.prototype))
+            else
+                observed_component(shape,phase)
+            end
+            push!(ports,(ref=name,sort=effect_sort(effect.family,after),phase=string(phase)))
+            push!(edges,(getproperty(state,phase),name))
+            data[name] = semantic_hash(sort(shape))
+            field = after ? :after_members : :before_members
+            members = String[]
+            for member in get(effect.context,field,())
+                component = observed_component(member,phase)
+                push!(ports,(ref=component,sort=effect_sort(:component,after),phase=string(phase)))
+                push!(edges,(name,component))
+                data[component] = semantic_hash(sort(member))
+                push!(members,component)
+            end
+            # A discrete count explicitly asserts distinct members in this one
+            # interpretation and phase. No injectivity is imposed across other roles.
+            if effect.family == :count
+                append!(distinct,((a,b) for (i,a) in enumerate(members) for b in Iterators.drop(members,i)))
+            end
+            return name
+        end
+        push!(edges,(ids[1],ids[2]))
+        push!(interfaces,(ref=string(event,"-effect-",index),event,before=ids[1],after=ids[2],
+            ports,incidence=edges,rows=[data],complete=true,distinct))
+    end
+    return interfaces
+end
+
 function relation_corpus(pairs; previous_signature=nothing, observations=Dict{String,PublicEffects}())
     programs = String[]
     origins = Dict{String,Any}[]
@@ -357,6 +571,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         for (previous,current) in pairs]
     compiled = []
     dispositions = Dict{String,String}()
+    interface_failures = Dict{String,Any}()
     values = Set(-64:64)
     for output in observed, effect in output.effects, value in effect.values
         if effect.family in (:count,:measurement)
@@ -373,6 +588,11 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
     registry, _ = registry_from(signature, [])
     slots = Dict{String,Any}[]
     ports = Dict{Tuple{Int,String},Int}()
+    schemas = NamedTuple[]
+    schema_ids = Set{String}()
+    source_terms = Dict{String,Dict{String,NamedTuple}}()
+    compared = Set{Tuple{String,String}}()
+    typed_registry = evidence_signature()
     for output in observed
         if isempty(output.effects)
             dispositions[output.event_id] = isempty(output.alternatives) ? "no_supported_effect" : "unresolved"
@@ -382,10 +602,19 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             dispositions[output.event_id] = "ambiguous_scene_transform"
             continue
         end
-        joined = join_effect_roles(length(output.effects))
+        interfaces = observed_effect_interfaces(output)
+        joined = join_effect_roles(interfaces)
+        if joined.status != :bound
+            dispositions[output.event_id] = "unresolved_effect_interfaces"
+            interface_failures[output.event_id] = Dict("event"=>output.event_id,"status"=>string(joined.status),
+                "witness"=>joined.conflict,"scopes"=>[c.ref for c in interfaces])
+            continue
+        end
+        local_slots = Dict{Tuple{Int,String},Int}()
         function role_slot(role,effect,after)
             sort = effect_sort(effect.family,after)
-            return get!(ports,(role,sort)) do
+            local_position = get!(local_slots,(role,sort),length(local_slots)+1)
+            return get!(ports,(local_position,sort)) do
                 index = length(slots)
                 push!(slots,Dict("index"=>index,"sort"=>sort,"time_role"=>after ? "after" : "before","role_constraints"=>[]))
                 index
@@ -395,6 +624,43 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             for (effect,(pre,post)) in zip(output.effects, joined.roles)]
         effect_terms = ConceptTerm[effect_program(effect,Slot(pre),Slot(post))
             for (effect,(pre,post)) in zip(output.effects,role_slots)]
+        slot_sorts = String[row["sort"] for row in slots]
+        compiled_schema = String[]
+        for (i,term) in enumerate(effect_terms)
+            key = semantic_hash([render_term(term),slot_sorts])
+            refs = get!(Dict{String,NamedTuple},source_terms,term.name)
+            for (source_key,source) in refs
+                source.event == output.event_id && continue
+                comp = minmax(key,source_key)
+                comp in compared && continue
+                push!(compared,comp)
+                generalized = anti_unify(source.term,term,typed_registry;left_slots=source.slots,right_slots=slot_sorts)
+                isnothing(generalized) && continue
+                body = generalized.pattern
+                # Only definitions with a common operation constrain another instance.
+                body isa Call || continue
+                ref = semantic_hash([render_term(body),generalized.sorts])
+                if ref ∉ schema_ids
+                    push!(schema_ids,ref)
+                    inputs = (render_term(source.term),render_term(term))
+                    substitutions = (generalized.left_args,generalized.right_args)
+                    all(render_term(instantiate_term(body,args))==input for (args,input) in zip(substitutions,inputs)) ||
+                        error("A generalized effect did not reconstruct its source")
+                    push!(schemas,(;ref,pattern=body,sorts=generalized.sorts,sources=(source.event,output.event_id),
+                        inputs,substitutions=map(args->render_term.(args),substitutions)))
+                end
+                push!(compiled_schema,ref)
+            end
+            for schema in schemas
+                arguments = match_term(schema.pattern,term,schema.sorts,typed_registry;slots=slot_sorts)
+                isnothing(arguments) && continue
+                # The inferred schema supplies the grounded ports and constants
+                # to the corpus consumed by the production mechanism decoder.
+                effect_terms[i] = instantiate_term(schema.pattern,arguments)
+                push!(compiled_schema,schema.ref)
+            end
+            get!(refs,key,(event=output.event_id,term,slots=slot_sorts))
+        end
         term = compose_effects(effect_terms)
         rendered = render_term(term)
         syntax = decode_program(rendered,registry)
@@ -404,7 +670,14 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         push!(compiled, (output=output, roles=role_slots))
         reference = "effects-" * output.event_id
         bindings[reference] = merge(public_effect_record(output),
-            Dict("catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles))
+            Dict("catlab_event"=>joined.event, "catlab_role_vertices"=>joined.roles, "role_slots"=>last(compiled).roles,
+                "variable_map"=>joined.vertices,"variable_types"=>joined.types,"binding_witnesses"=>joined.binding.rows,
+                "effect_schemas"=>unique(compiled_schema),
+                "schema_definitions"=>[Dict("ref"=>s.ref,"pattern"=>render_term(s.pattern),"sorts"=>s.sorts,
+                    "substitutions"=>s.substitutions,"source_programs"=>s.inputs,"events"=>s.sources)
+                    for s in schemas if s.ref in compiled_schema],
+                "interfaces"=>[(ref=c.ref,before=c.before,after=c.after,incidence=c.incidence,distinct=c.distinct)
+                    for c in interfaces]))
         walk_wire(syntax) do _,path
             push!(origins, Dict("program_index"=>index, "expression_path"=>path,
                 "occurrence_id"=>"occ-" * join([index;path],"."),
@@ -412,6 +685,6 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 "slot_bindings_ref"=>reference,"support_ref"=>reference,"source_kind"=>"observed"))
         end
     end
-    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,
+    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,
         complete=all(output -> output.complete, observed))
 end

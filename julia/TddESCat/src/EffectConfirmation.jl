@@ -1,4 +1,4 @@
-"""A seed intervention and its two consecutive, identical public actions."""
+"""Comparisons belonging to one sequential, dynamically re-evaluated public experiment."""
 mutable struct EffectSeries
     action::PublicActionKey
     frame::Matrix{UInt8}
@@ -110,7 +110,7 @@ function repeat_support(outcomes)
     refutations = count(==(:refuted),outcomes)
     grade = if refutations > 0
         matches > 0 ? :mixed : :refuted
-    elseif matches == 2
+    elseif matches >= 2
         :supported_twice
     elseif matches == 1
         :supported_once
@@ -264,7 +264,7 @@ function comparison_local_checks(proposal,relation)
     return (;witnessed=relation.witnessed_transitions,matched,outcomes)
 end
 
-repeated_response(judgments) = length(judgments)==2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
+repeated_response(judgments) = length(judgments)>=2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
 conditional_scope(action,frame,available) = (action,size(frame),content_hash(vec(frame)),Tuple(sort(available)))
 
 function register_controlled_pair!(memory,variant)
@@ -308,7 +308,7 @@ function add_response_prediction(rec,item,prediction,query,test)
 end
 
 function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
-                                   allow_seed=true,local_checks=comparison_local_checks(nothing,nothing))
+                                   allow_seed=true,confirmation_done=nothing,local_checks=comparison_local_checks(nothing,nothing))
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
@@ -377,7 +377,7 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     end
     repeats = length(series.judgments)
     confidence = repeat_confidence(series)
-    status = if repeats == 2
+    status = if something(confirmation_done,repeated_response(series.judgments))
         series.contrast_strength = comparison_strength(confidence)
         reproduced = repeated_response(series.judgments)
         qualified_pair = series.transfer_ready && reproduced
@@ -405,7 +405,7 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     end
     status == :pending || (memory.pending = nothing)
     return (;status,stage,verdict,event=ref,seed=series.reads[2],repeats,judgments=copy(series.judgments),actual,conditional_result,matched_local=sort!(collect(shared)),
-        confidence,twice_supported_local=repeats == 2 ? sort!(collect(supported_keys(series))) : String[])
+        confidence,twice_supported_local=repeats >= 2 ? sort!(collect(supported_keys(series))) : String[])
 end
 
 

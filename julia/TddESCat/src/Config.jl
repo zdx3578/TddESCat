@@ -79,7 +79,8 @@ function load_run_config(path::AbstractString)
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
         optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes",
-            "frozen_evaluation", "max_ordinary_actions"), at="execution")
+            "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds"), at="execution")
+    seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
     check_values(exec, ("max_public_commands",),
         value -> value == "unlimited" || positive_integer(value), "execution")
     exec["one_inflight_per_guid"] === true && exec["post_retry"] === false &&
@@ -96,7 +97,14 @@ function load_run_config(path::AbstractString)
     learning = get(data, "learning", nothing)
     if !isnothing(learning)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
-            optional=("prior_evidence","association","sequences","background_search","competing_role_backend"), at="learning")
+            optional=("prior_evidence","association","sequences","background_search","competing_role_backend","circuit_policy"), at="learning")
+        if haskey(learning,"circuit_policy")
+            policy = require_keys(learning["circuit_policy"],();optional=("steps","structure_work","threads","seed","rate"),at="learning.circuit_policy")
+            all(k->positive_integer(get(policy,k,1)),("steps","structure_work","threads")) &&
+                strict_integer(get(policy,"seed",0)) && get(policy,"seed",0)>=0 &&
+                seconds(get(policy,"rate",1.0)) ||
+                throw(ArgumentError("Invalid learning.circuit_policy"))
+        end
         all(get(learning,key,false) isa Bool for key in ("association","sequences","background_search")) ||
             throw(ArgumentError("Invalid association, sequence, or background learning option"))
         check_values(learning, ("batch_confirmed_events",), positive_integer, "learning")
@@ -112,7 +120,11 @@ function load_run_config(path::AbstractString)
     search = get(data, "search", nothing)
     if !isnothing(search)
         require_keys(search, ("context_radii", "allow_full_frame_context", "history_lengths",
-            "max_action_coordinates"); at="search")
+            "max_action_coordinates"); optional=("synthesis_work_per_receipt","guard_work_per_receipt"), at="search")
+        positive_integer(get(search,"guard_work_per_receipt",1)) ||
+            throw(ArgumentError("Invalid search.guard_work_per_receipt"))
+        positive_integer(get(search,"synthesis_work_per_receipt",8)) ||
+            throw(ArgumentError("Invalid search.synthesis_work_per_receipt"))
         check_values(search, ("max_action_coordinates",), positive_integer, "search")
         check_values(search, ("allow_full_frame_context",), x -> x isa Bool, "search")
         for (key, lower) in (("context_radii", 1), ("history_lengths", 0))
@@ -181,5 +193,6 @@ end
 
 function mechanism_limits(config)
     association = !isnothing(config.learning) && get(config.learning,"association",false)
-    return merge(motion_guard_limits(config),(; association))
+    return merge(motion_guard_limits(config),(;association,
+        guard_work=get(something(config.search,Dict()),"guard_work_per_receipt",nothing)))
 end

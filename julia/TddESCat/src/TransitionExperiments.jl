@@ -13,12 +13,181 @@ mutable struct TransitionCandidate
     supported::Bool
 end
 
-struct TransitionMemory
+mutable struct TransitionMemory
     candidates::Dict{String,TransitionCandidate}
     triggers::Dict{Tuple{Int,Int,String},Vector{String}}
     actions::Dict{Int,Set{PublicActionKey}}
+    readings::Dict{Tuple,Dict{String,NamedTuple}}
+    frontiers::Dict{Tuple,ScalarFrontier}
+    cursor::Int
+    support_queue::Vector{SupportFrontier}
+    support_observations::Dict{Tuple,Dict{String,NamedTuple}}
+    support_turn::Bool
+    source_parts::Dict{Tuple,Vector{String}}
+    joint_frontier::Vector{NamedTuple}
+    joint_turn::Bool
 end
-TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict())
+TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),NamedTuple[],false)
+
+function remember_endpoint!(memory,rule,trigger,phase,input,output,context,refs,observation)
+    (isnothing(input) || isnothing(output) || !(rule isa EdgeTransform)) && return nothing
+    scope = (trigger,phase,rule.color,rule.edge,rule.fixed)
+    rows = get!(Dict{String,NamedTuple},memory.readings,scope)
+    rows[last(refs)] = (;input,output,context,refs,observation)
+    frontier = get!(ScalarFrontier,memory.frontiers,scope)
+    observe_scalar!(frontier,last(refs),input[rule.edge],output[rule.edge])
+    return rows
+end
+
+function replay_endpoint!(candidate,rows,current)
+    isnothing(rows) && return
+    for (event,row) in rows
+        current == event && continue
+        signature = semantic_hash(row.input)
+        fits = !isnothing(refine_endpoint(candidate.rule,row.input,row.output))
+        if fits
+            get!(candidate.observed,signature,event)
+            get!(candidate.confirmed_contexts,(signature,row.context),event)
+        else
+            restrict_transition!(candidate,event,signature,row.context)
+        end
+        observe_condition!(candidate.condition,row.observation,fits,row.context,row.refs)
+    end
+end
+
+function expand_scalar_transitions!(memory,work)
+    isempty(memory.frontiers) && return nothing
+    scopes = sort!(collect(keys(memory.frontiers));by=repr)
+    memory.cursor = mod(memory.cursor,length(scopes))+1
+    scope = scopes[memory.cursor]
+    trigger,phase,color,edge,fixed = scope
+    rows = memory.readings[scope]
+    frontier = memory.frontiers[scope]
+    added = String[]
+    for expr in advance_scalar!(frontier,work)
+        key = semantic_hash([trigger,phase,color,edge,fixed,"integer-program",string(expr.code)])
+        haskey(memory.candidates,key) && continue
+        rule = EdgeExpression(color,edge,fixed,expr)
+        reads = unique([ref for row in values(rows) for ref in row.refs])
+        candidate = TransitionCandidate(rule,TransitionCondition(),phase,key,reads,Dict(),Dict(),Dict(),Set(),false,Set(),false)
+        replay_endpoint!(candidate,rows,nothing)
+        push!(get!(Vector{String},memory.triggers,trigger),key)
+        memory.candidates[key] = candidate
+        push!(added,key)
+    end
+    return (;scope,added,frontier=scalar_checkpoint(frontier))
+end
+
+function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context)
+    archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,phase))
+    haskey(archive,event) && return
+    archive[event] = (;previous,context,origin,before=before.frame,after=after.frame)
+    batch = support_frontiers(before,after,trigger,phase,origin,event,previous,context)
+    append!(memory.support_queue,batch)
+    if trigger[2]==6
+        general = (trigger[1],trigger[2],"public-role-intervention")
+        rows = get!(Dict{String,NamedTuple},memory.support_observations,(general,phase))
+        rows[event] = archive[event]
+        for f in batch
+            push!(memory.support_queue,SupportFrontier(f.event,f.previous,f.context,general,f.phase,f.origin,
+                f.before,f.after,f.source_color,f.target_color,f.atoms,f.seeds,f.operations,0,0))
+        end
+    end
+end
+
+function offer_joint_subsets!(memory,scope,key)
+    parts = get!(Vector{String},memory.source_parts,scope)
+    key in parts && return
+    rule = memory.candidates[key].rule
+    others = [k for k in parts if let r=memory.candidates[k].rule
+        (r.input_color,r.query_color)!=(rule.input_color,rule.query_color)
+    end]
+    push!(parts,key)
+    isempty(others) || push!(memory.joint_frontier,(;scope,key,others,subset=big(1)))
+end
+
+function next_joint_support!(memory)
+    cursor = popfirst!(memory.joint_frontier)
+    selected = [k for (i,k) in pairs(cursor.others) if !iszero(cursor.subset & (big(1)<<(i-1)))]
+    if cursor.subset+1 < big(1)<<length(cursor.others)
+        push!(memory.joint_frontier,merge(cursor,(subset=cursor.subset+1,)))
+    end
+    keys = sort!([selected;cursor.key])
+    parts = [memory.candidates[k].rule for k in keys]
+    allunique((r.input_color,r.query_color) for r in parts) || return nothing
+    return (;rule=JointSupportTransform(parts),scope=cursor.scope)
+end
+
+function expand_support_transitions!(memory,work)
+    added = String[]
+    views = IdDict{Matrix{UInt8},EndpointView}()
+    ground(frame) = get!(() -> EndpointView(frame,public_components(frame)),views,frame)
+    for _ in 1:work
+        isempty(memory.support_queue) && isempty(memory.joint_frontier) && break
+        if !isempty(memory.joint_frontier) && (isempty(memory.support_queue) || memory.joint_turn)
+            memory.joint_turn=false
+            next=next_joint_support!(memory)
+            isnothing(next) && continue
+            rule=next.rule
+            trigger,phase,source=next.scope
+        else
+            memory.joint_turn=true
+            f = popfirst!(memory.support_queue)
+            rule = next_support_rule!(f)
+            isnothing(rule) && continue
+            push!(memory.support_queue,f)
+            trigger,phase,source=f.trigger,f.phase,f.event
+        end
+        bank = memory.support_observations[(trigger,phase)]
+        observation = bank[source]
+        key = semantic_hash([trigger,phase,"support-expression",support_syntax(rule)])
+        if haskey(memory.candidates,key)
+            rule isa SupportTransform && offer_joint_subsets!(memory,(trigger,phase,source),key)
+            continue
+        end
+        before,after = ground(observation.before),ground(observation.after)
+        input = endpoint_input(rule,before,observation.origin)
+        isnothing(input) && continue
+        expected = endpoint_expectation(rule,input,before,observation.origin)
+        isnothing(expected) && continue
+        replay = endpoint_agreement(rule,expected,before,after)
+        replay.status==:established && replay.actual.changed || continue
+        candidate = TransitionCandidate(rule,TransitionCondition(),phase,key,[observation.previous,source],
+            Dict(),Dict(),Dict(),Set(),false,Set(),false)
+        for (event,row) in bank
+            b,a = ground(row.before),ground(row.after)
+            x = endpoint_input(rule,b,row.origin)
+            isnothing(x) && continue
+            claim = endpoint_expectation(rule,x,b,row.origin)
+            isnothing(claim) && continue
+            v = endpoint_agreement(rule,claim,b,a).status
+            signature = semantic_hash(x)
+            if v==:refuted
+                restrict_transition!(candidate,event,signature,row.context)
+            elseif v==:established
+                get!(candidate.observed,signature,event)
+                get!(candidate.confirmed_contexts,(signature,row.context),event)
+            end
+        end
+        memory.candidates[key] = candidate
+        push!(get!(Vector{String},memory.triggers,trigger),key)
+        rule isa SupportTransform && offer_joint_subsets!(memory,(trigger,phase,source),key)
+        push!(added,key)
+    end
+    return added
+end
+
+function expand_transition_frontier!(memory,work)
+    positive_integer(work) || throw(ArgumentError("Invalid synthesis work"))
+    support_work = isempty(memory.support_queue) && isempty(memory.joint_frontier) ? 0 : isempty(memory.frontiers) ? work :
+        div(work,2)+Int(isodd(work) && memory.support_turn)
+    memory.support_turn = !memory.support_turn
+    scalar = work>support_work ? expand_scalar_transitions!(memory,work-support_work) : nothing
+    support = expand_support_transitions!(memory,support_work)
+    isnothing(scalar) && isempty(support) && return nothing
+    isnothing(scalar) && return (;scope="support",frontier=nothing,added=support)
+    return merge(scalar,(added=[scalar.added;support],))
+end
 
 function transition_binding(action,groups)
     id,x,y = action_key(action)
@@ -33,7 +202,9 @@ function transition_trials(memory,obs,action,view,context)
     isnothing(binding) && return NamedTuple[]
     trigger = (obs.levels_completed,action["id"],binding.profile)
     trials = NamedTuple[]
-    for key in get(memory.triggers,trigger,String[])
+    transferable = (obs.levels_completed,action["id"],"public-role-intervention")
+    keys = unique([get(memory.triggers,trigger,String[]);get(memory.triggers,transferable,String[])])
+    for key in keys
         candidate = memory.candidates[key]
         rule = candidate.rule
         input = endpoint_input(rule,view,binding.origin)
@@ -65,31 +236,57 @@ function transition_trials(memory,obs,action,view,context)
         unique!(reads)
         clauses = inferred ? guard.clauses : nothing
         version = candidate.restricted ? semantic_hash([candidate.version,string(scope),signature,clauses,reads]) : candidate.version
-        push!(trials,(;key,version,signature,expected,contrast,scope,reads,clauses))
+        push!(trials,(;key,version,signature,expected,contrast,scope,reads,clauses,edge=rule isa EdgeTransform ? rule.edge : 0))
     end
     return trials
 end
 
+function transition_separation(trials)
+    groups = Dict{Tuple,Vector{Any}}()
+    for trial in trials
+        claim = trial.expected
+        if get(claim,:kind,nothing) in (:support_transform,:joint_support)
+            parts = hasproperty(claim,:claims) ? claim.claims : (claim,)
+            for part in parts,(x,y,positive,value) in part.cells
+                query = (:support,x,y,part.query_color,get(claim,:frame_index,-1))
+                answer = positive==1 && value==part.query_color
+                push!(get!(Vector{Any},groups,query),answer)
+            end
+            continue
+        end
+        hasproperty(claim,:box) || continue
+        query = (trial.signature,claim.source,claim.color,get(claim,:frame_index,-1),get(trial,:edge,0))
+        push!(get!(Vector{Any},groups,query),claim.box)
+    end
+    return maximum((length(outputs)-maximum(count(==(v),outputs) for v in unique(outputs))
+        for outputs in values(groups));init=0)
+end
+
 function transition_experiment(agenda,obs,decision,context)
     memory = agenda.transitions
-    actions = get(memory.actions,obs.levels_completed,nothing)
-    isnothing(actions) && return nothing
+    actions = get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
     # Only a still-open question can originate a dispatch. Completed hypotheses
     # remain observable when another consumer independently selects their action.
-    pending(key) = !memory.candidates[key].supported || open_correspondences(memory.candidates[key].rule)
-    any(((trigger,keys),)->trigger[1] == obs.levels_completed && any(pending,keys),memory.triggers) || return nothing
     view = EndpointView(last(obs.frames),decision.groups)
+    ranked = Dict(action_key(row.action)=>row for row in decision.ranked)
     candidates = unique([sort!(collect(actions));[action_key(row.action) for row in decision.ranked]])
+    best = nothing
     for key in candidates
         first(key) in obs.available_actions || continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         action = concrete_action(key)
         trials = transition_trials(memory,obs,action,view,context)
-        any(row->row.contrast,trials) || continue
-        return (;action,intent=:test_endpoint_transform,tests=NamedTuple[],
-            reads=unique!(reduce(vcat,(t.reads for t in trials))),obligation=nothing,transitions=trials)
+        item = get(ranked,key,nothing)
+        measurements = isnothing(item) ? () : get(item,:meter_predictions,())
+        separation = max(transition_separation(trials),measurement_separation(measurements))
+        separation > 0 || any(row->row.contrast,trials) || continue
+        if isnothing(best) || separation > best.separation
+            reads = unique([ref for t in (trials...,measurements...) for ref in t.reads])
+            best = (;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
+                reads,obligation=nothing,transitions=trials,measurements)
+        end
     end
-    return nothing
+    return best
 end
 
 function bind_transition_trials(agenda,proposal,obs,action,groups;context=relation_context(obs))
@@ -150,7 +347,6 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         return (;checks,learned,witnessed)
     end
     changed = left != right
-    isempty(trials) && !changed && all(==(left),next.frames) && return (;checks,learned,witnessed)
     before = EndpointView(left,isnothing(groups) ? public_components(left) : groups)
     binding = transition_binding(next.action,before.groups)
     isnothing(binding) && return (;checks,learned,witnessed)
@@ -166,10 +362,19 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
     end
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
+    if !changed
+        archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,0))
+        row = get!(archive,event,(previous=before_ref,context,origin=binding.origin,before=left,after=right))
+        if trigger[2]==6
+            general = (trigger[1],trigger[2],"public-role-intervention")
+            get!(Dict{String,NamedTuple},memory.support_observations,(general,0))[event]=row
+        end
+        isempty(trials) && all(==(left),next.frames) && return (;checks,learned,witnessed)
+    end
     measured = Set{String}()
     scene = Ref{Any}(nothing)
     function label!(candidate,positive)
-        candidate.rule isa EdgeDisplacement || return
+        candidate.rule isa EdgeTransform || return
         isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
         observe_condition!(candidate.condition,scene[],positive,context,(before_ref,event))
     end
@@ -181,29 +386,38 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             continue
         end
         response = stage_view(phase)
-        push!(candidate.checked,trial.signature)
         result = endpoint_agreement(candidate.rule,trial.expected,before,response)
         if phase > 0
-            restored = endpoint_input(candidate.rule,after,binding.origin) == trial.expected.final_input
-            result = (;status=restored ? result.status : :refuted,actual=(;intermediate=result.actual,restored))
+            final_input = endpoint_input(candidate.rule,after,binding.origin)
+            restored = isnothing(final_input) ? nothing : final_input == trial.expected.final_input
+            result = (;status=isnothing(restored) ? :unresolved : restored ? result.status : :refuted,
+                actual=(;intermediate=result.actual,restored))
         end
         status = result.status
+        if candidate.rule isa EdgeTransform && status != :unresolved
+            isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
+            remember_endpoint!(memory,candidate.rule,trigger,phase,endpoint_input(candidate.rule,before,binding.origin),
+                endpoint_input(candidate.rule,response,binding.origin),context,[before_ref,event],scene[])
+        end
         if status == :refuted
             restrict_transition!(candidate,event,trial.signature,context)
-        else
+        elseif candidate.rule isa Union{SupportTransform,JointSupportTransform} && status==:established
+            get!(candidate.observed,trial.signature,event)
+            get!(candidate.confirmed_contexts,(trial.signature,context),event)
+        elseif status != :unresolved || candidate.rule isa SlotTransfer
             # Unchanged displays also constrain a permutation. Check even the
             # slots whose individual colors could not be forecast at dispatch.
             input = endpoint_input(candidate.rule,before,binding.origin)
             output = endpoint_input(candidate.rule,response,binding.origin)
             if isnothing(output)
-                restrict_transition!(candidate,event,trial.signature,context)
-                status = :refuted
+                status = :unresolved
             else
                 fit = register_transition!(candidate,trial.key,trigger,binding.origin,input,output,
                     context,[before_ref,event],learned)
                 fit == :refuted && (status = :refuted)
             end
         end
+        status == :unresolved || push!(candidate.checked,trial.signature)
         status == :established && (candidate.supported = true)
         status != :unresolved && label!(candidate,status == :established)
         push!(measured,trial.key)
@@ -215,7 +429,12 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             frame = next.frames[phase]
             (frame == left || frame == right || (phase > 1 && frame == next.frames[phase-1])) && continue
         end
-        for example in endpoint_examples(before,stage_view(phase),binding.origin)
+        target = stage_view(phase)
+        if phase==0 || right==left
+            queue_supports!(memory,before,target,trigger,phase,binding.origin,event,before_ref,context)
+            push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
+        end
+        for example in endpoint_examples(before,target,binding.origin)
             if phase > 0 && endpoint_input(example.rule,after,binding.origin) != example.input
                 continue
             end
@@ -225,12 +444,18 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                 memory.candidates[key].supported && push!(witnessed,key)
                 continue
             end
+            if example.rule isa EdgeTransform
+                isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
+            end
+            rows = remember_endpoint!(memory,example.rule,trigger,phase,example.input,example.output,
+                context,[before_ref,event],scene[])
             created = !haskey(memory.candidates,key)
             candidate = get!(memory.candidates,key) do
                 push!(get!(Vector{String},memory.triggers,trigger),key)
                 push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
                 TransitionCandidate(example.rule,TransitionCondition(),phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
             end
+            created && replay_endpoint!(candidate,rows,event)
             fit = register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
                 context,[before_ref,event],learned;created)
             fit == :compatible && push!(witnessed,key)

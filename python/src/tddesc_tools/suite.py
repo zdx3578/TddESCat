@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 
 from .contracts import Contracts, schema_id
@@ -157,7 +158,9 @@ def verified_prerequisite(
     return True
 
 
-def run_suite(root, path, run, runtime, prerequisite=None):
+def run_suite(root, path, run, runtime, prerequisite=None, *, jobs=1):
+    if type(jobs) is not int or jobs<1:
+        raise ValueError("Suite jobs must be a positive integer")
     suite, ordered = parse_suite(path)
     contracts = Contracts(root / "protocol/v1")
     required_previous = suite.get("prerequisite_suite")
@@ -173,14 +176,11 @@ def run_suite(root, path, run, runtime, prerequisite=None):
         if prerequisite is None or not prerequisite.is_file()
         else sha256(prerequisite.read_bytes()).hexdigest(),
     }
-    ledger = {}
-    graded = []
-    for entry in ordered:
+    def run_entry(entry, predecessors):
         identifier = entry["id"]
         result = {"id": identifier, "assertion_refs": [], "reason": None}
-        missing = [
-            dep for dep in entry["depends_on"] if ledger[dep]["status"] != "PASS"
-        ]
+        provenance = None
+        missing = [dep for dep, done in predecessors if done.result()[0]["status"] != "PASS"]
         if not upstream_pass or missing:
             reason = (
                 f"requires_pass_with_matching_build:{required_previous}"
@@ -202,7 +202,7 @@ def run_suite(root, path, run, runtime, prerequisite=None):
                     status=accepted["status"],
                     assertion_refs=[report.relative_to(run).as_posix()],
                 )
-                origin[identifier] = {
+                provenance = {
                     "acceptance_sha256": sha256(report_bytes).hexdigest(),
                     "manifest_sha256": sha256(
                         (child / "public/manifest.json").read_bytes()
@@ -219,8 +219,22 @@ def run_suite(root, path, run, runtime, prerequisite=None):
                 result.update(
                     status="FAIL", reason=f"runner_error:{type(exc).__name__}"
                 )
-        graded.append(result)
-        ledger[identifier] = result
+        return result, provenance
+
+    ledger, graded, futures = {}, [], {}
+    # parse_suite orders predecessors first. Every task has an independent
+    # run directory and waits for its own upstream reports.
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for entry in ordered:
+            predecessors = [(dep, futures[dep]) for dep in entry["depends_on"]]
+            futures[entry["id"]] = pool.submit(run_entry, entry, predecessors)
+        for entry in ordered:
+            identifier = entry["id"]
+            result, provenance = futures[identifier].result()
+            ledger[identifier] = result
+            graded.append(result)
+            if provenance is not None:
+                origin[identifier] = provenance
     mandatory = {ledger[x["id"]]["status"] for x in ordered if x["required"]}
     status = next((s for s in ("FAIL", "BLOCKED", "NOT_RUN") if s in mandatory), "PASS")
     if (

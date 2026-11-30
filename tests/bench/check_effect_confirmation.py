@@ -1,4 +1,4 @@
-"""Audit fixed two-repeat confirmation from public requests and raw receipts.
+"""Audit versioned repeat obligations from public requests and raw receipts.
 
 The audit is independent of the solver's group counters.  It reconstructs groups
 from confirmed events, compares actual requests, and treats an unfinished capture
@@ -75,7 +75,40 @@ def request_action(command):
     return action
 
 
-def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=False):
+def independent_observation(before, after):
+    origin = before["frame"][-1]
+    source = (json.dumps(origin), before["state"], before["levels_completed"], tuple(sorted(before["available_actions"])))
+    changes = []
+    old = origin
+    for frame in after["frame"]:
+        if len(frame) != len(old) or any(len(row) != len(prior) for row, prior in zip(frame, old)):
+            return source, ("different domain", after["state"])
+        cells = [(x,y,a,b) for y,(prior,row) in enumerate(zip(old,frame))
+                 for x,(a,b) in enumerate(zip(prior,row)) if a != b]
+        if cells:
+            changes.append(cells)
+        old = frame
+    x0, y0 = min(((x,y) for phase in changes for x,y,_,_ in phase), default=(0,0))
+    result = tuple(tuple(sorted((x-x0,y-y0,a,b) for x,y,a,b in phase)) for phase in changes)
+    gained = sorted(set(after["available_actions"])-set(before["available_actions"]))
+    lost = sorted(set(before["available_actions"])-set(after["available_actions"]))
+    return source, (result,tuple(gained),tuple(lost),after["state"])
+
+
+def next_question(observations):
+    if len(observations) == 1:
+        return "reproduce_response"
+    source, response = observations[-1]
+    prior = observations[:-1]
+    if any(seen == source for seen,_ in prior):
+        return None
+    previous = [effect for _,effect in prior]
+    if response == previous[0]:
+        return None if response in previous[1:] else "test_response_transfer"
+    return None if response in previous else "distinguish_history_response"
+
+
+def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=False, policy_version=1):
     """Reconstruct confirmation groups from public event/receipt/decision rows."""
     rows = sorted(rows, key=lambda row: row["event"]["sequence"])
     by_event = {row["event"]["event_id"]: row for row in rows}
@@ -118,6 +151,22 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
         selected = decision.get("repeat_confirmation")
         stop = boundary(before, after)
         visible_change = changed(before, after)
+        observation = independent_observation(before, after) if policy_version == 2 else None
+        if policy_version == 2 and pending is not None and not selected:
+            offers = decision.get("task_arbitration", {}).get("candidates", [])
+            repeat = [p for p in offers if p["source"] == "repeat_confirmation" and p["action"] == pending["action"]]
+            assert repeat and action != pending["action"], "lost or ignored ready confirmation"
+            pending["status"] = "interrupted"
+            pending["reason"] = "intervening_public_event"
+            pending = None
+        if policy_version == 2 and selected and selected.get("mode") == "revisit":
+            group = next(g for g in groups if g["origin"] == selected["origin"])
+            assert selected["action"] == action == group["action"] and selected["before_ref"] == before_ref
+            assert observation[0] == group["observations"][0][0], "non-comparable revisit"
+            assert selected["ordinal"] == 1 + len(group.setdefault("revisits", []))
+            group["revisits"].append(event_id)
+            last_event = event_id
+            continue
         if pending is not None:
             # The group may have become inapplicable at its previous receipt.
             assert legal(pending["action"], before), "unclosed illegal confirmation"
@@ -129,12 +178,17 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
             assert selected["ordinal"] == ordinal, "wrong confirmation ordinal"
             assert selected["action"] == action, "changed confirmation parameters"
             assert selected["before_ref"] == before_ref, "stale confirmation observation"
-            assert selected["required_repeats"] == 2, "confirmation is not fixed at two"
+            if policy_version == 1:
+                assert selected["required_repeats"] == 2, "archived fixed policy changed"
+            else:
+                assert selected["question"] == next_question(pending["observations"]), "unfounded repeat question"
+                pending["observations"].append(observation)
             pending["confirmations"].append(event_id)
             pending["changed"].append(visible_change)
             pending["before_events"].append(before_ref)
             # Even an unchanged first confirmation consumes exactly one receipt.
-            if len(pending["confirmations"]) == 2:
+            if (len(pending["confirmations"]) == 2 if policy_version == 1 else
+                    next_question(pending["observations"]) is None):
                 pending["status"] = "completed"
                 pending = None
             elif stop is not None or not legal(action, after):
@@ -155,6 +209,8 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
                     "changed": [visible_change],
                     "status": "pending",
                 }
+                if policy_version == 2:
+                    group["observations"] = [observation]
                 groups.append(group)
                 if stop is not None or not legal(action, after):
                     group["status"] = "interrupted"
@@ -186,6 +242,8 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
             pending = None
     if require_complete:
         assert not any(group["status"] in ("pending", "outcome_unknown") for group in groups), "capture ends before confirmation completes"
+    for group in groups:
+        group.pop("observations", None)
     return {
         "groups": groups,
         "ordinary_events": sum(row["event"]["action"]["id"] != 0 for row in rows),
@@ -210,7 +268,11 @@ def audit(public, *, require_complete=False):
     commands = [read(path) for path in (public / "commands").glob("*.json")]
     policy = public / "effect-confirmations/policy.json"
     confirm_absence = policy.is_file() and read(policy).get("confirm_controlled_absence", False)
-    return audit_rows(rows, commands, require_complete=require_complete, confirm_absence=confirm_absence)
+    version = read(policy).get("schema_version", 1) if policy.is_file() else 1
+    if version not in (1, 2):
+        raise ValueError("Unknown public confirmation policy")
+    return audit_rows(rows, commands, require_complete=require_complete, confirm_absence=confirm_absence,
+                      policy_version=version)
 
 
 # This fixture is private to the environment server.  The production solver only
@@ -257,10 +319,15 @@ def capture_fixture(root, runtime, environment_config, run, mode):
         assert result["groups"][0]["reason"] == "terminal"
     else:
         assert result["ordinary_events"] == 4
-        assert result["completed_groups"] == 1
-        group = result["groups"][0]
-        assert len(group["confirmations"]) == 2
-        assert group["changed"] == ([True] * 3 if mode == "confirmation-always" else [True, False, False])
+        first = result["groups"][0]
+        assert first["changed"][0] and first["status"] in ("interrupted","completed")
+        # Other producers can pre-empt the repeat. Each selected repeat must
+        # have the same public command and the independently derived question.
+        rows = {row[0]["event_id"]: row for row in observed_steps(public)}
+        assert any(p["source"]=="repeat_confirmation" for event,before,after,task,checks in rows.values()
+                   for p in read(public/"decisions"/(event["command_ref"]+".json"))["task_arbitration"]["candidates"])
+        for ref in first["confirmations"]:
+            assert rows[ref][0]["action"]==first["action"]
     return result
 
 

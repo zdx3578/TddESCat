@@ -3,7 +3,8 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+import fcntl
 import os
 import json
 from pathlib import Path
@@ -13,7 +14,7 @@ import subprocess
 from time import monotonic
 import tomllib
 
-from tddesc_tools.public_run import absolute_compute_settings, atomic_json
+from tddesc_tools.public_run import absolute_compute_settings, atomic_json, compute_paths
 from tddesc_tools.run import (
     julia_command,
     julia_environment,
@@ -22,8 +23,10 @@ from tddesc_tools.run import (
     worktree_digest,
 )
 from tddesc_tools.stitch import build_identity
+from tddesc_tools.suite import learning_build_identity
 
 from scripts.evaluate_public24 import ROOT, evaluate_isolated, unconfirmed_transport
+from tests.bench.check_public25 import source_manifest
 
 
 def prepare_cases(output, games, template, suite, bundle, *, native_docker=False):
@@ -62,7 +65,7 @@ def prepare_cases(output, games, template, suite, bundle, *, native_docker=False
         )
         (case / "task.toml").write_text(
             'schema_version = 1\nkind = "autonomous_offline"\n'
-            'output_name = "v13-public25"\nagent_config = "agent.toml"\n'
+            f'output_name = "{template.stem.replace("_", "-")}"\nagent_config = "agent.toml"\n'
             f"environment_config = {json.dumps(str(suite['environment_config']))}\n"
             f"offline_bundle = {json.dumps(str(bundle))}\n",
             encoding="utf-8",
@@ -218,12 +221,74 @@ def evaluate_game(case, game, runtime, *, native_docker=False, cpu=None):
     }
 
 
+def official_bundle(root, suite, explicit=None):
+    bundle = (explicit or suite["offline_bundle"]).resolve()
+    if explicit is None and not bundle.is_dir():
+        common = Path(subprocess.check_output(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root, text=True).strip()).parent
+        setting = tomllib.loads((root / "config/acceptance/arc_public25.toml").read_text())["offline_bundle"]
+        bundle = (common / "config/acceptance" / setting).resolve()
+    return bundle
+
+
+def shared_public_campaign(args):
+    """Reserve the same formal session for both suite and standalone invocations."""
+    agent = (getattr(args, "agent", None) or ROOT / "config/v13_public25.toml").resolve()
+    if agent.stem != "v14_public25":
+        if args.output is None:
+            raise ValueError("This controller requires an explicit campaign directory")
+        return evaluate_campaign(args), args.output.resolve()
+    suite = read_task(ROOT / "config/acceptance/arc_public25.toml")
+    bundle = official_bundle(ROOT, suite, args.bundle)
+    settings = tomllib.loads(agent.read_text())
+    if settings["execution"]["max_public_commands"] != "unlimited" or "max_ordinary_actions" in settings["execution"]:
+        raise ValueError("Formal V14 P44 requires unlimited public commands and ordinary actions")
+    context = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+               "build": learning_build_identity(ROOT, runtime_paths(ROOT), compute_paths=compute_paths(agent, settings)),
+               "profile": sha256_file(agent), "native_docker": getattr(args, "native_docker", False),
+               "official": source_manifest(bundle / "offline_public_games_manifest.json", bundle / "environment_files", suite["game_ids"])}
+    key = sha256(json.dumps(context, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    registry = ROOT / "runs/v14-public25-registry" / key
+    registry.mkdir(parents=True, exist_ok=True)
+    with (registry / "campaign.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pointer = registry / "location.json"
+        if pointer.is_file():
+            record = json.loads(pointer.read_bytes())
+            if record["context"] != context:
+                raise ValueError("Formal public campaign identity changed")
+            directory = Path(record["directory"])
+        else:
+            directory = (args.output or ROOT / "runs/v14-public25" / key).resolve()
+            if directory.exists():
+                manifest = json.loads((directory / "manifest.json").read_bytes())
+                if (manifest.get("learning_build") != context["build"] or manifest.get("agent_sha256") != context["profile"]
+                        or manifest.get("official_sources") != context["official"] or manifest["commit"] != context["commit"]):
+                    raise ValueError("The requested public directory belongs to a different campaign")
+            atomic_json(pointer, {"context": context, "directory": str(directory)})
+        args.output, args.bundle, args.agent = directory, bundle, agent
+        print(f"Formal public campaign {directory}", flush=True)
+        return evaluate_campaign(args, shared=context), directory
+
+
 def campaign(args):
+    result, directory = shared_public_campaign(args)
+    agent = getattr(args, "agent", None)
+    if agent is not None and agent.stem == "v14_public25":
+        from scripts.v14_public_validation import audit
+        from types import SimpleNamespace
+
+        return audit(ROOT, SimpleNamespace(campaign=directory, output=directory / "p44-verified.json",
+                                           agent=agent, bundle=args.bundle))
+    return result
+
+
+def evaluate_campaign(args, *, shared=None):
     runtime = runtime_paths(ROOT)
     catalog_config = ROOT / "config/acceptance/arc_public25.toml"
     suite = read_task(catalog_config)
     games = tuple(suite["game_ids"])
-    bundle = (args.bundle or suite["offline_bundle"]).resolve()
+    bundle = official_bundle(ROOT, suite, args.bundle)
     catalog = bundle / "offline_public_games_manifest.json"
     if not catalog.is_file() or not (bundle / "environment_files").is_dir():
         raise ValueError(f"Official offline bundle missing: {bundle}")
@@ -236,49 +301,91 @@ def campaign(args):
         raise ValueError("Native Docker needs one available CPU per worker")
     cpu_assignment = {game: cpus[i % len(cpus)] for i, game in enumerate(games)} if cpus else {}
     output = args.output.resolve()
-    template = ROOT / "config/v13_public25.toml"
+    template = getattr(args, "agent", None) or ROOT / "config/v13_public25.toml"
+    template = template.resolve()
+    settings = tomllib.loads(template.read_text())
+    if template.stem == "v14_public25" and (settings["execution"]["max_public_commands"] != "unlimited" or
+                                            "max_ordinary_actions" in settings["execution"]):
+        raise ValueError("Formal V14 P44 requires an unbounded action and command count")
+    report_file = output / "public25.json"
+    previous = None
+    if shared and (output / "manifest.json").is_file():
+        previous = json.loads((output / "manifest.json").read_bytes())
+        if (previous["learning_build"] != shared["build"] or previous["agent_sha256"] != shared["profile"]
+                or previous["official_sources"] != shared["official"] or previous["commit"] != shared["commit"]):
+            raise ValueError("Refusing to reuse a different formal campaign")
+        if report_file.exists():
+            report = json.loads(report_file.read_bytes())
+            if "ending_build" in report:
+                return 0 if report["status"] == "PASS" else 1
     online_runtime = (
         prepare_online_runtime(runtime)
         if getattr(args, "precompile_online", False)
         else None
     )
     compute = verify_compute_profile(template, runtime)
-    output.mkdir(parents=True)
-    engine, policy = prepare_cases(output, games, template, suite, bundle, native_docker=native_docker)
+    if previous is None:
+        output.mkdir(parents=True)
+        engine, policy = prepare_cases(output, games, template, suite, bundle, native_docker=native_docker)
+    else:
+        engine = (template.parent / settings["learning"]["engine"]).resolve()
+        policy = (template.parent / settings["learning"]["policy_file"]).resolve()
+    binaries = compute_paths(template, settings)
+    build = learning_build_identity(ROOT, runtime, compute_paths=binaries)
     commit = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
-    atomic_json(
-        output / "manifest.json",
-        {
-            "schema_version": 1,
-            "commit": commit,
-            "worktree_sha256": worktree_digest(ROOT),
-            "solver_source_sha256": worktree_digest(ROOT, sources_only=True),
-            "engine": build_identity(ROOT, engine),
-            "compute": compute,
-            "online_runtime": online_runtime,
-            "policy_sha256": sha256_file(policy),
-            "profile_sha256": sha256_file(template),
-            "catalog_sha256": sha256_file(catalog),
-            "game_ids": games,
-            "command_budget": "unlimited",
-            "ordinary_action_budget": tomllib.loads(template.read_text())["execution"]["max_ordinary_actions"],
-            "workers": args.workers,
-            **({"execution_mode": "native_docker", "cpu_assignment": cpu_assignment} if native_docker else {}),
-        },
-    )
-    report_file = output / "public25.json"
+    manifest = {
+        "schema_version": 1,
+        "commit": commit,
+        "learning_build": build,
+        "agent_sha256": sha256_file(template),
+        "worktree_sha256": worktree_digest(ROOT),
+        "solver_source_sha256": worktree_digest(ROOT, sources_only=True),
+        "engine": build_identity(ROOT, engine),
+        "compute": compute,
+        "online_runtime": online_runtime,
+        "policy_sha256": sha256_file(policy),
+        "profile_sha256": sha256_file(template),
+        "catalog_sha256": sha256_file(catalog),
+        **({"official_sources": shared["official"]} if shared else {}),
+        "game_ids": games,
+        "command_budget": "unlimited",
+        "ordinary_action_budget": settings["execution"].get("max_ordinary_actions", "unlimited"),
+        "wall_clock_budget_seconds": None,
+        "workers": args.workers,
+        **({"execution_mode": "native_docker", "cpu_assignment": cpu_assignment} if native_docker else {}),
+    }
+    if shared and (build != shared["build"] or commit != shared["commit"]):
+        raise ValueError("Controller changed while preparing the public campaign")
+    if previous is None:
+        atomic_json(output / "manifest.json", manifest)
     finished = {}
-    atomic_json(report_file, campaign_report(games, finished))
+    if previous and report_file.exists():
+        finished = {row["game_id"]: row for row in json.loads(report_file.read_bytes())["games"] if row["verdict"] != "PENDING"}
+    def run_game(game):
+        case = output / game
+        receipt = case / "grade/campaign-result.json"
+        if shared:
+            if receipt.is_file():
+                return json.loads(receipt.read_bytes())
+            # A process loss must not resend a potentially successful real command.
+            try:
+                with (case / "grade/campaign-dispatch").open("x") as marker:
+                    marker.write(shared["commit"])
+                    marker.flush()
+                    os.fsync(marker.fileno())
+            except FileExistsError:
+                return {"game_id": game, "verified": False, "error": "previous_dispatch_has_no_completed_worker_receipt"}
+        result = evaluate_game(case, game, runtime,
+                               **({"native_docker": True, "cpu": cpu_assignment[game]} if native_docker else {}))
+        if shared:
+            atomic_json(receipt, result)
+        return result
+    report = campaign_report(games, finished)
+    atomic_json(report_file, report)
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        tasks = {
-            pool.submit(
-                evaluate_game, output / game, game, runtime,
-                **({"native_docker": True, "cpu": cpu_assignment[game]} if native_docker else {}),
-            ): game
-            for game in games
-        }
+        tasks = {pool.submit(run_game, game): game for game in games if game not in finished}
         for task in as_completed(tasks):
             game = tasks[task]
             try:
@@ -294,13 +401,21 @@ def campaign(args):
                 f"({report['wins']}/{len(games)} WIN, {report['finished']} finished)",
                 flush=True,
             )
+    end = learning_build_identity(ROOT, runtime, compute_paths=binaries)
+    report["stable_build"] = end == build
+    report["ending_build"] = end
+    if not report["stable_build"]:
+        report["status"] = "FAIL"
+        report["reason"] = "build_changed_during_campaign"
+    atomic_json(report_file, report)
     return 0 if report["status"] == "PASS" else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path, help="first formal invocation may choose the shared campaign destination")
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--agent", type=Path, help="source controller configuration for this full campaign")
     parser.add_argument("--workers", type=int, default=25)
     parser.add_argument("--native-docker", action="store_true", help="run in the existing container using its local loopback SDK")
     parser.add_argument(

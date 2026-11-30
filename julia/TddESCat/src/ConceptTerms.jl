@@ -93,3 +93,68 @@ function render_term(term::ConceptTerm)
     return isempty(term.children) ? term.name :
         "(" * join([term.name; render_term.(term.children)], " ") * ")"
 end
+
+"""Least general typed pattern with two reconstructible source substitutions.
+
+Each pair of source subterms denotes one parameter, including repeated public
+variables. Sorts distinguish observation phases. The parameters are found in
+preorder, independently of the source slot numbers.
+"""
+function anti_unify(left::ConceptTerm,right::ConceptTerm,registry;left_slots=String[],right_slots=String[])
+    pairs = Dict{Tuple{String,String,String},Int}()
+    sorts = String[]
+    left_args,right_args = ConceptTerm[],ConceptTerm[]
+    function generalize(a,b)
+        l = infer_term(a,registry;slots=left_slots)
+        r = infer_term(b,registry;slots=right_slots)
+        l.sort == r.sort || return nothing
+        if a isa Call && b isa Call && a.name == b.name
+            children = ConceptTerm[]
+            for (u,v) in zip(a.children,b.children)
+                term = generalize(u,v)
+                isnothing(term) && return nothing
+                push!(children,term)
+            end
+            return Call(a.name,children)
+        end
+        if a isa Literal && b isa Literal && a.sort == b.sort && a.value == b.value
+            return a
+        end
+        key = (l.sort,render_term(a),render_term(b))
+        index = get!(pairs,key) do
+            push!(sorts,l.sort)
+            push!(left_args,a)
+            push!(right_args,b)
+            length(sorts)-1
+        end
+        return Parameter(index)
+    end
+    pattern = generalize(left,right)
+    isnothing(pattern) && return nothing
+    result = infer_term(pattern,registry;params=sorts,mode=:definition)
+    return (;pattern,sorts,left_args,right_args,result_sort=result.sort)
+end
+
+function instantiate_term(pattern::ConceptTerm,args)
+    pattern isa Parameter && return args[pattern.index+1]
+    pattern isa Call && return Call(pattern.name,ConceptTerm[instantiate_term(child,args) for child in pattern.children])
+    return pattern
+end
+
+"""Return one consistent, typed substitution for a new grounded instance."""
+function match_term(pattern::ConceptTerm,instance::ConceptTerm,sorts,registry;slots=String[])
+    bindings = Dict{Int,ConceptTerm}()
+    function visit(p,x)
+        if p isa Parameter
+            infer_term(x,registry;slots).sort == sorts[p.index+1] || return false
+            match = get!(bindings,p.index,x)
+            return render_term(match) == render_term(x)
+        elseif p isa Call
+            return x isa Call && p.name == x.name && length(p.children) == length(x.children) &&
+                all(visit(u,v) for (u,v) in zip(p.children,x.children))
+        end
+        return typeof(p) == typeof(x) && render_term(p) == render_term(x)
+    end
+    visit(pattern,instance) && length(bindings) == length(sorts) || return nothing
+    return ConceptTerm[bindings[i] for i in 0:length(sorts)-1]
+end

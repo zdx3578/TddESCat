@@ -1,18 +1,47 @@
+"""A contract at one input and one command. Completeness is local to that input."""
+struct SuccessorScope{S}
+    states::Set{S}
+    domain::Truth
+    complete::Bool
+    dependencies::Set{String}
+    failed::Bool
+    weights::Union{Nothing,Dict{S,Real}}
+    kind::Symbol
+end
+
+function SuccessorScope(states::Set{S},domain::Truth,complete::Bool,dependencies::Set{String};
+                        failed=false,weights=nothing,kind=:sufficient) where S
+    kind in (:sufficient,:total) || throw(ArgumentError("Unknown scope of effect"))
+    return SuccessorScope{S}(states,domain,complete,dependencies,failed,weights,kind)
+end
+
+# Each alternative in proofs is one conjunction of source references.
+# evidence is the projection used by callers which only need the read set.
 struct FiniteRelation{S,T}
     source::Set{S}
     target::Set{T}
     evidence::Dict{Tuple{S,T},Set{String}}
     complete::Bool
+    covered::Set{S}
+    failed::Set{S}
+    proofs::Dict{Tuple{S,T},Vector{Set{String}}}
 end
 
-function finite_relation(source, target, rows; complete=true)
-    from, to = Set(source), Set(target)
+function finite_relation(source, target, rows; complete=true,covered=nothing,failed=())
+    from,to = Set(source),Set(target)
+    known = isnothing(covered) ? (complete ? copy(from) : empty(from)) : Set{eltype(from)}(covered)
+    failures = Set{eltype(from)}(failed)
+    issubset(known,from) && issubset(failures,from) || throw(ArgumentError("Unknown input in relation coverage"))
     evidence = Dict{Tuple{eltype(from),eltype(to)},Set{String}}()
+    proofs = Dict{Tuple{eltype(from),eltype(to)},Vector{Set{String}}}()
     for (x,y,refs) in rows
         x in from && y in to || throw(ArgumentError("Relation row is outside its typed domain"))
-        union!(get!(Set{String},evidence,(x,y)),refs)
+        path = Set{String}(refs)
+        union!(get!(Set{String},evidence,(x,y)),path)
+        alternatives = get!(Vector{Set{String}},proofs,(x,y))
+        path in alternatives || push!(alternatives,path)
     end
-    return FiniteRelation(from,to,evidence,complete)
+    return FiniteRelation(from,to,evidence,complete && known == from,known,failures,proofs)
 end
 
 function post_image(relation::FiniteRelation, subset)
@@ -20,21 +49,37 @@ function post_image(relation::FiniteRelation, subset)
     return Set(y for (x,y) in keys(relation.evidence) if x in subset)
 end
 
-function empirical_relation(values::Vector{S}, outcomes::Vector{T}, witnesses) where {S,T}
+function transition_view(relation::FiniteRelation{S,T},input;weights=nothing) where {S,T}
+    states = Set{T}()
+    reads = Set{String}()
+    for ((x,y),ref) in relation.evidence
+        x == input || continue
+        push!(states,y)
+        union!(reads,ref)
+    end
+    return SuccessorScope(states,input in relation.source ? proven : unknown_truth,input in relation.covered,reads;
+        failed=input in relation.failed,weights)
+end
+
+function empirical_relation(values::Vector{S}, outcomes::Vector{T}, witnesses;on_conflict=nothing) where {S,T}
     length(values) == length(outcomes) == length(witnesses) ||
         throw(ArgumentError("Empirical relation requires paired observations"))
-    outputs = Dict{S,T}()
-    for (value,outcome) in zip(values,outcomes)
-        get!(outputs,value,outcome) == outcome || return nothing
+    relation = finite_relation(values,outcomes,zip(values,outcomes,witnesses);complete=false)
+    domains = Dict{S,Set{T}}()
+    for (input,out) in keys(relation.evidence)
+        push!(get!(Set{T},domains,input),out)
     end
-    return finite_relation(values,outcomes,zip(values,outcomes,witnesses);complete=false)
+    if any(v->length(v)>1,Base.values(domains))
+        isnothing(on_conflict) || on_conflict(relation)
+        return nothing
+    end
+    return relation
 end
 
 function empirical_successor(relation::FiniteRelation, input)
-    input in relation.source || return nothing
-    outputs = post_image(relation,(input,))
-    length(outputs) == 1 || return nothing
-    return only(outputs)
+    scope = transition_view(relation,input)
+    scope.domain == proven && length(scope.states) == 1 || return nothing
+    return only(scope.states)
 end
 
 function liberal_precondition(relation::FiniteRelation, goal)
@@ -42,20 +87,35 @@ function liberal_precondition(relation::FiniteRelation, goal)
     return setdiff(relation.source, Set(x for (x,y) in keys(relation.evidence) if y ∉ goal))
 end
 
-function possible_precondition(relation::FiniteRelation, goal, enabled, known)
+function transition_goal(scope::SuccessorScope,goal)
+    active = scope.domain == proven
+    possible = active && any(in(goal),scope.states)
+    closed = active && scope.complete && !scope.failed && !isempty(scope.states)
+    guaranteed = closed && issubset(scope.states,goal)
+    mass = nothing
+    if closed && !isnothing(scope.weights) && Set(keys(scope.weights)) == scope.states
+        total = normalized_probability_total(values(scope.weights))
+        if !isnothing(total)
+            mass = sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
+        end
+    end
+    return (;possible,guaranteed,mass)
+end
+
+function possible_precondition(relation::FiniteRelation,goal,enabled,known)
     issubset(goal,relation.target) || throw(ArgumentError("Precondition goal is outside the relation range"))
-    return Set(x for (x,y) in keys(relation.evidence) if x in enabled && x in known && y in goal)
+    return Set(x for x in intersect(relation.source,enabled,known) if transition_goal(transition_view(relation,x),goal).possible)
 end
 
-function safe_precondition(relation::FiniteRelation, goal, enabled, known, completely_enumerated)
-    nonempty = Set(x for (x,_) in keys(relation.evidence))
-    relation.complete || return empty(copy(relation.source))
-    return intersect(liberal_precondition(relation,goal),enabled,known,nonempty,completely_enumerated)
+function safe_precondition(relation::FiniteRelation,goal,enabled,known,completely_enumerated)
+    issubset(goal,relation.target) || throw(ArgumentError("Precondition goal is outside the relation range"))
+    return Set(x for x in intersect(enabled,known,completely_enumerated,relation.covered)
+        if transition_goal(transition_view(relation,x),goal).guaranteed)
 end
 
-function safe_precondition(composition::NamedTuple, goal, enabled, known, completely_enumerated)
-    return intersect(liberal_precondition(composition.relation,goal),enabled,known,
-        completely_enumerated,composition.execution_complete)
+function safe_precondition(composition::NamedTuple,goal,enabled,known,completely_enumerated)
+    return safe_precondition(composition.relation,goal,enabled,known,
+        intersect(completely_enumerated,composition.execution_complete))
 end
 
 function normalized_probability_total(weights)
@@ -66,74 +126,159 @@ function normalized_probability_total(weights)
     return normalized ? total : nothing
 end
 
-function probability_precondition(relation::FiniteRelation, goal, enabled, known, completely_enumerated, distributions)
+function probability_precondition(relation::FiniteRelation,goal,enabled,known,completely_enumerated,distributions)
     issubset(goal,relation.target) || throw(ArgumentError("Precondition goal is outside the relation range"))
-    eligible = intersect(relation.source,enabled,known,completely_enumerated)
-    targets = Dict(x=>Set{eltype(relation.target)}() for x in eligible)
-    for (x,y) in keys(relation.evidence)
-        x in eligible && push!(targets[x],y)
-    end
     mass = Dict{eltype(relation.source),Real}()
-    for input in eligible
-        weights = get(distributions,input,nothing)
-        isnothing(weights) && continue
-        Set(keys(weights)) == targets[input] || continue
-        total = normalized_probability_total(values(weights))
-        isnothing(total) && continue
-        mass[input] = sum((p for (y,p) in weights if y in goal);init=zero(total))/total
+    for input in intersect(relation.covered,enabled,known,completely_enumerated)
+        scope = transition_view(relation,input;weights=get(distributions,input,nothing))
+        probability = transition_goal(scope,goal).mass
+        isnothing(probability) || (mass[input] = probability)
     end
     return (;mass,unresolved=setdiff(intersect(relation.source,enabled),keys(mass)))
 end
 
-function compose_relations(left::FiniteRelation{S,T}, right::FiniteRelation{T,U}; max_work,
-                           guard=nothing) where {S,T,U}
+function compose_relations(left::FiniteRelation{S,T},right::FiniteRelation{T,U};max_work,guard=nothing) where {S,T,U}
     right.source == left.target || throw(ArgumentError("Composition domains differ"))
     positive_integer(max_work) || throw(ArgumentError("Invalid relation work limit"))
-    right_rows = Dict{T,Vector{Tuple{U,Set{String}}}}()
-    for ((mid,out),refs) in right.evidence
-        push!(get!(Vector{Tuple{U,Set{String}}},right_rows,mid),(out,refs))
-    end
-    relation = Dict{Tuple{S,U},Set{String}}()
+    paths = Tuple{S,U,Set{String}}[]
     witnesses = Dict{Tuple{S,U},Set{T}}()
-    blocked = Dict{S,Set{T}}()
-    unresolved = Dict{S,Set{T}}()
-    reachable = Set{S}()
-    execution_complete = Set{S}()
-    work = 0
-    complete = left.complete && right.complete
-    stop = complete ? "exhausted" : "incomplete_input"
-    for ((input,mid),first) in sort!(collect(left.evidence);by=entry->repr(entry.first))
-        push!(reachable,input)
-        allowed = isnothing(guard) ? proven : get(guard,mid,unknown_truth)
-        if allowed == disproven
-            push!(get!(Set{T},blocked,input),mid)
-            continue
-        elseif allowed != proven
-            push!(get!(Set{T},unresolved,input),mid)
-            complete = false
-            stop = "incomplete_input"
-            continue
-        end
-        rows = get(right_rows,mid,Tuple{U,Set{String}}[])
-        if !right.complete
-            push!(get!(Set{T},unresolved,input),mid)
-        elseif isempty(rows)
-            push!(get!(Set{T},blocked,input),mid)
-        end
-        for (out,second) in rows
-            if work >= max_work
-                return (relation=FiniteRelation(left.source,right.target,relation,false),witnesses,
-                    blocked,unresolved,execution_complete,complete=false,stop_reason="work_limit",work)
+    blocked,unresolved = Dict{S,Set{T}}(),Dict{S,Set{T}}()
+    covered,executable = Set{S}(),Set{S}()
+    work,interrupted = 0,false
+    for x in sort!(collect(left.source);by=repr)
+        endpoints = post_image(left,(x,))
+        for mid in sort!(collect(endpoints);by=repr)
+            gate = isnothing(guard) ? proven : get(guard,mid,unknown_truth)
+            suffix = transition_view(right,mid)
+            if gate == disproven || (gate == proven && suffix.complete && isempty(suffix.states))
+                push!(get!(Set{T},blocked,x),mid)
+                continue
             end
-            work += 1
-            key = (input,out)
-            union!(get!(Set{String},relation,key),first,second)
-            push!(get!(Set{T},witnesses,key),mid)
+            if gate != proven || !suffix.complete
+                push!(get!(Set{T},unresolved,x),mid)
+            end
+            gate == proven || continue
+            suffix.failed && push!(get!(Set{T},blocked,x),mid)
+            for y in sort!(collect(suffix.states);by=repr)
+                if work >= max_work
+                    interrupted = true
+                    break
+                end
+                work += 1
+                push!(get!(Set{T},witnesses,(x,y)),mid)
+                for l in left.proofs[(x,mid)], r in right.proofs[(mid,y)]
+                    push!(paths,(x,y,union(l,r)))
+                end
+            end
+            interrupted && break
+        end
+        interrupted && break
+        if x in left.covered && !haskey(unresolved,x)
+            push!(covered,x)
+            isempty(endpoints) || x in left.failed || haskey(blocked,x) || push!(executable,x)
         end
     end
-    if left.complete
-        union!(execution_complete,setdiff(reachable,keys(blocked),keys(unresolved)))
+    complete = !interrupted && left.complete && right.complete && isempty(unresolved)
+    failed = union(left.failed,keys(blocked))
+    relation = finite_relation(left.source,right.target,paths;complete,covered,failed)
+    reason = interrupted ? "work_limit" : complete ? "exhausted" : "incomplete_input"
+    return (;relation,witnesses,blocked,unresolved,execution_complete=executable,complete,stop_reason=reason,work)
+end
+
+"""A natural join on one assignment of every shared variable across all local factors.
+Each row is a possible assignment. A partial input or unvisited combination
+prevents the empty result from refuting the configuration.
+"""
+function joint_bindings(factors;distinct=Tuple{String,String}[],max_work=typemax(Int),cursor=nothing)
+    max_work >= 0 || throw(ArgumentError("Negative binding budget"))
+    identity() = semantic_hash([[(f.ref,f.rows,f.complete,string(get(f,:guard,proven)),
+        string(get(f,:kind,:sufficient)),get(f,:query,nothing)) for f in factors],distinct])
+    frontier = [Dict{String,Any}()]
+    start,prior_start,candidate_start = 1,1,1
+    completed_rows = Dict{String,Any}[]
+    if !isnothing(cursor)
+        saved = cursor["state"]
+        if cursor["stamp"] != semantic_hash(saved) || saved["inputs"] != identity()
+            return (;rows=Dict{String,Any}[],complete=false,work=0,reads=String[],
+                conflict=nothing,cursor=nothing,remainder=(factor=1,reason=:invalidated))
+        end
+        start,prior_start,candidate_start = saved["factor"],saved["prior"],saved["candidate"]
+        frontier = [Dict{String,Any}(row) for row in saved["frontier"]]
+        completed_rows = [Dict{String,Any}(row) for row in saved["rows"]]
     end
-    return (relation=FiniteRelation(left.source,right.target,relation,complete),witnesses,
-        blocked,unresolved,execution_complete,complete,stop_reason=stop,work)
+    reads = String[]
+    complete,conditional = true,false
+    work = 0
+    for (i,factor) in pairs(factors)
+        push!(reads,factor.ref)
+        guard = get(factor,:guard,proven)
+        kind = get(factor,:kind,:sufficient)
+        kind in (:sufficient,:total) || throw(ArgumentError("Unknown conditional effect"))
+        guard == disproven && kind == :sufficient && continue
+        if guard == unknown_truth
+            complete,conditional = false,true
+            continue
+        end
+        if guard == disproven
+            query = get(factor,:query,nothing)
+            isnothing(query) && throw(ArgumentError("A total conditional requires a scoped effect query"))
+            rows = [Dict{String,Any}(query=>false)]
+        else
+            complete &= factor.complete
+            rows = factor.rows
+        end
+        i < start && continue
+        extended = i == start ? completed_rows : Dict{String,Any}[]
+        for j in (i == start ? prior_start : 1):length(frontier)
+            prior = frontier[j]
+            for k in (i == start && j == prior_start ? candidate_start : 1):length(rows)
+                if work == max_work
+                    state = Dict("factor"=>i,"prior"=>j,"candidate"=>k,"frontier"=>frontier,"rows"=>extended,"inputs"=>identity())
+                    answer = i == length(factors) && !conditional ? unique(extended) : Dict{String,Any}[]
+                    return (;rows=answer,complete=false,work,reads,conflict=nothing,
+                        cursor=Dict("state"=>state,"stamp"=>semantic_hash(state)),remainder=(factor=i,reason=:work_limit))
+                end
+                work += 1
+                candidate = rows[k]
+                all(!haskey(prior,k) || isequal(prior[k],v) for (k,v) in candidate) || continue
+                row = merge(prior,candidate)
+                any(haskey(row,a) && haskey(row,b) && isequal(row[a],row[b]) for (a,b) in distinct) && continue
+                push!(extended,row)
+            end
+        end
+        if isempty(extended)
+            conflict = complete ? (;factor=factor.ref,inputs=copy(reads),
+                variables=sort!(unique!([String(k) for f in factors[1:i] for r in f.rows for k in keys(r)]))) : nothing
+            return (;rows=extended,complete,work,reads,conflict,cursor=nothing,
+                remainder=complete ? nothing : (factor=i,reason=:open_domain))
+        end
+        frontier = unique!(extended)
+    end
+    missing = any(any(!haskey(row,a) || !haskey(row,b) for (a,b) in distinct) for row in frontier)
+    missing && filter!(r->all(haskey(r,a) && haskey(r,b) for (a,b) in distinct),frontier)
+    return (;rows=conditional ? Dict{String,Any}[] : frontier,complete=complete && !missing,work,reads,
+        conflict=nothing,cursor=nothing,remainder=complete && !missing ? nothing : (factor=length(factors),reason=:open_interface))
+end
+
+"""Evaluate complete local configurations separately, then compare one scoped query.
+
+Rows within a single world must agree on shared variables. A world with an
+open binding domain, an unresolved value or a local conflict retains its own
+diagnosis. It cannot manufacture a counterexample to a competing world.
+"""
+function competing_query(worlds,query)
+    answers = Dict{String,NamedTuple}()
+    for world in worlds
+        haskey(answers,world.ref) && throw(ArgumentError("Repeated world identity"))
+        local_result = joint_bindings(world.factors;distinct=get(world,:distinct,()))
+        values = unique([get(row,query,nothing) for row in local_result.rows])
+        truth = if local_result.complete && length(values)==1 && only(values) isa Bool
+            only(values) ? proven : disproven
+        else
+            unknown_truth
+        end
+        answers[world.ref] = (;truth,local_result)
+    end
+    decisions = unique(a.truth for a in Base.values(answers))
+    return (;answers,consensus=length(decisions)==1 ? only(decisions) : unknown_truth)
 end

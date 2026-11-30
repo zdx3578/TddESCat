@@ -43,7 +43,7 @@ function with_run(f, public_dir::AbstractString)
     mkpath(dir)
     return open(joinpath(dir, ".writer.lock"), "a") do io
         systemerror("run already has a writer", ccall(:flock, Cint, (Cint, Cint), fd(io), 6) != 0)
-        f(RunStore(dir))
+        with_compression_run(f,RunStore(dir))
     end
 end
 

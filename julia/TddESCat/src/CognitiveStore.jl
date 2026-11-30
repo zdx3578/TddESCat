@@ -1,0 +1,373 @@
+"""Portable data-only cognitive snapshots. The reader accepts a closed set of data
+constructors. Process objects, closures and worker handles have no wire encoding."""
+const COGNITIVE_TYPES = let
+    table = Dict{String,Any}()
+    for type in (Any,Nothing,Bool,Int8,UInt8,Int16,UInt16,Int32,UInt32,Int64,UInt64,
+            Int128,UInt128,BigInt,Float32,Float64,String,Symbol,Tuple,NamedTuple,Pair,Array,
+            Dict,IdDict,Set,BitSet,BitArray,UnitRange,CartesianIndex,Rational,Char)
+        table[string(nameof(type))] = type
+    end
+    for name in split("""
+        PublicObservation Window PixelSource FrameRegions ReceiptRegions MotionExample MotionBinding
+        MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
+        RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
+        RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
+        EffectModel FramePatch ClickBinding JointMechanism ActiveMechanism OnlineKnowledge PublicTrial
+        JointTrialAssessment ProjectionTrial ProjectionScope ProjectionMemory EffectConfirmationGroup
+        EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier
+        RelationHistoryScope FrontierRoute InterventionMemory RelationSample RelationAgenda RelationProducer
+        OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
+        EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
+        ScalarEffect ScalarProgram ScalarFrontier ServiceRound SpatialLearning ObservedMove MotionContext
+        VisualControl VisualTransition VisualContact VisualStep VisualContinuation SceneMemory VisualField
+        VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
+        LandmarkObservation BoundaryMotion MeterTransition MeterDynamics LearnedProgram ProgramCursor
+        LearnedPolicy RelationPolicyCursor ObservedGoal ProjectedState ProjectedEdge GoalProjection GoalCursor
+        FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
+        RelationScope RelationRead RelationEvaluation RelationTable RelationPostings
+        GuardQueryFrame EndpointView SupportCorrespondence MotionClaim
+    """)
+        table[name] = getfield(@__MODULE__,Symbol(name))
+    end
+    table
+end
+
+function state_type(t,variables=TypeVar[])
+    if t isa TypeVar
+        index = findfirst(v->v===t,variables)
+        isnothing(index) && error("Unbound cognitive type variable")
+        return ["variable",index]
+    end
+    t === Union{} && return ["bottom"]
+    t isa Union && return ["union",[state_type(branch,variables) for branch in Base.uniontypes(t)]]
+    if Base.isvarargtype(t)
+        return isdefined(t,:N) ? ["vararg",state_type(t.T,variables),
+            t.N isa Int ? ["integer",t.N] : state_type(t.N,variables)] : ["vararg",state_type(t.T,variables)]
+    end
+    if t isa UnionAll
+        for (name,base) in COGNITIVE_TYPES
+            t === base && return ["type",name]
+        end
+        t === Vector && return ["vector"]
+        t === Matrix && return ["matrix"]
+        v = t.var
+        return ["forall",String(v.name),state_type(v.lb,variables),state_type(v.ub,variables),
+            state_type(t.body,[variables;v])]
+    end
+    t isa DataType || error("Unsupported cognitive type parameter $t")
+    name = string(nameof(t))
+    base = get(COGNITIVE_TYPES,name,nothing)
+    isnothing(base) && error("Unregistered cognitive data type $t")
+    t === base && return ["type",name]
+    Base.typename(t).wrapper === base || error("Unexpected owner of $name")
+    args = [p isa Tuple && all(s->s isa Symbol,p) ? ["names",string.(collect(p))] :
+        p isa Int ? ["integer",p] : state_type(p,variables) for p in t.parameters]
+    return ["apply",name,args]
+end
+
+function restore_type(row,variables=TypeVar[])
+    tag = row[1]
+    tag == "variable" && return variables[row[2]]
+    if tag == "forall"
+        v = TypeVar(Symbol(row[2]),restore_type(row[3],variables),restore_type(row[4],variables))
+        return UnionAll(v,restore_type(row[5],[variables;v]))
+    end
+    tag == "bottom" && return Union{}
+    tag == "union" && return Union{(restore_type(k,variables) for k in row[2])...}
+    tag == "vararg" && return length(row)==3 ? Vararg{restore_type(row[2],variables),restore_type(row[3],variables)} :
+        Vararg{restore_type(row[2],variables)}
+    tag == "names" && return Tuple(Symbol.(row[2]))
+    tag == "integer" && return Int(row[2])
+    tag == "vector" && return Vector
+    tag == "matrix" && return Matrix
+    base = COGNITIVE_TYPES[row[2]]
+    tag == "type" && return base
+    tag == "apply" || error("Invalid cognitive type")
+    return Core.apply_type(base,(restore_type(k,variables) for k in row[3])...)
+end
+
+Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing)
+    nodes,types = Any[],Any[]
+    objects = IdDict{Any,Int}()
+    type_ids = IdDict{Any,Int}()
+    function typeid(t)
+        return get!(type_ids,t) do
+            push!(types,state_type(t))
+            length(types)
+        end
+    end
+    function pack(@nospecialize(x))
+        (isnothing(x) || x isa Bool || x isa String || x isa Int) && return x
+        x isa Char && return ["char",Int(x)]
+        x isa Rational && return ["ratio",typeid(typeof(x)),string(numerator(x)),string(denominator(x))]
+        x isa Symbol && return ["symbol",String(x)]
+        x isa Enum && return ["enum",typeid(typeof(x)),Int(x)]
+        x isa Number && return ["number",typeid(typeof(x)),string(x)]
+        if haskey(objects,x)
+            return ["ref",objects[x]]
+        end
+        slot = length(nodes)+1
+        push!(nodes,nothing)
+        objects[x] = slot
+        kind = if x isa NamedTuple
+            ["named",string.(collect(keys(x))),[pack(v) for v in values(x)]]
+        elseif x isa Tuple
+            ["tuple",[pack(v) for v in x]]
+        elseif x isa AbstractArray
+            element = eltype(x)
+            data = if element === UInt8 && !isnothing(store) && length(x) >= 256
+                (;blob=write_blob(store,vec(x)))
+            elseif element === UInt8
+                bytes2hex(vec(x))
+            else
+                [pack(v) for v in vec(x)]
+            end
+            ["array",typeid(element),size(x),data,x isa BitArray]
+        elseif x isa AbstractDict
+            # Trial IdDicts are ephemeral memo tables. Their keys are native
+            # object identities and are repopulated by the ordinary evaluator.
+            entries = x isa IdDict ? [] : [[pack(k),pack(v)] for (k,v) in x]
+            ["dict",typeid(typeof(x)),entries]
+        elseif x isa AbstractSet
+            ["set",typeid(typeof(x)),[pack(v) for v in x]]
+        else
+            ["struct",typeid(typeof(x)),[pack(getfield(x,k)) for k in fieldnames(typeof(x))]]
+        end
+        nodes[slot] = kind
+        return ["ref",slot]
+    end
+    root = pack(value)
+    return (;schema_version=1,types,nodes,root)
+end
+
+function unpack_cognition(wire;store=nothing)
+    wire["schema_version"] == 1 || error("Unsupported cognitive checkpoint")
+    types = restore_type.(wire["types"])
+    objects = Dict{Int,Any}()
+    visiting = BitSet()
+    function unpack(row)
+        !(row isa AbstractVector) && return row
+        tag = row[1]
+        tag == "char" && return Char(row[2])
+        tag == "ratio" && return types[row[2]](parse(BigInt,row[3]),parse(BigInt,row[4]))
+        tag == "symbol" && return Symbol(row[2])
+        tag == "enum" && return types[row[2]](row[3])
+        tag == "number" && return parse(types[row[2]],row[3])
+        tag == "ref" || error("Invalid cognitive reference")
+        id = Int(row[2])
+        haskey(objects,id) && return objects[id]
+        id in visiting && error("Cyclic cognitive data")
+        push!(visiting,id)
+        entry = wire["nodes"][id]
+        kind = entry[1]
+        result = if kind == "named"
+            NamedTuple{Tuple(Symbol.(entry[2]))}(Tuple(unpack(v) for v in entry[3]))
+        elseif kind == "tuple"
+            Tuple(unpack(v) for v in entry[2])
+        elseif kind == "array"
+            element = types[entry[2]]
+            dims = Tuple(Int.(entry[3]))
+            raw = if element === UInt8
+                entry[4] isa AbstractDict ? read_blob(store,entry[4]["blob"]) : hex2bytes(entry[4])
+            else
+                element[unpack(v) for v in entry[4]]
+            end
+            shaped = reshape(raw,dims)
+            entry[5] ? BitArray(shaped) : shaped
+        elseif kind == "dict"
+            dict = types[entry[2]]()
+            for (k,v) in entry[3]
+                dict[unpack(k)] = unpack(v)
+            end
+            dict
+        elseif kind == "set"
+            types[entry[2]]([unpack(v) for v in entry[3]])
+        elseif kind == "struct"
+            T = types[entry[2]]
+            length(entry[3]) == fieldcount(T) || error("Cognitive field schema changed for $T")
+            T((unpack(v) for v in entry[3])...)
+        else
+            error("Unknown cognitive data tag")
+        end
+        objects[id] = result
+        delete!(visiting,id)
+        return result
+    end
+    return unpack(wire["root"])
+end
+
+function cognitive_build(store,config=nothing)
+    supervision = store_path(store,"supervision.json")
+    if !isfile(supervision)
+        isnothing(config) && error("Direct cognitive recovery requires its original run configuration")
+        root = dirname(dirname(dirname(@__DIR__)))
+        files = String[joinpath(root,"scripts","run.jl"),joinpath(root,"Cargo.lock"),config.path]
+        append!(files,[joinpath(@__DIR__,f) for f in sort(readdir(@__DIR__)) if endswith(f,".jl")])
+        for field in ("policy_file","engine")
+            push!(files,config.learning[field])
+        end
+        for path in values(something(config.compute,Dict()))
+            push!(files,path)
+        end
+        return (;build=content_hash(JSON.json([content_hash(read(p)) for p in files])),
+            config=content_hash(read(config.path)),julia=string(VERSION))
+    end
+    launch = read_json(supervision)
+    # Both identities are pinned at process launch by the supervisor.
+    sources = [content_hash(read(joinpath(@__DIR__,f))) for f in sort(readdir(@__DIR__)) if endswith(f,".jl")]
+    return (;build=launch["learning_build"],config=launch["config_sha256"],
+        engine=launch["engine_identity"],policy=launch["policy_sha256"],julia=string(VERSION),
+        julia_sources=content_hash(JSON.json(sources)))
+end
+
+# Content boundaries depend only on the trailing bytes. Inserting a new
+# observation therefore does not shift the rest of the snapshot's chunks.
+const COGNITIVE_GEAR = ntuple(256) do i
+    x = UInt64(i) * 0x9e3779b97f4a7c15
+    x = (x ⊻ (x >> 30)) * 0xbf58476d1ce4e5b9
+    x = (x ⊻ (x >> 27)) * 0x94d049bb133111eb
+    x ⊻ (x >> 31)
+end
+
+function write_cognitive_owner(store,bytes)
+    first = 1
+    rolling = zero(UInt64)
+    chunks = String[]
+    raw_chunks = Int[]
+    for i in eachindex(bytes)
+        byte = bytes[i]
+        rolling = (rolling << 1) + COGNITIVE_GEAR[Int(byte)+1]
+        count = i-first+1
+        if i==lastindex(bytes) || count>=262144 || (count>=16384 && iszero(rolling & 0xffff))
+            source = Vector{UInt8}(@view bytes[first:i])
+            # The raw receipt remains independently addressable. This choice
+            # controls the physical representation read by cognitive recovery.
+            encoded = () -> transcode(CodecZlib.ZlibCompressor,source)
+            decision = if isnothing(COMPRESSION_RUN[])
+                (;value=encoded(),alternate=true)
+            else
+                digest = content_hash(source)
+                function added_bytes(data)
+                    path = store_path(store,"blobs",content_hash(data))
+                    return isfile(path) ? 0 : length(data)
+                end
+                compression_choice(:raw,"cognitive-chunk-"*digest,[digest],()->source,encoded,
+                    (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
+                    consumer="cognitive-owner-reader",objective=:stored_bytes,
+                    size_cost=(plain,coded)->(added_bytes(plain)+ncodeunits(string(length(chunks)+1))+1,
+                                              added_bytes(coded)))
+            end
+            push!(chunks,write_blob(store,decision.value))
+            decision.alternate || push!(raw_chunks,length(chunks))
+            first = i+1
+            rolling = zero(UInt64)
+        end
+    end
+    owner = (;codec="zlib-gear-v1",chunks,bytes=length(bytes),sha256=content_hash(bytes))
+    return isempty(raw_chunks) ? owner : merge(owner,(;codec="gear-v2",raw_chunks))
+end
+
+function read_cognitive_owner(store,owner)
+    owner isa String && return read_blob(store,owner)
+    owner["codec"] in ("zlib-gear-v1","gear-v2") || error("Unsupported cognitive owner encoding")
+    raw = owner["codec"]=="gear-v2" ? Set{Int}(owner["raw_chunks"]) : Set{Int}()
+    all(i->1<=i<=length(owner["chunks"]),raw) || error("Invalid raw cognitive chunk position")
+    bytes = UInt8[]
+    for (i,key) in enumerate(owner["chunks"])
+        payload = read_blob(store,key)
+        append!(bytes,i in raw ? payload : transcode(CodecZlib.ZlibDecompressor,payload))
+    end
+    length(bytes)==owner["bytes"] && content_hash(bytes)==owner["sha256"] ||
+        error("Cognitive owner identity mismatch")
+    return bytes
+end
+
+Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;response_refs=nothing)
+    refs = Dict(String(name)=>write_cognitive_owner(store,codeunits(JSON.json(pack_cognition(owners[name];store))))
+        for name in keys(owners))
+    manifest = (;schema_version=2,event=event["event_id"],sequence=event["sequence"],
+        response=event["response_blob"],build,owners=refs,response_refs)
+    digest = write_blob(store,codeunits(JSON.json(manifest)))
+    pointer = (;manifest=digest)
+    pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
+    phase = pending ? "dispatch" : "settled"
+    atomic_json(store_path(store,"learning","cognitive-journal",event["event_id"] * "-" * phase * ".json"),pointer)
+    atomic_json(store_path(store,"learning","cognitive-current.json"),pointer)
+    return digest
+end
+
+function recover_cognition(store,events;build=cognitive_build(store))
+    file = store_path(store,"learning","cognitive-current.json")
+    isfile(file) || return nothing
+    digest = read_json(file)["manifest"]
+    manifest = parse_json(String(read_blob(store,digest)))
+    manifest["schema_version"] in (1,2) || error("Unsupported cognitive manifest")
+    manifest["build"] == parse_json(JSON.json(build)) || error("Cognitive checkpoint build differs")
+    pos = findfirst(e->e.event["event_id"] == manifest["event"],events)
+    isnothing(pos) && error("Cognitive checkpoint lacks its raw receipt")
+    event = events[pos].event
+    (manifest["sequence"],manifest["response"]) == (event["sequence"],event["response_blob"]) ||
+        error("Cognitive checkpoint receipt changed")
+    owners = Dict(name=>unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
+        for (name,ref) in manifest["owners"])
+    return (;manifest,digest,owners,remaining=events[pos+1:end])
+end
+
+
+"""Settle the confirmed tail against its original dispatch ticket without transport."""
+function recover_cognitive_watermarks!(store,sources,config;frozen)
+    path = store_path(store,"learning","cognitive-current.json")
+    isfile(path) || return nothing
+    build = cognitive_build(store,config)
+    saved = recover_cognition(store,sources;build)
+    run = saved.owners["run"]
+    state,jobs,ticket = run.state,run.jobs,run.ticket
+    entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
+    length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
+    responses = ResponseLearning()
+    commands = records(store,"commands")
+    reprocessed = String[]
+    model_status = with_compute(config) do backends
+        worker = get(backends,"circuit_python",nothing)
+        status = restore_response_artifacts!(responses,store,state.relations,worker;refs=saved.manifest["response_refs"])
+        for resulting in saved.remaining
+            event = resulting.event
+            !isnothing(ticket) && event["before_ref"] == entry.event["event_id"] ||
+                error("A confirmed receipt has no matching frozen cognition")
+            if ticket.kind == :reset
+                settled = settle_cognitive_reset!(store,entry,resulting,state,ticket,config;frozen)
+            else
+                seq = event["sequence"]
+                sent = filter(c->c["sequence"] <= seq && c["kind"] in ("reset","action") &&
+                    c["completion"] != "explicit_rejection",commands)
+                cap = config.execution["max_public_commands"]
+                action_cap = get(config.execution,"max_ordinary_actions",nothing)
+                remaining = min(cap=="unlimited" ? typemax(Int) : cap-length(sent),
+                    isnothing(action_cap) ? typemax(Int) : action_cap-count(c->c["kind"]=="action",sent))
+                check_path = store_path(store,"checks",event["command_ref"]*".json")
+                elapsed = isfile(check_path) ? read_json(check_path)["round_trip_seconds"] : nothing
+                settled = settle_confirmed_intervention!(store,entry,resulting,state,ticket,config,responses,backends;
+                    frozen,remaining,elapsed)
+            end
+            # Replace only scalar/rebound owners. In-place mutations already
+            # belong to the same restored graph, including shared program cursors.
+            state = merge(state,Base.structdiff(settled,(;entry=nothing)))
+            entry = resulting
+            push!(reprocessed,event["event_id"])
+        end
+        if !isnothing(worker)
+            collect_response_model!(responses,store,state.relations)
+            collect_history_model!(responses,store,state.relations)
+        end
+        status
+    end
+    response_refs = response_artifact_refs(responses)
+    unresolved_ticket = isempty(reprocessed) ? ticket : nothing
+    report = (;watermark=entry.event["event_id"],reprocessed,model_status,awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
+        outstanding=sort!(collect(state.service.remaining)),blocked=sort!(collect(keys(state.service.blocked))),
+        ordinary_actions=state.count,relation_events=length(state.relations.samples),
+        transport="offline",online_resume="unverified_public_session",sent=0)
+    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket)),build;response_refs)
+    atomic_json(store_path(store,"learning","cognitive-recovery.json"),report)
+    return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket)
+end

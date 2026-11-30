@@ -1,3 +1,141 @@
+"""An integer expression over one public input, with a bounded measurement codomain."""
+struct ScalarEffect
+    coefficient::Int
+    offset::Int
+end
+
+scalar_value(e::ScalarEffect,x) = e.coefficient*x + e.offset
+
+# Invert each input occurrence in this grammar layer before testing the source.
+function inverse_scalar_effects(x,y)
+    return [ScalarEffect(a,y-a*x) for a in (1,0,-1)]
+end
+
+function scalar_images(rows,input,capacity)
+    isempty(rows) && return NamedTuple[]
+    source = first(rows)
+    candidates = inverse_scalar_effects(source.before,source.after)
+    # Saturated readings constrain the intercept by an inequality. The finite
+    # input/output domain bounds every observationally distinct clipped shift.
+    for coefficient in (-1,1)
+        lo,hi = -capacity,2capacity
+        for row in rows
+            offset = row.after-coefficient*row.before
+            row.after > 0 && (lo=max(lo,offset))
+            row.after < capacity && (hi=min(hi,offset))
+        end
+        append!(candidates,(ScalarEffect(coefficient,b) for b in lo:hi))
+    end
+    return [(;expression=e,value=clamp(scalar_value(e,input),0,capacity))
+        for e in unique(candidates) if all(r->clamp(scalar_value(e,r.before),0,capacity)==r.after,rows)]
+end
+
+"""Natural-number coding of typed integer expressions, enumerated by finite bit length.
+Tags encode the input, signed constants, unary absolute value/negation and binary
++, -, *, min and max. Both children have a smaller code than their parent.
+"""
+struct ScalarProgram
+    code::BigInt
+end
+
+Base.:(==)(a::ScalarProgram,b::ScalarProgram) = a.code == b.code
+Base.hash(p::ScalarProgram,h::UInt) = hash(p.code,h)
+
+function scalar_value(program::ScalarProgram,x)
+    function run(code)
+        iszero(code) && return big(x)
+        n = code-1
+        payload,tag = divrem(n,8)
+        tag == 0 && return iseven(payload) ? payload÷2 : -(payload÷2+1)
+        tag == 1 && return -run(payload)
+        tag == 2 && return abs(run(payload))
+        diagonal = (isqrt(8payload+1)-1)÷2
+        second = payload - (diagonal*(diagonal+1))÷2
+        a,b = run(diagonal-second),run(second)
+        tag == 3 && return a+b
+        tag == 4 && return a-b
+        tag == 5 && return a*b
+        return tag == 6 ? min(a,b) : max(a,b)
+    end
+    return run(program.code)
+end
+
+mutable struct ScalarFrontier
+    next_code::BigInt
+    observations::Dict{String,Tuple{Int,Int}}
+    compatible::Set{BigInt}
+    excluded::Dict{BigInt,String}
+end
+ScalarFrontier() = ScalarFrontier(0,Dict(),Set(),Dict())
+
+function observe_scalar!(frontier,event,x,y)
+    old = get(frontier.observations,event,nothing)
+    old == (x,y) && return
+    frontier.observations[event] = (x,y)
+    for code in copy(frontier.compatible)
+        if scalar_value(ScalarProgram(code),x) != y
+            delete!(frontier.compatible,code)
+            frontier.excluded[code] = event
+        end
+    end
+    if !isnothing(old)
+        for (code,witness) in collect(frontier.excluded)
+            witness == event && check_scalar!(frontier,code)
+        end
+    end
+end
+
+function check_scalar!(frontier,code)
+    for (event,(x,y)) in frontier.observations
+        if scalar_value(ScalarProgram(code),x) != y
+            frontier.excluded[code] = event
+            delete!(frontier.compatible,code)
+            return false
+        end
+    end
+    delete!(frontier.excluded,code)
+    push!(frontier.compatible,code)
+    return true
+end
+
+function advance_scalar!(frontier,work)
+    work >= 0 || throw(ArgumentError("Invalid synthesis budget"))
+    accepted = ScalarProgram[]
+    for _ in 1:work
+        code = frontier.next_code
+        frontier.next_code += 1
+        check_scalar!(frontier,code) && push!(accepted,ScalarProgram(code))
+    end
+    return accepted
+end
+
+function scalar_checkpoint(f)
+    return (;next_code=string(f.next_code),observations=copy(f.observations),
+        compatible=string.(sort!(collect(f.compatible))),excluded=Dict(string(k)=>v for (k,v) in f.excluded))
+end
+
+function restore_scalar(checkpoint)
+    f = ScalarFrontier()
+    for (event,xy) in checkpoint["observations"]
+        observe_scalar!(f,event,Int(xy[1]),Int(xy[2]))
+    end
+    f.next_code = parse(BigInt,checkpoint["next_code"])
+    union!(f.compatible,parse.(BigInt,checkpoint["compatible"]))
+    for (code,event) in checkpoint["excluded"]
+        f.excluded[parse(BigInt,code)] = event
+    end
+    f.next_code == length(f.compatible)+length(f.excluded) && isdisjoint(f.compatible,keys(f.excluded)) &&
+        all(k->0<=k<f.next_code,Iterators.flatten((f.compatible,keys(f.excluded)))) ||
+        error("Incomplete scalar search checkpoint")
+    for (code,witness) in f.excluded
+        x,y = f.observations[witness]
+        scalar_value(ScalarProgram(code),x) != y || error("Invalid exclusion witness")
+    end
+    all(code->all(xy->scalar_value(ScalarProgram(code),first(xy))==last(xy),values(f.observations)),
+        f.compatible) || error("Invalid retained scalar program")
+    return f
+end
+
 const METER_METHOD = "rectangular-strip-v1"
 const METER_UNIT = "complete-cross-section"
 
@@ -176,4 +314,34 @@ function meter_readings!(context,before,frames,groups,before_ref,event)
         push!(readings,(binding=binding,values=Int[values...]))
     end
     return (;readings,unresolved,live)
+end
+
+"""Freeze the alternative successor values of one named public measurement.
+The experiment shares the same qualified reading and arithmetic expressions
+as the joint-effect decoder and the resource program.
+"""
+function measurement_trials(rule,fragments)
+    trials = NamedTuple[]
+    for part in fragments
+        part.family==:measurement && hasproperty(part,:images) || continue
+        alternatives = [(definition=semantic_hash([part.instance,x.expression.coefficient,x.expression.offset]),
+            value=x.value) for x in part.images]
+        isempty(alternatives) && continue
+        id = semantic_hash([rule.id,part.instance,part.basis,alternatives])
+        push!(trials,(;id,instance=part.instance,input=part.basis,alternatives,
+            reads=unique([rule.training_event;part.reads])))
+    end
+    return trials
+end
+
+function measurement_separation(trials)
+    scopes = Dict{Tuple{String,Int},Dict{String,Int}}()
+    for trial in trials
+        group = get!(Dict{String,Int},scopes,(trial.instance,trial.input))
+        for option in trial.alternatives
+            group[option.definition] = option.value
+        end
+    end
+    return maximum((length(g)-maximum(v->count(==(v),values(g)),unique(values(g)))
+        for g in values(scopes));init=0)
 end

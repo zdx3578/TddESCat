@@ -3,17 +3,7 @@ using Test
 length(ARGS) in (1,2) || error("usage: public_effect_confirmation.jl <cases.json> [depot-directory]")
 length(ARGS) == 2 && pushfirst!(DEPOT_PATH,abspath(ARGS[2]))
 
-# Load the production public transport, recorder, durable ledger and recovery.
-# No solver transport or evidence-writing function is replaced in this test.
-module TddESCat
-    using TOML, SHA, Dates
-    import HTTP, JSON
-    const SOURCE = normpath(joinpath(@__DIR__,"..","..","julia","TddESCat","src"))
-    for file in ("Config.jl","PublicAPI.jl","RunStore.jl","Evidence.jl","PhaseCheck.jl","ActionConfirmation.jl")
-        include(joinpath(SOURCE,file))
-    end
-end
-
+import TddESCat
 const TC = TddESCat
 import JSON
 submit_action!(args...;kwargs...) = TC.submit_action!(args...;kwargs...)
@@ -63,17 +53,21 @@ for case in JSON.parsefile(first(ARGS);dicttype=Dict{String,Any})
             first_group = only(filter(g->g["origin"] == first(ordinary).event["event_id"],groups))
             if mode in ("click-once","click-always","transient")
                 @test length(ordinary) == 4
-                @test actions[1] == actions[2] == actions[3]
-                @test first_group["confirmed_repeats"] == 2
-                @test first_group["status"] == "completed"
-                @test audit.completed == 1
+                @test first_group["confirmed_repeats"] >= 1
+                @test all(ref->only(e.observation.action for e in ordinary if e.event["event_id"]==ref)==actions[1],
+                    first_group["receipts"])
                 changed = [row["changed"] for row in first_group["observations"]]
-                @test changed == (mode == "click-always" ? [true,true,true] : [true,false,false])
-                if mode == "transient"
-                    @test getindex.(actions,"id") == [1,1,1,2]
-                    @test first_group["observations"][1]["changed_frames"] == [1]
+                if mode=="transient"
+                    @test first_group["confirmed_repeats"]==1
+                    @test first_group["observations"][1]["changed_frames"]==[1]
+                    @test getindex.(actions,"id")[1:3]==[1,1,2]
+                elseif mode=="click-once"
+                    @test first_group["confirmed_repeats"]==2 && first_group["status"]=="completed"
+                    @test changed==[true,false,false]
+                    @test [(a["x"],a["y"]) for a in actions]==[(0,0),(0,0),(0,0),(1,0)]
                 else
-                    @test [(action["x"],action["y"]) for action in actions] == [(0,0),(0,0),(0,0),(1,0)]
+                    @test all(changed)
+                    @test first_group["status"]=="interrupted" && first_group["confirmed_repeats"]==3
                 end
             elseif mode == "terminal"
                 @test length(ordinary) == 2
@@ -88,7 +82,7 @@ for case in JSON.parsefile(first(ARGS);dicttype=Dict{String,Any})
                 @test length(ordinary) == 1
                 @test first_group["confirmed_repeats"] == 0
                 @test first_group["reason"] == "outcome_unknown"
-                @test first_group["remaining"] == 2
+                @test first_group["remaining"] == 1
                 unknown = filter(command->command["completion"] == "outcome_unknown",commands_before)
                 @test length(unknown) == 1
                 @test last(commands_before)["command_id"] == only(unknown)["command_id"]

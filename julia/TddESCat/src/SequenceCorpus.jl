@@ -172,21 +172,81 @@ function sequence_step!(signature, slots, positions, output, action, offset)
         input_ports=ports,output_ports=ports,role_slots,first_step=offset,last_step=offset)
 end
 
-function shared_sequence_ports(left, right)
-    pairs = Tuple{Int,Int}[]
-    for (i,outgoing) in enumerate(left.effects), (j,incoming) in enumerate(right.effects)
-        incoming.family == :selection && continue
-        (outgoing.family == incoming.family || outgoing.family == :selection && incoming.family == :translation) || continue
-        if outgoing.family == :measurement
-            outgoing.context.instance == incoming.context.instance &&
-                outgoing.context.after_value == incoming.context.before_value || continue
+"""Check shared roles as one boundary, including a partition or union of supports."""
+function program_interfaces_match(pairs,outgoing,incoming)
+    pending = Set((Int(i)+1,Int(j)+1) for (i,j) in pairs)
+    while !isempty(pending)
+        i,j = first(pending)
+        left,right = Set([i]),Set([j])
+        last_count = 0
+        while last_count != length(left)+length(right)
+            last_count = length(left)+length(right)
+            for (a,b) in pending
+                if a in left || b in right
+                    push!(left,a)
+                    push!(right,b)
+                end
+            end
+        end
+        filter!(p->p[1] ∉ left,pending)
+        all(i->checkbounds(Bool,outgoing,i),left) && all(i->checkbounds(Bool,incoming,i),right) || return false
+        if length(left) == length(right) == 1
+            outgoing[only(left)] == incoming[only(right)] || return false
         else
-            !isempty(outgoing.after) && outgoing.after == incoming.before || continue
+            # Scalar measurements and counts keep their full typed identity.
+            shapes = [outgoing[collect(left)];incoming[collect(right)]]
+            all(x->x isa AbstractVector && !isempty(x),shapes) || return false
+            lhs = reduce(union,(Set(outgoing[i]) for i in left))
+            rhs = reduce(union,(Set(incoming[j]) for j in right))
+            lhs == rhs || return false
+            # A partition is a positive role correspondence. Overlapping
+            # aliases on either side require a separate identity witness.
+            sum(i->length(Set(outgoing[i])),left)==length(lhs) || return false
+            sum(j->length(Set(incoming[j])),right)==length(rhs) || return false
+            # Every claimed connection must carry real public support.
+            all(!isdisjoint(outgoing[Int(a)+1],incoming[Int(b)+1]) for (a,b) in pairs
+                if Int(a)+1 in left && Int(b)+1 in right) || return false
+        end
+    end
+    return true
+end
+
+function shared_sequence_ports(left,right)
+    outputs = [observed_port(e,true) for e in left.effects]
+    inputs = [observed_port(e,false) for e in right.effects]
+    pairs = Tuple{Int,Int}[]
+    for (i,source) in enumerate(left.effects), (j,target) in enumerate(right.effects)
+        target.family == :selection && continue
+        if source.family in (:measurement,:count) || target.family in (:measurement,:count)
+            source.family == target.family && outputs[i] == inputs[j] || continue
+        else
+            isdisjoint(outputs[i],inputs[j]) && continue
         end
         push!(pairs,(i-1,j-1))
     end
-    allunique(first.(pairs)) && allunique(last.(pairs)) || return nothing
-    return pairs
+    return program_interfaces_match(pairs,outputs,inputs) ? pairs : nothing
+end
+
+function suffix_reads_residual(previous,effect)
+    isempty(previous.residual) && return false
+    effect.family == :count && return true
+    if effect.family == :measurement
+        box = effect.context.binding.face.box
+        return any(((x,y),)->box.x-1 <= x <= box.x+box.width &&
+            box.y-1 <= y <= box.y+box.height,previous.residual)
+    end
+    return !isdisjoint(previous.residual,effect_points(effect.before))
+end
+
+function sequence_effect_record(effect)
+    prototype = effect.family == :measurement ? meter_pattern(effect.context.binding) :
+        effect.family == :count ? effect.context.prototype : shape_template(effect.before)
+    values = effect.family == :selection ? Tuple(relative_click(effect.values,effect.after)) : effect.values
+    record = effect_record(effect)
+    record["output_relation"] = program_effect_relation(effect.family,prototype,values,get(effect.context,:domain,nothing))
+    effect.family == :count && (record["count_domain"] = count_domain_ref(
+        get(effect.context,:domain,CountDomain()),effect.context.prototype))
+    return record
 end
 
 function sequence_term!(signature, steps, shared, lo=firstindex(steps), hi=lastindex(steps))
@@ -203,13 +263,18 @@ function sequence_term!(signature, steps, shared, lo=firstindex(steps), hi=lasti
         output_ports=right.output_ports,first_step=left.first_step,last_step=right.last_step)
 end
 
+function program_shape_facts(frame)
+    return sort!(unique([semantic_hash(shape_template(g)) for g in public_components(frame)]))
+end
+
 function sequence_evidence(before,after,result)
     return Dict("before_ref"=>before.event["event_id"],"event_ref"=>after.event["event_id"],
         "response_blob"=>after.event["response_blob"],"action"=>after.observation.action,
         "frame_count"=>length(after.observation.frames),"read_cutoff"=>after.event["sequence"],
         "before_frame"=>result.frame_before,"after_frame"=>result.frame_after,
         "level"=>before.observation.levels_completed,"action_domain"=>before.observation.available_actions,
-        "effects"=>effect_record.(result.effects),"unexplained"=>result.residual,
+        "interface_inputs"=>program_shape_facts(last(before.observation.frames)),
+        "effects"=>sequence_effect_record.(result.effects),"unexplained"=>result.residual,
         "public_changes"=>result.public_delta,"alternatives"=>result.alternatives)
 end
 
@@ -228,7 +293,17 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
             for (before,after) in segment
                 result = observations[after.event["event_id"]]
                 raw = sequence_evidence(before,after,result)
-                if !result.complete || !isempty(result.residual) || isempty(result.effects) ||
+                slice = filter(effect -> local_output_observed(result,effect),result.effects)
+                if !isempty(result.residual) || length(slice) < length(result.effects)
+                    push!(obligations,merge(raw,Dict("reason"=>"unresolved_outside_verified_outputs")))
+                end
+                if length(slice) != length(result.effects)
+                    result = PublicEffects(result.event_id,result.before_id,result.action,result.frame_before,
+                        result.frame_after,slice,result.residual,result.alternatives,result.public_delta,
+                        result.complete,result.candidate_roles,result.live_meters,result.uncertain_meters)
+                    raw = sequence_evidence(before,after,result)
+                end
+                if isempty(result.effects) ||
                         (result.action["id"] == 6 && !any(effect->effect.family == :selection,result.effects))
                     isempty(ready) || push!(partitions,ready)
                     ready = []
@@ -238,10 +313,18 @@ function compile_sequence_corpus(episodes; observations=Dict{String,PublicEffect
                 for effect in result.effects, value in effect.values
                     push!(values,value)
                 end
-                if !isempty(ready) && isnothing(shared_sequence_ports(last(ready).result,result))
-                    push!(partitions,ready)
-                    ready = []
-                    push!(obligations,merge(raw,Dict("reason"=>"ambiguous_shared_role")))
+                if !isempty(ready)
+                    prior = last(ready).result
+                    reason = if any(e->suffix_reads_residual(prior,e),result.effects)
+                        "suffix_read_unresolved"
+                    elseif isnothing(shared_sequence_ports(prior,result))
+                        "ambiguous_shared_role"
+                    end
+                    if !isnothing(reason)
+                        push!(partitions,ready)
+                        ready = []
+                        push!(obligations,merge(raw,Dict("reason"=>reason,"dependency_event"=>prior.event_id)))
+                    end
                 end
                 push!(ready,(; before,after,result,raw))
             end

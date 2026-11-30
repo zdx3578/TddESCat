@@ -6,10 +6,12 @@ struct EffectModel
     visibility::MotionShape
     enclosed::Bool
     measurement::Union{Nothing,MeterBinding}
+    count_domain::CountDomain
+    readings::Vector{NamedTuple{(:before,:after,:event),Tuple{Int,Int,String}}}
 end
 
-EffectModel(family,template,position,values,visibility,enclosed) =
-    EffectModel(family,template,position,values,visibility,enclosed,nothing)
+EffectModel(family,template,position,values,visibility,enclosed,measurement=nothing,domain=CountDomain()) =
+    EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,[])
 
 const PixelChange = Tuple{Int,Int,UInt8,UInt8}
 
@@ -162,8 +164,10 @@ function observed_joint_model(output,before,after;id="observed-" * output.event_
             isnothing(meter) ? shape_template(before_role) : MotionShape()
         position = effect.family == :pigment ? anchor(before_role) : nothing
         visibility = effect.family == :count ? effect.context.visibility : ColorCell[]
+        readings = isnothing(meter) ? [] : [(before=effect.context.before_value,
+            after=effect.context.after_value,event=output.event_id)]
         push!(models, EffectModel(effect.family, prototype, position, copy(effect.values), visibility,
-            effect.family == :translation && before_role in enclosed_targets,meter))
+            effect.family == :translation && before_role in enclosed_targets,meter,get(effect.context,:domain,CountDomain()),readings))
     end
     anchors = anchor.(moving)
     spacing = isempty(anchors) ? Pixel[] : [a .- first(anchors) for a in anchors]
@@ -191,6 +195,41 @@ function observed_joint_model(output,before,after;id="observed-" * output.event_
     end
     patch = frame_patch(output,before,after,anchors;click)
     return JointMechanism(id,action,models,references,event,anchors,spacing,entry_colors,nothing,patch,click)
+end
+
+function refine_measurement_scope(rule,trials)
+    any(e->!isempty(e.readings),rule.effects) || return rule
+    refined = map(rule.effects) do model
+        isempty(model.readings) && return model
+        rows = copy(model.readings)
+        seen = Set(r.event for r in rows)
+        for trial in trials
+            trial.action["id"] == rule.action_id || continue
+            isnothing(trial.effects) && continue
+            trial.sample.event_id in seen && continue
+            # A reading belongs to the same concrete intervention, instrument
+            # and observed endpoint. An unrelated count or remote effect can
+            # differ without changing this local measurement query.
+            source = findfirst(t->t.sample.event_id == rule.training_event,trials)
+            isnothing(source) && continue
+            trial.action == trials[source].action || continue
+            source_output = trials[source].effects
+            isnothing(source_output) && continue
+            matching = filter(e -> e.family==:measurement && e.context.instance==meter_identity(model.measurement) &&
+                local_output_observed(trial.effects,e),trial.effects.effects)
+            length(matching)==1 || continue
+            row = only(matching).context
+            push!(rows,(before=row.before_value,after=row.after_value,event=trial.sample.event_id))
+            push!(seen,trial.sample.event_id)
+        end
+        length(rows) == length(model.readings) && return model
+        # Conflicting populations cannot certify one total transition.
+        return EffectModel(model.family,model.template,model.position,model.values,model.visibility,
+            model.enclosed,model.measurement,model.count_domain,rows)
+    end
+    all(x->first(x)===last(x),zip(rule.effects,refined)) && return rule
+    return JointMechanism(rule.id,rule.action_id,refined,rule.references,rule.training_event,rule.anchors,
+        rule.spacing,rule.entry_colors,rule.parent,rule.patch,rule.click)
 end
 
 function decode_model_term(effect, pre, post)
@@ -353,9 +392,10 @@ end
 visible_support(frame,visibility) = all(cell -> checkbounds(Bool,frame,cell[2]+1,cell[1]+1) &&
     frame[cell[2]+1,cell[1]+1] == cell[3],visibility)
 
-function model_count(model, frame, groups; visibility=model.visibility)
+function model_count(model, frame, groups; visibility=model.visibility,meters=())
     visible_support(frame,visibility) || return nothing
-    return count(s -> shape_template(s) == model.template, groups)
+    members = discrete_members(model.count_domain,model.template,frame,groups,meters)
+    return isnothing(members) ? nothing : length(members)
 end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
@@ -368,18 +408,26 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
         visible_support(before,visibility) || return nothing
-        matches = matching_supports(role_index,groups,:appearance,model.template)
+        matches = discrete_members(model.count_domain,model.template,before,groups,meters)
+        isnothing(matches) && return nothing
         n = length(matches)
         support = sort!(reduce(vcat,matches;init=ColorCell[]))
         return (family=:count,basis=n,expected=n+only(model.values),value=n,token_support=support,
-            instance=semantic_hash(["discrete-component-count",model.template]),visibility)
+            instance=count_domain_ref(model.count_domain,model.template),visibility,meters=collect(meters))
     elseif model.family == :measurement
         binding = match_meter(model.measurement,meters)
         isnothing(binding) && return nothing
         n = read_meter(before,binding)
         isnothing(n) && return nothing
-        return (family=:measurement,basis=n,expected=n+only(model.values),value=n,binding,
-            instance=meter_identity(binding))
+        images = if isempty(model.readings)
+            [(expression=ScalarEffect(1,only(model.values)),value=n+only(model.values))]
+        else
+            scalar_images(model.readings,n,meter_length(binding.face.box))
+        end
+        values = unique(image.value for image in images)
+        expected = length(values) == 1 ? only(values) : nothing
+        return (family=:measurement,basis=n,expected,value=n,binding,images,
+            reads=[r.event for r in model.readings],instance=meter_identity(binding))
     elseif model.family == :pigment
         position = isnothing(clicked) ? something(position,model.position) : anchor(clicked)
         x,y = position
@@ -479,6 +527,8 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     for (effect,fragment) in zip(rule.effects, fragments)
         if effect.family == :count && fragment.expected < 0
             return (truth=disproven, fragments, reason="resource_precondition")
+        elseif effect.family == :measurement && isnothing(fragment.expected)
+            return (truth=unknown_truth,fragments,reason="competing_measurement_successors")
         elseif effect.family == :measurement && !(0 <= fragment.expected <= meter_length(fragment.binding.face.box))
             return (truth=disproven,fragments,reason="resource_precondition")
         elseif effect.family == :pigment && fragment.value != first(effect.values)
@@ -525,7 +575,7 @@ function plan_channels(fragments)
     scope = Dict{String,Any}()
     for part in fragments
         key = scope_key(part)
-        haskey(scope,key) && return nothing
+        (haskey(scope,key) || isnothing(part.expected)) && return nothing
         scope[key] = part.expected
     end
     return scope
@@ -584,7 +634,8 @@ function measure_joint(choice, after;effects=nothing,groups=nothing)
             isnothing(corresponding) || delete!(remaining,corresponding)
             isnothing(corresponding) ? nothing : anchor(corresponding) .- part.value
         elseif part.family == :count
-            model_count(model,after,groups;visibility=get(part,:visibility,model.visibility))
+            meters = isnothing(effects) ? get(part,:meters,()) : trial_meters(effects)
+            model_count(model,after,groups;visibility=get(part,:visibility,model.visibility),meters)
         elseif part.family == :measurement
             read_meter(after,part.binding)
         elseif part.family == :pigment

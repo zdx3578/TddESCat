@@ -65,10 +65,9 @@ function bind_relation_reads(agenda,proposal,obs,action)
 end
 
 function observed_inputs!(edges,agenda,sample)
-    if !sample.advanced && sample.state == "NOT_FINISHED" && endpoint_effects_observed(sample.effects) &&
-            !scene_translation_unresolved(sample.effects)
+    if !sample.advanced && sample.state == "NOT_FINISHED"
         for (port,effect) in enumerate(sample.effects.effects)
-            effect.family in (:translation,:pigment,:selection) || continue
+            effect.family in (:translation,:pigment,:selection) && local_output_observed(sample.effects,effect) || continue
             fact = get(agenda.uses.roles,effect.before,nothing)
             isnothing(fact) || push!(edges,input_edge(agenda,fact,port,:observed_input))
         end
@@ -527,13 +526,12 @@ function record_relation_use!(agenda,index,before,after,proposal,contract,feedba
         for id in observed_action_gain(sample)
             write_fact(:available_action,0,nothing,"available_action",id,id,agenda.uses.permissions,PixelChange[])
         end
-        # An exact in-place colour change is observable even if other correspondences
-        # remain unresolved. Without a joint producer it may only motivate an experiment.
-        partial_pigment = isnothing(contract)
-        if !scene_translation_unresolved(sample.effects)
+        # Independently observed local bindings may motivate an experiment
+        # even when a different role in the same response remains ambiguous.
+        partial = isnothing(contract)
+        if !isempty(sample.effects.effects)
             for (port,effect) in enumerate(sample.effects.effects)
-                effect.family in (:pigment,:translation) || continue
-                partial_pigment && effect.family != :pigment && continue
+                effect.family in (:pigment,:translation) && local_output_observed(sample.effects,effect) || continue
                 if !isnothing(after_regions)
                     view = last(after_regions.frames)
                     x,y,_ = first(effect.after)
@@ -544,8 +542,8 @@ function record_relation_use!(agenda,index,before,after,proposal,contract,feedba
                 isnothing(groups) || effect.after in groups || continue
                 a,b = last(before.frames),last(after.frames)
                 patch = PixelChange[(x,y,a[y+1,x+1],b[y+1,x+1]) for (x,y) in effect.changed]
-                producer = partial_pigment ? nothing : contract.key
-                relation = partial_pigment ? effect_relation(effect.family,shape_template(effect.before),effect.values) :
+                producer = partial ? nothing : contract.key
+                relation = partial ? effect_relation(effect.family,shape_template(effect.before),effect.values) :
                     contract.relations[port]
                 write_fact(:role_support,port,producer,relation,nothing,
                     effect.after,agenda.uses.roles,patch)

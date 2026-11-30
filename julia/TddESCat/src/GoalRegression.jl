@@ -10,14 +10,15 @@ end
 
 function goal_history_width(knowledge)
     width = maximum((atom isa HistorySuffix ? length(atom.actions) : atom isa RecentAction ? 1 : 0
-        for model in knowledge.active for atom in model.condition.atoms);init=1)
+        for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)))
+        for term in model.condition.atoms for atom in guard_leaves(term));init=1)
     return maximum((projection_history_width(row.feature) for scope in values(knowledge.projections.scopes)
         for row in scope.conditions);init=width)
 end
 
 function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters)
     view = public_action_candidates(observation,coordinates)
-    facts = observed_goal_relations(goal,view.frame)
+    facts = observed_goal_relations(goal,view.frame,history)
     needs = NamedTuple[]
     for model in knowledge.active
         isempty(model.condition.atoms) && continue
@@ -29,7 +30,7 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
             gate.truth == proven && continue
             patch = projection_patch((;model,base.fragments),view.frame)
             isnothing(patch) && continue
-            after = observed_goal_relations(goal,patch.frame)
+            after = observed_goal_relations(goal,patch.frame,[history;action["id"]])
             establishes = [key for key in keys(facts) if getproperty(facts,key) != proven &&
                 getproperty(after,key) == proven]
             isempty(establishes) && continue
@@ -44,24 +45,19 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
 end
 
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs)
-    initial = observed_goal_relations(goal,last(obs.frames))
+    initial = observed_goal_relations(goal,last(obs.frames),history)
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
     tail = nothing
     certificate = nothing
     reopened = Set{Symbol}()
-    function track_obligations(_,_,_,frame)
-        facts = observed_goal_relations(goal,frame)
+    function reaches(index,frame,recent)
+        facts = observed_goal_relations(goal,frame,recent)
         union!(reopened,(key for key in keys(initial) if getproperty(initial,key) == proven &&
             getproperty(facts,key) != proven))
-        return true
-    end
-    function reaches(index,frame,recent)
-        facts = observed_goal_relations(goal,frame)
         fulfilled = [key for key in missing if getproperty(facts,key) == proven]
         enough = all(==(proven),facts)
-        binding = (role_color=Int(goal.role_color),role_geometry=goal.role_geometry,marker=goal.marker,
-            cue_color=goal.cue_color,distance=goal.pixel_distance)
+        binding = goal_binding(goal)
         if enough
             certificate = (;body=GOAL_REGRESSION_BODY,initial,missing,established=fulfilled,actual=facts,
                 binding,producer=nothing,reads=String[],reopened=sort!(collect(reopened)))
@@ -76,7 +72,7 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 result.truth == proven || continue
                 projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),frame,recent)
                 projection_allowed(projection) || continue
-                successors = observed_goal_relations(goal,projection.frame)
+                successors = observed_goal_relations(goal,projection.frame,[recent;need.action["id"]])
                 establishes = filter(key->getproperty(facts,key) != proven &&
                     getproperty(successors,key) == proven,need.establishes)
                 isempty(establishes) && continue
@@ -99,9 +95,9 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        track_obligations,reaches,limit)
+        (_,_,_,_)->true,reaches,limit)
     isnothing(path) && return nothing
-    return (contract="establishes_goal_relation",target=goal.marker,role=nothing,path,
+    return (contract="establishes_goal_relation",target=goal_target(goal),role=nothing,path,
         continuation=tail,regression=certificate)
 end
 
@@ -139,9 +135,9 @@ function advancement_task(goal,control,spatial,observation,choice)
         return nothing
     contact.conditions.judgment == :admitted || return nothing
     contact.point in goal.targets || return nothing
-    continuation = control.continuation
-    next_origin, next_action = if !isnothing(continuation)
-        last(continuation.steps).from,last(continuation.steps).action
+    terminal = get(choice,:terminal_contact_step,nothing)
+    next_origin, next_action = if !isnothing(terminal)
+        terminal.from,terminal.action
     elseif choice.executes_contact
         choice.role,choice.id
     else
@@ -167,17 +163,18 @@ end
 function advancement_feedback(task, before, after, sample)
     isnothing(task) && return nothing
     crossed = after.observation.levels_completed > before.observation.levels_completed
+    won = after.observation.state == "WIN"
     bound_contact = !isnothing(sample) && sample.point == task.producer.target &&
         sample.action == task.producer.action
     outcome = if task.recheck && bound_contact
-        crossed ? :established : sample.outcome
-    elseif crossed || task.recheck
+        crossed || won ? :established : sample.outcome
+    elseif crossed || won || task.recheck
         :unresolved
     else
         :continue
     end
     return (;outcome,event=after.event["event_id"],observed=(
-        advanced=crossed, won=after.observation.state == "WIN", contact=bound_contact))
+        advanced=crossed, won=won, contact=bound_contact))
 end
 
 function contact_goal_domain(control,spatial,obs)
@@ -198,10 +195,9 @@ function feasible_contact(domain,frame,previous,event;target=nothing)
     here = locate_role(frame,spatial.role)
     signal = visual_value(frame,control.field)
     (isnothing(here) || isnothing(signal)) && return nothing
-    if !isnothing(control.resource)
-        reading = read_meter(frame,control.resource)
-        (isnothing(reading) || reading <= 0) && return nothing
-    end
+    model = visual_meter_model(control)
+    readings = resource_readings(model,frame)
+    isnothing(readings) && return nothing
     candidates = NamedTuple[]
     facts = ContactFacts(domain.facts.remaining,previous,domain.facts.domain_reads)
     points = first.(facts.remaining)
@@ -210,6 +206,8 @@ function feasible_contact(domain,frame,previous,event;target=nothing)
         edge = projected_motion(control,spatial,frame,here,action,delta,here,domain.floor,points;
             current=true,previous_action=previous)
         (isnothing(edge) || edge.point ∉ points) && continue
+        patch = Tuple(footprint(frame,spatial.role,here .+ delta))
+        any(resource_blocks(scope,action,here,patch,last(r),readings) for (scope,r) in zip(model.scopes,readings)) && continue
         !isnothing(target) && (target.point != edge.point || target.action != action) && continue
         point = edge.point
         site = control.targets[point]
@@ -263,4 +261,51 @@ function planned_contact_step(scope,target,obs,event)
     return (id=current.action,reason="learned_visual_contact",reads=current.reads,role=current.here,
         destination=current.point,frontier=current.point,expected=nothing,
         contact=current.plan,executes_contact=true,effect_gain=0)
+end
+
+
+"""Offer producers of a witnessed public preparation and the legal command that consumes it."""
+function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining)
+    offers = NamedTuple[]
+    width = goal_history_width(knowledge)
+    for goal in goals
+        facts = goal_truth(goal,last(obs.frames),history)
+        if facts == proven
+            index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
+            isnothing(index) && continue
+            counter = [r for r in get(agenda.visits,(relation_context(obs),action_key(goal.outcome_action)),Int[])
+                if !agenda.samples[r].advanced && agenda.samples[r].state != "WIN" &&
+                    relation_history_key(agenda,relation_context(obs),agenda.samples[r].preceding) ==
+                    relation_history_key(agenda,relation_context(obs),agenda.previous)]
+            reads = unique([goal.reads;relation_ref.(agenda.samples[counter])])
+            note = Dict("operation"=>"apply_public_goal_producer","status"=>isempty(counter) && goal.source_level == goal.level ? "ready" : "experimental",
+                "goal"=>goal_query_record(goal),"event_reads"=>reads,"counterexamples"=>relation_ref.(agenda.samples[counter]))
+            push!(offers,(item=merge(decision.ranked[index],(reason="apply_public_goal_producer",)),note=note,cursor=nothing))
+            continue
+        end
+        append!(offers,endpoint_preparation_offers(goal,agenda,obs,decision,history))
+        remaining > 1 && any(it->!isnothing(it.projection),decision.ranked) || continue
+        direct = filter(decision.ranked) do it
+            !isnothing(it.projection) && goal_truth(goal,it.projection,[history;it.action["id"]]) == proven
+        end
+        for it in direct
+            note = Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
+                "steps"=>[(;action=it.action,projection=it.projection_contract.version)],
+                "event_reads"=>unique([goal.reads;it.projection_contract.reads]))
+            push!(offers,(item=merge(it,(reason="regress_public_goal",)),note=note,cursor=nothing))
+        end
+        isempty(direct) || continue
+        result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;meters)
+        witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs)
+        isnothing(witness) || push!(offers,witness)
+        isnothing(result.cursor) && continue
+        trace = projected_trace(result.cursor)
+        length(trace) < remaining || continue
+        live = live_goal_step(result.cursor,knowledge,decision,obs)
+        isnothing(live.item) && continue
+        note = Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
+            "steps"=>trace,"event_reads"=>goal.reads)
+        push!(offers,(item=merge(live.item,(reason="regress_public_goal",)),note=note,cursor=result.cursor))
+    end
+    return offers
 end

@@ -51,6 +51,29 @@ def check_endpoint_pixels(before, frames, claim, check):
         supported = edge_matches(before, after, claim)
         if index is not None:
             supported &= exact_rectangle(frames[-1], claim["source"], claim["color"])
+    elif claim["kind"] in {"support_transform","joint_support"}:
+        parts = claim.get("claims",[claim])
+        domain, feasible = set(), {}
+        supported = True
+        for part in parts:
+            require(part["kind"]=="support_transform","Unknown member of joint support")
+            cells=part["cells"]
+            points={(x,y) for x,y,_,_ in cells}
+            require(len(cells)==part["total"]==part["known"]==len(points),"Invalid support domain")
+            domain.update(points)
+            for x,y,positive,color in cells:
+                require(0<=y<len(before) and 0<=x<len(before[y]) and before[y][x]==part["source_color"] and
+                        positive in (0,1) and 0<=color<=15,"Support differs from public input domain")
+                allowed={color} if positive else set(range(16))-{color}
+                feasible[x,y]=feasible.get((x,y),set(range(16))) & allowed
+                supported &= after[y][x] in allowed
+        require(all(feasible.values()) and len(domain)==claim["known"]==claim["total"],
+                "Joint writes lack one assignment on the declared public domain")
+        if index is not None:
+            if any(before[y][x]!=frames[-1][y][x] for x,y in domain):
+                supported=False
+            elif before!=frames[-1]:
+                return False
     elif claim["kind"] == "slot_transfer":
         boxes, colors = claim["boxes"], claim["colors"]
         require(len(boxes) == len(colors) == claim["known"] <= claim["total"], "Slot domain differs")

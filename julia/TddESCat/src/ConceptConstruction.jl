@@ -85,7 +85,7 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
         observe_relation!(context,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
             support.colors;event_reads=[event],domain_complete=true)
     end
-    return (; context,subjects)
+    return (; context,subjects,predictions=Dict{Tuple,NamedTuple}())
 end
 
 function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_count=nothing)
@@ -161,6 +161,66 @@ function conjoined_relation_condition!(signature,connectivity,pigments)
     return reduce((left,right)->relation_join!(signature,left,right;shared=[(0,0)],output=[0]),clauses)
 end
 
+"""Compose a witnessed binary edge with itself and then with a unary property.
+Each join projects away its intermediate role. The new predicate can therefore
+be applied to an arbitrary bound subject in another public frame.
+"""
+function path_condition!(signature,connectivity,pigment,depth)
+    edges = relation_atom!(signature,"adjacent-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN])
+    path = edges
+    for _ in 2:depth
+        path = relation_join!(signature,path,edges;shared=[(1,0)],output=[0,3])
+    end
+    colors = relation_atom!(signature,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN])
+    select = relation_operator!(signature,"SelectEqual",[colors.sort],colors.sort;layout=Dict("left"=>1,"value"=>pigment))
+    terminal = (;term=Call(select,colors.term),sort=colors.sort)
+    return relation_join!(signature,path,terminal;shared=[(1,0)],output=[0])
+end
+
+"""Enumerate relational path definitions until a simultaneous frontier repeats.
+The graph is finite. A repeated frontier has identical continuations at all
+later depths. This compression affects search work only, not already created
+definition IDs or evidence. Unknown role bindings leave the obligation open.
+"""
+function invent_path_conditions(contexts,examples,connectivity)
+    edges = Dict{String,Set{String}}[]
+    pigments = Dict{String,Set{Int}}[]
+    fronts = Set{String}[]
+    for observed in contexts
+        suffix = string(connectivity)
+        subject = observed.subjects[connectivity]
+        isnothing(subject) && return NamedTuple[]
+        graph = Dict{String,Set{String}}()
+        colors = Dict{String,Set{Int}}()
+        for (from,to) in keys(observed.context.atoms["adjacent-"*suffix].rows)
+            push!(get!(Set{String},graph,from),to)
+        end
+        for (role,color) in keys(observed.context.atoms["color-"*suffix].rows)
+            push!(get!(Set{Int},colors,role),color)
+        end
+        push!(edges,graph)
+        push!(pigments,colors)
+        push!(fronts,Set([subject]))
+    end
+    visited = Set()
+    result = NamedTuple[]
+    depth = 0
+    while true
+        key = Tuple(Tuple(sort!(collect(f))) for f in fronts)
+        key in visited && return result
+        push!(visited,key)
+        if depth > 1
+            values = [Set(c for v in f for c in get(pigments[i],v,())) for (i,f) in enumerate(fronts)]
+            for pigment in sort!(collect(reduce(union,values)))
+                all((pigment in observed) == (row.verdict == proven) for (observed,row) in zip(values,examples)) &&
+                    push!(result,(;depth,pigment))
+            end
+        end
+        fronts = [Set{String}(v for u in f for v in get(edges[i],u,())) for (i,f) in enumerate(fronts)]
+        depth += 1
+    end
+end
+
 function relation_definition(program,signature)
     registry,_ = registry_from(signature,[])
     input = decode_program(program,registry)
@@ -187,61 +247,64 @@ function relation_truth(program, signature, observed, connectivity; library=[])
     return (; verdict,witness)
 end
 
-function construct_relation(examples)
-    length(examples) >= 2 || return nothing
-    index = AssociationIndex()
+function construct_relation(examples;index=AssociationIndex())
+    isempty(examples) && return nothing
     for example in examples
         index_association!(index,example)
     end
+    for (axis,domain) in keys(index.orders.domains)
+        close_order_domain!(index.orders,axis,domain)
+    end
     recalled = recall_associations(index,last(examples))
-    any(entry->entry.verdict == proven,recalled) && any(entry->entry.verdict == disproven,recalled) || return nothing
+    filter!(entry->entry.verdict != unknown_truth,recalled)
+    any(entry->entry.verdict == proven,recalled) || return nothing
     contexts = [observed_relation_context(example.sample.before,example.binding,example.sample.before_id)
         for example in recalled]
     signature = Dict{String,Any}("schema_version"=>3,"signature_id"=>"observed-guard-v1",
         "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
     candidates = []
-    function test_candidate(connectivity,pigment;neighbor_count=nothing)
-        query = pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
+    function test_candidate(connectivity,pigment;neighbor_count=nothing,depth=1)
+        query = depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
             relation_condition!(signature,connectivity,pigment;neighbor_count)
         term = render_term(query.term)
         judged = [relation_truth(term,signature,observed,connectivity) for observed in contexts]
         all(result.verdict == example.verdict for (result,example) in zip(judged,recalled)) || return
         entry = relation_definition(term,signature)
-        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count))
+        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth))
     end
-    for connectivity in (4,8), pigment in 0:15
-        test_candidate(connectivity,pigment)
-    end
-    if isempty(candidates)
-        views = [(connectivity,[observed_neighbor_counts(context,connectivity) for context in contexts])
-            for connectivity in (4,8)]
-        filter!(row->!any(isnothing,last(row)),views)
-        for (connectivity,observations) in views
-            for pigment in 0:15
-                counts = [row[pigment+1] for row in observations]
-                supported = unique(counts[i] for i in eachindex(counts) if recalled[i].verdict == proven)
-                length(supported) == 1 || continue
-                neighbor_count = only(supported)
-                all(counts[i] != neighbor_count for i in eachindex(counts) if recalled[i].verdict == disproven) || continue
-                test_candidate(connectivity,pigment;neighbor_count)
+    for connectivity in (4,8)
+        counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
+        any(isnothing,counts) && continue
+        positive = findall(r->r.verdict==proven,recalled)
+        negative = findall(r->r.verdict==disproven,recalled)
+        for pigment in 0:15
+            values = [row[pigment+1] for row in counts]
+            if all(i->values[i]>0,positive) && all(i->iszero(values[i]),negative)
+                test_candidate(connectivity,pigment)
             end
+            length(unique(values[positive]))==1 || continue
+            n = first(values[positive])
+            all(i->values[i]!=n,negative) && test_candidate(connectivity,pigment;neighbor_count=n)
         end
-        if isempty(candidates)
-            for (connectivity,observations) in views, pigments in pigment_conjunctions(observations,recalled)
-                test_candidate(connectivity,pigments)
-            end
+        for pigments in pigment_conjunctions(counts,recalled)
+            length(pigments)>1 && test_candidate(connectivity,pigments)
+        end
+    end
+    if isempty(candidates) && any(row->row.verdict == disproven,recalled)
+        for connectivity in (4,8), path in invent_path_conditions(contexts,recalled,connectivity)
+            test_candidate(connectivity,path.pigment;depth=path.depth)
         end
     end
     isempty(candidates) && return nothing
     certificate = Dict("kind"=>"constructed-query",
-        "recalled_events"=>[event.sample.event_id for event in recalled],
+        "recalled_events"=>unique([event.sample.event_id for event in recalled]),
         "precise_ports"=>[association_port(event) for event in recalled],
         "comparison"=>[Dict("event_ref"=>entry.sample.event_id,"before_ref"=>entry.sample.before_id,
             "verdict"=>string(entry.verdict),"witnesses"=>[candidate.judged[i].witness for candidate in candidates],
             "dag"=>contexts[i].context.witnesses) for (i,entry) in enumerate(recalled)],
         "candidates"=>[begin
             certificate = Dict("program"=>candidate.term,"entry"=>candidate.entry,
-                "connectivity"=>candidate.connectivity)
+                "connectivity"=>candidate.connectivity,"path_length"=>candidate.depth)
             if candidate.pigment isa Tuple
                 certificate["pigments"] = collect(candidate.pigment)
             else
@@ -256,7 +319,7 @@ function construct_relation(examples)
 end
 
 function persist_relation_certificates!(store, models)
-    for model in models, atom in model.condition.atoms
+    for model in models, term in model.condition.atoms, atom in guard_leaves(term)
         predicate = inner_predicate(atom)
         predicate isa RelationPredicate || continue
         path = store_path(store,"publication","constructed",predicate.certificate_sha * ".json")
@@ -270,10 +333,39 @@ end
 evaluate_predicate(predicate::RelationPredicate,frame,binding,delta,history) =
     evaluate_relation_predicate(predicate,frame,binding,nothing)
 
-function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,source)
-    isnothing(binding) && return unknown_truth
+"""Each definition predicts independently even when all currently agree."""
+function relation_predictions(predicate::RelationPredicate,frame,binding,source)
+    if isnothing(binding)
+        return Dict(ref=>(verdict=unknown_truth,witness=nothing) for ref in predicate.candidates)
+    end
     observed = guard_context(frame,binding,source)
-    truth = [relation_truth(program,predicate.signature,observed,record["connectivity"];library=predicate.library).verdict
-        for (program,record) in zip(predicate.programs,predicate.certificate["candidates"])]
-    return all(==(first(truth)),truth) ? first(truth) : unknown_truth
+    return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
+        ref,program,record = item
+        direct() = relation_truth(program,predicate.signature,observed,record["connectivity"];library=predicate.library)
+        if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)
+            return ref=>direct()
+        end
+        # Different intensions retain separate identities, even when they fit
+        # identical examples. Each grounded result stays in its own public frame.
+        key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs))
+        old = get(observed.predictions,key,nothing)
+        if !isnothing(old) && all(read->relation_read_current(read,observed.context),old.reads)
+            reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
+            append!(reads,[semantic_hash([r.name,r.pattern,r.digest]) for r in old.reads])
+            use = compression_choice(:semantic,ref,reads,direct,()->old.answer,(a,b)->a==b;
+                consumer="relation-predicate-prediction")
+            return ref=>use.value
+        end
+        answer = direct()
+        observed.predictions[key] = (;answer,reads=collect(values(observed.context.reads)))
+        return ref=>answer
+    end)
+end
+
+function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,source)
+    answers = relation_predictions(predicate,frame,binding,source)
+    worlds = [(;ref,factors=[(ref=ref,complete=answer.verdict != unknown_truth,
+        rows=answer.verdict == unknown_truth ? Dict{String,Any}[] :
+            [Dict{String,Any}("condition"=>(answer.verdict == proven))])]) for (ref,answer) in answers]
+    return competing_query(worlds,"condition").consensus
 end

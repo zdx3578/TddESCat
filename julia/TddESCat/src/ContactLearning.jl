@@ -79,15 +79,21 @@ end
 
 function fit_contact_guards(samples)
     examples = Dict{Tuple{Int,Bool},ContactSample}()
+    # Distinct sites can be observed during one intervention. Each occurrence
+    # retains its alternative complete sets of witnesses under one event.
+    occurrence_proofs = Dict{Tuple{Int,Bool,String,Pixel,Int},Set{Tuple{Vararg{String}}}}()
     for sample in samples
         key = (contact_signature(sample.context,sample.site.value),sample.outcome != :blocked)
         get!(examples,key,sample)
+        occurrence = (key...,sample.event,sample.point,sample.action)
+        proofs = get!(Set{Tuple{Vararg{String}}},occurrence_proofs,occurrence)
+        push!(proofs,Tuple(sort!(admission_witnesses(sample))))
     end
     rules = filter(CONTACT_GUARDS) do guard
         all(contact_accepts(guard,signature) == allowed for (signature,allowed) in keys(examples))
     end
-    reads = sort!(unique!([ref for sample in values(examples)
-        for ref in (sample.before,sample.event,sample.site.event,sample.motion_event)]))
+    reads = sort!(unique!(String[ref for alternatives in values(occurrence_proofs)
+        for proof in alternatives for ref in proof]))
     judgments = map(0:(1<<length(CONTACT_COMPARISONS))-1) do signature
         (isempty(examples) || isempty(rules)) && return :unknown
         votes = count(rule->contact_accepts(rule,signature),rules)
@@ -97,7 +103,7 @@ function fit_contact_guards(samples)
     scoped, scope_reads = isempty(scope_samples) ?
         (Pair{Symbol,FiniteRelation{Tuple{Int,Int},Bool}}[],String[]) : fit_scoped_admission(scope_samples)
     return (;rules,reads=sort!(unique!([reads;scope_reads])),examples,judgments,
-        scoped,scope_samples,scope_reads)
+        scoped,scope_samples,scope_reads,occurrence_proofs)
 end
 
 function contact_judgment(fitted, signature, facts=nothing, action=0)
@@ -116,7 +122,9 @@ function contact_conditions(fitted, signature, facts, action)
         rules=[(;same=[key for (i,key) in enumerate(CONTACT_COMPARISONS) if !iszero(rule.same & (1<<(i-1)))],
             different=[key for (i,key) in enumerate(CONTACT_COMPARISONS) if !iszero(rule.different & (1<<(i-1)))])
             for rule in fitted.rules],
-        sample_events=sort!([sample.event for sample in values(fitted.examples)]),
+        sample_events=sort!(unique!([k[3] for k in keys(fitted.occurrence_proofs)])),
+        occurrences=[(signature=k[1],admitted=k[2],event=k[3],point=k[4],action=k[5],
+            proofs=sort!(collect(fitted.occurrence_proofs[k]))) for k in sort!(collect(keys(fitted.occurrence_proofs)))],
         scope_events=[sample.event for sample in fitted.scope_samples],
         scope_rules=[(variable=variable,rows=sort!(collect(keys(relation.evidence))))
             for (variable,relation) in fitted.scoped],reads=fitted.reads)
@@ -155,18 +163,19 @@ function joint_progress_values(variables, entries, witnesses)
     refs = unique(reduce(vcat,witnesses;init=String[]))
     scope = RelationScope("completed-attempts",last(entries).before,"advancement","public","before")
     evaluation = RelationEvaluation(scope,Dict(ref=>i for (i,ref) in enumerate(refs)),length(refs)+1)
-    header = [("EventRef","before"),("Integer","before")]
+    # Multiple role hypotheses in one command share the public event but
+    # may have different inputs. Join both the event and its local occurrence.
+    header = [("EventRef","before"),("Integer","before"),("Integer","before")]
     function atom(variable)
-        rows = [(sample.event,progress_value(variable,sample.facts,sample.action)) for sample in entries]
+        rows = [(s.event,i,progress_value(variable,s.facts,s.action)) for (i,s) in enumerate(entries)]
         return observe_relation!(evaluation,string(variable),header,rows;
             event_reads=refs,domain_complete=false)
     end
     tables = atom.(variables)
     joined = exact_relation_join(evaluation,tables...,Dict(
-        "shared"=>[(0,0)],"output"=>[0,1,3],"distinct"=>Tuple{Int,Int}[]))
-    by_attempt = Dict(row[1]=>(row[2],row[3]) for row in keys(joined.rows))
-    length(by_attempt) == length(entries) || error("Joint advancement inputs lost their public occurrence")
-    return [by_attempt[sample.event] for sample in entries]
+        "shared"=>[(0,0),(1,1)],"output"=>[0,1,2,5],"distinct"=>Tuple{Int,Int}[]))
+    by_occurrence = Dict((r[1],r[2])=>(r[3],r[4]) for r in keys(joined.rows))
+    return [by_occurrence[(s.event,i)] for (i,s) in enumerate(entries)]
 end
 
 function fit_progress_relations(samples)
@@ -195,7 +204,7 @@ function fit_progress_relations(samples)
     model = isempty(models) ? nothing : "progress-" * semantic_hash(
         [CONTACT_DOMAIN,[[row.variable isa Tuple ? string.(row.variable) : string(row.variable),row.rows]
             for row in rules]])
-    return (;models,rules,model,reads,samples=[sample.event for sample in entries])
+    return (;models,rules,model,reads,samples=unique(sample.event for sample in entries))
 end
 
 function progress_conditions(fit, facts, action)

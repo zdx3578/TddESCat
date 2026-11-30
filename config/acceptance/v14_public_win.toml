@@ -1,0 +1,6 @@
+schema_version = 1
+kind = "v14_public_win"
+output_name = "v14-public25-win"
+agent_config = "../v14_public25.toml"
+offline_bundle = "../../../arc3wm/offline_bundle/arc_agi3_public25_bundle"
+workers = 2

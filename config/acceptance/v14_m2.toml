@@ -1,0 +1,46 @@
+schema_version = 1
+suite_id = "v14_m2"
+artifact_root = "../../runs"
+prerequisite_suite = "v14_m1"
+
+[[tasks]]
+id = "joint_models"
+config = "v14_joint_models.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "state_learning"
+config = "v14_state_learning.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "state_http"
+config = "v14_state_http.toml"
+required = true
+depends_on = ["state_learning"]
+
+[[tasks]]
+id = "program_process"
+config = "v14_program_process.toml"
+required = true
+depends_on = []
+
+[[tasks]]
+id = "domain_process"
+config = "v14_domain_process.toml"
+required = true
+depends_on = ["joint_models"]
+
+[[tasks]]
+id = "public_replay"
+config = "v14_public_replay.toml"
+required = true
+depends_on = ["state_http", "program_process", "domain_process"]
+
+[[tasks]]
+id = "public25_win"
+config = "v14_public_win.toml"
+required = true
+depends_on = ["state_http", "program_process", "domain_process"]

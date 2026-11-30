@@ -165,6 +165,15 @@ function conjunction(atoms, frame, binding, delta, history; transients=nothing)
     return uncertain ? unknown_truth : proven
 end
 
+mutable struct GuardFrontier
+    digest::String
+    cursor::Int
+    queue::Vector{BitSet}
+    seen::Set{Tuple}
+    solutions::Vector{BitSet}
+    deferred::Vector{BitSet}
+end
+
 struct GuardSearch
     atoms::Vector{MotionPredicate}
     support::Vector{String}
@@ -173,57 +182,131 @@ struct GuardSearch
     complete::Bool
     feasible::Bool
     visited::Int
+    frontier::Union{Nothing,GuardFrontier}
+end
+GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited) =
+    GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,nothing)
+
+"""Conjunctions that fit the same evidence but retain independent future predictions."""
+struct CompetingGuards <: MotionPredicate
+    alternatives::Vector{Vector{MotionPredicate}}
+end
+predicate_record(p::CompetingGuards) = Dict("kind"=>"competing_guards",
+    "alternatives"=>[predicate_record.(terms) for terms in p.alternatives])
+guard_leaves(p::MotionPredicate) = (p,)
+guard_leaves(p::CompetingGuards) = (a for terms in p.alternatives for term in terms for a in guard_leaves(term))
+guard_alternatives(terms) = length(terms)==1 && only(terms) isa CompetingGuards ?
+    only(terms).alternatives : [terms]
+
+function pack_guards(sets)
+    unique!(s->Tuple(predicate_key.(s)),sets)
+    return length(sets)==1 ? only(sets) : MotionPredicate[CompetingGuards(sets)]
 end
 
-function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, max_work=nothing)
-    S, B = BitSet(support), BitSet(broken)
-    ideals = []
-    distinct = Set{Tuple{BitSet,BitSet}}()
-    for predicate in sort(pool; by=predicate_key)
-        t = BitSet(i for i in S if evaluate(predicate, i) == proven)
-        f = BitSet(i for i in B if evaluate(predicate, i) == disproven)
-        (isempty(t) || isempty(f) || (t,f) in distinct) && continue
-        push!(distinct,(t,f))
-        push!(ideals,(predicate=predicate,t=t,f=f))
+function guard_consensus(answers)
+    isempty(answers) && return unknown_truth
+    v = first(answers)
+    return all(==(v),answers) ? v : unknown_truth
+end
+
+function evaluate_predicate(p::CompetingGuards,frame,binding,delta,history,parts=nothing,transients=nothing)
+    return guard_consensus([conjunction(terms,frame,binding,delta,history;transients) for terms in p.alternatives])
+end
+
+function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, max_work=nothing,
+                       local_scopes=true,frontier=nothing)
+    positives, negatives = BitSet(support), BitSet(broken)
+    allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
+    literals = unique(predicate_key,sort(pool;by=predicate_key))
+    filter!(p -> !isempty(positives) && all(i->evaluate(p,i)==proven,positives),literals)
+    # A negative is excluded only by a witnessed false literal. Share duplicate
+    # clauses, never literal identities with equal training truth vectors.
+    observed_clauses = [BitSet(j for (j,p) in enumerate(literals) if evaluate(p,i)==disproven)
+        for i in negatives]
+    if !isnothing(COMPRESSION_RUN[]) && length(observed_clauses)>1
+        evidence = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
+            collect.(observed_clauses)]))
+        # Repeated clauses impose exactly the same constraint for every future
+        # literal subset. Independent event IDs and candidate identities survive.
+        clauses = compression_choice(:search,"minimal-guard-clauses",[evidence],()->copy(observed_clauses),
+            ()->unique(observed_clauses),(a,b)->Set(Tuple.(a))==Set(Tuple.(b));
+            consumer="guard-hitting-set-frontier",objective=:stored_bytes,
+            size_cost=(a,b)->(Base.summarysize(a),Base.summarysize(b))).value
+    else
+        clauses = unique(observed_clauses)
     end
-    best = Ref{Any}(nothing)
+    sort!(clauses;by=c->(length(c),Tuple(c)))
+    signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
+        collect.(clauses)]))
+    f = if isnothing(frontier) || frontier.digest != signature
+        GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
+    else
+        frontier
+    end
+    # Reopen exactly the branches whose former depth limit has been relaxed.
+    blocked = BitSet[]
+    for group in f.deferred
+        if isnothing(max_atoms) || length(group)<max_atoms ||
+                (length(group)==max_atoms && all(c->!isdisjoint(c,group),clauses))
+            push!(f.queue,group)
+        else
+            push!(blocked,group)
+        end
+    end
+    f.deferred = blocked
     visited = 0
-    complete = true
-    function visit(first, selected, survivors, excluded)
-        if !isnothing(max_work) && visited == max_work
-            complete = false
-            return
-        end
+    while f.cursor <= length(f.queue) && (isnothing(max_work) || visited < max_work)
+        group = f.queue[f.cursor]
+        f.cursor += 1
         visited += 1
-        if excluded == B
-            rank = (-length(survivors), length(selected), Tuple(selected))
-            if isnothing(best[]) || isless(rank, best[].rank)
-                best[] = (; rank, selected, survivors, excluded)
+        if !isnothing(max_atoms) && length(group)>max_atoms
+            push!(f.deferred,group)
+            continue
+        end
+        any(s->issubset(s,group),f.solutions) && continue
+        missing = findfirst(c->isdisjoint(c,group),clauses)
+        if isnothing(missing)
+            # Each selected literal must have a clause only it covers.
+            all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group) &&
+                push!(f.solutions,group)
+        elseif !isnothing(max_atoms) && length(group) >= max_atoms
+            push!(f.deferred,group)
+        else
+            for j in clauses[missing]
+                next = union(group,BitSet([j]))
+                key = Tuple(next)
+                key in f.seen && continue
+                push!(f.seen,key)
+                push!(f.queue,next)
             end
-            return
         end
-        !isnothing(max_atoms) && length(selected) == max_atoms && return
-        if !isnothing(best[])
-            rank = best[].rank
-            (-length(survivors) > rank[1] || -length(survivors) == rank[1] &&
-                length(selected) >= rank[2]) && return
-        end
-        for index in first:length(ideals)
-            candidate = ideals[index]
-            issubset(candidate.f,excluded) && continue
-            new_support = intersect(survivors, candidate.t)
-            isempty(new_support) && continue
-            visit(index + 1, [selected; index], new_support, union(excluded, candidate.f))
+    end
+    minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
+        by=v->(length(v),Tuple(v)))
+    complete = f.cursor>length(f.queue) && isempty(f.deferred)
+    pending = complete ? nothing : f
+    if isempty(minimal) && local_scopes && length(positives)>1 && complete
+        partial = GuardSearch[]
+        for i in positives
+            remaining = isnothing(max_work) ? nothing : max(0,max_work-visited)
+            result = search_guards(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,local_scopes=false)
+            visited += result.visited
+            complete &= result.complete
+            result.feasible && push!(partial,result)
             complete || break
         end
+        if !isempty(partial)
+            terms = reduce(vcat,(guard_alternatives(result.atoms) for result in partial))
+            covered = [i for i in positives if all(group->all(p->evaluate(p,i)==proven,group),terms)]
+            return GuardSearch(pack_guards(terms),ids[covered],ids[collect(negatives)],
+                ids[collect(setdiff(positives,covered))],complete,true,visited)
+        end
     end
-    isempty(S) || visit(1, Int[], S, BitSet())
-    if isnothing(best[])
-        return GuardSearch(MotionPredicate[], String[], String[], ids[collect(B)], complete, false, visited)
+    if isempty(positives) || isempty(minimal)
+        return GuardSearch(MotionPredicate[],String[],String[],ids[collect(negatives)],complete,false,visited,pending)
     end
-    entry = best[]
-    return GuardSearch(MotionPredicate[ideals[i].predicate for i in entry.selected], ids[collect(entry.survivors)],
-        ids[collect(entry.excluded)], ids[collect(setdiff(S, entry.survivors))], complete, true, visited)
+    sets = [MotionPredicate[literals[j] for j in group] for group in minimal]
+    return GuardSearch(pack_guards(sets),ids[collect(positives)],ids[collect(negatives)],String[],complete,true,visited,pending)
 end
 
 struct MotionClaim
@@ -260,7 +343,7 @@ function fit_motion_claim(definition, action, template, parameter, samples; max_
             rows[i].previous_actions,components[i],rows[i].previous_transients)
         result = search_guards(ids, S, B, generated.pool, evaluate; max_atoms=max_guard_atoms, max_work=max_guard_work)
         guard = GuardSearch(result.atoms, result.support, result.excluded, result.unresolved,
-            generated.complete && result.complete, result.feasible, result.visited)
+            generated.complete && result.complete, result.feasible, result.visited,result.frontier)
     end
     material = [definition, action, template, parameter.value, parameter.syntax,
         parameter.reads, predicate_record.(guard.atoms), guard.feasible, guard.complete]
@@ -286,8 +369,8 @@ struct RoleBoundary <: MotionPredicate
 end
 
 function role_boundary_condition(condition)
-    at = findfirst(atom->atom isa RoleBoundary,condition.atoms)
-    return isnothing(at) ? nothing : condition.atoms[at]
+    candidates = [leaf for atom in condition.atoms for leaf in guard_leaves(atom) if leaf isa RoleBoundary]
+    return length(candidates) == 1 ? only(candidates) : nothing
 end
 
 predicate_record(p::RoleBoundary) = Dict("kind"=>"motion_role_boundary","offsets"=>p.offsets,

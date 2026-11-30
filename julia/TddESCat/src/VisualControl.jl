@@ -18,7 +18,7 @@ struct VisualStep
     signal_before::VisualValue
     signal_after::Union{Nothing,VisualValue}
     action::Int
-    minimum_charge::Int
+    minimum_charge::Tuple
     contact::Union{Nothing,Symbol}
 end
 
@@ -47,8 +47,7 @@ mutable struct VisualControl
     contacts::Vector{VisualContact}
     scene::SceneMemory
     boundary_rules::Dict{UInt8,Vector{BoundaryMotion}}
-    resource::Union{Nothing,MeterBinding}
-    meter_dynamics::MeterDynamics
+    meters::Dict{String,VisualMeterUse}
     spent::Set{Pixel}
     exhausted_evidence::Set{String}
     continuation::Union{Nothing,VisualContinuation}
@@ -56,7 +55,7 @@ mutable struct VisualControl
 end
 
 VisualControl() = VisualControl(nothing,Dict(),Set(),Set(),Dict(),Dict(),ContactSample[],GoalSample[],Dict(),0,String[],Dict(),VisualContact[],
-    SceneMemory(),Dict(),nothing,MeterDynamics(),Set(),Set(),nothing,NamedTuple[])
+    SceneMemory(),Dict(),Dict(),Set(),Set(),nothing,NamedTuple[])
 
 function begin_visual_level!(control, spatial)
     if !isempty(spatial.role)
@@ -73,8 +72,7 @@ function begin_visual_level!(control, spatial)
     empty!(control.reads)
     empty!(control.contacts)
     control.scene = SceneMemory()
-    control.resource = nothing
-    empty!(control.meter_dynamics.local_rows)
+    empty!(control.meters)
     empty!(control.spent)
     empty!(control.exhausted_evidence)
     control.continuation = nothing
@@ -95,7 +93,7 @@ function may_retry_visual_attempt!(control, spatial, level)
         [(p,tile.patch,tile.perimeter) for (p,tile) in control.scene.tiles],
         [(c.patch,c.transition.before,c.transition.after) for c in control.contacts],
         [(s.point,s.context,s.site.value,s.outcome) for s in control.contact_samples if s.level == level],
-        [(row.patch,row.action,row.used,row.before,row.after) for row in control.meter_dynamics.gain_rows],
+        [(id,row.patch,row.action,row.used,row.before,row.after) for (id,use) in control.meters for row in use.dynamics.gain_rows],
         conditions,collect(control.detached),
         [(guard.same,guard.different) for guard in admission.rules],
         [(name,sort!(collect(keys(relation.evidence)))) for (name,relation) in admission.scoped],
@@ -196,14 +194,14 @@ function scene_survey(control, spatial, obs, decision)
         haskey(spatial.offsets,row.action["id"])])
     isempty(actions) && return nothing
     motions = Dict(id=>measured_offset(spatial,id) for id in actions)
-    charge = isnothing(control.resource) ? typemax(Int) : read_meter(frame,control.resource)
+    meter_model = visual_meter_model(control)
+    charge = resource_readings(meter_model,frame)
     isnothing(charge) && return nothing
-    meter_model = fit_meter_dynamics(control.meter_dynamics)
     state = (here,charge,Tuple(sort!(collect(control.spent))))
     agenda = NamedTuple[(state=state,action=0,first_point=here,parent=0,reads=String[],depth=0)]
     best = 0
     rank = (0,0,0)
-    reached = Dict{Tuple{Pixel,Tuple},Int}((here,state[3])=>charge)
+    reached = Set{Tuple}([(here,state[3],charge)])
     edges = Dict{Tuple{Pixel,Int,Bool},Union{Nothing,NamedTuple}}()
     tiles = Dict{Pixel,NamedTuple}()
     novelties = Dict{Pixel,Int}()
@@ -214,13 +212,12 @@ function scene_survey(control, spatial, obs, decision)
             novelty = get!(novelties,p) do
                 minimum(sum(abs.(p .- q) .÷ stride) for q in scene.viewpoints)
             end
-            score = (novelty,left,-row.depth)
+            score = (novelty,resource_rank(left),-row.depth)
             if score > rank
                 rank = score
                 best = index
             end
         end
-        left > 0 || continue
         for id in actions
             delta,sources = motions[id]
             current = row.depth == 0
@@ -237,15 +234,15 @@ function scene_survey(control, spatial, obs, decision)
             isempty(tile.patch) && continue
             haskey(spatial.layouts,q) || 2count(==(floor),tile.patch) >= length(tile.patch) || continue
             already_used,moved = q in used,p != q
-            transfer = get!(transfers,(id,tile.patch,left,already_used,moved)) do
-                visual_meter_prediction(control,meter_model,id,tile.patch,left,already_used;moved)
+            transfer = get!(transfers,(p,id,tile.patch,left,already_used,moved)) do
+                visual_meter_prediction(control,meter_model,id,tile.patch,left,already_used;moved,origin=p)
             end
             isnothing(transfer) && continue
             remaining = transfer.value
-            next_used = remaining > left ? extend_visual_set(used,q) : used
-            key = (q,next_used)
-            remaining > get(reached,key,-1) || continue
-            reached[key] = remaining
+            next_used = resource_gained(left,remaining) ? extend_visual_set(used,q) : used
+            key = (q,next_used,remaining)
+            key in reached && continue
+            push!(reached,key)
             reads = [first(sources);edge.reads;tile.reads;transfer.reads]
             push!(agenda,(state=(q,remaining,next_used),action=row.action == 0 ? id : row.action,
                 first_point=row.action == 0 ? q : row.first_point,parent=index,reads,depth=row.depth+1))
@@ -272,8 +269,41 @@ function scene_survey(control, spatial, obs, decision)
         role=here,destination=selected.first_point,frontier=selected.state[1],expected=nothing,survey)
 end
 
-function autonomous_visual_plan(control,spatial,obs,decision,event;goal=nothing,relationship=nothing,refuted=nothing)
-    proposed = visual_plan(control,spatial,obs,decision,event;goal,relationship,refuted)
+function refresh_visual_facts!(control,spatial,obs,event)
+    isempty(spatial.role) && return
+    frame = last(obs.frames)
+    here = locate_role(frame,spatial)
+    isnothing(here) && return
+    observe_scene!(control.scene,spatial,frame,here,event)
+    isnothing(control.field) && bind_visual_fields!(control,spatial,frame,here,event)
+end
+
+function peek_visual_plan(control,spatial,obs,decision,event;kwargs...)
+    # Evidence collections are read-only during route search. Only the cursor is mutable.
+    draft = VisualControl((getfield(control,f) for f in fieldnames(VisualControl))...)
+    draft.continuation = deepcopy(control.continuation)
+    proposal = autonomous_visual_plan(draft,spatial,obs,decision,event;facts_ready=true,kwargs...)
+    if !isnothing(proposal) && !isnothing(draft.continuation) && !isempty(draft.continuation.steps)
+        stop = last(draft.continuation.steps)
+        proposal = merge(proposal,(terminal_contact_step=(from=stop.from,action=stop.action),))
+    end
+    return (;proposal,continuation=draft.continuation)
+end
+
+function settle_visual_plan!(control,ticket,choice,after,spatial_feedback,visual_feedback)
+    isnothing(ticket) && return
+    choice === ticket.proposal && !isnothing(choice) || return
+    choice.id == after.action["id"] || return
+    hasproperty(choice,:destination) || return
+    matched = !isnothing(spatial_feedback) && spatial_feedback.after == choice.destination
+    if !isnothing(get(choice,:expected,nothing)) || !isnothing(visual_feedback)
+        matched &= !isnothing(visual_feedback) && visual_feedback.verdict == "supported"
+    end
+    control.continuation = matched ? ticket.continuation : nothing
+end
+
+function autonomous_visual_plan(control,spatial,obs,decision,event;goal=nothing,relationship=nothing,refuted=nothing,facts_ready=false)
+    proposed = visual_plan(control,spatial,obs,decision,event;goal,relationship,refuted,facts_ready)
     if !isnothing(proposed) &&
             (proposed.reason in ("learned_visual_contact","experiment_on_contact_relation") ||
             get(proposed,:effect_gain,0) > 0)
@@ -288,36 +318,49 @@ function observe_visual!(control, spatial, before, after, move, effects)
     here = locate_role(a,spatial)
     there = isnothing(move) ? locate_role(b,spatial) : move.after
     moved = !isnothing(move) && here != there
-    meters = [effect.context.binding for effect in effects.effects
-        if effect.family == :measurement && only(effect.values) < 0]
-    if isnothing(control.resource) && length(meters) == 1
-        control.resource = only(meters)
-        append!(control.reads,[control.resource.face.source,control.resource.calibrated_at])
-    elseif !isnothing(control.resource)
-        rebound = findfirst(candidate->meter_window(candidate.face.box) == meter_window(control.resource.face.box) &&
-            meter_layout(candidate) == meter_layout(control.resource),meters)
-        isnothing(rebound) || (control.resource = meters[rebound])
+    bindings = Dict(meter_identity(m)=>m for m in effects.live_meters)
+    for e in effects.effects
+        e.family == :measurement || continue
+        binding = e.context.binding
+        bindings[meter_identity(binding)] = binding
     end
-
+    for (id,binding) in bindings
+        get!(() -> VisualMeterUse(binding),control.meters,id)
+    end
     control.scene.confirmed_actions += 1
     if moved
         control.scene.tick += 1
         move.first_landing != move.after && observe_boundary_motion!(control.boundary_rules,spatial,a,move)
     end
     patch = moved ? Tuple(footprint(a,spatial.role,there)) : ()
-    counter = nothing
-    if !isnothing(control.resource)
-        old,new = read_meter(a,control.resource),read_meter(b,control.resource)
-        counter = (field=control.resource.face,binding=control.resource,before=old,after=new)
-        if isnothing(old) || isnothing(new)
-            control.continuation = nothing
-        elseif !isnothing(there)
-            record_meter_transition!(control.meter_dynamics,after.observation.action["id"],patch,
-                there in control.spent,moved,old,new,effects.event_id)
-            moved && new > old && push!(control.spent,there)
+    counters = NamedTuple[]
+    live = keys(bindings)
+    acquired = false
+    pre_readings = sort!([(id,read_meter(a,binding)) for (id,binding) in bindings];by=first)
+    for (id,use) in sort!(collect(control.meters);by=first)
+        id in live || continue
+        met = use.binding
+        old,new = read_meter(a,met),read_meter(b,met)
+        action = after.observation.action["id"]
+        changed = !isnothing(old) && !isnothing(new) && old != new
+        if !isnothing(old) && !isnothing(new) && !isnothing(there) && !isnothing(here)
+            row = record_meter_transition!(use.dynamics,action,patch,there in control.spent,moved,old,new,effects.event_id)
+            motion = measured_offset(spatial,action)
+            if !isnothing(motion)
+                site = (here,Tuple(footprint(a,spatial.role,here .+ first(motion))))
+                get!(Dict{String,NamedTuple},use.contrasts,(action,site))[row.event] =
+                    (;row.before,row.after,row.moved,row.event,
+                        other_values=Tuple(r for r in pre_readings if first(r)!=id))
+            end
+            acquired |= moved && new > old
         end
+        purpose = meter_control_actions(use)
+        push!(counters,(;field=met.face,binding=met,before=old,after=new,changed,
+            definition=id,unit=METER_UNIT,motion_actions=sort!(collect(keys(purpose)))))
     end
-
+    acquired && push!(control.spent,there)
+    changed_meters = filter(x->x.changed,counters)
+    counter = length(changed_meters)==1 ? only(changed_meters) : length(counters)==1 ? only(counters) : nothing
     if moved
         first_view = there ∉ control.scene.viewpoints
         observe_scene!(control.scene,spatial,b,there,effects.event_id)
@@ -338,7 +381,7 @@ function observe_visual!(control, spatial, before, after, move, effects)
     end
     return (before_ref=effects.before_id,event_ref=effects.event_id,
         motion=isnothing(move) ? :unbound : moved ? :moved : :stationary,
-        counter,signal,action_count=control.scene.confirmed_actions,movement_count=control.scene.tick)
+        counter,counters,signal,action_count=control.scene.confirmed_actions,movement_count=control.scene.tick)
 end
 
 function contact_facts(control, previous_action)
@@ -402,7 +445,7 @@ function learned_visual_transitions(control, clock, spatial)
         end
         allequal(patch) && row.before != row.after && continue
         rows = get!(Vector{VisualTransition},result,patch)
-        any(r->r.before == row.before && r.after == row.after,rows) || push!(rows,row)
+        any(r->r.event == row.event && r.before == row.before && r.after == row.after,rows) || push!(rows,row)
     end
     return result
 end
@@ -412,7 +455,7 @@ function visual_prediction(transitions, patch, value)
     exact = [row for row in samples if row.before == value]
     if !isempty(exact)
         allequal(row.after for row in exact) || return nothing
-        return (value=first(exact).after,reads=[row.event for row in exact])
+        return (value=first(exact).after,reads=unique(row.event for row in exact))
     end
     isempty(samples) && return nothing
     transforms = filter(RECTANGLE_TRANSFORMS) do op
@@ -420,7 +463,7 @@ function visual_prediction(transitions, patch, value)
     end
     if !isempty(transforms)
         choices = unique(visual_transform(value,op) for op in transforms)
-        length(choices) == 1 && return (value=only(choices),reads=[r.event for r in samples])
+        length(choices) == 1 && return (value=only(choices),reads=unique(r.event for r in samples))
     end
     if all(r->r.before.mask == r.after.mask && r.before.width == r.after.width &&
             r.before.height == r.after.height,samples)
@@ -456,7 +499,7 @@ end
 struct VisualRouteState
     point::Pixel
     signal::VisualValue
-    charge::Int
+    charge::Tuple
     spent::Tuple
     phase::Int
 end
@@ -523,7 +566,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
         control.continuation = nothing
         return nothing
     end
-    if step.from == here && step.signal_before == signal && charge >= step.minimum_charge &&
+    if step.from == here && step.signal_before == signal && resource_matches(charge,step.minimum_charge) &&
             haskey(motions,step.action)
         delta = first(motions[step.action])
         motion = projected_motion(control,spatial,frame,here,step.action,delta,here,floor,targets;
@@ -561,7 +604,7 @@ function revalidate_visual_step!(control, spatial, frame, here, signal, charge, 
                     inferred.value
                 end
                 transfer = visual_meter_prediction(control,meter_model,step.action,patch,charge,
-                    step.to in control.spent;moved=step.to!=here)
+                    step.to in control.spent;moved=step.to!=here,origin=here)
                 if value == step.signal_after && !isnothing(transfer)
                     isnothing(inferred) || append!(reads,inferred.reads)
                     append!(reads,transfer.reads)
@@ -601,7 +644,7 @@ function projected_motion(control, spatial, frame, from, action, delta, here, fl
     end
     effect = boundary_projection(control.boundary_rules,spatial,frame,entry)
     (isnothing(effect) || effect.offset == (0,0)) && return (point=entry,reads=String[])
-    reads = [effect.event]
+    reads = copy(effect.reads)
     while true
         step = entry .+ effect.offset
         step in targets && break
@@ -614,18 +657,15 @@ function projected_motion(control, spatial, frame, from, action, delta, here, fl
     return (point=entry,reads=reads)
 end
 
-function visual_plan(control, spatial, obs, decision, event;goal=nothing,relationship=nothing,refuted=nothing)
+function visual_plan(control, spatial, obs, decision, event;goal=nothing,relationship=nothing,refuted=nothing,facts_ready=false)
     isempty(spatial.role) && return nothing
     frame = last(obs.frames)
     here = locate_role(frame,spatial)
     isnothing(here) && return nothing
-    observe_scene!(control.scene,spatial,frame,here,event)
+    facts_ready || refresh_visual_facts!(control,spatial,obs,event)
     candidates = sort!([row.action["id"] for row in decision.ranked if length(row.action) == 1])
     unbound = spatial_unbound(spatial,here,candidates,obs)
     isnothing(unbound) || return unbound
-    if isnothing(control.field)
-        bind_visual_fields!(control,spatial,frame,here,event)
-    end
     if !isnothing(refuted)
         control.continuation = nothing
     end
@@ -640,9 +680,9 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     action_ids = filter(id->haskey(spatial.offsets,id),candidates)
     isempty(action_ids) && return nothing
     motions = Dict(id=>measured_offset(spatial,id) for id in action_ids)
-    charge = isnothing(control.resource) ? typemax(Int) : read_meter(frame,control.resource)
+    meter_model = visual_meter_model(control)
+    charge = resource_readings(meter_model,frame)
     isnothing(charge) && return nothing
-    meter_model = fit_meter_dynamics(control.meter_dynamics)
     facts = contact_facts(control,obs.action["id"])
     targets = first.(facts.remaining)
     fitted = fit_contact_guards(control.contact_samples)
@@ -660,8 +700,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     predictions = Dict{Tuple{Tuple,VisualValue},Union{Nothing,NamedTuple}}()
     contacts = Dict{Tuple{Pixel,VisualValue,Int,Int},NamedTuple}()
     route = [VisualRouteLink(initial,0,0,String[],true,0)]
-    visited = Dict{Tuple{Pixel,VisualValue,Tuple,Int,Int},Int}(
-        (here,signal,initial.spent,initial.phase,use_history ? facts.previous_action : 0)=>charge)
+    visited = Set{Tuple}([(here,signal,initial.spent,initial.phase,use_history ? facts.previous_action : 0,charge)])
     experiment = nothing
     best_score = nothing
     contact = nothing
@@ -673,7 +712,6 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
     meter_predictions = Dict{Tuple,Any}()
     for (index,row) in enumerate(route)
         s = row.state
-        s.charge > 0 || continue
         for id in action_ids
             delta,sources = motions[id]
             current = row.parent == 0
@@ -724,7 +762,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                     continue
                 end
                 if !observation.tested
-                    rank = (observation.judgment == :unknown,-row.depth,s.charge)
+                    rank = (observation.judgment == :unknown,-row.depth,resource_rank(s.charge))
                     if isnothing(contact_rank) || rank > contact_rank
                         contact_rank = rank
                         contact = (probe=draft,context=s.signal,site=site,signature=observation.signature,
@@ -751,7 +789,7 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                     any(sample->sample.before == s.signal,samples) && return 0
                     experiment_relevance(samples,s.signal,goals,fitted)
                 end
-                score = (gain,-row.depth,s.charge)
+                score = (gain,-row.depth,resource_rank(s.charge))
                 if isnothing(best_score) || score > best_score
                     best_score = score
                     witnesses = [sample.event for sample in get(transitions,patch,VisualTransition[])]
@@ -762,23 +800,23 @@ function visual_plan(control, spatial, obs, decision, event;goal=nothing,relatio
                     continue
                 prediction = (value=s.signal,reads=String[])
             end
-            meter_key = (id,patch,s.charge,destination in s.spent,destination!=s.point)
+            meter_key = (s.point,id,patch,s.charge,destination in s.spent,destination!=s.point)
             transfer = get!(meter_predictions,meter_key) do
                 visual_meter_prediction(control,meter_model,id,patch,s.charge,destination in s.spent;
-                    moved=destination!=s.point)
+                    moved=destination!=s.point,origin=s.point)
             end
             if isnothing(transfer)
                 if current && isnothing(experiment)
                     experiment = (index=index,action=id,point=destination,reads,gain=0)
-                    best_score = (0,-row.depth,s.charge)
+                    best_score = (0,-row.depth,resource_rank(s.charge))
                 end
                 continue
             end
             new_charge = transfer.value
-            spent = new_charge > s.charge ? extend_visual_set(s.spent,destination) : s.spent
-            key = (destination,prediction.value,spent,phase,use_history ? id : 0)
-            new_charge > get(visited,key,-1) || continue
-            visited[key] = new_charge
+            spent = resource_gained(s.charge,new_charge) ? extend_visual_set(s.spent,destination) : s.spent
+            key = (destination,prediction.value,spent,phase,use_history ? id : 0,new_charge)
+            key in visited && continue
+            push!(visited,key)
             append!(reads,[prediction.reads;transfer.reads])
             push!(route,VisualRouteLink(VisualRouteState(destination,prediction.value,new_charge,spent,phase),
                 index,id,reads,predicted,row.depth+1))

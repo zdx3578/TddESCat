@@ -177,6 +177,50 @@ def public_scorecard_win(public, game_id, final):
     return won, digest
 
 
+def frozen_public_experiment(decision, descriptor, before, check, *, exploration_only=True):
+    arbitration = decision.get("task_arbitration")
+    if not arbitration:
+        return None
+    action = descriptor["action"]
+    choice, candidates = arbitration["choice"], arbitration["candidates"]
+    if (exploration_only and choice.get("control")) or choice["action"] != action or choice not in candidates:
+        return None
+    ready, served = set(arbitration["ready"]), set(arbitration["served"])
+    offered_questions = {p["question"] for p in candidates}
+    if len(ready) != len(arbitration["ready"]) or not ready <= offered_questions or ready & set(arbitration["blocked"]):
+        return None
+    if not all(isinstance(q, str) and len(q) == 64 and all(c in "0123456789abcdef" for c in q)
+               for q in offered_questions):
+        return None
+    eligible = [p for p in candidates if p["question"] in ready]
+    ids = {p["question"] for p in eligible if p["action"] == action}
+    if not (choice["question"] in served <= ids and descriptor["completion"] == "confirmed"
+            and action["id"] in before["available_actions"] and action == check["action"]):
+        return None
+    if exploration_only and choice["source"] == "base" and choice["reason"] != "uncovered":
+        return None
+    by_action = {}
+    for p in eligible:
+        offered = p["action"]
+        if offered["id"] not in before["available_actions"]:
+            return None
+        if offered["id"] == 6 and any(type(offered.get(k)) is not int or not 0 <= offered[k] < 64 for k in ("x", "y")):
+            return None
+        key = (offered["id"], offered.get("x", -1), offered.get("y", -1))
+        by_action.setdefault(key, []).append(p)
+
+    def rank(group):
+        return (max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False), p.get("information", 0.0)) for p in group),
+                len({p["question"] for p in group}))
+
+    key = (action["id"], action.get("x", -1), action.get("y", -1))
+    if key != max(sorted(by_action), key=lambda k: rank(by_action[k])):
+        return None
+    return {"event": descriptor["event_id"], "command": descriptor["command_ref"], "action": action,
+            "source": choice["source"], "round": arbitration["round"], "question": choice["question"],
+            "served": sorted(served)}
+
+
 def autonomous_report(root, run):
     public = run / "public"
     config = tomllib.loads((public / "agent.toml").read_text(encoding="utf-8"))
@@ -219,6 +263,7 @@ def autonomous_report(root, run):
     relation_tasks = []
     policy_audit = PolicyAudit(public)
     bootstrap_actions = []
+    exploration_actions = []
     audit_errors = []
     parents = {}
     site_domain = SiteDomain()
@@ -350,11 +395,11 @@ def autonomous_report(root, run):
                             )
                 elif not decisions and decision["reason"] == "uncovered":
                     bootstrap_actions.append(ref)
+                elif not (check["definition_refs"] and prediction["model_version"]):
+                    explored = frozen_public_experiment(decision, descriptor, before_receipt, check)
+                    require(explored is not None, "unaccounted_action_selection")
+                    exploration_actions.append(explored)
                 else:
-                    require(
-                        check["definition_refs"] and prediction["model_version"],
-                        "unaccounted_action_selection",
-                    )
                     if (check.get("program") or {}).get("goal", {}).get(
                         "contract"
                     ) == "establishes_contact_precondition":
@@ -531,6 +576,7 @@ def autonomous_report(root, run):
         "learned_decisions": decisions,
         "audited_actions": len(audited_actions),
         "bootstrap_actions": bootstrap_actions,
+        "public_exploration": exploration_actions,
         "relation_tasks": relation_tasks,
         "learned_policy_uses": policy_audit.uses,
         "audit_errors": audit_errors,

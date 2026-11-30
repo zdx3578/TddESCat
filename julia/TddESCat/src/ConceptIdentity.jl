@@ -24,7 +24,9 @@ function canonical_string(io, value)
 end
 
 function canonical_write(io, value)
-    if value isa AbstractDict
+    if value isa NamedTuple
+        return canonical_write(io,Dict(String(k)=>v for (k,v) in pairs(value)))
+    elseif value isa AbstractDict
         all(key->key isa AbstractString,keys(value)) || error("Canonical keys must be strings")
         print(io,'{')
         for (i,key) in enumerate(sort!(collect(keys(value))))

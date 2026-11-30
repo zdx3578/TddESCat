@@ -76,6 +76,7 @@ function resource_constraint_proof!(worker,proposal,snapshot)
     variables = Dict{String,String}()
     for (index,fragment) in enumerate(test.fragments)
         fragment.family == :measurement || continue
+        isnothing(fragment.expected) && return (;status=:unknown,feasible=nothing,counterexample=nothing)
         name = "resource_" * string(index)
         variables[name] = "Int"
         variable = constraint_variable(name)

@@ -1,6 +1,7 @@
 """Check relation tasks against public HTTP receipts from isolated fixtures."""
 
 import json
+import math
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -1060,7 +1061,7 @@ def verify(mode, public):
         artifact = read(public / "learning" / "circuits" / (ref + ".json"))
         assert artifact["applicable"] and artifact["calibration"]["accepted"]
         assert artifact["calibration"]["role_improves"]
-        assert artifact["dimensions"] == [7, 2, 4] and len(artifact["role_domain"]) == 2
+        assert artifact["dimensions"] == [7, 2, 64, 64, 4] and len(artifact["role_domain"]) == 2
         assert event["action"] == record["chosen"] != record["baseline"]
         assert event["action"]["id"] == record["baseline"]["id"] == 6
         assert record["task"]["obligation"]["circuit"] == ref
@@ -1071,8 +1072,32 @@ def verify(mode, public):
         assert ref in prediction["event_reads"]
         trained = set(artifact["model"]["events"])
         checked = artifact["calibration"]["evaluations"]
-        assert len({row["key"][2] for row in checked}) == 2
-        assert sum(row["model_loss"] for row in checked) < sum(row["marginal_loss"] for row in checked)
+        roles = [row for row in checked if row["key"][2] is not None]
+        assert len({row["key"][2] for row in roles}) == 2
+        assert sum(row["role_loss"] for row in roles) < sum(row["marginal_loss"] for row in roles)
+        outcome_scores = {}
+        for row in artifact["summaries"]:
+            if row["context"] != record["context"] or row["role"] is None:
+                continue
+            distributions = row["probabilities"]
+            weights = artifact["weights"]
+            assert len(distributions) == len(weights) >= 2
+            mixture = [sum(w * p for w, p in zip(weights, column, strict=True))
+                       for column in zip(*distributions, strict=True)]
+            information = sum(
+                w * p * math.log(p / mixture[j]) for w, model in zip(weights, distributions, strict=True)
+                for j, p in enumerate(model) if p > 0 and w > 0
+            )
+            assert math.isclose(information, row["information"], abs_tol=1e-9)
+            outcome_scores[tuple(row["action"])] = information
+        key = lambda action: (action["id"], action["x"], action["y"])
+        assert outcome_scores[key(record["chosen"])] > outcome_scores[key(record["baseline"])]
+        vote = record["arbitration"]
+        assert vote["choice"]["source"] == "circuit" and vote["choice"]["action"] == event["action"]
+        assert vote["choice"]["question"] in set(vote["served"]) <= set(vote["ready"])
+        assert any(p["source"] == "relation" for p in vote["candidates"])
+        assert all(math.isclose(outcome_scores[key(item["action"])], item["nats"], abs_tol=1e-9)
+                   for item in record["model_information"])
         assert trained.isdisjoint(artifact["calibration"]["events"])
         assert all(trace[source][0]["sequence"] < event["sequence"] for source in trained)
         return [ref, event["event_id"]]
@@ -1487,6 +1512,16 @@ def main(config, run):
                 check=True,
             )
         return verify(mode, directory / "public")
+
+    if task["kind"] == "v14_state_http":
+        for number, (mode, assertion) in enumerate((("circuit-role", "public_circuit_choice"),
+                                                     ("history-dispatch", "public_history_choice")), 923):
+            events = case(number, mode)
+            evidence = f"cases/{mode}/public"
+            trace = run / "public" / f"{mode}-verdict.json"
+            write_json(trace, {"events": events, "public_trace": evidence})
+            append_assertion(run, assertion, True, [trace.relative_to(run).as_posix(), f"cases/{mode}/process.log"])
+        return 0
 
     modes = (
         "delayed",

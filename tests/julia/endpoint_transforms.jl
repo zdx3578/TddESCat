@@ -6,6 +6,7 @@ function screen(frame,action;level=0,state="NOT_FINISHED")
 end
 entry(id,parent,obs) = (event=Dict("event_id"=>id,"before_ref"=>parent),observation=obs)
 components(obs) = T.public_components(last(obs.frames))
+displacement(agenda,rows) = only(row for row in rows if agenda.transitions.candidates[row.key].rule isa T.EdgeDisplacement)
 click(x,y) = Dict("id"=>6,"x"=>x,"y"=>y)
 
 function record!(agenda,before,after,proposal=nothing)
@@ -40,16 +41,20 @@ end
     @test arb.choice.action==action && arb.choice.source==:relation
     task = T.relation_task_record(proposal)
     prediction = T.relation_prediction((;before_ref="b"),proposal,nothing,task)
-    expected = only(values(prediction.payload["predicted_values"]))
+    @test length(proposal.transitions) == 3
+    @test proposal.separation > 0
+    expected = prediction.payload["predicted_values"]["endpoint-" * displacement(agenda,proposal.transitions).key]
     @test expected.box==(5,4,11,6)
     @test Set(prediction.payload["event_reads"])==Set(["a","b"])
     second = entry("c","b",screen(bars(7),action))
-    @test record!(agenda,first,second,proposal).feedback.result==:established
+    feedback = record!(agenda,first,second,proposal).feedback
+    @test feedback.result == :distinguished
+    @test displacement(agenda,feedback.transition_checks).status == :established
 
     shifted = screen(bars(4;offset=4),action)
     shifted_action = click(7,19)
     transfer = T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted))
-    @test only(transfer.transitions).expected.box==(9,4,14,6)
+    @test displacement(agenda,transfer.transitions).expected.box==(9,4,14,6)
     @test isnothing(T.bind_transition_trials(agenda,nothing,shifted,click(25,15),components(shifted)))
     # A no-op in the novel binding contradicts the proposed growth.
     wrong = entry("e","d",screen(bars(4;offset=4),shifted_action))
@@ -65,8 +70,8 @@ end
     good = entry("g","f",screen(bars(6;offset=4,noise=true),shifted_action))
     record!(agenda,entry("f",nothing,other),good)
     restricted = T.bind_transition_trials(agenda,nothing,other,shifted_action,components(other))
-    @test only(restricted.transitions).scope == :observed_context
-    @test Set(["e","g"]) ⊆ Set(only(restricted.transitions).reads)
+    @test displacement(agenda,restricted.transitions).scope == :observed_context
+    @test Set(["e","g"]) ⊆ Set(displacement(agenda,restricted.transitions).reads)
     @test isnothing(T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted)))
 
     joined = bars(3)
@@ -133,19 +138,19 @@ end
     base = entry("base",nothing,animated([3]))
     first = entry("first","base",animated([5,5,3]))
     result = record!(agenda,base,first)
-    learned = only(result.transition_observations)
+    learned = displacement(agenda,result.transition_observations)
     @test learned.phase == 1 && learned.reads == ["base","first"]
     obs = first.observation
     proposal = T.transition_experiment(agenda,obs,(;groups=components(obs),ranked=[]),T.relation_context(obs))
-    @test proposal.action == action && only(proposal.transitions).expected.frame_index == 0
+    @test proposal.action == action && displacement(agenda,proposal.transitions).expected.frame_index == 0
     ok = entry("ok","first",animated([5,3]))
-    measured = only(record!(agenda,first,ok,proposal).feedback.transition_checks)
+    measured = displacement(agenda,record!(agenda,first,ok,proposal).feedback.transition_checks)
     @test measured.status == :established && measured.actual.restored
     short = entry("short","ok",animated([3]))
-    unanswered = only(record!(agenda,ok,short,proposal).feedback.transition_checks)
+    unanswered = displacement(agenda,record!(agenda,ok,short,proposal).feedback.transition_checks)
     @test unanswered.status == :unresolved
     wrong = entry("wrong","short",animated([5,5]))
-    contradicted = only(record!(agenda,short,wrong,proposal).feedback.transition_checks)
+    contradicted = displacement(agenda,record!(agenda,short,wrong,proposal).feedback.transition_checks)
     @test contradicted.status == :refuted && !contradicted.actual.restored
     later = T.bind_transition_trials(agenda,nothing,obs,action,components(obs))
     @test isnothing(later) || all(t->t.key != learned.key,later.transitions)
@@ -163,13 +168,13 @@ end
         return (;proposal,result)
     end
     run!(3,5,true,"first")
-    @test run!(5,7,true,"second").result.feedback.result == :established
+    @test run!(5,7,true,"second").result.feedback.result == :distinguished
     @test run!(3,3,false,"negative").result.feedback.result == :refuted
     positive = screen(bars(9;noise=true),action)
     negative = screen(bars(9),action)
     decision(o) = (;groups=components(o),ranked=[(;action)])
     proposal = T.transition_experiment(agenda,positive,decision(positive),T.relation_context(positive))
-    test = only(proposal.transitions)
+    test = displacement(agenda,proposal.transitions)
     @test test.scope == :inferred_context && test.expected.box == (5,4,15,6)
     @test Set(["firsta","firstb","seconda","secondb","negativea","negativeb"]) ⊆ Set(test.reads)
     @test isnothing(T.transition_experiment(agenda,negative,decision(negative),T.relation_context(negative)))

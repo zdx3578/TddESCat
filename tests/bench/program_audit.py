@@ -284,7 +284,8 @@ def audit_live_goal_programs(public):
                     feedback
                     in (
                         "goal_projection_refuted",
-                        "effect_refuted_or_unknown",
+                        "effect_refuted",
+                        "effect_query_unknown",
                         "post_queries_unresolved",
                         "output_binding_unproved",
                     )
@@ -299,8 +300,10 @@ def audit_live_goal_programs(public):
                         and not check["projection"]["matching"],
                         "program_projection_refutation",
                     )
-                elif feedback == "effect_refuted_or_unknown":
-                    require(not supported, "program_effect_refutation")
+                elif feedback == "effect_refuted":
+                    require("refuted" in check["assessments"].values(), "program_effect_refutation")
+                elif feedback == "effect_query_unknown":
+                    require(not supported and "refuted" not in check["assessments"].values(), "program_unknown")
                 elif feedback == "post_queries_unresolved":
                     require(
                         not check["evidence"]["complete"]

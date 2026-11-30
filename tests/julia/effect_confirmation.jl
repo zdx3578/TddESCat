@@ -3,6 +3,9 @@ using Test
 # Load the production algorithm directly.  This test needs only Julia's standard
 # library; it does not replace PublicObservation or the recorder in production.
 module ConfirmationCore
+using SHA
+import JSON
+import TddESCat: confirmation_response, frame_key
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/RunStore.jl"))
 include(joinpath(@__DIR__, "../../julia/TddESCat/src/ActionConfirmation.jl"))
 
@@ -31,7 +34,7 @@ const CLICK = Dict("id"=>6, "x"=>1, "y"=>2)
 function observation(;color=0,frames=[fill(color,4,4)],action=copy(CLICK),
         state="NOT_FINISHED",levels_completed=0,win_levels=1,
         available_actions=[1,6],game_id="fixture",guid="session",full_reset=false)
-    return (;frames,action,state,levels_completed,win_levels,available_actions,
+    return (;frames=[UInt8.(f) for f in frames],action,state,levels_completed,win_levels,available_actions,
         game_id,guid,full_reset)
 end
 
@@ -48,16 +51,16 @@ function seed(;kwargs...)
     return (;state,before,after,report)
 end
 
-@testset "One changed public action requires exactly two identical confirmations" begin
+@testset "Sequential repeats follow the unresolved response distinction" begin
     item = seed()
     state = item.state
     @test item.report.status == "pending"
-    @test item.report.confirmed_repeats == 0 && item.report.remaining == 2
+    @test item.report.confirmed_repeats == 0 && item.report.remaining == 1
     @test item.report.evidence_unit == "one_sequential_confirmation_group"
     @test item.report.effect_stability == "not_inferred"
     @test state.pending == "e1" && length(state.groups) == 1
     first = EC.repeat_confirmation_candidate!(state,item.after.observation,"e1")
-    @test first.action == CLICK && first.ordinal == 1 && first.required_repeats == 2
+    @test first.action == CLICK && first.ordinal == 1 && first.question == :reproduce_response
     @test first.origin == "e1" && first.before_ref == "e1"
     # Candidate inspection does not consume a confirmation or change coordinates.
     @test EC.repeat_confirmation_candidate!(state,item.after.observation,"e1") == first
@@ -88,8 +91,8 @@ end
         previous = following
     end
     @test length(item.state.groups) == 1
-    @test isnothing(item.state.pending)
-    @test isnothing(EC.repeat_confirmation_candidate!(item.state,previous.observation,"e3"))
+    @test item.state.pending == "e1"
+    @test EC.repeat_confirmation_candidate!(item.state,previous.observation,"e3").question == :distinguish_history_response
 end
 
 @testset "No-change and RESET receipts do not trigger confirmation" begin
@@ -163,7 +166,7 @@ end
         item = seed(;changes...)
         @test item.report.status == "interrupted"
         @test !isnothing(item.report.reason)
-        @test item.report.confirmed_repeats == 0 && item.report.remaining == 2
+        @test item.report.confirmed_repeats == 0 && item.report.remaining == 1
         @test isnothing(item.state.pending)
         @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1"))
     end
@@ -185,6 +188,8 @@ end
     @test isempty(item.state.groups["e1"].receipts)
     @test_throws ErrorException EC.observe_effect_confirmation!(item.state,item.after,following,CLICK)
     @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"unexpected-event"))
+    @test item.state.groups["e1"].status == :pending
+    EC.close_confirmation_boundary!(item.state,item.after.observation,"unexpected-event")
     @test item.state.groups["e1"].status == :interrupted
 end
 
@@ -194,7 +199,7 @@ end
     @test selected.ordinal == 1
     report = EC.interrupt_effect_confirmation!(item.state,"outcome_unknown";command="c2",status=:blocked)
     @test report.status == "blocked" && report.blocked_command == "c2"
-    @test report.confirmed_repeats == 0 && report.remaining == 2
+    @test report.confirmed_repeats == 0 && report.remaining == 1
     @test isnothing(item.state.pending)
     @test isnothing(EC.repeat_confirmation_candidate!(item.state,item.after.observation,"e1"))
 end
@@ -298,10 +303,38 @@ end
             if enabled
                 group = EC.read_json(joinpath(root,"effect-confirmations","a1.json"))
                 @test group["trigger"] == "controlled_absence"
-                @test group["receipts"] == ["a2","a3"]
+                @test group["receipts"] == ["a2"]
                 @test all(row->!row["changed"],group["observations"])
             end
         end
     end
 end
 
+
+@testset "A refined public history needs prospectively tested responses in both cells" begin
+    state = EC.EffectConfirmationState()
+    start = entry("p0",nothing;action=Dict("id"=>0))
+    pulse = entry("p1","p0";frames=[ones(UInt8,4,4),zeros(UInt8,4,4)])
+    EC.observe_effect_confirmation!(state,start,pulse,CLICK)
+    seed = EC.repeat_confirmation_candidate!(state,pulse.observation,"p1")
+    quiet = entry("p2","p1")
+    EC.observe_effect_confirmation!(state,pulse,quiet,CLICK;selected=seed)
+    g = state.groups["p1"]
+    @test g.revisit==:distinguish_history_response
+    cell(v) = (;definition="public-history",value=(v,),reads=["p1"])
+    key(v) = EC.content_hash(EC.JSON.json(cell(v).value))
+    samples = [(event="p1",cell=key(1)),(event="p2",cell=key(2))]
+    @test length(EC.bind_confirmation_history!(state,"public-history",samples))==1
+    @test isempty(g.history_test.heldout)
+    other=entry("p3","p2";action=Dict("id"=>1))
+    EC.observe_effect_confirmation!(state,quiet,other,other.observation.action)
+    ticket=EC.repeat_confirmation_candidate!(state,other.observation,"p3";history_cell=cell(1))
+    again=entry("p4","p3";frames=pulse.observation.frames)
+    EC.observe_effect_confirmation!(state,other,again,CLICK;selected=ticket)
+    @test g.revisit==:test_refined_history && length(g.history_test.heldout)==1
+    @test isnothing(EC.repeat_confirmation_candidate!(state,again.observation,"p4";history_cell=cell(1)))
+    ticket=EC.repeat_confirmation_candidate!(state,again.observation,"p4";history_cell=cell(2))
+    last=entry("p5","p4")
+    EC.observe_effect_confirmation!(state,again,last,CLICK;selected=ticket)
+    @test isnothing(g.revisit) && Set(values(g.history_test.heldout))==Set(["p4","p5"])
+end

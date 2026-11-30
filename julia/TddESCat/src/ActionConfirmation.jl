@@ -1,8 +1,4 @@
-"""One changed action and exactly two subsequent, identical public actions.
-
-The three receipts remain separate observations of a sequential intervention.
-Completing this obligation does not establish independent replication or causality.
-"""
+"""A sequential, query-scoped confirmation group of real public receipts."""
 mutable struct EffectConfirmationGroup
     origin::String
     before_ref::String
@@ -17,6 +13,9 @@ mutable struct EffectConfirmationGroup
     status::Symbol
     reason::Union{Nothing,String}
     blocked_command::Union{Nothing,String}
+    revisit::Union{Nothing,Symbol}
+    followups::Vector{NamedTuple}
+    history_test::Union{Nothing,NamedTuple}
 end
 
 mutable struct EffectConfirmationState
@@ -27,13 +26,28 @@ end
 
 EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 
+function repeat_question(observations)
+    isempty(observations) && throw(ArgumentError("A confirmation needs a source event"))
+    source,latest = first(observations),last(observations)
+    length(observations)==1 && return :reproduce_response
+    prior = @view observations[1:end-1]
+    # Comparing the same bound public state answers the repeat question even
+    # when the outputs disagree. Disagreement calls for a history distinction.
+    any(o->o.before_digest==latest.before_digest,prior) && return nothing
+    latest.response == source.response && return any(o->o.response==source.response,prior[2:end]) ?
+        nothing : :test_response_transfer
+    return any(o->o.response==latest.response,prior) ? nothing : :distinguish_history_response
+end
+
 function effect_confirmation_record(group::EffectConfirmationGroup)
     confirmed = length(group.receipts)
-    return (;schema_version=1,group=group.origin,group.origin,group.before_ref,
+    question = repeat_question(group.observations)
+    return (;schema_version=2,group=group.origin,group.origin,group.before_ref,
         trigger=first(group.observations).changed ? "public_change" : "controlled_absence",
-        action=copy(group.action),required_repeats=2,confirmed_repeats=confirmed,
-        remaining=2-confirmed,status=string(group.status),group.reason,group.last_event,
-        group.blocked_command,receipts=copy(group.receipts),observations=copy(group.observations),
+        action=copy(group.action),question,confirmed_repeats=confirmed,
+        remaining=Int(!isnothing(question)),status=string(group.status),group.reason,group.last_event,
+        group.blocked_command,group.revisit,receipts=copy(group.receipts),observations=copy(group.observations),
+        followups=copy(group.followups),history_test=group.history_test,
         evidence_unit="one_sequential_confirmation_group",effect_stability="not_inferred")
 end
 
@@ -73,25 +87,94 @@ function interrupt_effect_confirmation!(state,reason;command=nothing,status=:int
     group.status = status
     group.reason = reason
     group.blocked_command = command
+    group.revisit = repeat_question(group.observations)
     state.pending = nothing
     return effect_confirmation_record(group)
 end
 
-"""Peek only. Neither choosing a candidate nor sending a request consumes a receipt."""
-function repeat_confirmation_candidate!(state,obs,before_ref)
+confirmation_input(obs) = content_hash(JSON.json([size(last(obs.frames)),frame_key(last(obs.frames)),
+    obs.state,obs.levels_completed,sort(obs.available_actions)]))
+
+function close_confirmation_boundary!(state,obs,before_ref)
     isnothing(state.pending) && return nothing
     group = state.groups[state.pending]
     reason = confirmation_boundary(group,obs)
     isnothing(reason) && before_ref != group.last_event && (reason = "intervening_public_event")
-    if !isnothing(reason)
-        interrupt_effect_confirmation!(state,reason)
-        return nothing
-    end
-    return (;group=group.origin,origin=group.origin,ordinal=length(group.receipts)+1,
-        action=copy(group.action),before_ref,required_repeats=2)
+    return isnothing(reason) ? nothing : interrupt_effect_confirmation!(state,reason)
 end
 
-function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false)
+function repeat_confirmation_candidate!(state,obs,before_ref;history_cell=nothing)
+    if !isnothing(state.pending)
+        group = state.groups[state.pending]
+        if isnothing(confirmation_boundary(group,obs)) && before_ref == group.last_event
+            return (;group=group.origin,origin=group.origin,ordinal=length(group.receipts)+1,
+                action=copy(group.action),before_ref,question=repeat_question(group.observations),mode=:sequential)
+        end
+    end
+    open = filter(g->!isnothing(g.revisit) && g.last_event!=before_ref &&
+        isnothing(confirmation_boundary(g,obs)),collect(values(state.groups)))
+    isempty(open) && return nothing
+    digest = confirmation_input(obs)
+    matching = filter(g->first(g.observations).before_digest==digest,open)
+    isempty(matching) && return nothing
+    for group in sort!(matching;by=g->(length(g.followups),g.origin))
+        test = group.history_test
+        forecast = if !isnothing(test)
+            isnothing(history_cell) && continue
+            test.definition == history_cell.definition || continue
+            cell = content_hash(JSON.json(history_cell.value))
+            haskey(test.outcomes,cell) && !haskey(test.heldout,cell) || continue
+            (;definition=test.definition,cell,expected=test.outcomes[cell],reads=history_cell.reads)
+        end
+        return (;group=group.origin,origin=group.origin,ordinal=length(group.followups)+1,
+            action=copy(group.action),before_ref,question=group.revisit,mode=:revisit,forecast)
+    end
+    return nothing
+end
+
+function bind_confirmation_history!(state,definition,samples)
+    changed = NamedTuple[]
+    for group in values(state.groups)
+        group.revisit in (:distinguish_history_response,:test_refined_history) || continue
+        observations = Dict(o.event=>o for o in [group.observations;group.followups])
+        all(s->haskey(observations,s.event),samples) || continue
+        outcomes = Dict(s.cell=>content_hash(JSON.json(observations[s.event].response)) for s in samples)
+        length(outcomes)==length(samples) && length(Set(values(outcomes)))>1 || continue
+        group.history_test = (;definition,outcomes,heldout=Dict{String,String}(),sources=[s.event for s in samples])
+        group.revisit = :test_refined_history
+        push!(changed,(;origin=group.origin,definition,samples))
+    end
+    return changed
+end
+
+function settle_revisits!(state,before,action,observation;selected=nothing)
+    for group in values(state.groups)
+        isnothing(group.revisit) && continue
+        origin = first(group.observations)
+        isnothing(confirmation_boundary(group,before)) && group.action==action && observation.before_digest==origin.before_digest || continue
+        push!(group.followups,observation)
+        same_input = filter(r->r.before_digest==origin.before_digest,[group.observations;group.followups])
+        distinct = length(Set(r.response for r in same_input))
+        test = group.history_test
+        if isnothing(test)
+            group.revisit = distinct == 1 ? nothing : :distinguish_history_response
+        elseif !isnothing(selected) && selected.group==group.origin && !isnothing(get(selected,:forecast,nothing))
+            forecast = selected.forecast
+            forecast.definition==test.definition && get(test.outcomes,forecast.cell,nothing)==forecast.expected ||
+                error("Stale confirmation history forecast")
+            if content_hash(JSON.json(observation.response))==forecast.expected
+                test.heldout[forecast.cell] = observation.event
+                keys(test.heldout)==keys(test.outcomes) && (group.revisit=nothing)
+            else
+                group.history_test = nothing
+                group.revisit = :distinguish_history_response
+            end
+        end
+    end
+end
+
+function observe_effect_confirmation!(state,before,after,action;selected=nothing,controlled_contrast=false,
+                                      history=[before.observation.action["id"]])
     event = after.event["event_id"]
     if haskey(state.seen,event)
         origin = state.seen[event]
@@ -101,23 +184,41 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
     after.event["before_ref"] == prior || error("Confirmation lacks its actual public predecessor")
     after.observation.action == action || error("Confirmation action differs from its public receipt")
     delta = confirmation_delta(before.observation,after.observation)
-    observation = (;event,before_ref=prior,action=copy(action),delta...,
+    response,_ = confirmation_response(before.observation,after.observation)
+    before_digest = confirmation_input(before.observation)
+    observation = (;event,before_ref=prior,action=copy(action),before_digest,history=Tuple(history),
+        response=(response.pattern,response.gained,response.lost,after.observation.state),delta...,
         before_state=before.observation.state,after_state=after.observation.state,
         before_level=before.observation.levels_completed,after_level=after.observation.levels_completed,
         before_available=copy(before.observation.available_actions),
         after_available=copy(after.observation.available_actions))
+    revisit = !isnothing(selected) && get(selected,:mode,:sequential) == :revisit
+    if revisit
+        group = state.groups[selected.group]
+        selected.before_ref == prior && group.action == action && !isnothing(group.revisit) &&
+            first(group.observations).before_digest == before_digest || error("Revisit lacks its declared conditions")
+    end
+    settle_revisits!(state,before.observation,action,observation;selected)
+    if revisit
+        state.seen[event] = selected.group
+        return effect_confirmation_record(state.groups[selected.group])
+    end
     if !isnothing(selected)
         state.pending == selected.group || error("Confirmation does not belong to the pending group")
         group = state.groups[selected.group]
         selected.action == action == group.action || error("Confirmation changed the fixed public action")
         selected.before_ref == prior == group.last_event || error("Confirmation skipped a public event")
-        selected.ordinal == length(group.receipts)+1 <= 2 || error("Confirmation ordinal is not the next repeat")
+        selected.ordinal == length(group.receipts)+1 || error("Confirmation ordinal is not the next repeat")
         push!(group.receipts,event)
         push!(group.observations,observation)
         group.last_event = event
         state.seen[event] = group.origin
-        if length(group.receipts) == 2
+        if isnothing(repeat_question(group.observations))
             group.status = :completed
+            if any(r->r.before_digest==before_digest && r.response!=observation.response,
+                    @view(group.observations[1:end-1]))
+                group.revisit = :distinguish_history_response
+            end
             state.pending = nothing
         else
             reason = confirmation_boundary(group,after.observation)
@@ -133,7 +234,7 @@ function observe_effect_confirmation!(state,before,after,action;selected=nothing
     end
     prev = before.observation
     group = EffectConfirmationGroup(event,prior,copy(action),prev.game_id,prev.guid,
-        prev.levels_completed,size(last(prev.frames)),event,String[],[observation],:pending,nothing,nothing)
+        prev.levels_completed,size(last(prev.frames)),event,String[],[observation],:pending,nothing,nothing,nothing,NamedTuple[],nothing)
     state.groups[event] = group
     state.seen[event] = event
     state.pending = event
@@ -150,8 +251,8 @@ end
 
 function start_effect_confirmations!(store)
     atomic_json(store_path(store,"effect-confirmations","policy.json"),
-        (;schema_version=1,required_repeats=2,action_parameters="identical",
-            trigger="any_public_frame_or_condition_change",confirm_controlled_absence=true,repeat_confidence_version=1,independent_replication=false))
+        (;schema_version=2,obligation="public_response_or_history_distinction",action_parameters="identical",
+            trigger="any_public_frame_or_condition_change",confirm_controlled_absence=true,repeat_confidence_version=2,independent_replication=false))
     return EffectConfirmationState()
 end
 
@@ -163,7 +264,9 @@ end
 function recover_effect_confirmations!(store,entries)
     policy_path = store_path(store,"effect-confirmations","policy.json")
     isfile(policy_path) || return nothing
-    confirm_absence = get(read_json(policy_path),"confirm_controlled_absence",false)
+    policy = read_json(policy_path)
+    policy["schema_version"] == 2 || error("Archived confirmation policy requires explicit reconstruction from raw evidence")
+    confirm_absence = get(policy,"confirm_controlled_absence",false)
     saved = Dict{String,Any}()
     directory = store_path(store,"effect-confirmations")
     for name in readdir(directory)
@@ -175,25 +278,43 @@ function recover_effect_confirmations!(store,entries)
     end
     state = EffectConfirmationState()
     previous = nothing
+    history = Int[]
     for entry in entries
         action = entry.observation.action
         if action["id"] == 0
+            empty!(history)
             persist_effect_confirmation!(store,interrupt_effect_confirmation!(state,"public_reset"))
         elseif !isnothing(previous)
             id = entry.event["command_ref"]
             decision = read_json(store_path(store,"decisions",id * ".json"))
             stored = get(decision,"repeat_confirmation",nothing)
+            raw_forecast = isnothing(stored) ? nothing : get(stored,"forecast",nothing)
+            forecast = isnothing(raw_forecast) ? nothing : (;definition=raw_forecast["definition"],
+                cell=raw_forecast["cell"],expected=raw_forecast["expected"],reads=raw_forecast["reads"])
             selected = isnothing(stored) ? nothing : (;
                 group=stored["group"],origin=stored["origin"],ordinal=stored["ordinal"],
-                before_ref=stored["before_ref"],action=Dict{String,Int}(stored["action"]),required_repeats=2)
+                before_ref=stored["before_ref"],action=Dict{String,Int}(stored["action"]),
+                mode=Symbol(get(stored,"mode","sequential")),forecast)
             pending = state.pending
-            repeat_confirmation_candidate!(state,previous.observation,previous.event["event_id"])
+            close_confirmation_boundary!(state,previous.observation,previous.event["event_id"])
             persist_pending_confirmation!(store,state,pending)
             comparison = get(decision,"effect_comparison",nothing)
             controlled_contrast = confirm_absence && !isnothing(comparison) && comparison["stage"] == "one_condition"
-            report = observe_effect_confirmation!(state,previous,entry,action;selected,controlled_contrast)
+            if isnothing(selected) && !isnothing(state.pending)
+                persist_effect_confirmation!(store,interrupt_effect_confirmation!(state,"intervening_public_event"))
+            end
+            report = observe_effect_confirmation!(state,previous,entry,action;selected,controlled_contrast,history)
             persist_effect_confirmation!(store,report)
+            checks = store_path(store,"checks",id*".json")
+            if isfile(checks)
+                relation = get(read_json(checks),"public_relation_feedback",nothing)
+                for proof in something(get(something(relation,Dict()),"confirmation_history",nothing),[])
+                    samples = [(;event=s["event"],cell=s["cell"]) for s in proof["samples"]]
+                    bind_confirmation_history!(state,proof["definition"],samples)
+                end
+            end
         end
+        push!(history,action["id"])
         previous = entry
     end
     if !isnothing(state.pending)
@@ -215,6 +336,9 @@ function recover_effect_confirmations!(store,entries)
             status = Symbol(prior["status"])
         end
         persist_effect_confirmation!(store,interrupt_effect_confirmation!(state,reason;command,status))
+    end
+    for group in values(state.groups)
+        persist_effect_confirmation!(store,effect_confirmation_record(group))
     end
     return (;groups=length(state.groups),completed=count(g->g.status == :completed,values(state.groups)),
         unfinished=count(g->g.status != :completed,values(state.groups)),online_resume=false)

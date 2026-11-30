@@ -17,6 +17,14 @@ function effect_role(part)
     return (;binding=nothing,delta=(0,0))
 end
 
+function effect_condition_value(atom::CompetingGuards,roles,default,frame,history,parts,transients,source)
+    answers = map(atom.alternatives) do terms
+        values = [effect_condition_value(p,roles,default,frame,history,parts,transients,source) for p in terms]
+        return disproven in values ? disproven : unknown_truth in values ? unknown_truth : proven
+    end
+    return guard_consensus(answers)
+end
+
 function effect_condition_value(atom,roles,default,frame,history,parts,transients,source)
     port = atom isa EffectPortPredicate ? atom.port : default
     role = isnothing(port) || !checkbounds(Bool,roles,port) ? effect_role(nothing) : roles[port]
@@ -25,6 +33,27 @@ function effect_condition_value(atom,roles,default,frame,history,parts,transient
         return evaluate_relation_predicate(predicate,frame,role.binding,source)
     end
     return evaluate_predicate(predicate,frame,role.binding,role.delta,history,parts,transients)
+end
+
+"""Enumerate conjunctions of typed guard interpretations on one joint role binding."""
+function effect_guard_predictions(atoms,fragments,frame,history;transients=nothing,source=nothing,parts=nothing)
+    roles = effect_role.(fragments)
+    default = findfirst(p->!isnothing(p) && p.family == :translation,fragments)
+    options = map(atoms) do atom
+        expression = inner_predicate(atom)
+        if expression isa RelationPredicate
+            slot = atom isa EffectPortPredicate ? atom.port : default
+            binding = isnothing(slot) || !checkbounds(Bool,roles,slot) ? nothing : roles[slot].binding
+            answers = relation_predictions(expression,frame,binding,source)
+            return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict) for id in sort!(collect(keys(answers)))]
+        end
+        return [(;tree=predicate_record(atom),
+            truth=effect_condition_value(atom,roles,default,frame,history,parts,transients,source))]
+    end
+    return ((;guard=[r.tree for r in binding],
+        truth=any(r->r.truth==disproven,binding) ? disproven :
+            any(r->r.truth==unknown_truth,binding) ? unknown_truth : proven)
+        for binding in Iterators.product(options...))
 end
 
 function effect_condition_truth(atoms,fragments,frame,history;transients=nothing,source=nothing)

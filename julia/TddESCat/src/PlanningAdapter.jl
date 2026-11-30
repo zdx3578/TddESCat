@@ -6,8 +6,8 @@ function deterministic_fragment(model,belief)
     edges = NamedTuple[]
     for source in sort!(collect(model.states);by=repr)
         for action in sort!(collect(get(model.enabled,source,Set()));by=repr)
-            scope = get(model.effects,(source,action),nothing)
-            !isnothing(scope) && scope.domain == proven && scope.complete &&
+            scope = transition_view(model,source,action)
+            transition_goal(scope,model.states).guaranteed &&
                 length(scope.states) == 1 || return nothing
             target = only(scope.states)
             target in model.states || throw(ArgumentError("A planning successor escaped its domain"))

@@ -1,0 +1,6 @@
+schema_version = 1
+kind = "v14_public_replay"
+output_name = "v14-public-replay"
+agent_config = "../v14_public25.toml"
+actions_per_game = 8
+offline_bundle = "../../../arc3wm/offline_bundle/arc_agi3_public25_bundle"
