@@ -11,7 +11,7 @@ from pathlib import Path
 from time import sleep
 from uuid import uuid4
 
-from .contracts import Contracts
+from .contracts import Contracts, schema_id
 from .isolation import limit_address_space, optional_time, sandbox, stop_native_process
 from .run import clean_environment, write_json
 
@@ -125,7 +125,7 @@ def run_worker(
     manifest_file = job / "manifest.json"
     manifest = json.loads(manifest_file.read_bytes())
     contracts = Contracts(root / "protocol")
-    contracts.validate("learn_job", manifest)
+    contracts.validate(schema_id("v3", "learn_job"), manifest)
 
     def frozen_bytes(name):
         descriptor = manifest[f"{name}_file"]
@@ -142,7 +142,7 @@ def run_worker(
 
     config_data = frozen_bytes("config")
     for name in ("signature", "origins", "semantic_context"):
-        contracts.validate(name, json.loads(frozen_bytes(name)))
+        contracts.validate(schema_id("v3", name), json.loads(frozen_bytes(name)))
     policy = tomllib.loads(config_data.decode())
     policy_sha = manifest["config_file"]["sha256"]
     if policy.get("schema_version") != 2 or ("budget" in policy):
@@ -293,12 +293,12 @@ def run_worker(
         if folder.name.endswith(".tmp"):
             continue
         contracts.validate(
-            "learn_result", json.loads((folder / "result.json").read_bytes())
+            schema_id("v3", "learn_result"), json.loads((folder / "result.json").read_bytes())
         )
     summary_path = output / "learning-summary.json"
     if summary_path.is_file():
         summary = json.loads(summary_path.read_bytes())
-        contracts.validate("learn_summary", summary)
+        contracts.validate(schema_id("v3", "learn_summary"), summary)
         if exit_code in (0, 10) and summary["scope_refs"]["policy"] != policy_sha:
             raise ValueError("Worker summary has a different frozen policy")
     elif exit_code in (0, 10):

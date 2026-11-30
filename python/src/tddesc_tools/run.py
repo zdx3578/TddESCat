@@ -13,7 +13,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from uuid import uuid4
 
-from .contracts import Contracts
+from .contracts import Contracts, schema_id
 
 KIND_IDS = {
     "protocol": tuple(f"P{i:02}" for i in range(1, 9)),
@@ -392,7 +392,7 @@ def run_task(root, config_path, task, run_dir, runtime):
         else "local_development",
         "started_at": now(),
     }
-    contracts.validate("manifest", manifest)
+    contracts.validate(schema_id("v1", "manifest"), manifest)
     write_json(run_dir / "public/manifest.json", manifest)
     write_json(
         run_dir / "public/source-identity.json",
@@ -500,7 +500,7 @@ def run_task(root, config_path, task, run_dir, runtime):
         }.get(kind, "evidence"),
         "tasks": verdicts,
     }
-    contracts.validate("acceptance", acceptance)
+    contracts.validate(schema_id("v1", "acceptance"), acceptance)
     write_json(run_dir / "public/acceptance.json", acceptance)
     report = [
         f"# {task['output_name']} 验证",

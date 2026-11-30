@@ -15,7 +15,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
 
-from .contracts import Contracts
+from .contracts import Contracts, schema_id
 from .isolation import (
     limit_address_space,
     optional_time,
@@ -199,7 +199,7 @@ def process_jobs(
                 summary_path = output / "learning-summary.json"
                 if summary_path.is_file():
                     summary = json.loads(summary_path.read_bytes())
-                    Contracts(root / "protocol").validate("learn_summary", summary)
+                    Contracts(root / "protocol").validate(schema_id("v1", "learn_summary"), summary)
                     if (
                         summary["scope_refs"]["binary"] != worker_sha
                         or summary["scope_refs"]["policy"] != policy_sha

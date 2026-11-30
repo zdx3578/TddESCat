@@ -9,7 +9,7 @@ from pathlib import Path
 import requests
 from jsonschema import ValidationError
 
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.isolation import environment_server, isolation_probe, solver_sandbox
 from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
 from tests.bench.check_evidence import solver_process
@@ -107,7 +107,7 @@ def audit_episode(path, game_id, contracts, captured, replayed, actions_per_game
         "close_scorecard",
     ], "Incomplete command trace"
     for index, command in enumerate(commands, 1):
-        contracts.validate("command", command)
+        contracts.validate(schema_id("v1", "command"), command)
         assert command["sequence"] == index and command["completion"] == "confirmed"
         assert 200 <= command["http_status"] < 300
         assert (
@@ -126,7 +126,7 @@ def audit_episode(path, game_id, contracts, captured, replayed, actions_per_game
     assert len(report["applied_events"]) == count
     for command, step in zip(commands[1:-1], report["applied_events"], strict=True):
         event = load(path / "events" / f"{command['event_id']}.json")
-        contracts.validate("event", event)
+        contracts.validate(schema_id("v1", "event"), event)
         assert event["sequence"] == command["sequence"]
         assert event["before_ref"] == last_event
         assert event["command_ref"] == command["command_id"]

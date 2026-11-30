@@ -1,12 +1,68 @@
-"""Execute compute/v1 requests over a private line-delimited channel."""
+"""Execute compute/v2 requests over a private line-delimited channel."""
 
+import hashlib
 import json
+import struct
+from functools import cache
+from importlib.metadata import distribution
+from pathlib import Path
 from importlib.metadata import PackageNotFoundError, version
 import sys
 
 from . import solver_adapter
 
-PROTOCOL = "compute/v1"
+PROTOCOL = "compute/v2"
+
+
+def wire_bytes(value):
+    if value is None:
+        return b"n"
+    if type(value) is bool:
+        return b"t" if value else b"f"
+    if type(value) is int:
+        return f"i{value};".encode()
+    if type(value) is float:
+        return b"d" + struct.pack(">d", value).hex().encode() + b";"
+    if isinstance(value, str):
+        data = value.encode()
+        return f"s{len(data)}:".encode() + data
+    if isinstance(value, list):
+        return b"[" + b"".join(map(wire_bytes, value)) + b"]"
+    if isinstance(value, dict):
+        return b"{" + b"".join(wire_bytes(k) + wire_bytes(value[k]) for k in sorted(value)) + b"}"
+    raise ValueError("Unsupported compute input")
+
+
+def digest(value):
+    return hashlib.sha256(wire_bytes(value)).hexdigest()
+
+
+@cache
+def backend_pin():
+    directory = Path(__file__).resolve().parent
+    files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(directory.glob("*.py"))}
+    for name in ("cvc5", "libcirkit", "aalpy", "torch"):
+        try:
+            package = distribution(name)
+        except PackageNotFoundError:
+            continue
+        files[name] = [package.version, hashlib.sha256((package.read_text("RECORD") or "").encode()).hexdigest()]
+    files["interpreter"] = hashlib.sha256(Path(sys.executable).read_bytes()).hexdigest()
+    return digest(files)
+
+
+def dependencies(payload):
+    return [{"field": key, "sha256": digest(value)} for key, value in sorted(payload.items())]
+
+
+PAYLOAD_FIELDS = {
+    "capabilities": (set(), set()),
+    "solve": ({"variables", "assertions"}, set()),
+    "synthesize_guard": ({"features", "samples"}, set()),
+    "learn_history": ({"episodes"}, set()),
+    "query_circuit": ({"artifact", "target", "evidence"}, set()),
+    "train_circuit": ({"dimensions", "units", "steps", "samples"}, {"seed", "resume", "structure", "policy", "schema_sha256"}),
+}
 
 
 def capabilities():
@@ -96,7 +152,8 @@ def handle(request):
         "snapshot": request.get("snapshot"),
     }
     operation = request.get("operation")
-    scope = {**identity, "operation": operation}
+    fields = ("backend_pin", "input_digest", "config_digest", "evidence_cutoff")
+    scope = {**identity, "operation": operation, **{k: request.get(k) for k in fields}}
     identity["requested_scope"] = scope
     identity["result_kind"] = (
         RESULT_KINDS.get(operation, "Acknowledgement") if isinstance(operation, str) else "Acknowledgement"
@@ -105,7 +162,7 @@ def handle(request):
         if (
             not isinstance(operation, str)
             or set(request)
-            - {"protocol", "request_id", "snapshot", "operation", "payload"}
+            - {"protocol", "request_id", "snapshot", "operation", "payload", *fields}
             or request.get("protocol") != PROTOCOL
             or type(request.get("request_id")) is not int
             or request["request_id"] < 0
@@ -113,14 +170,26 @@ def handle(request):
             or not request["snapshot"]
         ):
             raise ValueError("Invalid request envelope")
-        value = dispatch(request["operation"], request.get("payload", {}))
+        payload = request.get("payload", {})
+        config = scope["config_digest"]
+        if (not isinstance(payload, dict) or scope["backend_pin"] != backend_pin()
+                or scope["input_digest"] != digest(payload)
+                or not isinstance(config, str) or len(config) != 64 or any(c not in "0123456789abcdef" for c in config)
+                or not isinstance(scope["evidence_cutoff"], str) or not scope["evidence_cutoff"]):
+            raise ValueError("Frozen compute identity mismatch")
+        if operation not in PAYLOAD_FIELDS:
+            raise NotImplementedError(f"Unsupported operation {operation}")
+        required, optional = PAYLOAD_FIELDS[operation]
+        if not required <= payload.keys() <= required | optional:
+            raise ValueError("Invalid fields for compute operation")
+        value = dispatch(operation, payload)
         return {
             **identity,
             "execution_status": "completed",
             "semantic_status": semantic_status(operation, value),
             "covered_scope": scope,
             "completeness": "complete",
-            "read_dependencies": [scope],
+            "read_dependencies": dependencies(payload),
             "remaining_work": [],
             "value": value,
             "detail": None,
@@ -151,6 +220,9 @@ def handle(request):
 
 
 def main():
+    if sys.argv[1:] == ["--identity"]:
+        print(backend_pin())
+        return
     for line in sys.stdin:
         try:
             request = json.loads(line)

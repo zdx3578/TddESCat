@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tddesc_env.bench.build import materialize, read_plan, scenes
 from tddesc_env.bench.grade import finite_engine_check, hand_checks, http_trace
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.isolation import environment_server, isolation_probe
 from tddesc_tools.run import (
     append_assertion,
@@ -84,11 +84,11 @@ def verify(root, public, routed, by_variant):
     predictions = records(episode / "predictions")
     decisions = records(episode / "decisions")
     for event in events:
-        contracts.validate("event", event)
+        contracts.validate(schema_id("v1", "event"), event)
     for command in commands:
-        contracts.validate("command", command)
+        contracts.validate(schema_id("v1", "command"), command)
     for prediction in predictions:
-        contracts.validate("prediction", prediction)
+        contracts.validate(schema_id("v1", "prediction"), prediction)
     assert [event["action"]["id"] for event in events] == [0, 1, 5, 1]
     assert [entry["selected"] for entry in decisions] == [1, 5, 1]
     for event, frame in zip(events, routed["panel-toggle"], strict=True):

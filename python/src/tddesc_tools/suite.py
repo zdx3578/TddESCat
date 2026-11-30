@@ -6,7 +6,7 @@ import subprocess
 import tomllib
 from hashlib import sha256
 
-from .contracts import Contracts
+from .contracts import Contracts, schema_id
 from .run import read_task, run_task, worktree_digest, write_json
 from .stitch import LEARNING_PROTOCOL, build_identity
 
@@ -127,7 +127,7 @@ def verified_prerequisite(
     if previous_path is None or not previous_path.is_file():
         return False
     previous = json.loads(previous_path.read_bytes())
-    contracts.validate("acceptance", previous)
+    contracts.validate(schema_id("v1", "acceptance"), previous)
     if previous["suite_id"] != identifier or previous["status"] != "PASS":
         return False
     definition_path = suite_path.parent / (identifier + ".toml")
@@ -165,7 +165,7 @@ def verified_prerequisite(
         }:
             return False
         grade = json.loads(report_bytes)
-        contracts.validate("acceptance", grade)
+        contracts.validate(schema_id("v1", "acceptance"), grade)
         if grade["status"] != "PASS":
             return False
     return True
@@ -215,7 +215,7 @@ def run_suite(root, path, run, runtime, prerequisite=None):
                 report = child / "public" / "acceptance.json"
                 report_bytes = report.read_bytes()
                 accepted = json.loads(report_bytes)
-                contracts.validate("acceptance", accepted)
+                contracts.validate(schema_id("v1", "acceptance"), accepted)
                 result.update(
                     status=accepted["status"],
                     assertion_refs=[report.relative_to(run).as_posix()],
@@ -255,7 +255,7 @@ def run_suite(root, path, run, runtime, prerequisite=None):
         "evidence_scope": "evidence",
         "tasks": graded,
     }
-    contracts.validate("acceptance", report)
+    contracts.validate(schema_id("v1", "acceptance"), report)
     write_json(run / "public/provenance.json", origin)
     write_json(run / "public/acceptance.json", report)
     print(f"{status} {run}", flush=True)

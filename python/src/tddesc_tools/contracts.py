@@ -19,19 +19,27 @@ def references(node):
             yield from references(value)
 
 
+def schema_id(version: str, name: str) -> str:
+    return f"https://schemas.tddescat.org/{version}/{name}.schema.json"
+
+
 class Contracts:
     def __init__(self, schema_dir: Path):
-        documents = [
-            (path.name.removesuffix(".schema.json"), json.loads(path.read_bytes()))
-            for path in sorted(schema_dir.rglob("*.schema.json"))
-        ]
-        self.schemas = dict(documents)
+        self.schemas = {}
+        for path in sorted(schema_dir.rglob("*.schema.json")):
+            schema = json.loads(path.read_bytes())
+            identifier = schema.get("$id")
+            if not isinstance(identifier, str) or not identifier.startswith("https://"):
+                raise ValueError(f"Missing absolute schema identity in {path}")
+            if identifier in self.schemas:
+                raise ValueError(f"Duplicate schema identity {identifier} in {path}")
+            self.schemas[identifier] = schema
         if not self.schemas:
             raise ValueError(f"No schemas at {schema_dir}")
         registry = Registry().with_resources(
-            (schema["$id"], Resource.from_contents(schema)) for _, schema in documents
+            (identifier, Resource.from_contents(schema)) for identifier, schema in self.schemas.items()
         )
-        for _, schema in documents:
+        for schema in self.schemas.values():
             Draft202012Validator.check_schema(schema)
             resolver = registry.resolver(base_uri=schema["$id"])
             for reference in references(schema):

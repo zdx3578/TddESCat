@@ -6,7 +6,7 @@ from pathlib import Path
 from shutil import copy2
 import sys
 
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.run import write_artifact_index, write_json
 from tests.bench.check_real_public import verify_autonomous_capture
 
@@ -92,7 +92,7 @@ def recheck(root, capture, output):
             for row in assertions
         ],
     }
-    Contracts(root / "protocol/v1").validate("acceptance", verdict)
+    Contracts(root / "protocol/v1").validate(schema_id("v1", "acceptance"), verdict)
     write_json(output / "public/acceptance.json", verdict)
     write_artifact_index(output)
     print(verdict["status"], output, flush=True)

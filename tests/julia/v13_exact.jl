@@ -198,7 +198,9 @@ end
         factor = workers["factor_kernel"]
         @test factor.capabilities["numeric"] == "exact_rational"
         cap = TC.compute_request!(factor,"scope","capabilities")
-        @test cap.requested_scope == cap.covered_scope == only(cap.read_dependencies)
+        @test cap.requested_scope == cap.covered_scope
+        @test cap.requested_scope["backend_pin"] == factor.pin
+        @test isempty(cap.read_dependencies) && cap.requested_scope["input_digest"] == TC.compute_digest(Dict())
         @test cap.result_kind == "Capabilities" && cap.semantic_status == "available"
         @test isempty(cap.remaining_work) && cap.completeness == "complete"
         count = factor.request_id

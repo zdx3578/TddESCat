@@ -7,7 +7,7 @@ import sys
 from contextlib import ExitStack
 from pathlib import Path
 
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.run import (
     append_assertion,
     julia_command,
@@ -82,7 +82,7 @@ class Result:
         items = []
         for path in sorted((self.public / folder).glob("*.json")):
             data = json.loads(path.read_bytes())
-            contracts.validate(schema, data)
+            contracts.validate(schema_id("v1", schema), data)
             items.append(data)
         return sorted(items, key=lambda item: item.get("sequence", 0))
 

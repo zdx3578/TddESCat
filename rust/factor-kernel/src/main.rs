@@ -7,8 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use diagram::{Artifact, Combine, Diagram, Formula, Layout};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
-const PROTOCOL: &str = "compute/v1";
+const PROTOCOL: &str = "compute/v2";
 type OperationResult = Result<Value, (&'static str, &'static str)>;
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -278,19 +280,97 @@ impl Session {
     }
 }
 
+fn backend_pin() -> &'static str {
+    static PIN: OnceLock<String> = OnceLock::new();
+    PIN.get_or_init(|| {
+        let bytes = std::fs::read(std::env::current_exe().expect("executable path"))
+            .expect("executable bytes");
+        format!("{:x}", Sha256::digest(bytes))
+    })
+}
+
+fn wire_hash(value: &Value) -> String {
+    fn write(value: &Value, h: &mut Sha256) {
+        match value {
+            Value::Null => h.update(b"n"),
+            Value::Bool(b) => h.update(if *b { b"t" } else { b"f" }),
+            Value::Number(n) if n.is_f64() => {
+                h.update(format!("d{:016x};", n.as_f64().unwrap().to_bits()))
+            }
+            Value::Number(n) => h.update(format!("i{n};")),
+            Value::String(s) => {
+                h.update(format!("s{}:", s.len()));
+                h.update(s.as_bytes());
+            }
+            Value::Array(items) => {
+                h.update(b"[");
+                for item in items {
+                    write(item, h);
+                }
+                h.update(b"]");
+            }
+            Value::Object(object) => {
+                h.update(b"{");
+                let mut fields: Vec<_> = object.iter().collect();
+                fields.sort_by_key(|(k, _)| *k);
+                for (k, v) in fields {
+                    write(&Value::String(k.clone()), h);
+                    write(v, h);
+                }
+                h.update(b"}");
+            }
+        }
+    }
+    let mut hash = Sha256::new();
+    write(value, &mut hash);
+    format!("{:x}", hash.finalize())
+}
+
 fn request(session: &mut Session, line: &str) -> Value {
     let Ok(Value::Object(mut request)) = serde_json::from_str::<Value>(line) else {
         return outcome(
             Value::Null,
             Value::Null,
             Value::Null,
+            json!({}),
+            json!([]),
             Err(input_error("invalid request JSON")),
         );
     };
     let id = request.remove("request_id").unwrap_or(Value::Null);
     let snapshot = request.remove("snapshot").unwrap_or(Value::Null);
     let op = request.get("operation").cloned().unwrap_or(Value::Null);
-    let result = if id.as_u64().is_some()
+    let mut binding = serde_json::Map::new();
+    for field in [
+        "backend_pin",
+        "input_digest",
+        "config_digest",
+        "evidence_cutoff",
+    ] {
+        binding.insert(
+            field.to_owned(),
+            request.remove(field).unwrap_or(Value::Null),
+        );
+    }
+    let payload = request.get("payload").cloned().unwrap_or_else(|| json!({}));
+    let reads: Vec<_> = payload
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| json!({"field":k,"sha256":wire_hash(v)}))
+        .collect();
+    let pinned = binding["backend_pin"] == backend_pin()
+        && binding["input_digest"] == wire_hash(&payload)
+        && binding["config_digest"].as_str().is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        && binding["evidence_cutoff"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty());
+    let result = if pinned
+        && id.as_u64().is_some()
         && snapshot.as_str().is_some_and(|s| !s.is_empty())
         && request.remove("protocol") == Some(json!(PROTOCOL))
     {
@@ -301,10 +381,24 @@ fn request(session: &mut Session, line: &str) -> Value {
     } else {
         Err(input_error("invalid request envelope"))
     };
-    outcome(id, snapshot, op, result)
+    outcome(
+        id,
+        snapshot,
+        op,
+        Value::Object(binding),
+        json!(reads),
+        result,
+    )
 }
 
-fn outcome(id: Value, snapshot: Value, op: Value, result: OperationResult) -> Value {
+fn outcome(
+    id: Value,
+    snapshot: Value,
+    op: Value,
+    binding: Value,
+    dependencies: Value,
+    result: OperationResult,
+) -> Value {
     let kind = match op.as_str().unwrap_or("") {
         "capabilities" => "Capabilities",
         "count_models" => "Integer",
@@ -315,7 +409,10 @@ fn outcome(id: Value, snapshot: Value, op: Value, result: OperationResult) -> Va
         | "rotate_bool" | "import_canonical" | "acquire" => "Handle",
         _ => "Acknowledgement",
     };
-    let scope = json!({"protocol":PROTOCOL,"snapshot":snapshot,"request_id":id,"operation":op});
+    let mut scope = json!({"protocol":PROTOCOL,"snapshot":snapshot,"request_id":id,"operation":op});
+    if let Some(fields) = binding.as_object() {
+        scope.as_object_mut().unwrap().extend(fields.clone());
+    }
     let (execution, completeness, semantic, value, detail, covered, remaining, reads) = match result
     {
         Ok(value) => {
@@ -339,7 +436,7 @@ fn outcome(id: Value, snapshot: Value, op: Value, result: OperationResult) -> Va
                 Value::Null,
                 scope.clone(),
                 json!([]),
-                json!([scope]),
+                dependencies,
             )
         }
         Err((status, reason)) => (
@@ -362,6 +459,10 @@ fn outcome(id: Value, snapshot: Value, op: Value, result: OperationResult) -> Va
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().skip(1).eq(["--identity"]) {
+        println!("{}", backend_pin());
+        return Ok(());
+    }
     let mut session = Session::new();
     let mut output = io::stdout().lock();
     for line in io::stdin().lock().lines() {

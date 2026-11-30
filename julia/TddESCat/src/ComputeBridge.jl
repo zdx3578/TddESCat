@@ -1,4 +1,4 @@
-const COMPUTE_PROTOCOL = "compute/v1"
+const COMPUTE_PROTOCOL = "compute/v2"
 const COMPUTE_EXECUTION = ("completed","incomplete","unsupported","invalid_input","failed","invalidated")
 
 mutable struct ComputeWorker
@@ -7,9 +7,43 @@ mutable struct ComputeWorker
     lock::ReentrantLock
     available::Bool
     capabilities::Union{Nothing,Dict{String,Any}}
+    pin::String
+    config_digest::String
 end
 
-ComputeWorker(command::Cmd) = ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,nothing)
+function ComputeWorker(command::Cmd;config_digest=bytes2hex(sha256(read(@__FILE__))))
+    pin = strip(read(`$command --identity`,String))
+    occursin(r"^[0-9a-f]{64}$",pin) || error("Invalid compute backend build identity")
+    return ComputeWorker(open(command,"r+"),0,ReentrantLock(),true,nothing,pin,config_digest)
+end
+
+function compute_wire(io,value)
+    if value === nothing
+        print(io,'n')
+    elseif value isa Bool
+        print(io,value ? 't' : 'f')
+    elseif value isa Integer
+        print(io,'i',value,';')
+    elseif value isa AbstractFloat
+        print(io,'d',string(reinterpret(UInt64,Float64(value));base=16,pad=16),';')
+    elseif value isa AbstractString
+        print(io,'s',ncodeunits(value),':',value)
+    elseif value isa AbstractVector
+        print(io,'[')
+        foreach(v->compute_wire(io,v),value)
+        print(io,']')
+    elseif value isa AbstractDict
+        print(io,'{')
+        for key in sort!(collect(keys(value)))
+            compute_wire(io,key)
+            compute_wire(io,value[key])
+        end
+        print(io,'}')
+    else
+        error("Unsupported compute input")
+    end
+end
+compute_digest(value) = bytes2hex(sha256(sprint(compute_wire,value)))
 
 const COMPUTE_KINDS = ("Boolean","Integer","Rational","Relation","Probability","Candidate","Checkpoint",
     "Handle","Artifact","Capabilities","Acknowledgement")
@@ -47,7 +81,7 @@ end
 compute_has_value(row) = row.execution_status == "completed" && row.completeness == "complete" &&
     row.semantic_status in ("available","true","false","model_result") && !isnothing(row.value)
 
-function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing)
+function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing;evidence_cutoff=snapshot)
     return lock(worker.lock) do
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
@@ -57,9 +91,11 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
         worker.request_id += 1
         id = worker.request_id
         scope["request_id"] = id
-        body = Dict{String,Any}("protocol"=>COMPUTE_PROTOCOL,"request_id"=>id,
-            "snapshot"=>snapshot,"operation"=>operation)
-        isnothing(payload) || (body["payload"] = payload)
+        input = isnothing(payload) ? Dict{String,Any}() : parse_json(JSON.json(payload))
+        merge!(scope,Dict("backend_pin"=>worker.pin,"input_digest"=>compute_digest(input),
+            "config_digest"=>worker.config_digest,"evidence_cutoff"=>evidence_cutoff))
+        body = copy(scope)
+        isnothing(payload) || (body["payload"] = input)
         try
             write(worker.process,JSON.json(body),'\n')
             flush(worker.process)
@@ -67,7 +103,12 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             result = parse_json(readline(worker.process))
             result["protocol"] == COMPUTE_PROTOCOL && result["request_id"] == id &&
                 result["snapshot"] == snapshot || error("Compute response identity mismatch")
-            return decode_compute_result(result,scope)
+            decoded = decode_compute_result(result,scope)
+            if decoded.execution_status == "completed"
+                expected = [Dict("field"=>k,"sha256"=>compute_digest(input[k])) for k in sort!(collect(keys(input)))]
+                decoded.read_dependencies == expected || error("Worker read set differs from frozen inputs")
+            end
+            return decoded
         catch e
             e isa InterruptException && rethrow()
             worker.available = false
@@ -100,7 +141,7 @@ function with_compute(f,config)
         if !isnothing(config.compute)
             for (name,path) in config.compute
                 command = endswith(name,"_python") ? Cmd([path,"-m","tddesc_compute.worker"]) : Cmd([path])
-                worker = ComputeWorker(command)
+                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))))
                 backends[name] = worker
                 if name == "circuit_python"
                     declare_compute_backend!(worker,name,"cvc5",["train_circuit","query_circuit"])
@@ -117,7 +158,7 @@ function with_compute(f,config)
             if haskey(config.compute,"solver_python") && !isnothing(config.learning) &&
                     get(config.learning,"sequences",false)
                 command = Cmd([config.compute["solver_python"],"-m","tddesc_compute.worker"])
-                worker = ComputeWorker(command)
+                worker = ComputeWorker(command;config_digest=bytes2hex(sha256(read(config.path))))
                 backends["policy_synthesis"] = worker
                 declare_compute_backend!(worker,"policy_synthesis","cvc5",["synthesize_guard"])
             end

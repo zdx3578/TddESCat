@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.tddescat.org/compute/v2/result.schema.json",
+  "title": "Compute result envelope",
+  "type": "object",
+  "required": [
+    "protocol",
+    "request_id",
+    "snapshot",
+    "value",
+    "detail",
+    "execution_status",
+    "result_kind",
+    "semantic_status",
+    "requested_scope",
+    "covered_scope",
+    "completeness",
+    "read_dependencies",
+    "remaining_work"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "compute/v2"
+    },
+    "request_id": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "snapshot": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "value": true,
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "completed",
+        "incomplete",
+        "unsupported",
+        "invalid_input",
+        "failed",
+        "invalidated"
+      ]
+    },
+    "result_kind": {
+      "enum": [
+        "Boolean",
+        "Integer",
+        "Rational",
+        "Relation",
+        "Probability",
+        "Candidate",
+        "Checkpoint",
+        "Handle",
+        "Artifact",
+        "Capabilities",
+        "Acknowledgement"
+      ]
+    },
+    "semantic_status": {
+      "enum": [
+        "available",
+        "true",
+        "false",
+        "model_result",
+        "unknown",
+        "conflict"
+      ]
+    },
+    "requested_scope": {
+      "type": "object"
+    },
+    "covered_scope": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "completeness": {
+      "enum": [
+        "complete",
+        "partial",
+        "unavailable"
+      ]
+    },
+    "read_dependencies": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "required": [
+          "field",
+          "sha256"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "remaining_work": {
+      "type": "array"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "execution_status": {
+            "const": "completed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "request_id": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "requested_scope": {
+            "$ref": "#/$defs/scope"
+          },
+          "covered_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/scope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "value": {
+            "type": "null"
+          },
+          "semantic_status": {
+            "const": "unknown"
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "scope": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "const": "compute/v2"
+        },
+        "request_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "enum": [
+            "capabilities",
+            "compile_bool",
+            "apply_bool",
+            "negate_bool",
+            "condition_bool",
+            "project_bool",
+            "count_models",
+            "evaluate_bool",
+            "evaluate_bool_batch",
+            "equal_bool",
+            "entails_bool",
+            "rotate_bool",
+            "describe",
+            "export_canonical",
+            "import_canonical",
+            "acquire",
+            "release",
+            "solve",
+            "synthesize_guard",
+            "train_circuit",
+            "query_circuit",
+            "learn_history"
+          ]
+        },
+        "backend_pin": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "config_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "input_digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "evidence_cutoff": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "protocol",
+        "request_id",
+        "snapshot",
+        "operation",
+        "backend_pin",
+        "config_digest",
+        "input_digest",
+        "evidence_cutoff"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

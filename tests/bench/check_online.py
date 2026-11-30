@@ -8,7 +8,7 @@ from pathlib import Path
 from tddesc_env.bench import reference
 from tddesc_env.bench.build import materialize, read_plan, scenes
 from tddesc_env.bench.grade import finite_engine_check
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.isolation import environment_server, isolation_probe
 from tddesc_tools.public_run import public_settings, solver_command, supervise
 from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
@@ -112,7 +112,7 @@ def verify_episode(root, episode, scene, channels):
     state = scene.start_state
     for path in sorted((episode / "events").glob("*.json")):
         event = json.loads(path.read_bytes())
-        contracts.validate("event", event)
+        contracts.validate(schema_id("v1", "event"), event)
         action = event["action"]
         arg = (6, action["x"], action["y"]) if action["id"] == 6 else action["id"]
         state = reference.transition(scene, state, arg)

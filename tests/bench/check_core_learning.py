@@ -10,7 +10,7 @@ from time import monotonic
 from tddesc_env.bench import reference
 from tddesc_env.bench.build import materialize, read_plan, scenes
 from tddesc_env.bench.grade import finite_engine_check
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.isolation import environment_server
 from tddesc_tools.public_run import supervise
 from tddesc_tools.run import append_assertion, read_task, runtime_paths, write_json
@@ -153,7 +153,7 @@ def verify_core(
     assert all(row["definition_refs"] for row in predicted)
     contracts = Contracts(root / "protocol/v1")
     for row in captured_rows(episode, "predictions"):
-        contracts.validate("prediction", row)
+        contracts.validate(schema_id("v1", "prediction"), row)
     actual = scene.start_state
     for event in captured_rows(episode, "events"):
         action = event["action"]

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from tddesc_env.bench import reference
 from tddesc_env.bench.build import materialize, read_plan, scenes
-from tddesc_tools.contracts import Contracts
+from tddesc_tools.contracts import Contracts, schema_id
 from tddesc_tools.isolation import environment_server, isolation_probe, solver_sandbox
 from tddesc_tools.run import (
     append_assertion,
@@ -57,13 +57,13 @@ def assertions(public, scene, contracts):
         and events[1]["before_ref"] == events[0]["event_id"]
     )
     for command in commands:
-        contracts.validate("command", command)
+        contracts.validate(schema_id("v1", "command"), command)
         assert (
             hashlib.sha256(command["request_body"].encode()).hexdigest()
             == command["request_sha256"]
         )
     for i, event in enumerate(events):
-        contracts.validate("event", event)
+        contracts.validate(schema_id("v1", "event"), event)
         payload = (public / "blobs" / event["response_blob"]).read_bytes()
         body = json.loads(payload)
         assert hashlib.sha256(payload).hexdigest() == event["response_blob"]
@@ -72,7 +72,7 @@ def assertions(public, scene, contracts):
         assert event["frame_shapes"] == [[64, 64]]
         prediction_path = public / "predictions" / f"{event['prediction_ref']}.json"
         prediction = json.loads(prediction_path.read_bytes())
-        contracts.validate("prediction", prediction)
+        contracts.validate(schema_id("v1", "prediction"), prediction)
         assert prediction["guard_truth"] == "unknown"
         assert prediction["created_before_command"]["sequence"] == event["sequence"]
     return events
