@@ -378,6 +378,170 @@
           ]
         }
       ]
+    },
+    "rationalCoefficient": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "pattern": "^(0|-?[1-9][0-9]*)$"
+        },
+        {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        }
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "tensorMatrix": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rationalCoefficient"
+          }
+        }
+      },
+      "required": [
+        "rows",
+        "columns",
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "tensorBlock": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "leaf"
+            },
+            "matrix": {
+              "$ref": "#/$defs/tensorMatrix"
+            }
+          },
+          "required": [
+            "kind",
+            "matrix"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "internal"
+            },
+            "slices": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/tensorMatrix"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "slices"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "rationalNetwork": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "scalar"
+            },
+            "value": {
+              "$ref": "#/$defs/rationalCoefficient"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "tree"
+            },
+            "blocks": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/tensorBlock"
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "blocks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "terms"
+            },
+            "terms": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "literals": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2
+                    }
+                  },
+                  "weight": {
+                    "$ref": "#/$defs/rationalCoefficient"
+                  }
+                },
+                "required": [
+                  "literals",
+                  "weight"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "kind",
+            "terms"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "type": "object",
@@ -402,6 +566,7 @@
         "condition_bool",
         "project_bool",
         "count_models",
+        "contract_rational",
         "evaluate_bool",
         "evaluate_bool_batch",
         "equal_bool",
@@ -665,6 +830,56 @@
             },
             "required": [
               "value"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "contract_rational"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "payload"
+        ],
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "$ref": "#/$defs/layout"
+              },
+              "network": {
+                "$ref": "#/$defs/rationalNetwork"
+              },
+              "assignment": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ],
+                  "items": false,
+                  "minItems": 2
+                }
+              }
+            },
+            "required": [
+              "layout",
+              "network",
+              "assignment"
             ],
             "additionalProperties": false
           }

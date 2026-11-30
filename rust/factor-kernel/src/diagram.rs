@@ -47,7 +47,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    fn tree(&self) -> Result<Option<Vtree>> {
+    pub(crate) fn tree(&self) -> Result<Option<Vtree>> {
         let count = self.order.len();
         if self.order.iter().copied().collect::<BTreeSet<_>>() != (0..count).collect() {
             return Err("variable order must be a permutation of the initial bit range");
@@ -377,10 +377,23 @@ fn negate(function: &Function, tree: Option<&Vtree>) -> Result<Function> {
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Matrix {
+pub(crate) struct Matrix {
     rows: usize,
     columns: usize,
     entries: Vec<(String, String)>,
+}
+
+pub(crate) fn coefficient((n, d): (String, String)) -> Result<Q> {
+    let numerator: BigInt = n.parse().map_err(|_| "invalid numerator")?;
+    let denominator: BigInt = d.parse().map_err(|_| "invalid denominator")?;
+    if denominator <= BigInt::zero() {
+        return Err("non-positive denominator");
+    }
+    let value = Q::new(numerator, denominator);
+    if value.numer().to_string() != n || value.denom().to_string() != d {
+        return Err("noncanonical rational coefficient");
+    }
+    Ok(value)
 }
 
 impl TryFrom<Matrix> for Mat {
@@ -393,18 +406,7 @@ impl TryFrom<Matrix> for Mat {
         let entries: Vec<Q> = matrix
             .entries
             .into_iter()
-            .map(|(n, d)| {
-                let numerator: BigInt = n.parse().map_err(|_| "invalid numerator")?;
-                let denominator: BigInt = d.parse().map_err(|_| "invalid denominator")?;
-                if denominator <= BigInt::zero() {
-                    return Err("non-positive denominator");
-                }
-                let value = Q::new(numerator, denominator);
-                if value.numer().to_string() != n || value.denom().to_string() != d {
-                    return Err("noncanonical rational coefficient");
-                }
-                Ok(value)
-            })
+            .map(coefficient)
             .collect::<Result<Vec<_>>>()?;
         Ok(Mat::from_fn(matrix.rows, matrix.columns, |row, col| {
             entries[row * matrix.columns + col].clone()
@@ -431,9 +433,29 @@ impl From<&Mat> for Matrix {
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Block {
+pub(crate) enum Block {
     Leaf { matrix: Matrix },
     Internal { slices: Vec<Matrix> },
+}
+
+pub(crate) fn checked_tensor(blocks: Vec<Block>, tree: &Vtree) -> Result<Atdd> {
+    let node = blocks
+        .into_iter()
+        .map(|block| match block {
+            Block::Leaf { matrix } => Ok(NodeData::Leaf(matrix.try_into()?)),
+            Block::Internal { slices } => Ok(NodeData::Internal(
+                slices
+                    .into_iter()
+                    .map(Mat::try_from)
+                    .collect::<Result<_>>()?,
+            )),
+        })
+        .collect::<Result<_>>()?;
+    let tensor = Atdd { node };
+    tensor
+        .check(tree)
+        .map_err(|_| "malformed tensor dimensions")?;
+    Ok(tensor)
 }
 
 impl From<&NodeData> for Block {
@@ -497,23 +519,7 @@ impl Diagram {
             CanonicalData::Constant { value } => Function::Constant(value),
             CanonicalData::Diagram { blocks, pivots } => {
                 let tree = tree.as_ref().ok_or("non-scalar artifact has no tree")?;
-                let nodes = blocks
-                    .into_iter()
-                    .map(|block| match block {
-                        Block::Leaf { matrix } => Ok(NodeData::Leaf(matrix.try_into()?)),
-                        Block::Internal { slices } => {
-                            let slices = slices
-                                .into_iter()
-                                .map(Mat::try_from)
-                                .collect::<Result<_>>()?;
-                            Ok(NodeData::Internal(slices))
-                        }
-                    })
-                    .collect::<Result<_>>()?;
-                let original = Atdd { node: nodes };
-                original
-                    .check(tree)
-                    .map_err(|_| "malformed diagram artifact")?;
+                let original = checked_tensor(blocks, tree)?;
                 if !pipeline::is_boolean(&original, tree) {
                     return Err("imported function is not Boolean");
                 }

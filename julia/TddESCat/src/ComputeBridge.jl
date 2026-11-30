@@ -13,6 +13,8 @@ mutable struct ComputeWorker
     config_digest::String
 end
 
+const RATIONAL_FACTOR_WORKER = Base.ScopedValues.ScopedValue{Union{Nothing,ComputeWorker}}(nothing)
+
 function ComputeWorker(command::Cmd;config_digest=bytes2hex(sha256(read(@__FILE__))),shutdown_grace=2.0)
     seconds(shutdown_grace) || throw(ArgumentError("Invalid compute shutdown grace"))
     pin = strip(read(`$command --identity`,String))
@@ -170,7 +172,7 @@ function with_compute(f,config)
                 elseif name == "solver_python"
                     declare_compute_backend!(worker,name,"cvc5",["solve","synthesize_guard"])
                 else
-                    required = ["compile_bool","entails_bool","release"]
+                    required = ["compile_bool","entails_bool","release","contract_rational"]
                     if !isnothing(config.learning) && get(config.learning,"competing_role_backend","native") == "factor"
                         push!(required,"evaluate_bool_batch")
                     end
@@ -185,7 +187,7 @@ function with_compute(f,config)
                 declare_compute_backend!(worker,"policy_synthesis","cvc5",["synthesize_guard"])
             end
         end
-        return f(backends)
+        return Base.ScopedValues.with(() -> f(backends),RATIONAL_FACTOR_WORKER=>get(backends,"factor_kernel",nothing))
     finally
         for worker in values(backends)
             close(worker)

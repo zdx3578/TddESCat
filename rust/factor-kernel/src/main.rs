@@ -1,4 +1,5 @@
 mod diagram;
+mod rational;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
@@ -30,6 +31,7 @@ struct Lease {
 )]
 enum Operation {
     Capabilities,
+    ContractRational(rational::Marginal),
     CompileBool {
         layout: Layout,
         formula: Formula,
@@ -167,16 +169,20 @@ impl Session {
             Capabilities => json!({
                 "session":self.name, "backend":"atddc",
                 "version":"0.1.0", "adapter_version":env!("CARGO_PKG_VERSION"),
-                "algebra":"finite_complete_bool", "numeric":"exact_rational",
+                "algebra":"finite_complete_bool", "algebras":["finite_complete_bool","rational_sum_product"], "numeric":"exact_rational",
                 "tree_conversion":"checked_local_rotation",
                 "operations":[
-                    "capabilities","compile_bool","apply_bool","negate_bool",
+                    "capabilities","contract_rational","compile_bool","apply_bool","negate_bool",
                     "condition_bool","project_bool","count_models","evaluate_bool",
                     "evaluate_bool_batch","equal_bool","entails_bool","rotate_bool",
                     "describe","export_canonical","import_canonical","acquire","release"
                 ],
                 "artifact_schema":1
             }),
+            ContractRational(query) => {
+                let value = query.contract().map_err(input_error)?;
+                json!({"numerator": value.numer().to_string(), "denominator": value.denom().to_string()})
+            }
             CompileBool { layout, formula } => {
                 self.put(Diagram::compile(layout, formula).map_err(input_error)?)
             }
@@ -414,6 +420,7 @@ fn outcome(
     let kind = match op.as_str().unwrap_or("") {
         "capabilities" => "Capabilities",
         "count_models" => "Integer",
+        "contract_rational" => "Rational",
         "entails_bool" | "evaluate_bool" | "equal_bool" => "Boolean",
         "evaluate_bool_batch" | "describe" => "Relation",
         "export_canonical" => "Artifact",

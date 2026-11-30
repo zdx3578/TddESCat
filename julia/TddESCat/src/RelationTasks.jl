@@ -1325,7 +1325,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     for p in program_offers
         purpose = isnothing(p.forecast) ? nothing : (p.forecast.contract,p.forecast.target)
-        use = (p.note["use_scope"],purpose)
+        use = (get(p.note,"service_question",p.note["use_scope"]),purpose)
         if !qualified_use(p.item;ports=get(p.item,:program_ports,nothing))
             add(:program_observation,p.item.action,"observe_required_program_proof",use)
             continue
@@ -1420,7 +1420,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         # the command remain ready until their own interface is served.
         return argmax(options) do p
             t = tickets[p.question]
-            (p.question in ready,merit(p),source == :program && t.cursor.next_step > 1,
+            (p.question in ready,source == :program && hasproperty(t.cursor,:repair) && !isnothing(t.cursor.repair),
+                merit(p),source == :program && t.cursor.next_step > 1,
                 source == :program && !isnothing(t.forecast) ? -length(t.forecast.path) : 0)
         end
     end
@@ -1539,6 +1540,7 @@ function relation_task_record(proposal)
 end
 
 function agreed_role_contract(tests)
+    any(t->hasproperty(t,:fragments) && any(isnothing,t.fragments),tests) && return nothing
     at = findfirst(t->t.scope in (:bound,:replicated),tests)
     isnothing(at) && return nothing
     basis = tests[at]
@@ -1548,8 +1550,7 @@ function agreed_role_contract(tests)
         return [(family=p.family,port=program_input(p)) for p in t.fragments]
     end
     ports = operands(basis)
-    # Counts and meters have additional visibility and range obligations.
-    all(p->p.family in (:translation,:pigment),ports) || return nothing
+    # Full port equality includes each measurement instance and count domain.
     all(t->t.expected == basis.expected && operands(t) == ports,tests) || return nothing
     return basis
 end

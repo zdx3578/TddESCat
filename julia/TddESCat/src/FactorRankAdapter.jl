@@ -5,7 +5,6 @@ struct FiniteEncoding
 end
 
 function finite_encoding(domains; style="balanced")
-    any(isempty,domains) && throw(ArgumentError("Empty legal domain requires an explicit empty relation"))
     values = Dict{Any,Int}[]
     blocks = UnitRange{Int}[]
     offset = 0
@@ -28,11 +27,15 @@ function bit_literals(block, index)
     return [(bit,isodd(index >> (length(block)-position))) for (position,bit) in enumerate(block)]
 end
 
+finite_value_sort(x) = x isa Bool ? Bool : x isa Integer ? Integer : typeof(x)
+
 function encode_factor_row(encoding::FiniteEncoding, row)
     length(row) == length(encoding.columns) || throw(ArgumentError("Invalid finite row length"))
     literals = Tuple{Int,Bool}[]
     for (value,domain,block) in zip(row,encoding.columns,encoding.bits)
         haskey(domain,value) || throw(ArgumentError("Row outside finite domain"))
+        stored = getkey(domain,value,nothing)
+        finite_value_sort(stored) === finite_value_sort(value) || throw(ArgumentError("Finite value has a different logical type"))
         append!(literals,bit_literals(block,domain[value]))
     end
     return literals
@@ -57,20 +60,67 @@ function factor_compile!(worker,snapshot,encoding::FiniteEncoding,formula)
     return compute_request!(worker,snapshot,"compile_bool",(;encoding.layout,formula))
 end
 
-function factor_membership_proof!(worker,snapshot,encoding::FiniteEncoding,required,observed)
+function decode_factor_binding(encoding,assignment)
+    bits = Dict(Int(bit)=>value for (bit,value) in assignment)
+    length(bits)==length(assignment) && Set(keys(bits))==Set(encoding.layout.order) &&
+        all(x->x isa Bool,values(bits)) || error("Factor witness has unexpected variables")
+    return Tuple(map(encoding.columns,encoding.bits) do domain,block
+        index = foldl((n,j)->(n<<1)+Int(bits[j]),block;init=0)
+        only(value for (value,code) in domain if code==index)
+    end)
+end
+
+function check_factor_formula(term,bits)
+    term.op=="constant" && return term.value
+    term.op=="cube" && return all(x->bits[x[1]]==x[2],term.literals)
+    term.op=="and" && return all(a->check_factor_formula(a,bits),term.args)
+    term.op=="or" && return any(a->check_factor_formula(a,bits),term.args)
+    term.op=="not" && return !check_factor_formula(term.arg,bits)
+    throw(ArgumentError("Unknown finite Boolean operation"))
+end
+
+"""Scoped implication of two executable formulas over the same typed legal domain."""
+function lower_finite_relation(worker,snapshot,encoding::FiniteEncoding,left,right;definition,reads)
+    legal = legal_factor_domain(encoding)
+    domain = [[(string(finite_value_sort(k)),k,n) for (k,n) in sort!(collect(d);by=last)] for d in encoding.columns]
+    dependency = (;definition,source_reads=unique(collect(reads)),domain_sha256=semantic_hash(domain))
     handles = []
     try
-        for rows in (required,observed)
-            result = factor_compile!(worker,snapshot,encoding,factor_rows(encoding,rows))
-            compute_has_value(result) || return result
+        for formula in (left,right)
+            result = factor_compile!(worker,snapshot,encoding,factor_and([legal,formula]))
+            compute_has_value(result) || return merge(result,dependency)
             push!(handles,result.value)
+            if length(handles)==1
+                count = compute_request!(worker,snapshot,"count_models",(;value=result.value))
+                compute_has_value(count) || return merge(count,dependency)
+                if parse(BigInt,count.value)==0
+                    return merge(count,dependency,(;semantic_status="unknown",result_kind="Boolean",
+                        value=nothing,binding=nothing,domain_status="empty_scope"))
+                end
+            end
         end
-        return compute_request!(worker,snapshot,"entails_bool",(;left=handles[1],right=handles[2]))
+        result = compute_request!(worker,snapshot,"entails_bool",(;left=handles[1],right=handles[2]))
+        compute_has_value(result) || return merge(result,dependency)
+        witness = result.value["counterexample"]
+        binding = if !isnothing(witness)
+            decoded = decode_factor_binding(encoding,witness)
+            bits = Dict(encode_factor_row(encoding,decoded))
+            check_factor_formula(left,bits) && !check_factor_formula(right,bits) ||
+                error("Decoded factor counterexample fails the original finite query")
+            decoded
+        end
+        return merge(result,dependency,(;binding,domain_status="nonempty"))
     finally
         for handle in handles
             compute_request!(worker,snapshot,"release",(;value=handle))
         end
     end
+end
+
+function factor_membership_proof!(worker,snapshot,encoding::FiniteEncoding,required,observed;
+                                  definition="bound_membership",reads=[snapshot])
+    return lower_finite_relation(worker,snapshot,encoding,factor_rows(encoding,required),
+        factor_rows(encoding,observed);definition,reads)
 end
 
 function factor_frame_formula(frame,encoding::FiniteEncoding)
@@ -103,16 +153,44 @@ function factor_frame_formula(frame,encoding::FiniteEncoding)
 end
 
 function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
+    if any(t->t.scope in (:bound,:replicated) && any(isnothing,t.fragments),proposal.tests)
+        return unavailable_computation("incomplete",compute_scope(snapshot,"entails_bool",nothing),
+            "a declared role has no observed binding")
+    end
     test = agreed_role_contract(proposal.tests)
     isnothing(test) && return nothing
     before = last(obs.frames)
-    supports = [part.basis for part in test.fragments if part.family in (:pigment,:translation)]
-    isempty(supports) && return nothing
+    supports = Vector{ColorCell}[]
+    meters = NamedTuple[]
+    for part in test.fragments
+        cells = get(part,:token_support,nothing)
+        isnothing(cells) && part.basis isa AbstractVector && (cells=part.basis)
+        if !isnothing(cells) && all(cell->cell isa ColorCell,cells)
+            push!(supports,cells)
+        elseif get(part,:binding,nothing) isa MeterBinding
+            actual = read_meter(before,part.binding)
+            isnothing(actual) && return unavailable_computation("incomplete",
+                compute_scope(snapshot,"entails_bool",nothing),"declared measurement is not readable")
+            push!(meters,(;instance=part.instance,expected=part.basis,actual))
+        else
+            return unavailable_computation("unsupported",compute_scope(snapshot,"entails_bool",nothing),
+                "no declared finite role support or public measurement")
+        end
+    end
+    # A named measurement is compared in its own domain before combining it
+    # with any pixel-support premise.
+    meter_proof = if !isempty(meters)
+        encoding = finite_encoding((unique(m.instance for m in meters),
+            unique(v for m in meters for v in (m.expected,m.actual))))
+        factor_membership_proof!(worker,snapshot,encoding,[(m.instance,m.expected) for m in meters],
+            [(m.instance,m.actual) for m in meters];definition="public_measurement_roles")
+    end
+    if !isnothing(meter_proof) && (!compute_has_value(meter_proof) || !meter_proof.value["entailed"])
+        return merge(meter_proof,(;proof_scope="bound_measurements",receipt=snapshot,reused=false))
+    end
     required = sort!(unique!([(x,y,c) for basis in supports for (x,y,c) in basis]))
-    isempty(required) && return nothing
-    # Prefer factor construction for small recurring bound regions. Large
-    # regions continue to use the exact observed region view.
-    length(required) <= 64 || return nothing
+    isempty(required) && return isnothing(meter_proof) ? nothing :
+        merge(meter_proof,(;proof_scope="bound_measurements",receipt=snapshot,reused=false))
     all(checkbounds(Bool,before,y+1,x+1) for (x,y,_) in required) ||
         return unavailable_computation("invalid_input",compute_scope(snapshot,"entails_bool",nothing),
             "bound role outside the public frame")
@@ -120,6 +198,20 @@ function role_factor_proof!(worker,proposal,obs,snapshot;memo=nothing)
     local_required = [(x-origin[1],y-origin[2],c) for (x,y,c) in required]
     local_observed = [(x-origin[1],y-origin[2],before[y+1,x+1]) for (x,y,_) in required]
     key = (size(before),Tuple(local_required),Tuple(local_observed))
+    # The direct read cost is bounded by the public frame. Switch the
+    # physical operation when even the explicit cube descriptions exceed it.
+    bits_per_cell = ndigits(size(before,1)-1;base=2)+ndigits(size(before,2)-1;base=2)+4
+    if length(required)*bits_per_cell > length(before)
+        observed = Set(local_observed)
+        miss = findfirst(row->row ∉ observed,local_required)
+        scope = compute_scope(snapshot,"finite_membership",nothing)
+        value = Dict("entailed"=>isnothing(miss),"counterexample"=>isnothing(miss) ? nothing : required[miss])
+        return (;execution_status="completed",semantic_status=isnothing(miss) ? "true" : "false",
+            result_kind="Boolean",requested_scope=scope,covered_scope=scope,completeness="complete",
+            value,remaining_work=[],read_dependencies=[snapshot],reused=false,origin,
+            proof_scope="bound_public_support",physical_plan="direct_membership",receipt=snapshot,
+            proved_at=snapshot,proof_origin=origin)
+    end
     cached = isnothing(memo) || !worker.available ? nothing : get(memo,key,nothing)
     function evaluate_role()
         encoding = finite_encoding((0:size(before,2)-1,0:size(before,1)-1,UInt8(0):UInt8(15)))

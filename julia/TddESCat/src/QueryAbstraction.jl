@@ -104,8 +104,12 @@ function projected_transition(scope,alpha)
     targets = Tuple(sort!(unique([alpha[t] for t in scope.states])))
     mass = nothing
     if !isnothing(scope.weights)
-        transition_goal(scope,scope.states).mass === nothing && return nothing
-        mass = Tuple(c=>sum(scope.weights[t] for t in scope.states if alpha[t] == c) for c in targets)
+        isempty(targets) && return nothing
+        mass = map(targets) do c
+            subset = Set(t for t in scope.states if alpha[t] == c)
+            return c=>transition_goal(scope,subset).mass
+        end
+        any(group->isnothing(last(group)),mass) && return nothing
     end
     return (scope.kind,targets,mass)
 end

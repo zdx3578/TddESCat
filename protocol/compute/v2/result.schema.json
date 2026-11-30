@@ -160,6 +160,51 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "execution_status": {
+            "const": "completed"
+          },
+          "requested_scope": {
+            "type": "object",
+            "properties": {
+              "operation": {
+                "const": "contract_rational"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "result_kind": {
+            "const": "Rational"
+          },
+          "semantic_status": {
+            "const": "available"
+          },
+          "value": {
+            "type": "object",
+            "properties": {
+              "numerator": {
+                "type": "string",
+                "pattern": "^(0|-?[1-9][0-9]*)$"
+              },
+              "denominator": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]*$"
+              }
+            },
+            "required": [
+              "numerator",
+              "denominator"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
     }
   ],
   "additionalProperties": false,
@@ -187,6 +232,7 @@
             "condition_bool",
             "project_bool",
             "count_models",
+            "contract_rational",
             "evaluate_bool",
             "evaluate_bool_batch",
             "equal_bool",

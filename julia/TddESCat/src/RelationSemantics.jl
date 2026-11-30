@@ -87,6 +87,39 @@ function liberal_precondition(relation::FiniteRelation, goal)
     return setdiff(relation.source, Set(x for (x,y) in keys(relation.evidence) if y ∉ goal))
 end
 
+"""Contract a finite signed rational network without assigning it a truth or probability interpretation."""
+function rational_marginal!(worker,snapshot,layout,network,assignment;evidence_cutoff=snapshot)
+    payload = (;layout,network,assignment)
+    result = compute_request!(worker,snapshot,"contract_rational",payload;evidence_cutoff)
+    if compute_has_value(result) && result.result_kind == "Rational"
+        n = parse(BigInt,result.value["numerator"])
+        d = parse(BigInt,result.value["denominator"])
+        d > 0 && gcd(n,d) == 1 || error("Malformed rational marginal from worker")
+        return (;value=n//d,result)
+    end
+    return (;value=nothing,result)
+end
+
+function exact_goal_mass(scope,goal,total,worker)
+    if isnothing(worker)
+        return sum((Rational{BigInt}(p) for (s,p) in scope.weights if s in goal);init=zero(total))/total
+    end
+    # One categorical outcome has one binary code. The leading variable is its
+    # goal membership. Unused codes have zero support, including non-power-of-two domains.
+    ordered = sort!(collect(scope.states);by=repr)
+    width = ndigits(length(ordered)-1;base=2)
+    terms = map(enumerate(ordered)) do (ordinal,state)
+        code = ordinal-1
+        literals = [(0,state in goal);[(i,isodd(code >> (i-1))) for i in 1:width]]
+        p = Rational{BigInt}(scope.weights[state])
+        return (;literals,weight=(string(numerator(p)),string(denominator(p))))
+    end
+    layout = (;order=collect(0:width),style="balanced")
+    snapshot = compute_digest(Dict("successor_dependencies"=>sort!(collect(scope.dependencies))))
+    answer = rational_marginal!(worker,snapshot,layout,(;kind="terms",terms),[(0,true)])
+    return isnothing(answer.value) ? nothing : answer.value/total
+end
+
 function transition_goal(scope::SuccessorScope,goal)
     active = scope.domain == proven
     possible = active && any(in(goal),scope.states)
@@ -96,7 +129,8 @@ function transition_goal(scope::SuccessorScope,goal)
     if closed && !isnothing(scope.weights) && Set(keys(scope.weights)) == scope.states
         total = normalized_probability_total(values(scope.weights))
         if !isnothing(total)
-            mass = sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
+            mass = total isa Rational ? exact_goal_mass(scope,goal,total,RATIONAL_FACTOR_WORKER[]) :
+                sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
         end
     end
     return (;possible,guaranteed,mass)
@@ -121,7 +155,8 @@ end
 function normalized_probability_total(weights)
     isempty(weights) && return nothing
     all(p->p isa Real && !(p isa Bool) && isfinite(p) && 0 <= p <= 1,weights) || return nothing
-    total = sum(weights)
+    total = all(p->p isa Union{Integer,Rational},weights) ?
+        sum((Rational{BigInt}(p) for p in weights);init=zero(Rational{BigInt})) : sum(weights)
     normalized = total isa AbstractFloat ? isapprox(total,one(total);rtol=0,atol=1e-6) : isone(total)
     return normalized ? total : nothing
 end
