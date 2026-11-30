@@ -1,5 +1,7 @@
 # 12｜JSON升级：旧版原因、依赖修复与具体迁移
 
+> **2026-11-30测试执行修订：禁止所有测试虚拟化。** 当前验收统一执行[V14总计划第0.4节](../2026-11-30-V14动态因果世界模型生成/02-V14完整Codex实施总计划.md)，仅使用原版ARC-AGI-3严格公开接口、真实实现与真实记录。历史合成/模拟/替身测试以及虚拟化环境要求不再生效，也不能作为当前P/I门的通过依据；未真实覆盖必须明确记录。本文历史安装或作者验证结果仅保留追溯事实，不构成当前测试前提。
+
 本文件属于R1计划。结论：应迁移到本轮核查的 **JSON.jl 1.13.4**；必须同时采用Compose的官方JSON1修复，并改造本项目的解析与规范身份调用。本轮已经查明原因和具体改动，不声称已更新运行代码或生成可用Manifest。
 
 ## 1. 为什么当前是JSON0.21，证据是什么
@@ -38,7 +40,7 @@ Compose官方修复为 [`139021151ab8cc4bafb3b8fe88c4fd659f734cf3`](https://gith
 | 依赖图限制 | `julia/TddESCat/Project.toml`、`Manifest.toml` | JSON0.21 + Compose注册版 | 单改JSON会出现不相容依赖图 | 同次迁移固定Compose1390、JSON1.13.4及Galley8eef，真实Pkg解析后生成Manifest |
 | 默认解析容器变化 | `RunStore.jl: read_json`，其他直接JSON.parse/parsefile调用 | 未显式指定字典类型 | JSON1默认JSON.Object，严格Dict字段/方法可能失败 | 所有协议/证据入口统一显式 `dicttype=Dict{String,Any}`；只保留一套新解析合同 |
 | 严格容器字段 | `PolicySemantics.jl` 的 `body::Dict{String,Any}`，程序/语料调用 | 依赖解码对象为Dict，部分嵌套对象也被严格检查 | 仅外层转换可能留下内部JSON.Object | 在统一解析边界递归得到约定字典；内部输入类型仍严格验证 |
-| 序列化往返当规范化 | `ProgramSemantics.jl: program_corpus_key / recover_program_jobs!` | `JSON.parse(JSON.json(...))`后用于semantic_hash/canonical_bytes | 库默认容器/数字/字段序可能改变身份 | 使用项目既有规范编码合同，剥离通用JSON默认行为；仍需往返时统一新入口，逐fixture验证 |
+| 序列化往返当规范化 | `ProgramSemantics.jl: program_corpus_key / recover_program_jobs!` | `JSON.parse(JSON.json(...))`后用于semantic_hash/canonical_bytes | 库默认容器/数字/字段序可能改变身份 | 使用项目既有规范编码合同，剥离通用JSON默认行为；仍需往返时统一新入口，逐份真实来源记录核验 |
 | 用JSON文本比较对象 | `LocalEffects.jl`约256行 | 两次 `JSON.json(public_effect_record(...))`字符串比较 | 字典顺序/数值格式可造成伪不相等 | 用明确规范内容比较，不把普通JSON输出顺序当语义 |
 | 普通JSON输出参与ID | `JointMechanisms.jl: joint_model`、`OnlineSession.jl`若干状态键 | `content_hash(JSON.json(...))` | 同义值可能因编码改变换ID；混用会影响程序/索引 | 按身份种类区分原始字节摘要与规范定义摘要，迁移所有同类调用，必要时离线派生索引重建 |
 | 非有限与大数 | 全部协议数值入口 | 旧解析容许更多非标准数值/只覆盖部分数类型假设 | NaN/Inf、BigInt/BigFloat与域检查不匹配 | 非有限协议数拒绝；有理数按字符串分子分母传；域内整数范围显式检查，不能窄化溢出 |
@@ -51,7 +53,7 @@ Compose官方修复为 [`139021151ab8cc4bafb3b8fe88c4fd659f734cf3`](https://gith
 ### 步骤A：固定输入与身份基线
 
 1. 从实际当前实施提交读取Project/Manifest和全部 `JSON.` 调用。执行 `rg -n 'JSON\.|canonical_bytes|semantic_hash|content_hash' julia scripts tests`，逐项区分协议、原始证据、规范定义、诊断显示。
-2. 保存现有协议v3 fixtures、公开事件字节摘要、相同定义不同字典插入顺序的规范ID、库manifest及一次学习作业回读结果；只使用无凭据的测试数据。
+2. 保存现有协议v3真实运行记录、公开事件字节摘要、相同定义不同字典插入顺序的规范ID、库manifest及一次学习作业回读结果；只使用无凭据的测试数据。
 3. 运行旧版本现有测试并记录真实退出码。原始证据和历史commit不修改；新实现也不同时维护旧JSON分支。
 
 ### 步骤B：正确改变依赖图

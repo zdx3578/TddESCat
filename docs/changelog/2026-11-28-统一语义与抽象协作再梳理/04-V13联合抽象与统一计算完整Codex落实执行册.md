@@ -1,5 +1,7 @@
 # 04｜V13联合抽象与统一计算：完整Codex落实执行册
 
+> **2026-11-30测试执行修订：禁止所有测试虚拟化。** 当前验收统一执行[V14总计划第0.4节](../2026-11-30-V14动态因果世界模型生成/02-V14完整Codex实施总计划.md)，仅使用原版ARC-AGI-3严格公开接口、真实实现与真实记录。历史合成/模拟/替身测试以及虚拟化环境要求不再生效，也不能作为当前P/I门的通过依据；未真实覆盖必须明确记录。本文历史安装或作者验证结果仅保留追溯事实，不构成当前测试前提。
+
 > **当前Codex执行入口：[02-V14完整Codex实施总计划.md](../2026-11-30-V14动态因果世界模型生成/02-V14完整Codex实施总计划.md)。**
 > 当前源码接入基线为 `impl/2026-11-26-v13-integration@ff17d99734cf111751206390bee20a0fd60d9b99`。本文后续的“当前、最新、拟增”和0d53/3da31dc源码描述均限定在原成文日期，不能作为V14现状判断；未被V14明确修改的数学、证据和工程责任继续保留。
 > 本册保留11月28日规格与历史审计；当前实施基线、单事件构造、动态竞争和调度、compute/v2及新构建身份要求由V14的02–05明确更新。
@@ -639,7 +641,7 @@ refine_failed_plan(plan, evidence, snapshot):
 
 优先扩展现有 `tests/julia/local_effects.jl`、`spatial_learning.jl`、`guard_repair.jl`、`association_kernel.jl`、`semantic_kernel.jl`、`dependency_contracts.jl`、`finite_policy.jl`、`relation_policies.jl`，以及 `tests/bench/check_evidence.py`、`check_unified_relations.py`、`check_relation_policies.py`、`check_projection_revision.py` 等实际入口。先确认最新树中位置及现有断言，再补具体缺口。
 
-独立裁判只消费公共输入与项目输出；合成场景的生成真值留在隔离测试端，不能进learner。沿已有suite增加 `v13_m1/v13_m2` 配置及计划中的过程审计，不另写只检查日志字段的验收器。
+独立核验器只读原版真实公共记录与实际项目输出；禁止合成场景、隐藏生成真值和环境替身。沿已有suite增加 `v13_m1/v13_m2` 配置及计划中的过程审计，不另写只检查日志字段的验收器。
 
 ### 13.1 三个关键端到端用例
 
