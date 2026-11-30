@@ -257,9 +257,10 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing)
     end
     pool = effect_predicate_pool(rule,rows,chosen,support,limits)
     components = [color_components(row.before) for row in rows]
-    test = (atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
-        components[i],rows[i].previous_transients,rows[i].before_id)
-    found = search_guards(ids,support,broken,pool.pool,test;frontier,max_work=get(limits,:guard_work,nothing))
+    test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
+        components[i],rows[i].previous_transients,rows[i].before_id))
+    found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,max_work=get(limits,:guard_work,nothing),
+        max_atoms=nothing,local_scopes=true,keep_frontier=false)
     found.feasible && append!(alternatives,guard_alternatives(found.atoms))
     if isempty(broken) && !isempty(support)
         # The unconditional explanation and each evidenced sufficient literal
@@ -269,12 +270,11 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing)
         end
     end
     feasible = !isempty(alternatives)
-    validated = isempty(alternatives) ? Int[] : [i for i in support if all(
-        terms->all(atom->test(atom,i)==proven,terms),alternatives)]
-    role_support = isnothing(role) || !any(atoms->role.predicate in atoms,alternatives) ? String[] : role.support
-    updated = GuardSearch(feasible ? pack_guards(alternatives) : MotionPredicate[],unique([ids[validated];role_support]),
-        feasible ? ids[broken] : String[],feasible ? ids[setdiff(support,validated)] : ids[broken],
-        found.complete && pool.complete,feasible,found.visited,found.frontier)
+    extra(terms) = !isnothing(role) && role.predicate in terms ? role.support : ()
+    coverage = guard_coverage(ids,support,alternatives,test;extra)
+    updated = GuardSearch(feasible ? pack_guards(alternatives) : MotionPredicate[],coverage.common,
+        feasible ? ids[broken] : String[],feasible ? setdiff(ids[support],coverage.common) : ids[broken],
+        found.complete && pool.complete,feasible,found.visited,found.frontier,coverage.separate)
     return ActiveMechanism(rule,updated,ids[broken],unknowns,scopes)
 end
 
@@ -401,7 +401,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 get(get(feedback,(definition,context),(;)),:status,nothing) == :refuted && continue
                 holds = truth == proven ? true : truth == disproven && semantics == :total ? false : nothing
                 push!(queries,(;definition,predicate,semantics,channel,context,guard=string(truth),holds,value=outcome.value,
-                    reads=unique([active.rule.training_event;active.condition.support;get(part,:reads,String[])])))
+                    reads=unique([active.rule.training_event;guard_witnesses(active.condition,terms);get(part,:reads,String[])])))
             end
         end
     end
@@ -710,7 +710,7 @@ relation_condition_key(rule) = semantic_hash([mechanism_key(rule;composing=true)
 function add_condition_support!(knowledge,key,model,ref)
     guard = model.condition
     condition = GuardSearch(guard.atoms,unique([guard.support;ref]),guard.excluded,guard.unresolved,
-        guard.complete,guard.feasible,guard.visited,guard.frontier)
+        guard.complete,guard.feasible,guard.visited,guard.frontier,guard.local_support)
     rule = refine_measurement_scope(model.rule,knowledge.trials)
     knowledge.observed_conditions[key] = ActiveMechanism(rule,condition,model.counterexamples,
         model.unknown,model.meter_scopes)
@@ -729,7 +729,7 @@ function revise_observed_conditions!(knowledge,agenda,proposal,observed,limits)
         direct = role_contrasts(source,trial)
         if !haskey(knowledge.observed_conditions,key) && !(any(r->r.verdict,direct) && any(r->!r.verdict,direct))
             learned = fit_joint_condition(source,knowledge.trials,limits)
-            if (learned.condition.feasible && !isempty(learned.condition.support)) || !isnothing(learned.condition.frontier)
+            if (learned.condition.feasible && (!isempty(learned.condition.support) || !isempty(learned.condition.local_support))) || !isnothing(learned.condition.frontier)
                 knowledge.observed_conditions[key] = learned
                 push!(revisions,(;producer=observed.producer.key,event=observed.event,previous=nothing,
                     version=active_id(learned),support=learned.condition.support,excluded=learned.condition.excluded,

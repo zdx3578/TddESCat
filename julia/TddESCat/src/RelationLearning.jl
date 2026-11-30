@@ -73,8 +73,14 @@ function activate_relation_publications!(knowledge)
     end
     function activate(model)
         g = model.condition
-        condition = GuardSearch(MotionPredicate[rewrite(p) for p in g.atoms],g.support,g.excluded,g.unresolved,
-            g.complete,g.feasible,g.visited)
+        atoms = MotionPredicate[rewrite(p) for p in g.atoms]
+        local_support = Dict{String,Vector{String}}()
+        for (before,after) in zip(guard_alternatives(g.atoms),guard_alternatives(atoms))
+            extra = get(g.local_support,guard_identity(before),String[])
+            isempty(extra) || (local_support[guard_identity(after)] = copy(extra))
+        end
+        condition = GuardSearch(atoms,g.support,g.excluded,g.unresolved,
+            g.complete,g.feasible,g.visited,g.frontier,local_support)
         return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes)
     end
     map!(activate,knowledge.active,knowledge.active)

@@ -172,7 +172,11 @@ mutable struct GuardFrontier
     seen::Set{Tuple}
     solutions::Vector{BitSet}
     deferred::Vector{BitSet}
+    local_frontiers::Dict{Int,GuardFrontier}
 end
+# Older cognitive snapshots have only the common-scope search queue.
+GuardFrontier(digest,cursor,queue,seen,solutions,deferred) =
+    GuardFrontier(digest,cursor,queue,seen,solutions,deferred,Dict{Int,GuardFrontier}())
 
 struct GuardSearch
     atoms::Vector{MotionPredicate}
@@ -183,7 +187,10 @@ struct GuardSearch
     feasible::Bool
     visited::Int
     frontier::Union{Nothing,GuardFrontier}
+    local_support::Dict{String,Vector{String}}
 end
+GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier) =
+    GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,frontier,Dict())
 GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited) =
     GuardSearch(atoms,support,excluded,unresolved,complete,feasible,visited,nothing)
 
@@ -203,6 +210,34 @@ function pack_guards(sets)
     return length(sets)==1 ? only(sets) : MotionPredicate[CompetingGuards(sets)]
 end
 
+guard_identity(terms) = content_hash(JSON.json(sort!(predicate_key.(terms))))
+
+function guard_witnesses(guard, terms)
+    isempty(guard.local_support) && return guard.support
+    return union(guard.support, get(guard.local_support, guard_identity(terms), String[]))
+end
+
+function guard_coverage(ids, positives, alternatives, evaluate; extra=terms -> ())
+    witnesses = Dict{String,Vector{String}}()
+    for terms in alternatives
+        events = String[ids[i] for i in positives if all(p -> evaluate(p,i) == proven, terms)]
+        witnesses[guard_identity(terms)] = sort!(unique!(append!(events, extra(terms))))
+    end
+    common = isempty(witnesses) ? String[] : sort!(reduce(intersect, values(witnesses)))
+    separate = Dict(k => setdiff(v, common) for (k,v) in witnesses if v != common)
+    return (;common, separate)
+end
+
+# Predicate results share the frozen row and role binding only inside this fit.
+# Overlapping local searches reuse those reads without collapsing syntax identities.
+function cached_predicate_values(evaluate)
+    results = IdDict{MotionPredicate,Dict{Int,Truth}}()
+    return function (p, i)
+        rows = get!(Dict{Int,Truth}, results, p)
+        return get!(() -> evaluate(p,i), rows, i)
+    end
+end
+
 function guard_consensus(answers)
     isempty(answers) && return unknown_truth
     v = first(answers)
@@ -214,7 +249,12 @@ function evaluate_predicate(p::CompetingGuards,frame,binding,delta,history,parts
 end
 
 function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, max_work=nothing,
-                       local_scopes=true,frontier=nothing)
+                       local_scopes=true,frontier=nothing,keep_frontier=false)
+    return search_guard_branches(ids,support,broken,pool,cached_predicate_values(evaluate);
+        max_atoms,max_work,local_scopes,frontier,keep_frontier)
+end
+
+function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier)
     positives, negatives = BitSet(support), BitSet(broken)
     allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
     literals = unique(predicate_key,sort(pool;by=predicate_key))
@@ -237,7 +277,7 @@ function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, 
     end
     sort!(clauses;by=c->(length(c),Tuple(c)))
     signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
-        collect.(clauses)]))
+        collect.(unique(clauses))]))
     f = if isnothing(frontier) || frontier.digest != signature
         GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
     else
@@ -269,6 +309,8 @@ function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, 
             # Each selected literal must have a clause only it covers.
             all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group) &&
                 push!(f.solutions,group)
+        elseif isempty(clauses[missing])
+            continue
         elseif !isnothing(max_atoms) && length(group) >= max_atoms
             push!(f.deferred,group)
         else
@@ -284,24 +326,27 @@ function search_guards(ids, support, broken, pool, evaluate; max_atoms=nothing, 
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
         by=v->(length(v),Tuple(v)))
     complete = f.cursor>length(f.queue) && isempty(f.deferred)
-    pending = complete ? nothing : f
     if isempty(minimal) && local_scopes && length(positives)>1 && complete
         partial = GuardSearch[]
         for i in positives
             remaining = isnothing(max_work) ? nothing : max(0,max_work-visited)
-            result = search_guards(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,local_scopes=false)
+            child = get(f.local_frontiers,i,nothing)
+            result = search_guard_branches(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,
+                local_scopes=false,frontier=child,keep_frontier=true)
+            f.local_frontiers[i] = result.frontier
             visited += result.visited
             complete &= result.complete
             result.feasible && push!(partial,result)
-            complete || break
         end
         if !isempty(partial)
             terms = reduce(vcat,(guard_alternatives(result.atoms) for result in partial))
-            covered = [i for i in positives if all(group->all(p->evaluate(p,i)==proven,group),terms)]
-            return GuardSearch(pack_guards(terms),ids[covered],ids[collect(negatives)],
-                ids[collect(setdiff(positives,covered))],complete,true,visited)
+            coverage = guard_coverage(ids,positives,terms,evaluate)
+            return GuardSearch(pack_guards(terms),coverage.common,ids[collect(negatives)],
+                setdiff(ids[collect(positives)],coverage.common),complete,true,visited,
+                complete && !keep_frontier ? nothing : f,coverage.separate)
         end
     end
+    pending = complete && !keep_frontier ? nothing : f
     if isempty(positives) || isempty(minimal)
         return GuardSearch(MotionPredicate[],String[],String[],ids[collect(negatives)],complete,false,visited,pending)
     end
@@ -343,7 +388,7 @@ function fit_motion_claim(definition, action, template, parameter, samples; max_
             rows[i].previous_actions,components[i],rows[i].previous_transients)
         result = search_guards(ids, S, B, generated.pool, evaluate; max_atoms=max_guard_atoms, max_work=max_guard_work)
         guard = GuardSearch(result.atoms, result.support, result.excluded, result.unresolved,
-            generated.complete && result.complete, result.feasible, result.visited,result.frontier)
+            generated.complete && result.complete, result.feasible, result.visited,result.frontier,result.local_support)
     end
     material = [definition, action, template, parameter.value, parameter.syntax,
         parameter.reads, predicate_record.(guard.atoms), guard.feasible, guard.complete]
