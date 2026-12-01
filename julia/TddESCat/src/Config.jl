@@ -116,8 +116,10 @@ function load_run_config(path::AbstractString)
     exec = require_keys(data["execution"], ("max_public_commands", "one_inflight_per_guid",
         "post_retry", "redirect", "memory_enforcement");
         optional=("solver_memory_bytes", "learning_memory_bytes", "solver_heap_hint_bytes",
-            "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds"), at="execution")
+            "frozen_evaluation", "max_ordinary_actions","compute_shutdown_grace_seconds","required_cognition_seconds"), at="execution")
     seconds(get(exec,"compute_shutdown_grace_seconds",2)) || throw(ArgumentError("Invalid compute shutdown grace"))
+    haskey(exec,"required_cognition_seconds") && !seconds(exec["required_cognition_seconds"]) &&
+        throw(ArgumentError("Invalid required cognition deadline"))
     check_values(exec, ("max_public_commands",),
         value -> value == "unlimited" || positive_integer(value), "execution")
     exec["one_inflight_per_guid"] === true && exec["post_retry"] === false &&

@@ -1,8 +1,91 @@
 mutable struct InterventionClosure
     source_index::Dict{String,String}
     verdicts::Dict{String,NamedTuple}
+    unfinished::Dict{String,NamedTuple}
 end
-InterventionClosure() = InterventionClosure(Dict(),Dict())
+InterventionClosure() = InterventionClosure(Dict(),Dict(),Dict())
+
+struct RequiredCognitionTimeout <: Exception
+    event::String
+    elapsed_seconds::Float64
+    limit_seconds::Float64
+end
+
+function Base.showerror(io::IO,error::RequiredCognitionTimeout)
+    print(io,"Required cognition deadline reached for ",error.event," (",error.elapsed_seconds,
+        " seconds measured, ",error.limit_seconds," seconds allowed)")
+end
+
+function intervention_work_status(work)
+    isnothing(work.failure) && return "O"
+    return get(work.failure,:reason,nothing)=="required_cognition_deadline" ? "T" : "F"
+end
+
+const RAW_INTERVENTION_SOURCES = (:base,:frontier,:experiment)
+const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopted_proofs",
+    "circuit_prediction","history_prediction","state_definition","mechanism_version","public_relation_task",
+    "program","policy","learned_policy","relation_policy","projection","intervention",
+    "spatial_experiment","factor_role_proof","resource_constraint_proof")
+
+function independent_action_scope(entry,closure,decision,receipt,choice,contracts)
+    isempty(closure.unfinished) && return nothing
+    all(w->w.stage==:event_fit && intervention_work_status(w)=="T",values(closure.unfinished)) || return nothing
+    choice.control && return nothing
+    choice.source in RAW_INTERVENTION_SOURCES && all(c->c.source in RAW_INTERVENTION_SOURCES && isempty(c.queries),contracts) ||
+        return nothing
+    unread(k) = let value=get(decision,k,nothing)
+        isnothing(value) || value isa Union{Tuple,NamedTuple,AbstractDict,AbstractVector,AbstractString} && isempty(value)
+    end
+    all(unread,COGNITIVE_DISPATCH_READS) || return nothing
+    before=entry.event["event_id"]
+    receipt.read_events==[before] && choice.action["id"] in entry.observation.available_actions || return nothing
+    return (;before,decision=receipt.decision_sha256,unfinished=sort!(collect(keys(closure.unfinished))),
+        source=choice.source,action=choice.action,reads=[(;event=before,kind="public_legal_actions_and_binding")])
+end
+
+function verify_intervention_work_origin(store,work,manifest)
+    roots=manifest["cognitive_progress"]["open"]
+    root=roots[work.event]
+    root["before"]==work.before && root["response"]==work.response &&
+        root["stage"]==String(work.stage) && root["decision"]==work.ticket.decision_sha256 ||
+        error("Continuation lost its original work identity")
+    dispatch=parse_json(String(read_blob(store,root["dispatch"])))
+    prior=read_json(store_path(store,"events",work.before * ".json"))
+    dispatch["changes"]["phase"]=="dispatch" && dispatch["event"]==work.before &&
+        dispatch["response"]==prior["response_blob"] && dispatch["build"]==manifest["build"] ||
+        error("Continuation does not match the original frozen epoch")
+    verify_cognitive_decision(store,work.ticket)
+    return nothing
+end
+
+function resume_closed_source_fits!(store,entry,state,commit;except=nothing)
+    closure=state.intervention_closure
+    refs=filter(!=(except),collect(keys(closure.unfinished)))
+    isempty(refs) && return String[]
+    pointer=read_json(store_path(store,"learning","cognitive-current.json"))
+    manifest=parse_json(String(read_blob(store,pointer["manifest"])))
+    roots=manifest["cognitive_progress"]["open"]
+    sort!(refs;by=ref->roots[ref]["sequence"])
+    for ref in refs
+        work=closure.unfinished[ref]
+        work.stage==:event_fit || error("Cannot move a still unverified receipt into delayed event fitting")
+        verify_intervention_work_origin(store,work,manifest)
+        event=read_json(store_path(store,"events",ref * ".json"))
+        event["before_ref"]==work.before && event["response_blob"]==work.response ||
+            error("Delayed fitting moved to a different public receipt")
+        try
+            adjudicate_intervention!(store,state,event,work)
+        catch ex
+            ex isa InterruptException && rethrow()
+            failure = (;owner="event_fit",error=sprint(showerror,ex))
+            closure.unfinished[ref]=merge(work,(;failure))
+            commit(entry,state,nothing)
+            rethrow()
+        end
+        commit(entry,state,nothing)
+    end
+    return refs
+end
 
 function minimum_pattern_identity(action,source)
     windows = [Dict(k=>w[k] for k in ("alignment","before_size","after_size","edits"))
@@ -58,8 +141,26 @@ function confirmed_control_outputs(check,decision)
     program = get(check,"program",nothing)
     if arbitration["source"]=="program"
         !isnothing(program) && get(program,"feedback",nothing) in ("advance","completed") || return String[]
+    elseif arbitration["source"]=="public_goal"
+        goal=get(something(get(check,"policy",nothing),Dict()),"public_goal_feedback",nothing)
+        !isnothing(goal) && goal["query_status"] in ("preparation_observed","public_goal_observed") || return String[]
     end
     return sort!(required)
+end
+
+function record_minimum_pattern!(store,state,event,work)
+    ref=event["event_id"]
+    source=read_json(store_path(store,"grounding",ref * ".json"))["source_semantics"]
+    signature=minimum_pattern_identity(event["action"],source)
+    readable=any(w->w["alignment"]=="aligned",source["windows"]) || source["public_before"]!=source["public_after"]
+    pattern=state.knowledge.observations[ref].pattern
+    !isnothing(pattern) && pattern.event==source["event"]==ref ||
+        error("Source relation was not retained in the original observation owner")
+    index=state.intervention_closure.source_index
+    prior=get(index,signature,nothing)
+    learned=!work.frozen && readable && isnothing(prior)
+    learned && (index[signature]=ref)
+    return (;signature,readable,learned,prior,consumer="receipt_pixel_query")
 end
 
 function adjudicate_intervention!(store,state,event,work)
@@ -73,23 +174,14 @@ function adjudicate_intervention!(store,state,event,work)
     check["event_ref"]==ref && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
     roots = check_receipt_contracts(check,decision,event)
-    grounding = read_json(store_path(store,"grounding",ref * ".json"))
-    source = grounding["source_semantics"]
-    signature = minimum_pattern_identity(event["action"],source)
-    readable = any(w->w["alignment"]=="aligned",source["windows"]) || source["public_before"]!=source["public_after"]
-    pattern = state.knowledge.observations[ref].pattern
-    !isnothing(pattern) && pattern.event==source["event"]==ref ||
-        error("Source relation was not retained in the original observation owner")
-    prior = get(closure.source_index,signature,nothing)
-    learned = !work.frozen && readable && isnothing(prior)
     control = confirmed_control_outputs(check,decision)
-    verdict = !isempty(control) ? "R" : learned ? "L" : "F"
+    verdict = !isempty(control) ? "R" : work.source.learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
-        source=(;signature,readable,learned,prior,consumer="receipt_pixel_query"),
+        work.source,
         control,roots,frozen=work.frozen,decision=work.ticket.decision_sha256,
         check=write_blob(store,check_bytes))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
-    learned && (closure.source_index[signature]=ref)
+    delete!(closure.unfinished,ref)
     return proof
 end

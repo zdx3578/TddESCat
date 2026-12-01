@@ -240,6 +240,28 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
     raise TimeoutError("No safe confirmed public prefix before the wall-clock deadline")
 
 
+def interrupted_by_deadline(case,proc,deadline,ordinary):
+    require(proc.wait(timeout=max(1,deadline-monotonic()))==1,"Required cognition did not stop on its deadline")
+    public=case/"public"
+    watermark=load(public/"learning/cognitive-current.json")["manifest"]
+    manifest=stored(public,watermark)
+    progress=live_cognitive_progress(public)
+    event=progress["confirmed"]
+    require(event in progress["open"],"The process stopped before recording the required timeout")
+    work=progress["open"][event]
+    report=work["failure"]
+    require(manifest["changes"]["phase"]=="cognitive_timeout" and work["status"]=="T"
+            and 0<report["limit_seconds"]<=report["elapsed_seconds"]
+            and progress["counts"]["N"]==ordinary and progress["counts"]["T"]>=1
+            and progress["counts"]["O"]==0 and choose_prefix(public,ordinary) is None,
+            "Measured deadline did not retain the original unfinished fit")
+    cut={"supervisor":proc.pid,"watermark":event,"cognitive_event":manifest["event"],
+         "cognitive_manifest":watermark,"cognitive_phase":"cognitive_timeout","deadline":report,
+         "unfinished":[event,*[r for r in sorted(progress["open"],key=lambda r:progress["open"][r]["sequence"]) if r!=event]],
+         "commands":{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (public/"commands").glob("*.json")}}
+    write_json(case/"grade/interruption.json",cut)
+
+
 def verify(case,actions):
     public,grade=case/"public",case/"grade"
     cut=load(grade/"interruption.json")
@@ -252,10 +274,28 @@ def verify(case,actions):
     require(all(hashlib.sha256((public/"commands"/n).read_bytes()).hexdigest()==h for n,h in cut["commands"].items()),
             "A command preceding the interruption changed")
     audit=audit_game(public,case.name)
+    if cut.get("cognitive_phase")=="cognitive_timeout" and actions==before["plays"][0]["actions"]:
+        recovery=load(public/"learning/cognitive-recovery.json")
+        counts=audit["cognitive_closure"]["counts"]
+        supervision=load(public/"supervision.json")
+        commands=[load(p) for p in sorted((public/"commands").glob("*.json"))]
+        posts=re.findall(r'"POST ([^ ]+) HTTP/[0-9.]+" 200 ',(grade/"environment.log").read_text())
+        require(recovery["watermark"]==cut["watermark"]
+                and recovery["continued_interventions"]==cut.get("unfinished",[cut["watermark"]])
+                and not recovery["reprocessed"] and counts["T"]==counts["O"]==0 and counts["N"]==actions
+                and audit["ordinary_actions"]==actions and posts==[c["path"] for c in commands]
+                and supervision["launch_mode"]=="online_resume" and supervision["code"]==0,
+                "Timeout recovery did not close the original event without another action")
+        result={"game":case.name,"execution_mode":"native_host","interruption":cut,"before":before,"after":after,
+                "verified_resume":recovery,"cognitive_counts":counts,"server_posts":posts,"ordinary_actions":actions}
+        write_json(grade/"audit.json",audit)
+        write_json(case.parent/"verification.json",result)
+        print(json.dumps(result,ensure_ascii=False),flush=True)
+        return
     restored,=audit["resumed_ledgers"]
     require(restored["watermark"]==cut["watermark"] and restored["original_manifest"]==cut["cognitive_manifest"],
             "The new solver did not recover the interrupted source")
-    if cut.get("cognitive_phase") in ("source_semantics","event_fit"):
+    if cut.get("cognitive_phase") in ("source_semantics","event_fit","cognitive_timeout"):
         require(restored["continued_interventions"]==[cut["watermark"]] and not restored["reprocessed"],
                 "The original ingested event did not continue without reprocessing")
         require(audit["source_semantics"]["events"]==len(audit["event_ids"]),
@@ -296,7 +336,8 @@ def run(args):
     runtime=runtime_paths(ROOT)
     require(host_policy(runtime)["mode"]=="current_user","This diagnostic uses the current native host user")
     suite=read_task(ROOT/"config/acceptance/arc_public25.toml")
-    require(args.game in suite["game_ids"] and 1<=args.interrupt_after<args.actions,"Invalid bounded original-game test")
+    last=args.actions if args.phase=="cognitive_timeout" else args.actions-1
+    require(args.game in suite["game_ids"] and 1<=args.interrupt_after<=last,"Invalid bounded original-game test")
     bundle=args.bundle.resolve()
     games=bundle/"environment_files"
     pin=source_manifest(bundle/"offline_public_games_manifest.json",games,suite["game_ids"])
@@ -308,6 +349,9 @@ def run(args):
         require(tomllib.loads((case/"agent.toml").read_text())["execution"]["memory_enforcement"]=="native_process",
                 "Expected native process memory enforcement")
         profile=(case/"agent.toml").read_text().replace("[execution]",f"[execution]\nmax_ordinary_actions = {args.actions}")
+        if args.phase=="cognitive_timeout":
+            require(args.cognition_seconds is not None and args.cognition_seconds>0,"Specify the measured cognition deadline")
+            profile=profile.replace("[execution]",f"[execution]\nrequired_cognition_seconds = {args.cognition_seconds}")
         profile=re.sub(r"(?m)^base_url\s*=.*$",f"base_url = {json.dumps(url)}",profile)
         (public/"agent.toml").write_text(profile)
         original=pin["games"][args.game]
@@ -319,8 +363,11 @@ def run(args):
         validate_public_access(access,root=ROOT,runtime=runtime,public=public)
         deadline=monotonic()+args.timeout
         with supervisor(case,pid) as fresh:
-            interrupt_after_receipt(case,fresh,Path(runtime["julia"]["executable"]),args.interrupt_after,deadline,args.phase)
-            require(fresh.wait(timeout=60) in (137,-signal.SIGKILL),"Fresh solver did not report the requested interrupt")
+            if args.phase=="cognitive_timeout":
+                interrupted_by_deadline(case,fresh,deadline,args.interrupt_after)
+            else:
+                interrupt_after_receipt(case,fresh,Path(runtime["julia"]["executable"]),args.interrupt_after,deadline,args.phase)
+                require(fresh.wait(timeout=60) in (137,-signal.SIGKILL),"Fresh solver did not report the requested interrupt")
         score(public,url,grade/"scorecard-at-interruption.json")
         with supervisor(case,pid,resume=True) as successor:
             exit_code=successor.wait(timeout=max(1,deadline-monotonic()))
@@ -335,7 +382,8 @@ if __name__=="__main__":
     parser.add_argument("--game",default="wa30-ee6fef47")
     parser.add_argument("--actions",type=int,default=6)
     parser.add_argument("--interrupt-after",type=int,default=2)
-    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit"),default="confirmed_tail")
+    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit","cognitive_timeout"),default="confirmed_tail")
+    parser.add_argument("--cognition-seconds",type=float)
     parser.add_argument("--audit-existing",action="store_true",help="read an actual prior live case without dispatching commands")
     parser.add_argument("--timeout",type=int,default=1800)
     run(parser.parse_args())

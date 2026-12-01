@@ -1,0 +1,50 @@
+using Test, TddESCat
+const V15Progress = TddESCat
+
+@testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
+    closure=V15Progress.InterventionClosure()
+    state=(;intervention_closure=closure)
+    receipt(ref,before,sequence,id)=Dict("event_id"=>ref,"before_ref"=>before,
+        "sequence"=>sequence,"response_blob"=>"receipt-"*ref,"action"=>Dict("id"=>id))
+    reset=receipt("reset",nothing,2,0)
+    first=receipt("first","reset",3,1)
+    second=receipt("second","first",4,2)
+    as_wire(p)=V15Progress.parse_json(V15Progress.JSON.json(p))
+    epoch(event,phase,progress)=Dict("event"=>event["event_id"],"changes"=>Dict("phase"=>phase),
+        "cognitive_progress"=>as_wire(progress))
+    commit(event,phase,previous,work=nothing;ticket=nothing)=
+        V15Progress.cognitive_progress(event,phase,previous,"parent",(;state,ticket),work)
+    expected(event,stage,failure=nothing)=(;stage,event=event["event_id"],before=event["before_ref"],
+        response=event["response_blob"],ticket=(;decision_sha256="decision-"*event["event_id"]),failure)
+    ready=commit(reset,"settled",nothing)
+    dispatch=commit(reset,"dispatch",epoch(reset,"settled",ready);ticket=(;))
+    first_work=expected(first,:source_semantics)
+    closure.unfinished["first"]=first_work
+    initial=commit(first,"source_semantics",epoch(reset,"dispatch",dispatch),first_work)
+    @test initial.counts["N"]==initial.counts["O"]==1
+    failure=(;reason="required_cognition_deadline",elapsed_seconds=3.0,limit_seconds=1.0)
+    timeout=expected(first,:event_fit,failure)
+    closure.unfinished["first"]=timeout
+    paused=commit(first,"cognitive_timeout",epoch(first,"source_semantics",initial),timeout)
+    @test paused.completed=="reset" && paused.counts["T"]==1
+    @test_throws ErrorException commit(first,"dispatch",epoch(first,"cognitive_timeout",paused);ticket=(;decision_sha256="next"))
+    proof=(;before="first",unfinished=["first"],decision="next")
+    allowed=commit(first,"dispatch",epoch(first,"cognitive_timeout",paused);
+        ticket=(;decision_sha256="next",cognitive_independence=proof))
+    second_work=expected(second,:source_semantics)
+    closure.unfinished["second"]=second_work
+    both=commit(second,"source_semantics",epoch(first,"dispatch",allowed),second_work)
+    @test both.counts["N"]==2 && both.counts["T"]==both.counts["O"]==1
+    @test Set(keys(both.open))==Set(["first","second"])
+    delete!(closure.unfinished,"second")
+    closure.verdicts["second"]=(;verdict="L",proof="second-adjudication")
+    newer=commit(second,"settled",epoch(second,"source_semantics",both))
+    @test newer.confirmed=="second" && newer.completed=="reset"
+    @test newer.counts["N"]==2 && newer.counts["L"]==newer.counts["T"]==1
+    delete!(closure.unfinished,"first")
+    closure.verdicts["first"]=(;verdict="F",proof="first-adjudication")
+    closed=commit(second,"settled",epoch(second,"settled",newer))
+    @test closed.completed=="second" && isempty(closed.open)
+    @test closed.counts==Dict("N"=>2,"F"=>1,"L"=>1,"R"=>0,"T"=>0,"O"=>0)
+    @test only(closed.closed).event=="first"
+end

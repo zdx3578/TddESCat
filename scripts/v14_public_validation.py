@@ -1166,19 +1166,28 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                        descriptor_sha256=source_descriptors[e["event_id"]]) for e,_ in before]
         reprocessed=[e["event_id"] for e,_ in before[prior_index+1:]]
         phase = earlier.get("changes", {}).get("phase")
-        continued = [watermark] if phase in ("source_semantics","event_fit","cognitive_failure") else []
+        continued = [watermark] if phase in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout") else []
         source = earlier.get("source_watermarks")
         progress = earlier.get("cognitive_progress")
         if continued and progress is not None:
-            work = progress["open"][watermark]
+            main=earlier["event"]
+            work = progress["open"][main]
             dispatch = blob(work["dispatch"])
-            if (progress["confirmed"]!=watermark or progress["completed"]!=cut["before_ref"]
+            status={"cognitive_failure":"F","cognitive_timeout":"T"}.get(phase,"O")
+            if (progress["confirmed"]!=watermark or progress["completed"] is None
                     or work["before"]!=cut["before_ref"] or work["response"]!=cut["response_blob"]
-                    or work["status"]!=("F" if phase=="cognitive_failure" else "O")
-                    or phase!="cognitive_failure" and work["stage"]!=phase
+                    or work["status"]!=status or status=="O" and work["stage"]!=phase
                     or dispatch["changes"]["phase"]!="dispatch" or dispatch["event"]!=cut["before_ref"]
                     or dispatch["build"]!=earlier["build"]):
                 raise ValueError("Resumed event fit detached from its original frozen work")
+            if status=="T":
+                deadline=work["failure"]
+                parent=blob(earlier["parent"])
+                if (work["stage"]!="event_fit" or deadline["reason"]!="required_cognition_deadline"
+                        or deadline["owner"]!="event_fit" or not 0<deadline["limit_seconds"]<=deadline["elapsed_seconds"]
+                        or parent["event"]!=watermark or parent["changes"]["phase"]!="event_fit"
+                        or progress["counts"]["T"]<1 or source["completed"]!=watermark):
+                    raise ValueError("Timeout lacks measured unfinished necessary work")
         elif continued and source is not None:
             work = source["continuation"]
             dispatch = blob(work["dispatch"])
@@ -1190,10 +1199,18 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                     or dispatch["response"]!=before[prior_index-1][0]["response_blob"]
                     or dispatch["build"]!=earlier["build"]):
                 raise ValueError("Resumed source work is detached from its original dispatch")
+        if progress is not None:
+            delayed=sorted(((ref,w) for ref,w in progress["open"].items() if ref not in continued),
+                           key=lambda pair:pair[1]["sequence"])
+            for ref,work in delayed:
+                if work["stage"]!="event_fit" or work["status"] not in ("T","F"):
+                    raise ValueError("Resumed an older source without a committed fit root")
+                continued.append(ref)
         if (not committed or original[:len(committed)]!=committed or len(original)-len(committed) not in (0,1)
                 or reprocessed!=receipt["reprocessed"] or len(reprocessed)>1 or
                 continued!=receipt.get("continued_interventions",[]) or
-                (continued and (reprocessed or earlier["event"]!=watermark)) or
+                (phase in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout")
+                 and (reprocessed or earlier["event"]!=watermark)) or
                 not any(t["kind"] in ("action","reset") and t["completion"]=="confirmed" and
                         t["command_id"]==first["command"] for t in opens)):
             raise ValueError("Pre-interruption receipts or exactly-once tail settlement changed")
@@ -1205,30 +1222,64 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
     return result
 
 
-def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts):
+def checked_independent_dispatch(public,dispatch,decision,raw_decision):
+    p=dispatch["cognitive_progress"]
+    if p["completed"]==dispatch["event"]:
+        return
+    independent=p.get("independent")
+    choice=decision["task_arbitration"]["choice"]
+    before=dispatch["event"]
+    sources=("base","frontier","experiment")
+    reads=("effect_declarations","definition_refs","adopted_proofs","circuit_prediction","history_prediction",
+           "state_definition","mechanism_version","public_relation_task","program","policy","learned_policy",
+           "relation_policy","projection","intervention","spatial_experiment","factor_role_proof","resource_constraint_proof")
+    if (not independent or independent["before"]!=before
+            or independent["decision"]!=hashlib.sha256(raw_decision).hexdigest()
+            or independent["unfinished"]!=sorted(p["open"])
+            or independent["reads"]!=[{"event":before,"kind":"public_legal_actions_and_binding"}]
+            or independent["source"]!=choice["source"] or independent["action"]!=decision["action"]
+            or choice["control"] is not False or choice["source"] not in sources or any(decision.get(k) for k in reads)
+            or any(c["source"] not in sources or c["queries"] for c in decision["question_contracts"])):
+        raise ValueError("A later action read an unfinished intervention's required cognitive work")
+    prediction=json.loads((public/"predictions"/(decision["command_id"]+".json")).read_bytes())
+    if prediction["event_reads"]!=[before]:
+        raise ValueError("Independent experiment used other cognitive evidence")
+    deadline=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
+    for work in p["open"].values():
+        expiration=work["failure"]
+        if (work["status"]!="T" or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
+                or expiration["reason"]!="required_cognition_deadline"
+                or expiration["limit_seconds"]!=deadline
+                or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
+            raise ValueError("Independent action did not isolate a measured timeout scope")
+
+
+def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
-    latest=progress["latest"]
-    if not latest or latest["event"]!=ref or progress["open"] or progress["completed"]!=ref or progress["confirmed"]!=ref:
+    closed=progress.get("closed")
+    latest=progress["latest"] if closed is None else next((c for c in closed if c["event"]==ref),None)
+    if not latest or latest["event"]!=ref or ref in progress["open"] or progress["confirmed"]!=manifest["event"]:
         raise ValueError("Settled intervention lacks its necessary completion certificate")
     proof=json.loads(public_blob(public,latest["proof"]))
     command=event["command_ref"]+".json"
     raw_check=(public/"checks"/command).read_bytes()
     raw_decision=(public/"decisions"/command).read_bytes()
     dispatch=json.loads(public_blob(public,latest["dispatch"]))
-    parent=manifest
-    while parent["changes"]["phase"]=="settled" and parent["event"]==ref:
+    parent=json.loads(public_blob(public,manifest["parent"]))
+    while parent["sequence"]>=event["sequence"] and (parent["event"]!=ref or parent["changes"]["phase"]!="event_fit"):
         parent=json.loads(public_blob(public,parent["parent"]))
     if (proof["event"]!=ref or proof["stage"]!="event_fit" or proof["necessary_complete"] is not True
             or proof["verdict"]!=latest["verdict"] or public_blob(public,proof["check"])!=raw_check
             or hashlib.sha256(raw_decision).hexdigest()!=proof["decision"] or dispatch["event"]!=event["before_ref"]
-            or dispatch["changes"]["phase"]!="dispatch" or dispatch["cognitive_progress"]["completed"]!=event["before_ref"]
+            or dispatch["changes"]["phase"]!="dispatch"
             or dispatch["build"]!=manifest["build"]
-            or parent["event"]!=ref or parent["changes"]["phase"] not in ("event_fit","cognitive_failure")
+            or parent["event"]!=ref or parent["changes"]["phase"]!="event_fit"
             or parent["cognitive_progress"]["open"][ref]["dispatch"]!=latest["dispatch"]
             or parent["cognitive_progress"]["open"][ref]["decision"]!=proof["decision"]
             or parent["cognitive_progress"]["open"][ref]["stage"]!="event_fit"):
         raise ValueError("Event completion does not follow its original receipt fit and dispatch")
+    checked_independent_dispatch(public,dispatch,decision,raw_decision)
     declared=sorted(q["query_ref"] for q in decision.get("effect_declarations",()))
     served=sorted(q["question"] for q in decision["question_contracts"])
     questions=check["question_settlement"]["questions"]
@@ -1256,12 +1307,19 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     control=adopted if chosen.get("control") is True and set(adopted)<=measured else []
     if chosen.get("source")=="program" and (check.get("program") or {}).get("feedback") not in ("advance","completed"):
         control=[]
+    if closed is not None and chosen.get("source")=="public_goal":
+        goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
+        if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
+            control=[]
     verdict="R" if control else "L" if learned else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
     counts[verdict]+=1
-    if dict(counts)!=progress["counts"]:
+    reported=progress["counts"]
+    if (reported["N"]!=ordinal.get(manifest["sequence"]) or reported["N"]!=sum(reported[k] for k in ("L","R","T","F","O"))
+            or any(reported[s]!=sum(w["status"]==s for w in progress["open"].values()) for s in ("O","T"))
+            or (not progress["open"] and manifest["event"]==ref and dict(counts)!=reported)):
         raise ValueError("Cognitive verdict totals omit or repeat a confirmed intervention")
     independent={q["ref"] for q in verified_ports if q["adopted"] and q["status"]=="supported"}
     return {"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending}
@@ -1379,6 +1437,13 @@ def audit_game(public, game):
     closure_tracked = tracks_cognitive_closure(public)
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
+    ordinal = {}
+    if closure_tracked:
+        ordinary = 0
+        for path in paths:
+            e=json.loads(path.read_bytes())
+            ordinary+=bool(e["action"]["id"])
+            ordinal[e["sequence"]]=ordinary
 
     @lru_cache(maxsize=32)
     def receipt(ref):
@@ -1506,9 +1571,11 @@ def audit_game(public, game):
                         unverified_questions.append(dict(event=ref,question=question["question"],source=question["source"]))
             facts = facts + endpoints
             if closure_tracked:
-                manifest=json.loads(public_blob(public,epoch["manifest"]))
+                marker=public/"learning/cognitive-journal"/(ref+"-adjudication.json")
+                proof_epoch=json.loads(marker.read_bytes()) if marker.is_file() else epoch
+                manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
-                    decision,check,facts,closure_sources,closure_counts))
+                    decision,check,facts,closure_sources,closure_counts,ordinal))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:
@@ -1547,6 +1614,10 @@ def audit_game(public, game):
         row.pop("prefix_frame")
     p46 = bool(obligations) and len(ledger_events) == len(obligations) and not unverified_questions
     if closure_tracked:
+        final_manifest=json.loads(public_blob(public,epoch["manifest"]))
+        if (final_manifest["cognitive_progress"]["open"] or final_manifest["cognitive_progress"]["completed"]!=transitions[-1]
+                or final_manifest["cognitive_progress"]["counts"]!=dict(closure_counts)):
+            raise ValueError("Final required-work prefix omitted or repeated a confirmed intervention")
         p46 = p46 and closure_counts["N"]==len(obligations) and all(
             row["verdict"] in ("L","R") and row["independent"] for row in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)

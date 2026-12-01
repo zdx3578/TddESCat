@@ -452,8 +452,9 @@ function cognitive_progress(event,phase,previous,parent,run,work)
     prior = isnothing(previous) ? nothing : get(previous,"cognitive_progress",nothing)
     pending = isnothing(prior) ? Dict{String,Any}() : Dict{String,Any}(prior["open"])
     totals = Dict(k=>(isnothing(prior) ? 0 : prior["counts"][k]) for k in ("N","L","R","T","F","O"))
-    completed = isnothing(prior) ? nothing : prior["completed"]
     settled = isnothing(prior) ? nothing : prior["latest"]
+    closed = NamedTuple[]
+    closure = run.state.intervention_closure
     ref = event["event_id"]
     if !isnothing(work)
         prior_work = get(pending,ref,nothing)
@@ -462,30 +463,46 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 error("Cognitive work has no original dispatch")
             totals["N"] += 1
             dispatch = parent
-        else
-            totals[prior_work["status"]] -= 1
-            dispatch = prior_work["dispatch"]
+            pending[ref] = Dict("before"=>work.before,"response"=>work.response,"sequence"=>event["sequence"],
+                "dispatch"=>dispatch,"decision"=>work.ticket.decision_sha256,"status"=>nothing)
         end
-        status = isnothing(work.failure) ? "O" : "F"
-        totals[status] += 1
-        pending[ref] = Dict("stage"=>String(work.stage),"before"=>work.before,"response"=>work.response,
-            "dispatch"=>dispatch,"decision"=>work.ticket.decision_sha256,"status"=>status,"failure"=>work.failure)
-    elseif haskey(pending,ref)
-        phase=="settled" || error("Confirmed work cannot be replaced by a dispatch ticket")
-        certificate = run.state.intervention_closure.verdicts[ref]
-        prior_work = pop!(pending,ref)
-        totals[prior_work["status"]] -= 1
-        totals[certificate.verdict] += 1
-        settled = (;event=ref,certificate...,dispatch=prior_work["dispatch"])
     elseif phase=="settled" && event["action"]["id"]!=0
         !isnothing(prior) && prior["confirmed"]==ref ||
             error("Ordinary cognition cannot close an unregistered intervention")
     end
-    phase=="dispatch" && !isempty(pending) && error("Dispatch would read unfinished intervention work")
+    for key in sort!(collect(keys(pending));by=k->pending[k]["sequence"])
+        root=pending[key]
+        status=root["status"]
+        isnothing(status) || (totals[status]-=1)
+        if haskey(closure.verdicts,key)
+            certificate=closure.verdicts[key]
+            totals[certificate.verdict]+=1
+            settled=(;event=key,certificate...,dispatch=root["dispatch"])
+            push!(closed,settled)
+            delete!(pending,key)
+        else
+            next=closure.unfinished[key]
+            next.before==root["before"] && next.response==root["response"] &&
+                next.ticket.decision_sha256==root["decision"] || error("An unfinished intervention changed its original reads")
+            status=intervention_work_status(next)
+            root=merge(root,Dict("stage"=>String(next.stage),"status"=>status,"failure"=>next.failure))
+            pending[key]=root
+            totals[status]+=1
+        end
+    end
+    Set(keys(pending))==Set(keys(closure.unfinished)) || error("Checkpoint lost a required work root")
+    if phase=="dispatch" && !isempty(pending)
+        independent=get(run.ticket,:cognitive_independence,nothing)
+        !isnothing(independent) && independent.before==ref && independent.decision==run.ticket.decision_sha256 &&
+            independent.unfinished==sort!(collect(keys(pending))) &&
+            all(r->r["stage"]=="event_fit" && r["status"]=="T",values(pending)) ||
+            error("Dispatch would read unfinished intervention work")
+    end
     totals["N"]==sum(totals[k] for k in ("L","R","T","F","O")) && all(>=(0),values(totals)) ||
         error("Cognitive verdicts lost a confirmed intervention")
-    isempty(pending) && (completed=ref)
-    return (;confirmed=ref,completed,counts=totals,open=pending,latest=settled)
+    completed=isempty(pending) ? ref : argmin(r->r["sequence"],values(pending))["before"]
+    return (;confirmed=ref,completed,counts=totals,open=pending,latest=settled,closed,
+        independent=phase=="dispatch" ? get(run.ticket,:cognitive_independence,nothing) : nothing)
 end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
@@ -527,10 +544,11 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
                     work.before==event["before_ref"] && work.response==event["response_blob"] ||
                     error("An ingested intervention must own the current confirmed receipt")
             end
-            phase = !isnothing(work) ? (isnothing(work.failure) ? String(work.stage) : "cognitive_failure") :
+            phase = !isnothing(work) ? (isnothing(work.failure) ? String(work.stage) :
+                get(work.failure,:reason,nothing)=="required_cognition_deadline" ? "cognitive_timeout" : "cognitive_failure") :
                 pending ? "dispatch" : "settled"
             tracked = haskey(owners,:run) && get(owners.run,:track_source_prefix,false)
-            sources = !tracked ? nothing : phase=="cognitive_failure" ? previous["source_watermarks"] :
+            sources = !tracked ? nothing : phase in ("cognitive_failure","cognitive_timeout") ? previous["source_watermarks"] :
                 source_watermarks!(store,event,phase,previous,parent)
             progress = haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) ?
                 cognitive_progress(event,phase,previous,parent,owners.run,work) : nothing
@@ -560,6 +578,11 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             timing=(;total_before_publication_ns=Int(time_ns()-started),stages_ns=copy(metrics))
             cognitive_duration(metrics,"publish_and_sync_ns") do
                 atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),(;ref...,timing))
+                if !isnothing(progress)
+                    for c in progress.closed
+                        atomic_json(joinpath(base,"cognitive-journal",c.event * "-adjudication.json"),ref)
+                    end
+                end
                 atomic_json(current,ref)
             end
             epoch.parent=digest
@@ -649,18 +672,12 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
         status = restore_response_artifacts!(responses,store,state.relations,worker;refs=saved.manifest["response_refs"])
         if !isnothing(work)
             isnothing(ticket) && isempty(saved.remaining) &&
-                saved.manifest["changes"]["phase"] in ("source_semantics","event_fit","cognitive_failure") ||
+                saved.manifest["changes"]["phase"] in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout") ||
                 error("Unfinished intervention precedes an unexpected dispatch")
             before = only(s for s in sources if s.event["event_id"]==work.before)
-            root = saved.manifest["cognitive_progress"]["open"][work.event]
-            root["before"]==work.before && root["response"]==work.response &&
-                root["stage"]==String(work.stage) && root["decision"]==work.ticket.decision_sha256 ||
-                error("Continuation lost its original work identity")
-            dispatch = parse_json(String(read_blob(store,root["dispatch"])))
-            dispatch["changes"]["phase"]=="dispatch" && dispatch["event"]==work.before &&
-                dispatch["response"]==before.event["response_blob"] && dispatch["build"]==saved.manifest["build"] ||
-                error("Continuation does not match the original frozen epoch")
-            resume_intervention_semantics!(store,before,entry,state,work;commit)
+            verify_intervention_work_origin(store,work,saved.manifest)
+            resume_intervention_semantics!(store,before,entry,state,work;commit,
+                limit=get(config.execution,"required_cognition_seconds",nothing))
             push!(continued_interventions,work.event)
         end
         for resulting in saved.remaining
@@ -688,6 +705,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
             entry = resulting
             push!(reprocessed,event["event_id"])
         end
+        append!(continued_interventions,filter(ref->ref ∉ reprocessed,resume_closed_source_fits!(store,entry,state,commit)))
         if !isnothing(worker)
             collect_response_model!(responses,store,state.relations)
             collect_history_model!(responses,store,state.relations)

@@ -2173,7 +2173,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         spatial_origin,consumed_depth)
 end
 
-function resume_intervention_semantics!(store,before,resulting,state,work;commit)
+function save_intervention_work!(entry,state,work,commit)
+    state.intervention_closure.unfinished[work.event]=work
+    commit(entry,state,work)
+end
+
+function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing,defer=false)
     event = resulting.event
     work.stage in (:source_semantics,:event_fit) &&
         work.event == event["event_id"] == state.knowledge.receipt.event &&
@@ -2185,9 +2190,18 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
     if work.stage==:source_semantics
-        complete_intervention_stage!(store,before,resulting,state,work,commit)
-        work = merge(work,(;stage=:event_fit,failure=nothing))
-        commit(resulting,state,work)
+        started=time_ns()
+        source=complete_intervention_stage!(store,before,resulting,state,work,commit)
+        elapsed=(time_ns()-started)/1e9
+        work = merge(work,(;stage=:event_fit,failure=nothing,source))
+        save_intervention_work!(resulting,state,work,commit)
+        if !isnothing(limit) && elapsed>=limit
+            failure=(;owner="event_fit",elapsed_seconds=elapsed,limit_seconds=Float64(limit),
+                reason="required_cognition_deadline")
+            save_intervention_work!(resulting,state,merge(work,(;failure)),commit)
+            defer && return nothing
+            throw(RequiredCognitionTimeout(work.event,elapsed,Float64(limit)))
+        end
     end
     complete_intervention_stage!(store,before,resulting,state,work,commit)
     commit(resulting,state,nothing)
@@ -2198,13 +2212,14 @@ function complete_intervention_stage!(store,before,resulting,state,work,commit)
     try
         if work.stage==:source_semantics
             publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
+            return record_minimum_pattern!(store,state,resulting.event,work)
         else
             adjudicate_intervention!(store,state,resulting.event,work)
         end
     catch ex
         ex isa InterruptException && rethrow()
         failure = (;owner=String(work.stage),error=sprint(showerror,ex))
-        commit(resulting,state,merge(work,(;failure)))
+        save_intervention_work!(resulting,state,merge(work,(;failure)),commit)
         rethrow()
     end
 end
@@ -2219,8 +2234,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     event = resulting.event
     work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
         response=event["response_blob"],ticket,frozen,failure=nothing)
-    commit(resulting,current,work)
-    resume_intervention_semantics!(store,before,resulting,current,work;commit)
+    save_intervention_work!(resulting,current,work,commit)
+    resume_intervention_semantics!(store,before,resulting,current,work;commit,
+        limit=get(config.execution,"required_cognition_seconds",nothing),defer=remaining>0)
     return settled
 end
 
@@ -2303,6 +2319,72 @@ end
 function start_policy_synthesis(source,worker)
     task = Threads.@spawn policy_corpus(source.agenda,source.entries;published=source.known,solver=worker,snapshot=source.snapshot)
     return (;task,source...)
+end
+
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
+    isempty(state.intervention_closure.unfinished) && return nothing
+    obs=entry.observation
+    obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
+    started=time_ns()
+    view=public_action_candidates(obs,coordinates;regions=state.knowledge.receipt)
+    isempty(view.actions) && return nothing
+    i=findfirst(a->a!=obs.action,view.actions)
+    action=view.actions[something(i,1)]
+    item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
+    offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
+    ar=task_arbitration(item,nothing,nothing,nothing,offer;program=false,continuing_contact=false,conditional=false,
+        object_probes=false,service=state.service)
+    before=entry.event["event_id"]
+    contracts=freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
+    predicted_values=Dict("question-"*c.question=>c for c in contracts)
+    prediction=(;before_ref=before,payload=Dict{String,Any}("model_version"=>"public-question","binding"=>[],
+        "action"=>action,"guard_truth"=>"unknown","query_scope"=>sort!(collect(keys(predicted_values))),
+        "predicted_values"=>predicted_values,"event_reads"=>[before],"enumeration_complete"=>false,
+        "assumptions"=>["verify_public_parameter_in_isolated_cognitive_scope"]))
+    id=command_id(rec.next_sequence)
+    finished=time_ns()
+    record=Dict{String,Any}("command_id"=>id,"before_ref"=>before,"action"=>action,"reason"=>ar.choice.reason,
+        "decision_seconds"=>(finished-started)/1e9,"confirmed_to_decision_seconds"=>(finished-ready_at)/1e9,
+        "timing_seconds"=>(observation=(finished-started)/1e9,),
+        "task_arbitration"=>(;ar.choice,ar.baseline,ar.candidates,ar.round,ar.ready,ar.served,ar.blocked,
+            ar.endpoint_blocked,ar.service_index),
+        "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
+        "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    bytes=JSON.json(Vector{UInt8},record)
+    push!(bytes,0x0a)
+    receipt=receipt_dispatch_inputs(record,bytes,before,prediction,ar.choice)
+    cognitive_independence=independent_action_scope(entry,state.intervention_closure,record,receipt,ar.choice,contracts)
+    isnothing(cognitive_independence) && return nothing
+    atomic_write(store_path(rec.store,"decisions",id * ".json"),bytes)
+    omitted=(;(name=>nothing for name in (:program_attempt,:relation_policy,:certified_repeat,
+        :comparison,:intervention,:spatial_choice,:visual_ticket,:relation_proposal,:policy_gap,:projected,
+        :projection_choice,:program_note,:program_forecast,:contact_domain,:plan,:policy_note,:goal_cursor,
+        :policy_task,:conditional_response,:effect_history,:task))...)
+    ticket=(;kind=:action,before,item=receipt_action_item(item),program_selected=false,omitted...,
+        receipt.decision_record,receipt.decision_sha256,receipt.read_events,experiment=ar.experiment_offer,
+        confirmation=state.confirmations.pending,
+        comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
+        arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
+        cognitive_independence)
+    return (;ticket,prediction)
+end
+
+function dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
+                                    frozen,commit)
+    action=ticket.item.action
+    args=action["id"]==6 ? (x=action["x"],y=action["y"]) : (;)
+    start=time_ns()
+    command=submit_action!(rec,action["id"];args...,prediction)
+    elapsed=(time_ns()-start)/1e9
+    if command["completion"]!="confirmed"
+        persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(state.confirmations,
+            command["completion"];command=command["command_id"],status=:blocked))
+        return nothing
+    end
+    event=read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
+    resulting=(;event,observation=rec.observation)
+    return settle_confirmed_intervention!(rec.store,entry,resulting,state,ticket,config,responses,backends;
+        frozen,remaining=remaining_public_actions(rec),elapsed,commit)
 end
 
 function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
@@ -2416,6 +2498,24 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     end
     ready_at = time_ns()
     while public_budget_available(rec) && !rec.frozen
+        if !isempty(intervention_closure.unfinished)
+            state=current_state()
+            probe=raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
+            if isnothing(probe)
+                resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
+            else
+                checkpoint(entry,probe.ticket)
+                settled=dispatch_cognitive_action!(rec,entry,state,probe.ticket,probe.prediction,config,responses,backends;
+                    frozen,commit=commit_intervention)
+                isnothing(settled) && break
+                (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
+                    pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
+                    spatial_origin,consumed_depth)=settled
+                resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"])
+                ready_at=time_ns()
+                continue
+            end
+        end
         if !isnothing(inflight) && isfile(joinpath(inflight.job,"worker-status.json"))
             status = read_json(joinpath(inflight.job,"worker-status.json"))
             collect_online_job!(knowledge,config,rec,inflight,status,publications,program_jobs,completed_cohorts;
@@ -2450,6 +2550,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         exhausted = !isnothing(visual) && visual_exhaustion_proven(visual,obs)
         if failed || (exhausted && isnothing(confirmation))
             failed || may_retry_visual_attempt!(visual,spatial,obs.levels_completed) || break
+            resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention)
             persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,"public_reset"))
             ticket = (;kind=:reset,before=entry.event["event_id"],failed,retry)
             checkpoint(entry,ticket)
@@ -3110,6 +3211,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         atomic_write(store_path(rec.store,"decisions",id * ".json"),decision_bytes)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_bytes,rec.before_ref,prediction,arbitration.choice)
+        cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)
+        if isnothing(cognitive_independence) && !isempty(intervention_closure.unfinished)
+            resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
+        end
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,contracts)
@@ -3119,25 +3224,15 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,decision=decision_input,
-            arbitration=service_ticket)
+            arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
-        args = item.action["id"] == 6 ? (x=item.action["x"],y=item.action["y"]) : (;)
-        start = time_ns()
-        command = submit_action!(rec,item.action["id"];args...,prediction)
-        elapsed = (time_ns() - start)/1e9
-        if command["completion"] != "confirmed"
-            persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,
-                command["completion"];command=command["command_id"],status=:blocked))
-            break
-        end
-        previous = entry
-        event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
-        resulting = (;event,observation=rec.observation)
-        settled = settle_confirmed_intervention!(rec.store,previous,resulting,state,ticket,config,responses,backends;
-            frozen,remaining=remaining_public_actions(rec),elapsed,commit=commit_intervention)
+        settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;
+            frozen,commit=commit_intervention)
+        isnothing(settled) && break
         (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth) = settled
+        resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"])
         ready_at = time_ns()
         if !frozen && isnothing(inflight)
             count_for_batch = config.learning["batch_confirmed_events"]
@@ -3214,6 +3309,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
         end
     end
+    resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention)
     checkpoint(entry)
     stop_reason = rec.frozen ? "session_quarantined" : !public_budget_available(rec) ? "public_action_limit" : "online_loop_stopped"
     persist_effect_confirmation!(rec.store,interrupt_effect_confirmation!(confirmations,stop_reason;status=:blocked))

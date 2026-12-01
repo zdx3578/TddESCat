@@ -60,7 +60,7 @@ def tracks_source_semantics(public):
 
 def tracks_cognitive_closure(public):
     path=Path("learning/session.json")
-    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version")==1
+    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in (1,2)
 
 
 def live_cognitive_progress(public):
@@ -100,11 +100,17 @@ def live_cognitive_progress(public):
 def checked_source_epoch(public,event,raw):
     ref=event["event_id"]
     path=Path("learning/cognitive-journal")/(ref+"-settled.json")
+    phase="settled"
+    if not (public/path).is_file() and tracks_cognitive_closure(public):
+        phase="event_fit"
+        path=path.with_name(ref+"-event_fit.json")
+        if not (public/path.with_name(ref+"-adjudication.json")).is_file():
+            raise ValueError("Confirmed receipt still has unfinished necessary work")
     pointer=json.loads(read_public_file(public,path)[0])
     manifest=json.loads(public_blob(public,pointer["manifest"]))
     scope=manifest["source_watermarks"]
     if (manifest["event"]!=ref or manifest["sequence"]!=event["sequence"]
-            or manifest["response"]!=event["response_blob"] or manifest["changes"]["phase"]!="settled"
+            or manifest["response"]!=event["response_blob"] or manifest["changes"]["phase"]!=phase
             or scope["confirmed"]!=ref or scope["completed"]!=ref or scope["continuation"] is not None
             or public_blob(public,scope["proof"])!=raw):
         raise ValueError("Verified source epoch disagrees with its confirmed receipt")
@@ -114,13 +120,15 @@ def checked_source_epoch(public,event,raw):
 def choose_prefix(public, budget):
     files = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     source_through = None
+    closure_tracked=tracks_cognitive_closure(public)
+    required_through=0
     if tracks_source_semantics(public):
         path=Path("learning/cognitive-current.json")
         if not (public/path).is_file():
             return None
         current=json.loads(read_public_file(public,path)[0])
         manifest=json.loads(public_blob(public,current["manifest"]))
-        source=manifest["cognitive_progress"] if tracks_cognitive_closure(public) else manifest["source_watermarks"]
+        source=manifest["cognitive_progress"] if closure_tracked else manifest["source_watermarks"]
         source_through=int(source["completed"].rsplit("-c",1)[-1])
     selected, ordinary = [], 0
     for path in files:
@@ -140,10 +148,15 @@ def choose_prefix(public, budget):
                 return None
             ordinary += 1
         selected.append(event)
+        if event["action"]["id"] and closure_tracked:
+            adj=public/"learning/cognitive-journal"/(event["event_id"]+"-adjudication.json")
+            if adj.is_file():
+                latest=json.loads(public_blob(public,json.loads(read_public_file(public,adj.relative_to(public))[0])["manifest"]))
+                required_through=max(required_through,latest["sequence"])
         if ordinary == budget:
-            return selected
+            return selected if event["sequence"]>=required_through else None
         if ordinary and json.loads(public_blob(public,event["response_blob"]))["state"] == "WIN":
-            return selected
+            return selected if event["sequence"]>=required_through else None
     return None
 
 
@@ -246,6 +259,9 @@ def freeze_prefix(public, destination, selected):
             walk(pointer)
         if not e["action"]["id"]:
             continue
+        adjudication=Path("learning/cognitive-journal")/(e["event_id"]+"-adjudication.json")
+        if (public/adjudication).is_file():
+            walk(json.loads(transfer(adjudication).read_bytes()))
         for sub in ("checks","decisions"):
             transfer(Path(sub)/cmd)
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
