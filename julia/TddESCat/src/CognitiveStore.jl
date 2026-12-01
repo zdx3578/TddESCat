@@ -487,6 +487,9 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 next.ticket.decision_sha256==root["decision"] || error("An unfinished intervention changed its original reads")
             status=intervention_work_status(next)
             root=merge(root,Dict("stage"=>String(next.stage),"status"=>status,"failure"=>next.failure))
+            if hasproperty(next,:required_endpoints)
+                root["required_endpoints"]=next.required_endpoints
+            end
             pending[key]=root
             totals[status]+=1
         end
@@ -701,8 +704,9 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
                 error("Unfinished intervention precedes an unexpected dispatch")
             before = only(s for s in sources if s.event["event_id"]==work.before)
             verify_intervention_work_origin(store,work,saved.manifest)
-            resume_intervention_semantics!(store,before,entry,state,work;commit,
-                limit=get(config.execution,"required_cognition_seconds",nothing))
+            limit=work.stage==:source_semantics && isnothing(work.failure) ?
+                get(config.execution,"required_cognition_seconds",nothing) : nothing
+            resume_intervention_semantics!(store,before,entry,state,work;commit,limit)
             push!(continued_interventions,work.event)
         end
         for resulting in saved.remaining

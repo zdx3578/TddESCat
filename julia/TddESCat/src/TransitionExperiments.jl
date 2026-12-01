@@ -354,8 +354,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
     return added
 end
 
-function expand_condition_frontier!(memory,work)
-    cursor=memory.condition_cursor
+function expand_condition_frontier!(memory,work;cursor=memory.condition_cursor)
     key=memory.condition_queue[cursor]
     candidate=memory.candidates[key]
     condition=candidate.condition
@@ -371,6 +370,47 @@ function expand_condition_frontier!(memory,work)
         memory.condition_cursor=mod1(cursor+1,length(memory.condition_queue))
     end
     return (;definition=key,result...)
+end
+
+function fit_revised_endpoint!(memory,key,event,advance)
+    candidate=memory.candidates[key]
+    condition=candidate.condition
+    witness=condition.rows[event]
+    witness.outcome.truth==:refuted || error("Endpoint repair lacks its confirmed refutation")
+    matching=sort!([r.event for r in values(condition.rows) if r.outcome.truth==:supported])
+    negatives=sort!([r.event for r in values(condition.rows) if r.outcome.truth==:refuted])
+    reads=Dict(row.event=>row.observation.history.reads for row in values(condition.rows)
+        if row.event in matching || row.event in negatives)
+    isempty(matching) && return (;scope=key,version=candidate.version,refutation=event,
+        anchors=matching,negatives,reads,frontiers=NamedTuple[],status="awaiting_supporting_response")
+    while true
+        advance()
+        index=findfirst(==(key),memory.condition_queue)
+        previous=isnothing(condition.construction) ? 0 : length(condition.construction.finished)
+        if isnothing(index)
+            effect=endpoint_domain_definition(key,candidate)
+            effect=(;effect.key,effect.rule_type,effect.rule,effect.guard,effect.phase)
+            result=advance_transition_condition!(condition,256;effect)
+        else
+            result=expand_condition_frontier!(memory,256;cursor=index)
+        end
+        result.complete && break
+        result.visited>0 || length(condition.construction.finished)>previous ||
+            error("A necessary condition search failed to advance its original frontier")
+    end
+    current=applicable_condition(condition,witness.observation)
+    (isnothing(current) || current.truth!=proven) ||
+        error("A replacement condition relabelled its confirmed counterexample")
+    finished=condition.construction
+    Set(matching)==finished.finished || error("Condition search stopped with active support anchors")
+    frontiers=map(matching) do ref
+        f=finished.frontiers[ref]
+        f.cursor>length(f.queue) && isempty(f.deferred) ||
+            error("An evaluated condition retained executable guard work")
+        (;ref,digest=f.digest,literals=f.literals,solutions=collect.(f.solutions))
+    end
+    return (;scope=key,version=candidate.version,refutation=event,
+        anchors=matching,negatives,reads,frontiers,status="finite_scope_evaluated")
 end
 
 function expand_transition_frontier!(memory,work)

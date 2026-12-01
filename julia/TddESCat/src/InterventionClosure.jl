@@ -29,7 +29,8 @@ const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopt
 
 function independent_action_scope(entry,closure,decision,receipt,choice,contracts)
     isempty(closure.unfinished) && return nothing
-    all(w->w.stage==:event_fit && intervention_work_status(w)=="T",values(closure.unfinished)) || return nothing
+    all(w->w.stage==:event_fit && intervention_work_status(w)=="T" &&
+        isempty(get(w,:required_endpoints,())),values(closure.unfinished)) || return nothing
     choice.control && return nothing
     choice.source in RAW_INTERVENTION_SOURCES && all(c->c.source in RAW_INTERVENTION_SOURCES && isempty(c.queries),contracts) ||
         return nothing
@@ -179,7 +180,22 @@ function record_minimum_pattern!(store,state,event,work)
     return (;signature,readable,learned,prior,consumer="receipt_pixel_query")
 end
 
-function adjudicate_intervention!(store,state,event,work)
+function required_endpoint_repairs(check,decision)
+    active = Set{String}(p["query_ref"] for p in get(decision,"adopted_proofs",()))
+    choice = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
+    for contract in decision["question_contracts"]
+        contract["question"]==get(choice,"question",nothing) &&
+            contract["source"] in ("endpoint","public_goal") && union!(active,contract["queries"])
+    end
+    relation=get(check,"public_relation_feedback",nothing)
+    feedback=isnothing(relation) ? nothing : get(relation,"feedback",nothing)
+    endpoints=isnothing(feedback) ? () : get(feedback,"transition_checks",())
+    return sort!([r["key"] for r in endpoints if haskey(r,"revision") &&
+        any(in(active),r["revision"]["refuted_queries"]) &&
+        r["revision"]["parent_meaning"]["rule_type"] in ("EdgeDisplacement","EdgeExpression")])
+end
+
+function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -190,11 +206,16 @@ function adjudicate_intervention!(store,state,event,work)
     check["event_ref"]==ref && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
     roots = check_receipt_contracts(check,decision,event)
+    endpoints = work.frozen ? String[] : required_endpoint_repairs(check,decision)
+    endpoints==work.required_endpoints && allunique(endpoints) ||
+        error("The scope of required endpoint fitting differs from the receipt")
+    repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
     control = confirmed_control_outputs(check,decision)
-    verdict = !isempty(control) ? "R" : work.source.learned ? "L" : "F"
+    learned = work.source.learned || any(r->r.status=="finite_scope_evaluated",repairs)
+    verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
-        control,roots,frozen=work.frozen,decision=work.ticket.decision_sha256,
+        control,roots,repairs,frozen=work.frozen,decision=work.ticket.decision_sha256,
         check=write_blob(store,check_bytes))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)

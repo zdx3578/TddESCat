@@ -1250,8 +1250,63 @@ def checked_independent_dispatch(public,dispatch,decision,raw_decision):
         if (work["status"]!="T" or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
                 or expiration["reason"]!="required_cognition_deadline"
                 or expiration["limit_seconds"]!=deadline
+                or work.get("required_endpoints")
                 or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
             raise ValueError("Independent action did not isolate a measured timeout scope")
+
+
+def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
+    from tests.bench.v14_construction_process import valid_groups
+
+    feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
+    selected = ((decision.get("task_arbitration") or {}).get("choice") or {}).get("question")
+    active = {p["query_ref"] for p in decision.get("adopted_proofs", ())}
+    active.update(q for c in decision["question_contracts"] if c["question"] == selected
+                  and c["source"] in ("endpoint", "public_goal") for q in c["queries"])
+    requested = {r["key"]: r["revision"] for r in feedback.get("transition_checks", ())
+                 if "revision" in r and r["revision"]["parent_meaning"]["rule_type"]
+                 in ("EdgeDisplacement", "EdgeExpression") and not proof["frozen"]
+                 and active.intersection(r["revision"]["refuted_queries"])}
+    if [p["scope"] for p in proof["repairs"]] != sorted(requested) or opening["required_endpoints"] != sorted(requested):
+        raise ValueError("Event verdict dropped a requested endpoint condition repair")
+
+    @lru_cache(maxsize=64)
+    def receipt(eid):
+        row = json.loads((public/"events"/(eid+".json")).read_bytes())
+        return row, public_response(public, row)
+
+    for fit in proof["repairs"]:
+        revision = requested[fit["scope"]]
+        anchors, negatives = fit["anchors"], fit["negatives"]
+        if (fit["refutation"] != ref or fit["version"] != revision["withdrawn_ticket"]
+                or ref not in negatives or len(set(anchors + negatives)) != len(anchors) + len(negatives)
+                or set(fit["reads"]) != set(anchors + negatives)
+                or fit["status"] != ("finite_scope_evaluated" if anchors else "awaiting_supporting_response")
+                or [f["ref"] for f in fit["frontiers"]] != anchors):
+            raise ValueError("Endpoint closure collapsed a supporting or refuting scope")
+        observed = {}
+        for eid in anchors + negatives:
+            row, response = receipt(eid)
+            _, prior = receipt(row["before_ref"])
+            frame = prior["frame"][-1]
+            scene = transition_condition_scene(frame, row["action"])
+            if (row["sequence"] > event["sequence"] or
+                    transition_condition_effect(revision["replacement_meaning"], row, prior, response, scene) is not (eid in anchors)):
+                raise ValueError("Endpoint repair used an unobserved or mismatched effect")
+            reads = set(fit["reads"][eid])
+            history = transition_condition_history(row["before_ref"], len(reads), receipt, reads)
+            observed[eid] = (frame, scene, history)
+        for frontier in fit["frontiers"]:
+            literals = frontier["literals"]
+            atoms = [json.loads(key) for key in literals]
+            if (len(set(literals)) != len(literals) or
+                    any(transition_condition_truth([atom], *observed[frontier["ref"]]) is not True for atom in atoms)):
+                raise ValueError("Endpoint repair used a condition absent on its supporting source")
+            falsifiers = [{i for i, atom in enumerate(atoms, 1)
+                           if transition_condition_truth([atom], *observed[negative]) is False}
+                          for negative in negatives]
+            if valid_groups(falsifiers, len(atoms)) != set(map(frozenset, frontier["solutions"])):
+                raise ValueError("Endpoint closure omitted a currently executable minimal condition")
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal):
@@ -1291,13 +1346,18 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                                    before=source["public_before"],after=source["public_after"]))
     readable=any(w["alignment"]=="aligned" for w in windows) or source["public_before"]!=source["public_after"]
     prior=seen.get(signature)
-    frozen=json.loads((public/"learning/session.json").read_bytes())["frozen"]
+    session=json.loads((public/"learning/session.json").read_bytes())
+    frozen=session["frozen"]
     learned=not frozen and readable and prior is None
     if proof["frozen"]!=frozen or proof["source"]!=dict(signature=signature,readable=readable,
                                                        prior=prior,learned=learned,consumer="receipt_pixel_query"):
         raise ValueError("Claimed semantic gain does not follow from the original read and prior source corpus")
     if learned:
         seen[signature]=ref
+    repairs_learned=False
+    if session["cognitive_closure_version"] >= 3:
+        checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+        repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -1311,7 +1371,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    verdict="R" if control else "L" if learned else "F"
+    verdict="R" if control else "L" if learned or repairs_learned else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
