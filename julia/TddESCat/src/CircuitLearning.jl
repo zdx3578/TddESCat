@@ -1162,17 +1162,77 @@ function circuit_member_weights(memory,scope,stratum,models)
         r = memory.evaluations[event]
         r["scope"]==scope && r["stratum"]==stratum || continue
         push!(prior_events,event)
-        for m in r["members"]
-            if m["status"]=="structural_conflict"
-                push!(excluded,m["id"])
-            elseif m["status"]=="scored"
-                losses[m["id"]] += m["log_probability"]
+        for outcome in r["members"]
+            id = outcome["id"]
+            outcome["status"] in ("structural_conflict","scored") || continue
+            score = updated_circuit_log_score(get(losses,id,nothing),outcome)
+            if isnothing(score)
+                push!(excluded,id)
+            else
+                losses[id] = score
             end
         end
     end
     logs=normalized_log_weights(Dict(m.id=>losses[m.id] for m in models if m.id ∉ excluded))
     weights = Dict(id=>circuit_weight(value).weight for (id,value) in logs)
     return (;weights,logs,prior_events,excluded)
+end
+
+function updated_circuit_log_score(prior,outcome)
+    status = response_field(outcome,:status)
+    status=="structural_conflict" && return nothing
+    return status=="scored" ? prior+response_field(outcome,:log_probability) : prior
+end
+
+function compared_log_distributions(before,after)
+    dropped = [i for i in eachindex(before,after) if !isnothing(before[i]) && isnothing(after[i])]
+    isempty(dropped) || return (;status="support_excluded",kl=nothing,outside=dropped)
+    change = sum(exp(a)*(a-b) for (a,b) in zip(before,after) if !isnothing(a);init=0.0)
+    change >= -1e-6 || error("Predictive comparison is not on a normalized outcome domain")
+    return (;status="finite_estimate",kl=max(0.0,change),outside=dropped)
+end
+
+"""Measure the weight update used by the next circuit design at the same inputs."""
+function circuit_postdictive_update(active,targets,log_mass)
+    isnothing(log_mass) && return nothing
+    prior = Float64[get(m,"log_weight",log(m["weight"])) for (m,_) in active]
+    isnothing(normalized_probability_total(exp.(prior))) && return nothing
+    next = [updated_circuit_log_score(a,o) for (a,(_,o)) in zip(prior,active)]
+    after = [isnothing(v) ? nothing : v-log_mass for v in next]
+    forecasts = [m["forecast"] for (m,_) in active]
+    sizes = [length(t["domain"]) for t in targets]
+    width = prod(sizes)
+    all(f->all(i->!f["structural_support"][i] || f["log_probabilities"][i] isa Real &&
+        isfinite(f["log_probabilities"][i]),1:width),forecasts) || return nothing
+    function predictive_logs(weights)
+        return [circuit_logsumexp(Float64[w+f["log_probabilities"][i] for (w,f) in zip(weights,forecasts)
+            if !isnothing(w) && f["structural_support"][i]]) for i in 1:width]
+    end
+    frozen,updated = predictive_logs(prior),predictive_logs(after)
+    prediction = compared_log_distributions(frozen,updated)
+    quotient = public_response_quotient(targets)
+    projection = if !isnothing(quotient)
+        position = quotient.position+1
+        stride = prod(sizes[position+1:end];init=1)
+        bins = [quotient.classes[mod(div(i-1,stride),sizes[position])+1] for i in 1:width]
+        function projected_logs(logs)
+            return [circuit_logsumexp(Float64[logs[i] for i in eachindex(logs)
+                if !isnothing(logs[i]) && bins[i]==b]) for b in 0:maximum(quotient.classes)]
+        end
+        outcome = compared_log_distributions(projected_logs(frozen),projected_logs(updated))
+        conditional = if !isnothing(prediction.kl) && !isnothing(outcome.kl)
+            prediction.kl >= outcome.kl-1e-8 || error("Outcome quotient increased predictive divergence")
+            (;status="finite_estimate",kl=max(0.0,prediction.kl-outcome.kl))
+        elseif outcome.status=="support_excluded"
+            (;status="zero_updated_condition",kl=nothing)
+        else
+            (;status="support_excluded",kl=nothing)
+        end
+        (;quotient,outcome,conditional)
+    end
+    return (;scope="structure_update_with_frozen_parameter_estimates",
+        members=[(;id=m["id"],log_weight=w) for ((m,_),w) in zip(active,after)],
+        structure=compared_log_distributions(prior,after),prediction,projection,unit="nats")
 end
 
 function circuit_weight(log_weight)
@@ -1457,10 +1517,11 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             error("Finer event mass changed the original frozen event score")
         end
     end
-    row=(;format="circuit-feedback/v3",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
+    row=(;format="circuit-feedback/v4",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
         forecast_statistics=get(p,"statistics",nothing),
+        postdictive_update=closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing,
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
@@ -2171,7 +2232,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         for (id,saved) in memory.history.protocols) || error("Saved history protocol lost its remaining actions")
     for (event,ref) in pairs(response_field(refs,:evaluation_refs,Dict()))
         recovered = circuit_blob(store,ref)
-        recovered["format"]=="circuit-feedback/v3" && recovered["event"]==event && event in observed ||
+        recovered["format"] in ("circuit-feedback/v3","circuit-feedback/v4") && recovered["event"]==event && event in observed ||
             error("Circuit evaluation lost its confirmed intervention")
         decision = read_json(store_path(store,"decisions",recovered["command"]*".json"))
         frozen = get(decision,"circuit_prediction",nothing)

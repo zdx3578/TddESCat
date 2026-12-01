@@ -37,6 +37,8 @@ def audit(path,histories):
             continue
         report=blob(p["model_ref"])
         job=report["job"]
+        if "posterior_contract" not in job:
+            continue
         evidence=p["conditions"]+[None]*(len(job["schema"])-len(p["conditions"]))
         targets=[i-1 for i in job["targets"]]
         for member in report["members"].values():
@@ -48,7 +50,8 @@ def audit(path,histories):
             artifact=blob(member["artifact"])["artifact"]
             for columns in ([],[0]):
                 native=posterior.query({"artifact":artifact,"target":targets,"evidence":[evidence],
-                    "random_evidence":[columns],"posterior":post})["rows"][0]
+                    "random_evidence":[columns],"posterior":post,"contract":job["posterior_contract"],
+                    "schema_sha256":job["schema_digest"]})["rows"][0]
                 if native["status"]!="supported":
                     continue
                 exact=enumerated(artifact,post,evidence,targets,columns)

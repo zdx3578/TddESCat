@@ -68,6 +68,36 @@ end
     @test loss.parameter_lost≈0.09
 end
 
+@testset "Actual member updates preserve the frozen predictive comparison" begin
+    targets = [Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3])]
+    function member(id,probabilities;logs=[p>0 ? log(p) : nothing for p in probabilities])
+        return Dict("id"=>id,"weight"=>0.5,"log_weight"=>-log(2),
+            "forecast"=>Dict("structural_support"=>probabilities.>0,"log_probabilities"=>logs))
+    end
+    a = member("a",[0.6,0.1,0.3,0])
+    b = member("b",[0.2,0.3,0.5,0])
+    score(p) = (;status="scored",log_probability=log(p))
+    competed = Layered.circuit_postdictive_update([(a,score(0.6)),(b,score(0.2))],targets,log(0.4))
+    @test exp.(getproperty.(competed.members,:log_weight)) ≈ [0.75,0.25]
+    @test competed.structure.kl ≈ 0.5log(0.5/0.75)+0.5log(0.5/0.25)
+    @test competed.prediction.kl ≈ sum(x*log(x/y) for (x,y) in zip([0.4,0.2,0.4],[0.5,0.15,0.35]))
+    @test competed.prediction.kl ≈ competed.projection.outcome.kl+competed.projection.conditional.kl
+
+    alternatives = [(a,score(0.6)),(member("other",[0,1,0,0]),(;status="structural_conflict"))]
+    within = Layered.circuit_postdictive_update(alternatives,targets,log(0.3))
+    @test within.structure.outside==[2] && isnothing(within.structure.kl)
+    @test within.prediction.status=="finite_estimate"
+    beyond = [(a,score(0.6)),(member("other",[0,0,0,1]),(;status="structural_conflict"))]
+    compared = Layered.circuit_postdictive_update(beyond,targets,log(0.3))
+    @test compared.prediction.outside==[4]
+    @test compared.projection.conditional.status=="support_excluded"
+    opposite = [(member("a",[1,0,0,0]),score(1.0)),last(beyond)]
+    @test Layered.circuit_postdictive_update(opposite,targets,log(0.5)).projection.conditional.status=="zero_updated_condition"
+    @test isnothing(Layered.circuit_postdictive_update(opposite,targets,nothing))
+    missing = [(member("a",[0.6,0.1,0.3,0];logs=[log(0.6),nothing,log(0.3),nothing]),score(0.6)),last(beyond)]
+    @test isnothing(Layered.circuit_postdictive_update(missing,targets,log(0.3)))
+end
+
 @testset "Independent response disagreements retain the actual falsified models" begin
     event=Dict("event_id"=>"result","before_ref"=>"prefix","action"=>Dict("id"=>1),"command_ref"=>"command")
     design=(;before_ref="prefix",action=event["action"],command="command")

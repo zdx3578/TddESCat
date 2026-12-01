@@ -472,6 +472,81 @@ def checked_independent_response(circuit, decision, check, event, actual, member
     insist(record==wanted,"Model comparison does not match the independently verified response support")
 
 
+def checked_postdictive_update(prediction, actual, member_logs, record):
+    active = [m for m in prediction["members"] if m["weight_status"] != "excluded"]
+    targets = prediction["targets"]
+    qualified = active and all(
+        m["weight_status"] == "supported" and m["id"] in member_logs
+        and all(not supported or log_mass is not None and math.isfinite(log_mass)
+                for supported, log_mass in zip(m["forecast"]["structural_support"],
+                                               m["forecast"]["log_probabilities"], strict=True))
+        for m in active)
+    if (not qualified or not any(v is not None for v in actual)
+            or any(v is not None and v not in t["domain"] for v, t in zip(actual, targets, strict=True))):
+        insist(record is None, "Unresolved frozen designs acquired a predictive update score")
+        return False
+    outputs = list(itertools.product(*(t["domain"] for t in targets)))
+    observed = [i for i, row in enumerate(outputs)
+                if all(v is None or v == y for v, y in zip(actual, row, strict=True))]
+    before = [m["log_weight"] for m in active]
+    components = [member_logs[m["id"]] for m in active]
+    updated = [w + log_sum(row[i] for i in observed) for w, row in zip(before, components, strict=True)]
+    normalizer = log_sum(updated)
+    if not math.isfinite(normalizer):
+        insist(record is None, "An unsupported receipt acquired an updated predictive distribution")
+        return False
+    after = [a - normalizer for a in updated]
+    insist(record and record["scope"] == "structure_update_with_frozen_parameter_estimates"
+           and record["unit"] == "nats", "Qualified frozen weight update is missing")
+    for m, w, r in zip(active, after, record["members"], strict=True):
+        insist(r["id"] == m["id"] and (close(w, r["log_weight"]) if math.isfinite(w) else r["log_weight"] is None),
+               "Post-observation structure weight did not follow from the original frozen member")
+
+    def checked_kl(before, after, got):
+        outside = [i for i, (a, b) in enumerate(zip(before, after, strict=True), 1)
+                   if math.isfinite(a) and b == -math.inf]
+        if outside:
+            insist(got == {"status": "support_excluded", "outside": outside, "kl": None},
+                   "Divergence concealed an originally possible outcome excluded by the update")
+            return None
+        expected = max(0.0, math.fsum(math.exp(a) * (a - b) for a, b in zip(before, after, strict=True) if math.isfinite(a)))
+        insist(got["status"] == "finite_estimate" and got["outside"] == [] and close(got["kl"], expected),
+               "Post-observation divergence differs from same-domain comparison")
+        return expected
+
+    def mixture(weight):
+        return [log_sum(w + row[i] for w, row in zip(weight, components, strict=True)) for i in range(len(outputs))]
+
+    checked_kl(before, after, record["structure"])
+    prior, posterior = mixture(before), mixture(after)
+    fine = checked_kl(prior, posterior, record["prediction"])
+    response = next((i for i, t in enumerate(targets) if t["id"] == "public-action-response"
+                     and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3]), None)
+    if response is None:
+        insist(record["projection"] is None, "Predictive update used an unrelated output quotient")
+        return True
+    projection = record["projection"]
+    insist(projection["quotient"] == {"position": response, "classes": [0, 0, 1, 1]},
+           "Predictive divergence changed its public response quotient")
+
+    def coarse(logs):
+        return [log_sum(v for row, v in zip(outputs, logs, strict=True) if row[response] in group)
+                for group in ((0, 1), (2, 3))]
+
+    broad = checked_kl(coarse(prior), coarse(posterior), projection["outcome"])
+    conditional = projection["conditional"]
+    if broad is None:
+        insist(conditional == {"status": "zero_updated_condition", "kl": None},
+               "An excluded updated parent received a conditional divergence")
+    elif fine is None:
+        insist(conditional == {"status": "support_excluded", "kl": None},
+               "Conditional divergence hid missing fine support under a retained parent")
+    else:
+        insist(conditional["status"] == "finite_estimate" and close(conditional["kl"], max(0.0, fine - broad)),
+               "Predictive divergence does not decompose on the frozen outcome quotient")
+    return True
+
+
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     event, _ = ledger[eid]
     insist(p["digest"] == digest({k:v for k,v in p.items() if k!="digest"}) and
@@ -502,12 +577,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     enumerated_members={}
     parameter_info=[]
     projected=[]
-    loss=p.get("public_outcome_loss")
+    quotient_loss=p.get("public_outcome_loss")
     quotient=None
-    if loss is not None:
+    if quotient_loss is not None:
         response, = (i for i,t in enumerate(p["targets"]) if t["id"]=="public-action-response"
                      and t["kind"]=="response" and t["domain"]==[0,1,2,3])
-        insist(loss["quotient"]=={"position":response,"classes":[0,0,1,1]},
+        insist(quotient_loss["quotient"]=={"position":response,"classes":[0,0,1,1]},
                "Forecast quotient does not represent the original public outcome classes")
         quotient=(response,(0,0,1,1))
     structures={s["identity"]:s["tree"] for s in job["structures"]}
@@ -688,18 +763,21 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         insist(close(sum((q-(i==observed))**2 for i,q in enumerate(mixture)),a["brier"]) and
                close(max(mixture),a["confidence"]), "Frozen calibration differs")
     live = p["provenance"]=="live_decision" and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention"
-    if loss is not None:
+    if quotient_loss is not None:
         insist(not p["unresolved"] and close(sum(w),1.), "Unfinished structure masses were projected and normalized away")
-        checked_quotient_information(p,loss,w,projected)
+        checked_quotient_information(p,quotient_loss,w,projected)
     decision, check, *_ = values(eid)
     if "independent_response_feedback" in check:
         checked_independent_response(p,decision,check,event,actual,enumerated_members)
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
         p["targets"], actual, p["members"], enumerated_members, refinement)
+    updated = feedback["format"] == "circuit-feedback/v4" and checked_postdictive_update(
+        p, actual, enumerated_members, feedback["postdictive_update"])
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
+            "postdictive_update_verified":updated,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 
