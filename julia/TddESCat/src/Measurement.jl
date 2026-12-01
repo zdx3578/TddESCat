@@ -266,6 +266,13 @@ function numeric_meaning(f)
         by=x->(length(x.code),x.code,x.ports,x.guard))
 end
 
+function sort_numeric_images(images)
+    length(images) <= 1 && return images
+    order = Tuple{Int,Int,String,String}[(length(e.guard),length(e.code),e.code,repr(e))
+        for e in (image.expression for image in images)]
+    return images[sortperm(order)]
+end
+
 function numeric_images(f,state,input;lower=0,upper=nothing)
     images = NamedTuple[]
     for ((term,guard),c) in numeric_claims(f)
@@ -285,7 +292,7 @@ function numeric_images(f,state,input;lower=0,upper=nothing)
         push!(images,(;expression=syntax,value=legal ? (typemin(Int)<=value<=typemax(Int) ? Int(value) : value) : nothing,
             applicable=applicability,reads=refs,definitions))
     end
-    return sort!(images;by=i->(length(i.expression.guard),length(i.expression.code),i.expression.code,repr(i.expression)))
+    return sort_numeric_images(images)
 end
 
 function scalar_images(rows,input,capacity)

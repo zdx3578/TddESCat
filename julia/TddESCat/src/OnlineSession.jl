@@ -514,6 +514,40 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
         truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
 end
 
+function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
+                                    relation_reads,scope)
+    (;version,digest,context,before_ref,action,qualification_prefix) = scope
+    definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
+    for outcome in p.alternatives
+        expression_prefix = copy(definition_prefix)
+        SHA.update!(expression_prefix,outcome.encoding)
+        all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
+            reads : union(reads,outcome.reads)
+        combined = !p.scoped ? unknown_truth : disproven in (truth,outcome.applicability) ? disproven :
+            unknown_truth in (truth,outcome.applicability) ? unknown_truth : proven
+        guard = string(combined)
+        for semantics in (:sufficient,:total)
+            definition = complete_query_hash(expression_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
+            qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+            previous = get(feedback,(definition,qualification),nothing)
+            revoked = !isnothing(previous) && previous.status==:refuted
+            revoked && isnothing(retired) && continue
+            holds = isnothing(outcome.value) ? nothing : combined==proven ? true :
+                combined==disproven && semantics==:total ? false : nothing
+            query_ref = frozen_query_ref(p.frozen_scope,definition)
+            query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
+                action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard,holds,
+                value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
+                expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
+            if revoked
+                push!(retired,(;query,cause=previous.event))
+            else
+                push!(queries,query)
+            end
+        end
+    end
+end
+
 # Each declaration owns one effect query. A sufficient rule with a false guard
 # abstains, while a total rule with the same guard predicts absence of this effect.
 function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
@@ -540,7 +574,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = NamedTuple[]
     history_cell = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
-    qual_prefix=query_hash_prefix("[",canonical_bytes(digest),",\"")
+    scope=(;version,digest,context,before_ref,action,
+        qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
     ports=map(eachindex(parts)) do slot
         part=parts[slot]
@@ -552,7 +587,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         expected=isnothing(part) ? nothing : part.expected
         options=isnothing(images) ? [(expression=nothing,value=expected)] : images
         alternatives=map(options) do outcome
-            (;expression=outcome.expression,value=outcome.value,encoding=sha_input(JSON.json(outcome.expression)),
+            (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(Vector{UInt8},outcome.expression),
                 applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
                 definitions=union(rule.references,get(outcome,:definitions,())))
         end
@@ -569,38 +604,12 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         witnesses_for_guard=guard_witnesses(active.condition,terms)
         reads_by_port=[unique([rule.training_event;witnesses_for_guard;p.reads;p.slice_reads]) for p in ports]
         for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
-            guard_bytes=sha_input(JSON.json(branch.guard))
+            guard_bytes=JSON.json(Vector{UInt8},branch.guard)
             predicate=content_hash(guard_bytes)
             relation_reads=get(branch,:relations,())
             for p in ports
-                definition_prefix=query_hash_prefix(p.definition_head,guard_bytes,",")
-                reads=reads_by_port[p.slot]
-                for outcome in p.alternatives
-                    expr_prefix=copy(definition_prefix)
-                    SHA.update!(expr_prefix,outcome.encoding)
-                    all_reads=isnothing(outcome.reads) ? reads : union(reads,outcome.reads)
-                    combined=!p.scoped ? unknown_truth : disproven in (branch.truth,outcome.applicability) ? disproven :
-                        unknown_truth in (branch.truth,outcome.applicability) ? unknown_truth : proven
-                    for semantics in (:sufficient,:total)
-                        definition=complete_query_hash(expr_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
-                        qualification=complete_query_hash(qual_prefix,definition,p.qualification_tail)
-                        previous=get(feedback,(definition,qualification),nothing)
-                        revoked=!isnothing(previous) && previous.status==:refuted
-                        revoked && isnothing(retired) && continue
-                        holds=isnothing(outcome.value) ? nothing : combined==proven ? true :
-                            combined==disproven && semantics==:total ? false : nothing
-                        query_ref=frozen_query_ref(p.frozen_scope,definition)
-                        query=(;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
-                            action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard=string(combined),holds,
-                            value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
-                            expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
-                        if revoked
-                            push!(retired,(;query,cause=previous.event))
-                        else
-                            push!(queries,query)
-                        end
-                    end
-                end
+                append_effect_port_queries!(queries,retired,feedback,p,reads_by_port[p.slot],guard_bytes,predicate,
+                    branch.truth,relation_reads,scope)
             end
         end
     end
@@ -721,11 +730,15 @@ end
 query_value_uses_hash_equality(value) = value isa Union{Integer,AbstractString,Nothing} ||
     value isa Union{AbstractVector,Tuple,NamedTuple} && all(query_value_uses_hash_equality,value)
 
-function query_disagreement(queries)
-    domains=Dict{String,Dict{Any,Union{Nothing,Tuple{Any,Any}}}}()
+query_identity(q) = (get(q,:definition,q),get(q,:context,nothing))
+
+query_disagreement(queries) = query_disagreement(queries,query_identity,Any)
+
+function query_disagreement(queries,identify,::Type{Key}) where Key
+    domains=Dict{String,Dict{Key,Union{Nothing,Tuple{Any,Any}}}}()
     for q in queries
-        statements=get!(Dict{Any,Union{Nothing,Tuple{Any,Any}}},domains,q.channel)
-        identity=(get(q,:definition,q),get(q,:context,nothing))
+        statements=get!(Dict{Key,Union{Nothing,Tuple{Any,Any}}},domains,q.channel)
+        identity=identify(q)
         answer=(q.holds,q.value)
         prior=get!(statements,identity,answer)
         !isnothing(prior) && prior!=answer && (statements[identity]=nothing)
@@ -1046,7 +1059,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
             priority += 1
         end
-        separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts))
+        # All declarations in this ranking share the fixed public context.
+        separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
         return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history,separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count))

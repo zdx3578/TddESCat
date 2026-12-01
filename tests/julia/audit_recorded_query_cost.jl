@@ -4,12 +4,13 @@
 include("v14_recorded_click_programs.jl")
 const QUERY_BASELINE="96ea165797596271b71ae03de2ae0eada3d5ceea"
 const query_reference_sources=Ref("")
+const RANK_BASELINE="fbff8c92e320a8fb5ee872a9b83219fefcf98e98"
 
 function load_query_reference()
     root=normpath(joinpath(@__DIR__,"../.."))
     src=read(`git -C $root show $(QUERY_BASELINE*":julia/TddESCat/src/OnlineSession.jl")`,String)
     tree=QUERY_BASELINE*":julia/TddESCat/src"
-    files=sort!(filter(f->endswith(f,".jl"),readlines(`git -C $root ls-tree --name-only $tree`)))
+    files=sort!(filter(f->endswith(f,".jl"),readlines(`git -C $root ls-tree --full-tree --name-only $tree`)))
     hashes=[T.content_hash(read(`git -C $root show $(tree*"/"*f)`)) for f in files]
     query_reference_sources[]=T.content_hash(T.JSON.json(hashes))
     for (name,ending) in (("frozen_query_ref","predicate_meaning("),("frozen_effect_queries","function freeze_effect_values!"),
@@ -21,6 +22,35 @@ function load_query_reference()
             "frozen_effect_queries("=>"reference_frozen_effect_queries(", "query_disagreement("=>"reference_query_disagreement(")
         expression,_=Meta.parse(code,1)
         Core.eval(T,expression)
+    end
+end
+
+function load_ranking_reference()
+    root=normpath(joinpath(@__DIR__,"../.."))
+    sources=(
+        "Measurement.jl"=>(:numeric_images,),
+        "JointMechanisms.jl"=>(:result_model,:evaluate_joint_rule),
+        "OnlineSession.jl"=>(:candidate_evaluation,:enabled_condition,:frozen_effect_queries,
+            :query_disagreement,:ranked_public_actions))
+    aliases=Dict(name=>Symbol("rank_reference_",name) for (_,names) in sources for name in names)
+    rename(x::Symbol)=get(aliases,x,x)
+    rename(x::Expr)=Expr(x.head,rename.(x.args)...)
+    rename(x)=x
+    for (file,names) in sources
+        spec=RANK_BASELINE*":julia/TddESCat/src/"*file
+        code=Meta.parseall(read(`git -C $root show $spec`,String))
+        for name in names
+            f=only(x for x in code.args if x isa Expr && x.head==:function &&
+                x.args[1] isa Expr && first(x.args[1].args)==name)
+            Core.eval(T,rename(f))
+            if name==:numeric_images
+                unsorted=deepcopy(f)
+                unsorted.args[1].args[1]=:rank_numeric_inputs
+                @assert unsorted.args[2].args[end].head==:return
+                unsorted.args[2].args[end]=:(return images)
+                Core.eval(T,unsorted)
+            end
+        end
     end
 end
 
@@ -89,7 +119,7 @@ function declared_query_inputs(public,ordinal;ranker=false,state_owners=())
         source_revision,solver_sources,decision=dec)
 end
 
-function audit_ranking(public,ordinal;arbitration=false,rank_cost=false)
+function audit_ranking(public,ordinal;arbitration=false,rank_cost=false,paired=false)
     data=declared_query_inputs(public,ordinal;ranker=true,state_owners=arbitration ? ("service",) : ())
     o=data.original
     config=T.TOML.parsefile(joinpath(public,"agent.toml"))
@@ -105,16 +135,19 @@ function audit_ranking(public,ordinal;arbitration=false,rank_cost=false)
     for name in fieldnames(T.OnlineKnowledge)
         hasproperty(o,name) && setproperty!(knowledge,name,getproperty(o,name))
     end
-    guard_source=T.GuardQueryFrame(data.before,last(data.obs.frames))
     meters=collect(values(o.measurement.bindings))
-    function evaluate()
-        return Base.invokelatest(T.ranked_public_actions,knowledge,data.obs,o.history,o.attempts,config["search"]["max_action_coordinates"];
+    function evaluate_rank(rank)
+        guard_source=T.GuardQueryFrame(data.before,last(data.obs.frames))
+        return Base.invokelatest(rank,knowledge,data.obs,o.history,o.attempts,config["search"]["max_action_coordinates"];
         sequence_by_event=sequence,guard_source,
         state_history=o.state_history,programs_pending=!isempty(o.programs),program_cursor=o.program_cursor,
         meters,regions=o.receipt,
         competition=(worker=nothing,memo=Dict(),backend=:native,snapshot=data.before))
     end
+    evaluate()=evaluate_rank(T.ranked_public_actions)
     ranking=evaluate()
+    compare()=evaluate_rank(T.rank_reference_ranked_public_actions)
+    paired && verify_full_ranking(compare(),ranking)
     offers=data.decision["task_arbitration"]["candidates"]
     old_ranks=data.decision["candidates"]
     @assert length(old_ranks)==length(ranking.ranked) && length(ranking.ranked)==length(data.obs.available_actions)
@@ -126,18 +159,32 @@ function audit_ranking(public,ordinal;arbitration=false,rank_cost=false)
         inputs=merge(data,(original=merge(o,(;groups,action=row.action)),))
         reference=Base.invokelatest(regenerate,T.reference_frozen_effect_queries,inputs)
         @assert claims==reference && row.separation==T.reference_query_disagreement(reference)
+        if paired && row.action==data.decision["action"]
+            @assert length(claims)==length(data.declared)
+            @assert all(T.parse_json(T.JSON.json(q))==old for (q,old) in zip(claims,data.declared))
+        end
         definitions=Set(q.definition for q in claims)
         if row.separation>0
             discriminator=only(c for c in offers if c["source"]=="effect_discrimination" && c["action"]==row.action)
             declared_answers=Set(q.definition for q in claims if !isnothing(q.holds))
             @assert discriminator["separation"]==row.separation && Set(discriminator["subject"])==declared_answers
         end
-        return (;row.action,row.rank,row.reason,row.separation,identities=length(definitions),
+        return (;row.action,row.rank,row.reason,row.separation,identities=length(definitions),declarations=length(claims),
             unknown=count(q->isnothing(q.holds),claims),projection_conflicts=length(row.projection_conflicts))
     end
     inputs=(;public,ordinal,before=data.before,response=data.response,recorded_revision=data.source_revision,
         solver_sources=data.solver_sources,julia_sources=query_reference_sources[],source=QUERY_BASELINE,
         scope="all_legal_public_action_rank_and_discriminator_inputs",ranking=results)
+    if paired
+        numeric=compare_numeric_sort(ranking)
+        rank=paired_query_cost(compare,evaluate,4)
+        src=dirname(pathof(T))
+        deployed=T.content_hash(T.JSON.json([T.content_hash(read(joinpath(src,f)))
+            for f in sort(readdir(src)) if endswith(f,".jl")]))
+        return merge(inputs,(;scope="paired_original_public_action_order",baseline=RANK_BASELINE,deployed,
+            journal=data.journal,decision_sha256=T.content_hash(read(joinpath(public,"decisions",T.command_id(ordinal)*".json"))),
+            selected=data.decision["action"],verified_fields=keys(first(ranking.ranked)),numeric,rank))
+    end
     rank_cost && return merge(inputs,(scope="all_legal_public_action_ranking_cost",measured=time_query_call(evaluate,3)))
     arbitration || return inputs
     # Only these offers use the complete sets of scientific definitions as
@@ -157,6 +204,52 @@ function audit_ranking(public,ordinal;arbitration=false,rank_cost=false)
     end
     return merge(inputs,(scope="discriminator_and_base_arbitration",
         measured=time_query_call(submit,3),partial_sources=length(submitted.candidates)))
+end
+
+function verify_full_ranking(reference,current)
+    @assert reference.click_count==current.click_count && reference.groups==current.groups
+    @assert length(reference.ranked)==length(current.ranked)
+    for (before,after) in zip(reference.ranked,current.ranked)
+        @assert keys(before)==keys(after)
+        for key in keys(before)
+            x,y=before[key],after[key]
+            @assert isequal(x,y) || T.parse_json(T.JSON.json(x))==T.parse_json(T.JSON.json(y)) "Ranked field $key changed for action $(before.action)"
+        end
+    end
+end
+
+function paired_query_cost(reference,current,repeats;prepare=()->nothing)
+    out=(;reference=NamedTuple[],current=NamedTuple[])
+    for sweep in 1:repeats
+        order=isodd(sweep) ? (:reference,:current) : (:current,:reference)
+        for which in order
+            evaluate=which==:reference ? reference : current
+            input=prepare()
+            GC.gc()
+            timed=@timed (isnothing(input) ? evaluate() : evaluate(input))
+            push!(out[which],(;seconds=timed.time,bytes=timed.bytes,compile_seconds=timed.compile_time))
+        end
+    end
+    return out
+end
+
+function compare_numeric_sort(ranking)
+    old_sort(images)=sort!(images;by=i->(length(i.expression.guard),length(i.expression.code),i.expression.code,repr(i.expression)))
+    inputs=Vector{NamedTuple}[]
+    for row in ranking.ranked,group in row.forecasts,(model,part) in zip(group.choice.model.effects,group.choice.fragments)
+        isnothing(part) && continue
+        hasproperty(part,:images) || continue
+        images=T.rank_numeric_inputs(model.numeric,part.numeric_state,part.basis;upper=part.operand.capacity)
+        @assert old_sort(copy(images))==T.sort_numeric_images(images)==part.images
+        push!(inputs,images)
+    end
+    @assert !isempty(inputs)
+    reference(rows)=map(old_sort,rows)
+    current(rows)=map(T.sort_numeric_images,rows)
+    reference(copy.(inputs))
+    current(copy.(inputs))
+    costs=paired_query_cost(reference,current,4;prepare=()->copy.(inputs))
+    return (;ports=length(inputs),rows=sum(length,inputs),costs)
 end
 
 function regenerate(f,data)
@@ -229,12 +322,13 @@ function audit_query_cost(public,ordinal,repeats)
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
-    length(ARGS)>=3 || error("Usage: PUBLIC REPEATS|rank|rank-cost|arbitration COMMAND...")
+    length(ARGS)>=3 || error("Usage: PUBLIC REPEATS|rank|rank-cost|rank-paired|arbitration COMMAND...")
     load_query_reference()
+    ARGS[2]=="rank-paired" && load_ranking_reference()
     for n in ARGS[3:end]
-        result=if ARGS[2] in ("rank","rank-cost","arbitration")
+        result=if ARGS[2] in ("rank","rank-cost","rank-paired","arbitration")
             Base.invokelatest(audit_ranking,abspath(ARGS[1]),parse(Int,n);
-                arbitration=ARGS[2]=="arbitration",rank_cost=ARGS[2]=="rank-cost")
+                arbitration=ARGS[2]=="arbitration",rank_cost=ARGS[2]=="rank-cost",paired=ARGS[2]=="rank-paired")
         else
             Base.invokelatest(audit_query_cost,abspath(ARGS[1]),parse(Int,n),parse(Int,ARGS[2]))
         end
