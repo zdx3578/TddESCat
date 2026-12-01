@@ -291,6 +291,38 @@ def check_slot_receipt(t, q, r, settlement, event, frozen, old_colors, raw, abso
         slot_history[scope]=dict(status=next_state,before_ref=event["before_ref"],event=event["event_id"],query_ref=q["query_ref"])
 
 
+def checked_slot_rebound(ticket, domain, level, colors, absolute):
+    rebound = ticket["rebound"]
+    origin, transfer = rebound["definition"], ticket["transfer"]
+    source, bound, current = origin["rule"], transfer["rule"], domain["rule"]
+    boxes = bound["boxes"]
+    if (origin["rule_type"] != "SlotTransfer" or not boxes or len(boxes) != len(source["boxes"]) or
+            len({tuple(box) for box in boxes}) != len(boxes) or current["boxes"] != boxes or
+            not all(absolute(box) in colors for box in boxes) or
+            semantic_digest(origin) != rebound["domain_ref"] or origin["key"] != rebound["source"] or
+            ticket["key"] == rebound["source"] or
+            transfer["source"] != rebound["source"] or transfer["source_level"] != rebound["level"] or
+            rebound["level"] == level or origin["phase"] != domain["phase"] or
+            not transfer["source_reads"] or not set(transfer["source_reads"]) <= set(ticket["reads"]) or
+            transfer["binding"] != [boxes, source["source"], source["target"]] or
+            ticket["key"] != semantic_digest(["rebound-intension", rebound["source"], level, transfer["binding"]])):
+        raise ValueError("Source slot permutation did not bind to the new public geometry")
+    offset = tuple(boxes[0][i] - source["boxes"][0][i] for i in range(2))
+    if any([v + offset[i % 2] for i, v in enumerate(old)] != new
+           for old, new in zip(source["boxes"], boxes, strict=True)):
+        raise ValueError("Slot members do not share the same public coordinate mapping")
+    classes = {}
+    for side in ("source", "target"):
+        if source[side] != bound[side] or len(current[side]) != len(boxes):
+            raise ValueError("Slot mapping changed the source classes before local confirmation")
+        for new, old in zip(current[side], bound[side], strict=True):
+            if classes.setdefault(new, old) != old:
+                raise ValueError("Locally refined slot classes cross a source interface")
+    if Counter(current["source"]) != Counter(current["target"]):
+        raise ValueError("Rebound slot classes have no compatible permutation")
+    return rebound["domain_ref"]
+
+
 def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None):
     """Verify goal-required endpoint ports and scoped domain withdrawals against the original rectangles."""
     from tests.bench.v14_numeric_process import components, edge_value, integer_program
@@ -358,6 +390,12 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
         if ({ref for ref,q in by_ref.items() if q.get("slot")}!=set(slot_checks) or
                 detached and not any(q.get("slot",{}).get("evidence") for q in by_ref.values())):
             raise ValueError("Endpoint receipt omitted an independent slot")
+        action = event["action"]
+        dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
+        def absolute(box):
+            return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
+        slot_source = (checked_slot_rebound(t,domain,prior["levels_completed"],rectangles(-1)[1],absolute)
+                       if domain["rule_type"] == "SlotTransfer" and t.get("rebound") else None)
         for r in feedback.get("queries",()):
             ref=r["query_ref"]; q=by_ref[ref]; op=q["operand"]
             if q["window"]=="recovery":
@@ -372,10 +410,6 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             if (q["window"],q["phase"])!=expected_window:
                 raise ValueError("Endpoint receipt was compared outside the declared response phase")
             i=len(frames)-1 if q["window"]=="final" else q["phase"]
-            action=event["action"]
-            dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
-            def absolute(box):
-                return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
             if q.get("slot"):
                 raw=rectangles(i)[1].get(tuple(op[2])) if 0<=i<len(frames) else None
                 check_slot_receipt(t,q,r,slot_checks[ref],event,frozen,rectangles(-1)[1],raw,absolute,slot_history)
@@ -393,7 +427,7 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                     (old_colors.get(absolute(box))==ink)==required for required,(box,ink) in clauses)):
                 raise ValueError("Rebound endpoint guard does not hold on the public predecessor")
             rule=domain["rule"]
-            source_key=None
+            source_key=slot_source
             if op[0]=="edge":
                 box,goal_box,color=tuple(op[1]),op[2],op[3]
                 if old_colors.get(box)!=color:
@@ -417,7 +451,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                         return integer_program(int(expr["code"]),iter(expr["ports"]),v,slots)
                     return expr["coefficient"]*v+expr["offset"]
                 value=relative[axis]
-                features={"value":value,**slots,**{"rectangles/color/"+str(c):n for c,n in Counter(old_colors.values()).items()}}
+                counts=Counter(old_colors.values())
+                features={"value":value,**slots,**{f"rectangles/color/{c}":counts[c] for c in range(16)}}
                 if any(features.get(name)!=val for name,val in domain["guard"]):
                     raise ValueError("Numerical endpoint guard differs from original pre-action rectangles")
                 actual_target=relative.copy(); actual_target[axis]=predict(rule,value)

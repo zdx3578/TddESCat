@@ -365,6 +365,7 @@ function numeric_read_contract(model,part)
         source=(;input.binding)
     end
     return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,
+        component_palette=collect(0:15),
         state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
 end
 
@@ -457,8 +458,7 @@ end
 function advance_numeric_port(rule,slot,work)
     models=copy(rule.effects)
     m=models[slot]
-    f=deepcopy(m.numeric)
-    advance_numeric!(f,work)
+    f=advanced_numeric_frontier(m.numeric,work)
     models[slot]=EffectModel(m.family,m.template,m.position,m.values,m.visibility,m.enclosed,m.measurement,
         m.count_domain,m.readings,f)
     return JointMechanism(rule.id,rule.action_id,models,rule.references,rule.training_event,rule.anchors,

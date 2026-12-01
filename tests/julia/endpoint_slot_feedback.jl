@@ -3,10 +3,10 @@ const T = TddESCat
 const SLOT_ACTION = Dict("id"=>3)
 const POSITIONS = [(2,2),(5,2),(8,2),(11,2)]
 
-function slot_scene(colors;noise=false,level=0)
+function slot_scene(colors;noise=false,level=0,offset=(0,0))
     frame=zeros(UInt8,7,15)
     for ((x,y),color) in zip(POSITIONS,colors)
-        isnothing(color) || (frame[y+1,x+1]=color)
+        isnothing(color) || (frame[y+1+offset[2],x+1+offset[1]]=color)
     end
     noise && (frame[6,15]=0x0f)
     return T.PublicObservation("endpoint unit","session",[frame],"NOT_FINISHED",level,2,SLOT_ACTION,[3,6],nothing)
@@ -31,6 +31,27 @@ function slot_goal(index,color,obs)
     condition=(;kind=:solid_rectangle,box=(x,y,x,y),color)
     return T.PublicPreparation("goal-"*string(index),obs.levels_completed,obs.available_actions,SLOT_ACTION,
         condition,["training"],nothing)
+end
+
+@testset "Slot transfers rebind their geometry and obtain local qualification" begin
+    agenda = T.RelationAgenda()
+    source = slot_scene([1,2,3,4])
+    slot_step(agenda,source,slot_scene([2,1,4,3]),"source-before","source-confirmed")
+    offset = (1,2)
+    before = slot_scene([5,6,7,8];level=1,offset)
+    after = slot_scene([6,5,8,7];level=1,offset)
+    proposal, trial = slot_trial(agenda,before,"target-before")
+    @test trial.transfer.source_level == 0
+    @test trial.rebound.level == 0
+    @test trial.expected.colors == [6,5,8,7]
+    @test !trial.supported_here && all(!q.slot.qualified for q in trial.query_refs)
+    @test trial.expected.ports[1].box == (3,4,3,4)
+    row = slot_check(slot_step(agenda,before,after,"target-before","target-confirmed",proposal),trial)
+    @test row.status == :established
+    @test all(r.outcome == :supported for r in row.slot_checks)
+    next = T.bind_transition_trials(agenda,nothing,before,SLOT_ACTION,groups(before);before_ref="new-attempt")
+    locally_confirmed = only(t for t in next.transitions if t.key==trial.key)
+    @test all(q.slot.qualified for q in locally_confirmed.query_refs)
 end
 
 @testset "Independent slot outputs retain their own confirmed evidence" begin

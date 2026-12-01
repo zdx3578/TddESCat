@@ -96,7 +96,12 @@ def read_state(scope, frame, groups, action, previous_action):
         features["previous-public-action"] = previous_action
     if action["id"] == 6:
         features["selected-member"] = int(any((action["x"], action["y"]) in m for m in members))
-    for color, size in Counter(c for c, _ in groups).items():
+    counts = Counter(c for c, _ in groups)
+    palette = scope.get("component_palette")
+    if palette is not None and palette != list(range(16)):
+        raise ValueError("Color count does not describe the complete public palette")
+    for color in counts if palette is None else palette:
+        size = counts[color]
         key = f"component-count/color/{color}"
         features[key] = size
         if scope["family"] == "count":

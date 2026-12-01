@@ -24,7 +24,9 @@ struct RelationRead
     scope::RelationScope
     pattern::Tuple
     digest::Union{Nothing,String}
+    completion_ref::Union{Nothing,String}
 end
+RelationRead(name,scope,pattern,digest) = RelationRead(name,scope,pattern,digest,nothing)
 
 function copy_relation_table(t::RelationTable)
     return RelationTable(copy(t.columns),t.scope,copy(t.rows),t.enumerated,t.domain_complete,t.witnesses_complete,t.completion_ref)
@@ -34,7 +36,6 @@ struct RelationPostings
     rows::Vector{Pair{Tuple,String}}
     columns::Dict{Int,Dict{Any,BitSet}}
     ranges::Dict{Tuple,NamedTuple}
-    expressions::Dict{Tuple{String,String},NamedTuple}
 end
 
 struct RelationEvaluation
@@ -46,16 +47,17 @@ struct RelationEvaluation
     atoms::Dict{String,RelationTable}
     reads::Dict{Tuple{String,Tuple},RelationRead}
     postings::IdDict{RelationTable,RelationPostings}
+    expressions::Dict{Tuple{String,String},NamedTuple}
     withdrawn::Set{String}
 end
 
 RelationEvaluation(scope, sequences, cutoff; slot=0) =
-    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Set{String}())
+    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}())
 
 function table_postings(evaluation,table)
     scope_identity(table.scope) == scope_identity(evaluation.scope) || error("Relation postings belong to another scope")
     return get!(evaluation.postings,table) do
-        RelationPostings(collect(table.rows),Dict(),Dict(),Dict())
+        RelationPostings(collect(table.rows),Dict(),Dict())
     end
 end
 
@@ -476,16 +478,19 @@ relation_sorted_range_digest(table,selected) = semantic_hash([table.columns,tabl
 function read_relation_range!(evaluation::RelationEvaluation,name,pattern::Tuple)
     table = live_relation_table(evaluation,evaluation.atoms[name])
     matching = relation_matching_rows(evaluation,table,pattern)
-    read = RelationRead(name,table.scope,pattern,relation_range_digest(table,pattern;matching))
+    read = RelationRead(name,table.scope,pattern,relation_range_digest(table,pattern;matching),table.completion_ref)
     evaluation.reads[(name,pattern)] = read
     return table
 end
 
-function relation_read_current(read::RelationRead,evaluation::RelationEvaluation)
+function relation_read_current(read::RelationRead,evaluation::RelationEvaluation;preserve_proof=false)
     scope_identity(read.scope) == scope_identity(evaluation.scope) || return false
     table = get(evaluation.atoms,read.name,nothing)
     isnothing(table) && return isnothing(read.digest)
-    return !isnothing(read.digest) && read.digest == relation_range_digest(live_relation_table(evaluation,table),read.pattern)
+    isnothing(read.digest) && return false
+    live = live_relation_table(evaluation,table)
+    return (!preserve_proof || live.completion_ref == read.completion_ref) &&
+        read.digest == relation_range_digest(live,read.pattern)
 end
 
 function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
@@ -500,7 +505,7 @@ function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
         (;rows,digest,binding)
     end
     rows,digest,binding = range.rows,range.digest,range.binding
-    read = RelationRead(name,table.scope,pattern,digest)
+    read = RelationRead(name,table.scope,pattern,digest,table.completion_ref)
     evaluation.reads[(name,pattern)] = read
     offset = isnothing(cursor) ? 0 : cursor isa AbstractDict ? get(cursor,"next",nothing) : nothing
     if !isnothing(cursor) && (!(cursor isa AbstractDict) || get(cursor,"read",nothing) != binding ||
@@ -513,52 +518,58 @@ function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     return (;execution="completed",coverage,rows=rows[offset+1:stop],cursor=next)
 end
 
-function evaluate_relation(term, evaluation, signature; slots, library=[])
+function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing)
     registry, definitions = registry_from(signature,library)
     wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
     wire_sort(wire,registry;slots)
-    memo = if isnothing(COMPRESSION_RUN[]) || isempty(evaluation.atoms)
-        nothing
-    else
-        table_postings(evaluation,first(values(evaluation.atoms))).expressions
+    memo = isnothing(COMPRESSION_RUN[]) ? nothing : evaluation.expressions
+    # Type checking verifies each operator and library ID against its meaning.
+    # The term already supplies the identities of every definition it can call.
+    identity = isnothing(memo) ? "" : semantic_hash([evaluation.slot,slots])
+    same(a,b) = a.columns == b.columns && a.rows == b.rows &&
+        a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
+        a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
+    function record!(reads,parent)
+        merge!(evaluation.reads,reads)
+        isnothing(parent) || merge!(parent,reads)
     end
-    identity = isnothing(memo) ? "" : semantic_hash([signature,[e["stable_id"] for e in library],slots])
-    function evaluate(node)
-        isnothing(memo) && return apply(node)
+    function evaluate(node,parent=nothing)
+        isnothing(memo) && return apply(node,parent)
+        get(node,"kind",nothing) == "Call" || error("Expected relation operator")
         name = node["operator"]
         if !haskey(definitions,name) && registry[name]["descriptor"]["kind"] == "Atom"
-            return apply(node)
+            return apply(node,parent)
         end
         key = (identity,wire_text(node))
         previous = get(memo,key,nothing)
-        check = isnothing(previous) ? nothing : @timed all(read->relation_read_current(read,evaluation),previous.reads)
+        check = isnothing(previous) ? nothing : @timed begin
+            all(read->relation_read_current(read,evaluation;preserve_proof=true),values(previous.reads)) &&
+                (isempty(evaluation.withdrawn) || same(live_relation_table(evaluation,previous.table),previous.table))
+        end
         if !isnothing(check) && check.value
             deps = String[identity,semantic_hash(scope_identity(evaluation.scope))]
-            append!(deps,[semantic_hash([read.name,read.pattern,read.digest]) for read in previous.reads])
-            same(a,b) = a.columns == b.columns && a.rows == b.rows &&
-                a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
-                a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
+            append!(deps,[semantic_hash([read.name,read.pattern,read.digest,read.completion_ref]) for read in values(previous.reads)])
             # The materialized table points into this very evaluation's proof
             # DAG. Reads include witnessed absences and incomplete domains.
-            chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node),
+            chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node,parent),
                 ()->copy_relation_table(previous.table),same;consumer="finite-relation-query",
                 setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
-            for read in previous.reads
-                evaluation.reads[(read.name,read.pattern)] = read
-            end
+            record!(previous.reads,parent)
             return chosen.value
         end
-        table = apply(node)
-        staged = @timed (;table=copy_relation_table(table),reads=collect(values(evaluation.reads)))
+        reads = empty(evaluation.reads)
+        table = apply(node,reads)
+        staged = @timed (;table=copy_relation_table(table),reads)
         memo[key] = merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
+        isnothing(parent) || merge!(parent,reads)
         return table
     end
-    function apply(node)
+    function apply(node,reads)
         node["kind"] == "Call" || error("Expected relation operator")
         name = node["operator"]
         if haskey(definitions,name)
-            return evaluate(instantiate_wire(definitions[name]["body"],node["args"]))
+            return evaluate(instantiate_wire(definitions[name]["body"],node["args"]),reads)
         end
         op = registry[name]
         operation = op["descriptor"]["kind"]
@@ -571,19 +582,23 @@ function evaluate_relation(term, evaluation, signature; slots, library=[])
             layout["phase"] == evaluation.scope.phase || error("Atom would read from another phase")
             name = layout["name"]
             pattern = ntuple(_ -> nothing,length(header))
-            if haskey(evaluation.atoms,name)
+            table = if haskey(evaluation.atoms,name)
                 read_relation_range!(evaluation,name,pattern)
             else
                 evaluation.reads[(name,pattern)] = RelationRead(name,evaluation.scope,pattern,nothing)
                 RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing)
             end
+            key = (name,pattern)
+            isnothing(reads) || (reads[key] = evaluation.reads[key])
+            table
         else
-            apply_relation_operator(evaluation,operation,evaluate.(node["args"]),layout)
+            args = [evaluate(child,reads) for child in node["args"]]
+            live_relation_table(evaluation,apply_relation_operator(evaluation,operation,args,layout))
         end
         result.columns == header || error("Relation evaluator returned a different header")
         return result
     end
-    return evaluate(wire)
+    return evaluate(wire,read_set)
 end
 
 function relation_member(table, values)

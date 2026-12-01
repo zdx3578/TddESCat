@@ -1185,6 +1185,47 @@ def independently_replay_proofs(public,rows):
     return checked
 
 
+def refuted_library_reads(decision, check, prediction, event, prior, response, earlier, previous_action, library_ids):
+    from scripts.v14_public_validation import checked_query_contracts, revision_ports, semantic_digest
+
+    eid = event["event_id"]
+    scoped_revisions = defaultdict(list)
+    for revision in check.get("revisions", ()):
+        if (revision.get("event_ref") == eid and revision.get("domain_continuous") is True and
+                revision.get("replacement") != revision.get("withdrawn")):
+            for ref in revision.get("refuted_queries", ()):
+                scoped_revisions[ref].append(revision)
+    if not scoped_revisions:
+        return []
+    frozen = prediction.get("predicted_values", {})
+    candidates = {}
+    for q in frozen_claims(decision):
+        ref = q["query_ref"]
+        if ref not in scoped_revisions or q["guard"] != "proven" or q["holds"] is None:
+            continue
+        revisions = [r for r in scoped_revisions[ref] if r["withdrawn"] == q["definition_version"] and
+                     r.get("parent_semantics") == q["semantic_digest"] == semantic_digest(r["parent_meaning"]) and
+                     r.get("replacement_semantics") == semantic_digest(r["replacement_meaning"])]
+        reads = set(q.get("definition_reads", ())) | {r["definition"] for r in q.get("relation_reads", ())}
+        if not (dependencies := reads & library_ids) or not revisions:
+            continue
+        pre = frozen.get("claim-" + ref, {})
+        insist(q["before_ref"] == event["before_ref"] and q["action"] == event["action"] and
+               all(pre.get(field, []) == q.get(field, []) for field in ("definition_reads", "relation_reads")),
+               "The library dependency was not read by the frozen query")
+        candidates[ref] = dict(query=ref, definitions=sorted(dependencies),
+            withdrawn=q["definition_version"], replacement=revisions[0]["replacement"])
+    if not candidates:
+        return []
+    insist(prediction["created_before_command"] == {"command_id": event["command_ref"], "sequence": event["sequence"]}
+           and prediction["action"] == event["action"] and check.get("event_ref") == eid,
+           "Counterexample was not measured against the original dispatch")
+    facts, uses = checked_query_contracts(decision, check, prediction, event, prior, response, earlier)
+    facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
+                           previous_action, set(), requested=set(candidates))
+    return [candidates[f["ref"]] for f in facts if f["status"] == "refuted" and f["ref"] in candidates]
+
+
 def observe(public):
     from tests.bench.v14_program_process import circuit_dispatch_changed
     public=Path(public)
@@ -1242,22 +1283,33 @@ def observe(public):
              any(prior["manifest"] in by_input and prior["job"]<r["job"] and
                  {v["stable_id"] for v in by_input[prior["manifest"]].get("library",[])} & set(r["prior_ids"]) for prior in stitch)]
     stale=[r for r in stitch if r["old_output_rejected"]]
-    proofs=independently_replay_proofs(public,lineage) if stale else []
     reopened=[]
+    replay_jobs={r["manifest"]:r for r in lineage} if stale else {}
     for r in stale:
         old=next((s for s in with_frontier if s["job"]==r["old_output_rejected"]["from"]),None)
         if not old or old["manifest"] not in by_input or not r["fixed"] or r["final"]==old["final"]:
             continue
-        old_ids={v["stable_id"] for v in by_input[old["manifest"]].get("library",[])}
+        bundle=by_input[old["manifest"]]
+        old_ids={v["stable_id"] for v in bundle.get("library",[])}
         for eid in r["old_output_rejected"]["arrivals"]:
-            if eid not in ledger or not ledger[eid][0]["action"]["id"]:
+            if eid not in ledger or eid not in r["source_events"]:
                 continue
+            e,response=ledger[eid]
+            previous=ledger.get(e["before_ref"])
+            if not previous or not e["action"]["id"]:
+                continue
+            prediction_path=public/"predictions"/(e["command_ref"]+".json")
+            if not prediction_path.is_file():
+                continue
+            earlier={id for id,(row,_) in ledger.items() if row["sequence"] < e["sequence"]}
             decl,checks,_,_=values(eid)
-            called={claim["definition"] for claim in frozen_claims(decl)}
-            rejected={q.get("definition") for q in checks.get("effect_query_checks",[]) if
-                      q.get("event")==eid and q.get("verdict",q.get("status"))=="refuted"}
-            if called & rejected & old_ids:
-                reopened.append({"event":eid,"old":old["job"],"new":r["job"],"rejected":sorted(called & rejected & old_ids)})
+            rejected=refuted_library_reads(decl,checks,load(prediction_path),e,previous[1],response,earlier,
+                                           previous[0]["action"]["id"],old_ids)
+            if rejected:
+                replay_jobs[old["manifest"]]=old
+                reopened.append({"event":eid,"old":old["job"],"new":r["job"],"rejected":rejected})
+    proofs=independently_replay_proofs(public,list(replay_jobs.values()))
+    lineage_manifests={r["manifest"] for r in lineage}
     history_refuted=[r["event"] for r in hist_preds if r["verdict"]=="refuted"]
     repaired=[h for h in exact if set(h["counterexamples"]) & set(history_refuted)]
     posterior_evidence={"members":list(circuits.values()),"jobs":jobs,"later_member_conflict":later_conflict,
@@ -1285,7 +1337,7 @@ def observe(public):
                     "shared-response-factors" in consumed_families),posterior_evidence),
         "P30":(bool(pairs and repaired and experiments),history_evidence),
         "P31":(bool(refined_future),history_evidence),
-        "P35":(bool(lineage and stale and proofs),search_evidence),
+        "P35":(bool(stale and any(p["id"] in lineage_manifests for p in proofs)),search_evidence),
         "P41":(bool(reopened),search_evidence),
         "I08":(bool(posterior and any(r["random_evidence"] for r in posterior) and any(not r["random_evidence"] for r in posterior)
                     and missing and any(r["zero_denominator"] for r in circuits.values())),posterior_evidence),

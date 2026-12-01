@@ -66,9 +66,12 @@ function edge_numeric_state(input,edge,observation)
     merge!(state.slots,edge_slots(input,edge))
     merge!(state.features,state.slots)
     isnothing(observation) && return state
+    counts = zeros(Int,16)
     for (_,color) in observation.facts
-        name="rectangles/color/$(Int(color))"
-        state.features[name]=get(state.features,name,0)+1
+        counts[Int(color)+1] += 1
+    end
+    for (name,count) in zip(RECTANGLE_COUNT_FEATURES,counts)
+        state.features[name] = count
     end
     return state
 end
@@ -189,6 +192,25 @@ struct SlotTransfer <: EndpointTransform
     boxes::Vector{EndpointBox}
     source::Vector{Int}
     target::Vector{Int}
+end
+
+function slot_rebindings(rule::SlotTransfer,view,origin)
+    isempty(rule.boxes) && return NamedTuple[]
+    by_size = Dict{Tuple{Int,Int},Vector{EndpointBox}}()
+    for box in keys(view.rectangles)
+        push!(get!(Vector{EndpointBox},by_size,box_size(box)),box)
+    end
+    reference = argmin(box->length(get(by_size,box_size(box),())),rule.boxes)
+    result = NamedTuple[]
+    for absolute in sort!(get(by_size,box_size(reference),EndpointBox[]))
+        bound = offset_box(absolute,.-origin)
+        offset = (bound[1]-reference[1],bound[2]-reference[2])
+        boxes = [offset_box(box,offset) for box in rule.boxes]
+        all(box->haskey(view.rectangles,offset_box(box,origin)),boxes) || continue
+        transformed = SlotTransfer(boxes,rule.source,rule.target)
+        push!(result,(rule=transformed,shift=0,binding=(boxes,rule.source,rule.target)))
+    end
+    return result
 end
 
 function endpoint_input(rule::SlotTransfer,view,origin)

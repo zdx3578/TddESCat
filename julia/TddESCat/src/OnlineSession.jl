@@ -375,7 +375,7 @@ function mechanism_meaning(model)
 end
 mechanism_digest(model) = semantic_hash(JSON.parse(JSON.json(mechanism_meaning(model))))
 
-function continue_numeric_construction!(knowledge,work)
+function continue_numeric_construction!(knowledge,work;visual_meters=())
     owners=Dict{Tuple{Symbol,String,Int},Tuple{Symbol,Union{String,Int},Int}}()
     for (kind,models) in ((:active,pairs(knowledge.active)),(:observed,pairs(knowledge.observed_conditions)))
         for (index,active) in models, (slot,model) in pairs(active.rule.effects)
@@ -383,6 +383,9 @@ function continue_numeric_construction!(knowledge,work)
             key=(kind,kind==:observed ? index : active.rule.id,slot)
             owners[key]=(kind,index,slot)
         end
+    end
+    for (id,meter) in visual_meters, action in keys(meter.dynamics.frontiers)
+        owners[(:resource,id,action)]=(:resource,id,action)
     end
     filter!(k->haskey(owners,k),knowledge.numeric_rotation)
     append!(knowledge.numeric_rotation,sort!(collect(setdiff(keys(owners),knowledge.numeric_rotation));by=repr))
@@ -392,10 +395,14 @@ function continue_numeric_construction!(knowledge,work)
     for _ in 1:work
         key=popfirst!(knowledge.numeric_rotation)
         kind,index,slot=owners[key]
-        table=kind==:active ? knowledge.active : knowledge.observed_conditions
-        model=table[index]
-        next=advance_numeric_port(model.rule,slot,1)
-        table[index]=ActiveMechanism(next,model.condition,model.counterexamples,model.unknown,model.meter_scopes)
+        if kind==:resource
+            advance_numeric!(visual_meters[index].dynamics.frontiers[slot],1)
+        else
+            table=kind==:active ? knowledge.active : knowledge.observed_conditions
+            model=table[index]
+            next=advance_numeric_port(model.rule,slot,1)
+            table[index]=ActiveMechanism(next,model.condition,model.counterexamples,model.unknown,model.meter_scopes)
+        end
         push!(knowledge.numeric_rotation,key)
     end
 end
@@ -2019,7 +2026,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     end
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
-    frozen || continue_numeric_construction!(knowledge,synthesis_work)
+    frozen || continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
     !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
     frozen || persist_relation_certificates!(store,
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))))

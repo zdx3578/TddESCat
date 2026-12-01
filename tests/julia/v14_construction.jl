@@ -46,6 +46,54 @@ end
     @test_throws ErrorException T.restore_scalar(bad)
 end
 
+@testset "Complete color counts distinguish zero from an unreadable query" begin
+    function reading(cells)
+        groups = T.public_components(cells)
+        T.bound_numeric_state(length(groups),:count,cells,groups,groups,Dict("id"=>1))
+    end
+    absence = reading(zeros(UInt8,3,3))
+    later = reading(UInt8[0 0 0; 0 3 0; 0 0 0])
+    name = "component-count/color/3"
+    @test absence.features[name] == absence.slots[name] == 0
+    @test later.features[name] == later.slots[name] == 1
+    f = T.ScalarFrontier()
+    T.observe_numeric!(f,"first",1,2,absence)
+    @test name ∉ f.slots && (name,0) ∉ f.literals
+    T.observe_numeric!(f,"second",2,2,later)
+    @test name in f.slots && (name,0) in f.literals
+    @test T.scalar_guard(((name,0),),absence) == T.proven
+    @test T.scalar_guard(((name,0),),T.numeric_state(nothing)) == T.unknown_truth
+    state = T.edge_numeric_state((0,0,2,2),1,(facts=[((0,0,2,2),UInt8(0))],))
+    @test state.features["rectangles/color/0"] == 1
+    @test state.features["rectangles/color/3"] == 0
+end
+
+@testset "Numeric continuation preserves the predecessor and includes resource scopes" begin
+    binding = T.MeterBinding(T.MeterFace(T.Window(0,0,5,1),UInt8(1),UInt8(2),"seen"),
+        UInt8(0),false,"calibrated")
+    meter = T.VisualMeterUse(binding)
+    for (i,x) in enumerate((4,3,5,2,1))
+        T.record_meter_transition!(meter.dynamics,1,(),true,true,x,x-1,"event-$i")
+    end
+    source = meter.dynamics.frontiers[1]
+    T.advance_numeric!(source,20)
+    frozen = T.scalar_checkpoint(source)
+    expected = T.advance_numeric!(deepcopy(source),200)
+    next = T.advanced_numeric_frontier(source,200)
+    @test T.scalar_checkpoint(source) == frozen
+    @test T.scalar_checkpoint(next) == T.scalar_checkpoint(expected)
+    @test next.cursor == source.cursor + 200
+    @test next.terms !== source.terms
+
+    knowledge = T.OnlineKnowledge()
+    original_count = length(source.order)
+    original_cursor = source.cursor
+    T.continue_numeric_construction!(knowledge,20;visual_meters=Dict(T.meter_identity(binding)=>meter))
+    @test source.cursor == original_cursor + 20
+    @test length(source.order) == original_count
+    @test length(knowledge.numeric_rotation) == 1
+end
+
 @testset "Absent relation subscription invalidates exactly when its table appears" begin
     scope = T.RelationScope("episode","frame","interpretation","public","before")
     context = T.RelationEvaluation(scope,Dict("e"=>1),2)
@@ -62,6 +110,42 @@ end
     T.observe_relation!(context,"unseen",header,[(2,)];event_reads=["e"],domain_complete=true)
     @test !T.relation_read_current(dependency,context)
     @test T.relation_member(loadatom(),(2,)) == T.proven
+end
+
+@testset "Relation expressions retain only their own reads and live absence proofs" begin
+    mktempdir() do dir
+        T.with_compression_run(T.RunStore(dir)) do _
+            context = T.RelationEvaluation(T.RelationScope("epi","frame","world","visible","before"),
+                Dict("present"=>1,"domain"=>2,"unrelated"=>3),4)
+            header = [("Integer","before")]
+            signature = Dict{String,Any}("schema_version"=>3,"signature_id"=>"scoped-cache",
+                "sorts"=>Dict{String,Any}[],"operators"=>Dict{String,Any}[])
+            role = T.relation_atom!(signature,"role",header)
+            domain = T.relation_atom!(signature,"domain",header)
+            unrelated = T.relation_atom!(signature,"unrelated",header)
+            T.observe_relation!(context,"unrelated",header,[(5,)];event_reads=["unrelated"],domain_complete=true)
+            T.observe_relation!(context,"domain",header,[(2,)];event_reads=["domain"],domain_complete=true)
+            head = T.relation_operator!(signature,"SafeNegate",[role.sort,domain.sort],domain.sort)
+            result = T.Call(head,role.term,domain.term)
+            lookup(term) = T.evaluate_relation(term,context,signature;slots=["SceneBefore"])
+            lookup(unrelated.term)
+            @test T.relation_member(lookup(result),(2,)) == T.unknown_truth
+            key, first_record = only(context.expressions)
+            @test Set(keys(first_record.reads)) == Set([("role",(nothing,)),("domain",(nothing,))])
+
+            T.relation_atom!(signature,"added",[("Event","timeless")])
+            T.withdraw_relation_premises!(context,["unrelated"])
+            @test T.relation_member(lookup(result),(2,)) == T.unknown_truth
+            @test context.expressions[key] === first_record
+
+            T.observe_relation!(context,"role",header,[];event_reads=["present"],domain_complete=true)
+            table = lookup(result)
+            @test T.relation_member(table,(2,)) == T.proven
+            proof = table.rows[(2,)]
+            T.withdraw_relation_premises!(context,[proof])
+            @test T.relation_member(lookup(result),(2,)) == T.unknown_truth
+        end
+    end
 end
 
 

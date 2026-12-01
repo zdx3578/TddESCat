@@ -74,6 +74,11 @@ end
 const NumericAtom = Tuple{String,Int}
 numeric_state(x) = (;slots=Dict{String,Int}(),features=isnothing(x) ? Dict{String,Int}() : Dict("value"=>x))
 
+const COMPONENT_COUNT_FEATURES = ["component-count/color/$color" for color in 0:15]
+const RECTANGLE_COUNT_FEATURES = ["rectangles/color/$color" for color in 0:15]
+
+color_count_feature(name) = name in COMPONENT_COUNT_FEATURES || name in RECTANGLE_COUNT_FEATURES
+
 # Source identity and the output are never available in this dictionary.
 function scalar_guard(guard,state)
     uncertain = false
@@ -118,7 +123,16 @@ function assess_numeric_row!(claim,term,guard,event,row)
     claim.answers[event] = answer
 end
 
-function schedule_numeric!(frontier,term,guard;immediate=false)
+function writable_claim!(frontier,key,source)
+    claim = frontier.claims[key]
+    if !isnothing(source) && get(source.claims,key,nothing) === claim
+        claim = (answers=copy(claim.answers),)
+        frontier.claims[key] = claim
+    end
+    return claim
+end
+
+function schedule_numeric!(frontier,term,guard;immediate=false,source=nothing)
     key = (term,guard)
     if !haskey(frontier.claims,key)
         frontier.claims[key] = (answers=Dict{String,Symbol}(),)
@@ -126,8 +140,11 @@ function schedule_numeric!(frontier,term,guard;immediate=false)
     end
     claim = frontier.claims[key]
     if immediate
-        for event in frontier.order
-            haskey(claim.answers,event) || assess_numeric_row!(claim,term,guard,event,frontier.rows[event])
+        if length(claim.answers)<length(frontier.order)
+            claim = writable_claim!(frontier,key,source)
+            for event in frontier.order
+                haskey(claim.answers,event) || assess_numeric_row!(claim,term,guard,event,frontier.rows[event])
+            end
         end
     end
     return key
@@ -140,7 +157,7 @@ end
 
 # An unconditional counterexample may define a narrower scope of the same
 # expression. Each positive row can seed its own sufficient condition.
-function seed_numeric_guards!(f,term)
+function seed_numeric_guards!(f,term;source=nothing)
     claim = f.claims[(term,())]
     any(==(:counterexample),values(claim.answers)) || return
     positives = [f.rows[e] for (e,v) in claim.answers if v==:positive]
@@ -148,9 +165,10 @@ function seed_numeric_guards!(f,term)
     for row in positives
         for literal in sort!(collect(row.state.features);by=first)
             atom = (first(literal),last(literal))
+            atom in f.literals || continue
             all(r->get(r.state.features,atom[1],nothing) !== nothing &&
                 r.state.features[atom[1]] != atom[2],negatives) || continue
-            schedule_numeric!(f,term,(atom,);immediate=true)
+            schedule_numeric!(f,term,(atom,);immediate=true,source)
         end
     end
 end
@@ -164,12 +182,19 @@ function observe_numeric!(f,event,x,y,state;capacity=nothing,reads=String[event]
     f.rows[event] = row
     old_sizes = (length(f.slots),length(f.literals))
     new_role_slots=String[]
-    for name in sort!(collect(keys(state.slots)))
+    for (name,value) in sort!(collect(state.slots);by=first)
         name in f.slots && continue
+        color_count_feature(name) && iszero(value) && continue
         push!(f.slots,name)
         haskey(f.role_language,name) && push!(new_role_slots,name)
     end
     for (k,v) in sort!(collect(state.features);by=first)
+        if color_count_feature(k) && !any(literal->first(literal)==k,f.literals)
+            iszero(v) && continue
+            if any(r->get(r.state.features,k,nothing)==0,values(f.rows))
+                push!(f.literals,(k,0))
+            end
+        end
         (k,v) in f.literals || push!(f.literals,(k,v))
     end
     if old_sizes != (length(f.slots),length(f.literals))
@@ -224,7 +249,7 @@ function numeric_ports(index,count,slots)
     return Tuple(ports)
 end
 
-function advance_numeric!(f,work)
+function advance_numeric!(f,work;source=nothing)
     work >= 0 || throw(ArgumentError("Invalid numeric construction work"))
     for _ in 1:work
         # Enumerate terms, guard conjunctions and original row checks in
@@ -249,11 +274,22 @@ function advance_numeric!(f,work)
         position = findfirst(e->!haskey(claim.answers,e),f.order)
         isnothing(position) && continue
         event = f.order[position]
+        claim = writable_claim!(f,key,source)
         assess_numeric_row!(claim,key...,event,f.rows[event])
         length(claim.answers) < length(f.order) && push!(f.work,key)
-        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1])
+        length(claim.answers)==length(f.order) && isempty(key[2]) && seed_numeric_guards!(f,key[1];source)
     end
     return f
+end
+
+function advanced_numeric_frontier(source,work)
+    # Confirmed rows and language entries are read-only while continuing search.
+    # Only the answer maps written by this work slice need their own copy.
+    f = ScalarFrontier(source.next_code,copy(source.observations),copy(source.compatible),copy(source.excluded),
+        copy(source.rows),copy(source.order),copy(source.terms),copy(source.literals),copy(source.slots),
+        copy(source.claims),copy(source.work),source.cursor,source.grammar_cursor,source.grammar_revision,
+        copy(source.role_language))
+    return advance_numeric!(f,work;source)
 end
 
 function numeric_claims(f)
@@ -574,13 +610,11 @@ function bound_numeric_state(n,family,frame,groups,members,action;meters=(),hist
     if !isnothing(history) && !isempty(history)
         features["previous-public-action"] = last(history)
     end
-    counts = Dict{UInt8,Int}()
+    counts = zeros(Int,16)
     for shape in groups
-        color = first(shape)[3]
-        counts[color] = get(counts,color,0)+1
+        counts[Int(first(shape)[3])+1] += 1
     end
-    for (color,count) in counts
-        k = "component-count/color/$(Int(color))"
+    for (k,count) in zip(COMPONENT_COUNT_FEATURES,counts)
         features[k] = count
         family==:count && (slots[k]=count)
     end

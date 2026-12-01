@@ -375,6 +375,8 @@ function rebound_rules(rule,view,origin,action_id)
             push!(out,(;rule=next,shift,binding=(color,rule.edge,fixed)))
         end
         return out
+    elseif rule isa SlotTransfer
+        return slot_rebindings(rule,view,origin)
     elseif rule isa Union{SupportTransform,JointSupportTransform}
         parts=rule isa JointSupportTransform ? rule.parts : (rule,)
         # A primitive's origin is the screen origin. Source pixel coordinates

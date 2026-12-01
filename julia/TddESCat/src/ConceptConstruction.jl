@@ -260,10 +260,10 @@ function relation_definition(program,signature)
     return Dict("stable_id"=>definition_id(data),"definition"=>data)
 end
 
-function relation_truth(program, signature, observed, connectivity; library=[])
+function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing)
     ref = observed.subjects[connectivity]
     isnothing(ref) && return (; verdict=unknown_truth, witness=nothing)
-    result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library)
+    result = evaluate_relation(program,observed.context,signature;slots=["SceneBefore"],library,read_set)
     verdict = relation_member(result,(ref,))
     witness = verdict == proven ? result.rows[(ref,)] : result.completion_ref
     return (; verdict,witness)
@@ -386,7 +386,8 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
     observed = guard_context(frame,binding,source)
     return Dict(map(zip(predicate.candidates,predicate.programs,predicate.certificate["candidates"])) do item
         ref,program,record = item
-        direct() = relation_truth(program,predicate.signature,observed,record["connectivity"];library=predicate.library)
+        direct(read_set=nothing) = relation_truth(program,predicate.signature,observed,record["connectivity"];
+            library=predicate.library,read_set)
         if isnothing(COMPRESSION_RUN[]) || !haskey(observed,:predictions)
             return ref=>direct()
         end
@@ -394,19 +395,27 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
         # identical examples. Each grounded result stays in its own public frame.
         key = (ref,predicate.certificate_sha,program,Tuple(predicate.macro_refs))
         old = get(observed.predictions,key,nothing)
-        check = isnothing(old) ? nothing : @timed all(read->relation_read_current(read,observed.context),old.reads)
+        check = isnothing(old) ? nothing : @timed begin
+            all(read->relation_read_current(read,observed.context;preserve_proof=true),values(old.reads)) &&
+                (isnothing(old.answer.witness) || isempty(observed.context.withdrawn) ||
+                    relation_support(observed.context,old.answer.witness).valid)
+        end
         if !isnothing(check) && check.value
             reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
-            append!(reads,[semantic_hash([r.name,r.pattern,r.digest]) for r in old.reads])
+            append!(reads,[semantic_hash([r.name,r.pattern,r.digest,r.completion_ref]) for r in values(old.reads)])
             use = compression_choice(:semantic,ref,reads,direct,()->old.answer,(a,b)->a==b;
                 consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_allocated=old.setup_allocated,
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
+            merge!(observed.context.reads,old.reads)
             return ref=>use.value
         end
-        answer = direct()
-        saved = @timed collect(values(observed.context.reads))
-        observed.predictions[key] = (;answer,reads=saved.value,setup_ns=compression_ns(saved),setup_allocated=saved.bytes)
-        return ref=>answer
+        saved = @timed begin
+            reads = empty(observed.context.reads)
+            answer = direct(reads)
+            (;answer,reads)
+        end
+        observed.predictions[key] = merge(saved.value,(;setup_ns=compression_ns(saved),setup_allocated=saved.bytes))
+        return ref=>saved.value.answer
     end)
 end
 
