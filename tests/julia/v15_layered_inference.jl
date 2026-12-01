@@ -23,6 +23,26 @@ const Layered = TddESCat
     @test stats.infinite && stats.outside==[3]
 end
 
+@testset "Crossed response and effect observations refine the same frozen event" begin
+    targets=[Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]),
+        Dict("kind"=>"effect","id"=>"color","domain"=>[0,1])]
+    probabilities=[0.1,0.1,0,0.2,0.2,0,0.4,0]
+    forecasts=[Dict("weight_status"=>"supported","weight"=>1.0,"id"=>"frozen",
+        "forecast"=>Dict("status"=>"supported","structural_support"=>probabilities.>0,
+            "log_probabilities"=>[p>0 ? log(p) : nothing for p in probabilities]))]
+    layers=Layered.nested_circuit_mass(forecasts,targets,[0,0])
+    relations=layers.refinement
+    @test relations.event_relation.disjoint==[[0,0],[1,0]]
+    @test exp(relations.public_event.known_log_mass)≈0.4
+    @test exp(relations.effects_event.known_log_mass)≈0.7
+    @test first(relations.joint_given_public.conditional)≈0.1/0.4
+    @test first(relations.joint_given_effects.conditional)≈0.1/0.7
+    @test relations.exact_given_joint.conditional_surprise≈0.0
+    conflict=Layered.nested_circuit_mass(forecasts,targets,[2,1]).refinement
+    @test conflict.public_event.status==conflict.effects_event.status=="estimate"
+    @test conflict.joint_given_public.status==conflict.joint_given_effects.status=="structural_zero"
+end
+
 @testset "Projection separates structural and conditional parameter loss" begin
     a=Dict("probabilities"=>[0.5,0,0.5,0],"projections"=>[Dict("positions"=>[0],
         "status"=>"supported","parameter_information"=>0.05)])

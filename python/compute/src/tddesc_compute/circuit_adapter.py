@@ -398,30 +398,45 @@ def conditional(model, evidence, target):
 
 
 def conditional_event(model, evidence, target, observed):
-    """Reduce an observed conjunction without enumerating the target carrier."""
+    """Reduce a conjunction or a disjoint union without enumerating the target carrier."""
     row = list(checked_row(evidence, model.dimensions))
     columns = conditional_columns(row, target)
-    if not isinstance(observed, list) or len(observed)!=len(columns):
-        raise ValueError("Observed event must follow the declared target order")
-    joint = row.copy()
-    for i, value in zip(columns,observed,strict=True):
-        joint[i] = value
-    joint = list(checked_row(joint,model.dimensions))
+    if isinstance(observed, dict):
+        if set(observed) != {"disjoint"} or not isinstance(observed["disjoint"], list):
+            raise ValueError("An event relation requires a list of disjoint target assignments")
+        alternatives = observed["disjoint"]
+    else:
+        alternatives = [observed]
+    joints = []
+    for values in alternatives:
+        if not isinstance(values, list) or len(values) != len(columns):
+            raise ValueError("Observed event must follow the declared target order")
+        joint = row.copy()
+        for i, value in zip(columns, values, strict=True):
+            joint[i] = value
+        joints.append(list(checked_row(joint, model.dimensions)))
+    for index, left in enumerate(joints):
+        if any(all(x is None or y is None or x == y for x, y in zip(left, right, strict=True))
+               for right in joints[:index]):
+            raise ValueError("Observed event alternatives overlap")
     if not supported_assignment(model.structure,row):
         return {"status":"out_of_domain","reason":"structurally_unsupported_input"}
-    admitted = supported_assignment(model.structure,joint)
+    admitted = [joint for joint in joints if supported_assignment(model.structure, joint)]
     with torch.no_grad():
-        denominator = float(model.log_mass([row])[0])
+        masses = model.log_mass([row, *admitted]).detach().double()
+        denominator = float(masses[0])
         if not math.isfinite(denominator):
             return {"status":"unknown","reason":"nonfinite_input_log_mass"}
         value = None
         if admitted:
-            log_ratio = float(model.log_mass([joint])[0])-denominator
+            if not bool(torch.isfinite(masses[1:]).all()):
+                return {"status":"unknown","reason":"nonfinite_admissible_log_mass"}
+            log_ratio = float(torch.logsumexp(masses[1:], dim=0))-denominator
             if not math.isfinite(log_ratio) or log_ratio>math.log1p(2e-5):
                 return {"status":"unknown","reason":"invalid_conditioned_event_mass"}
             value = min(0.0,log_ratio)
     return {"status":"supported","probabilities":[math.exp(value) if admitted else 0.0],
-            "log_probabilities":[value],"structural_support":[admitted]}
+            "log_probabilities":[value],"structural_support":[bool(admitted)]}
 
 
 def event_probability(forecast):

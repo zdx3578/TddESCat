@@ -94,6 +94,7 @@ def capabilities():
             "domain": "finite_categorical_partial_observations",
             "numeric": "normalized_float",
             "artifact": "normalized-categorical-circuit-v2",
+            "event_carrier": "disjoint_partial_assignments",
         }
     except PackageNotFoundError:
         pass

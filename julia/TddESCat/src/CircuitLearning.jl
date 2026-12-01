@@ -915,7 +915,36 @@ function frozen_forecast_statistics(weights,forecasts,reference)
     return (;status="comparable_finite_estimates",entropy,cross_entropy=cross,kl=max(0.0,cross-entropy),unit="nats")
 end
 
-"""Use one common refinement of the frozen outcome space for every observed layer."""
+function public_response_fiber(targets,actual)
+    at = findfirst(t->get(t,"id",nothing)=="public-action-response" && t["kind"]=="response" &&
+        t["domain"]==[0,1,2,3],targets)
+    isnothing(at) && return nothing
+    value=actual[at]
+    isnothing(value) && return nothing
+    # Response class distinguishes unchanged/changed from advance/failure.
+    # These two preimages use only the original response coordinate.
+    outcome=value>=2
+    return (;position=at,values=outcome ? [2,3] : [0,1],
+        meaning=outcome ? "advancement_or_failure" : "local_response")
+end
+
+function frozen_event_layer(parent,child,log_debt;exact)
+    logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
+    # A missing member contributes the same nonnegative mass to both events.
+    # Its contribution to the child cannot exceed its contribution to the parent.
+    parent_upper=logsum([parent,log_debt])
+    child_upper=logsum([child,log_debt])
+    conditional=isfinite(parent_upper) ?
+        (min(1.0,exp(child-parent_upper)),min(1.0,exp(child_upper-parent_upper))) : nothing
+    conditional_surprise=exact && isfinite(parent) && isfinite(child) ? max(0.0,parent-child) : nothing
+    status=!exact ? "bounded_member_mass" : !isfinite(parent) ? "zero_parent" :
+        !isfinite(child) ? "structural_zero" : iszero(exp(child)) ? "numeric_underflow" : "estimate"
+    return (;status,mass=(min(1.0,exp(child)),min(1.0,exp(child_upper))),conditional,
+        parent_log_mass=isfinite(parent) ? parent : nothing,known_log_mass=isfinite(child) ? child : nothing,
+        conditional_surprise)
+end
+
+"""Compile observed coordinates and the public response map on the same frozen carrier."""
 function nested_circuit_mass(members,targets,actual)
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     sizes = [length(t["domain"]) for t in targets]
@@ -925,9 +954,26 @@ function nested_circuit_mass(members,targets,actual)
     observed = Dict(i=>findfirst(==(actual[i]),targets[i]["domain"]) for i in positions)
     any(isnothing,values(observed)) && return (;status="outside_frozen_output_domain",layers=[])
     cells = [collect(1:prod(sizes))]
+    strides=[prod(sizes[i+1:end];init=1) for i in eachindex(sizes)]
+    digit(k,i)=mod(div(k-1,strides[i]),sizes[i])+1
     for i in positions
-        stride = prod(sizes[i+1:end];init=1)
-        push!(cells,filter(k->mod(div(k-1,stride),sizes[i])+1==observed[i],last(cells)))
+        push!(cells,filter(k->digit(k,i)==observed[i],last(cells)))
+    end
+    fiber=public_response_fiber(targets,actual)
+    common = if !isnothing(fiber)
+        r=fiber.position
+        others=filter(!=(r),positions)
+        within(k)=targets[r]["domain"][digit(k,r)] in fiber.values
+        pub=filter(within,first(cells))
+        effects=filter(k->all(i->digit(k,i)==observed[i],others),first(cells))
+        joint=filter(within,effects)
+        # Both independent views refer to the same assignments. The full
+        # observation must be nested in their intersection.
+        all(k->within(k) && all(i->digit(k,i)==observed[i],others),last(cells)) ||
+            error("Output mappings do not describe the same observation")
+        start=length(cells)
+        append!(cells,[pub,effects,joint])
+        (;fiber,other_positions=others,public_index=start+1,effect_index=start+2,joint_index=start+3)
     end
     active = [m for m in members if m["weight_status"]!="excluded"]
     weights = [m["weight"] for m in active]
@@ -951,25 +997,24 @@ function nested_circuit_mass(members,targets,actual)
     end
     logs = [logsum([row[i] for row in known]) for i in eachindex(cells)]
     log_debt = logsum([log(m.weight) for m in unresolved])
+    score(from,to)=frozen_event_layer(logs[from],logs[to],log_debt;exact=isempty(unresolved))
     layers = NamedTuple[]
     for (i,position) in enumerate(positions)
-        parent,child = logs[i],logs[i+1]
-        # Missing members contribute the same nonnegative variables to both
-        # bounds, with each child contribution bounded by its own parent.
-        parent_upper = logsum([parent,log_debt])
-        child_upper = logsum([child,log_debt])
-        interval = isfinite(parent_upper) ?
-            (min(1.0,exp(child-parent_upper)),min(1.0,exp(child_upper-parent_upper))) : nothing
-        loss = isempty(unresolved) && isfinite(parent) && isfinite(child) ? max(0.0,parent-child) : nothing
-        status = !isempty(unresolved) ? "bounded_member_mass" : !isfinite(parent) ? "zero_parent" :
-            !isfinite(child) ? "structural_zero" : iszero(exp(child)) ? "numeric_underflow" : "estimate"
-        push!(layers,(;positions=positions[1:i],position,cardinality=length(cells[i+1]),status,
-            mass=(min(1.0,exp(child)),min(1.0,exp(child_upper))),conditional=interval,
-            parent_log_mass=isfinite(parent) ? parent : nothing,known_log_mass=isfinite(child) ? child : nothing,
-            conditional_surprise=loss))
+        push!(layers,(;positions=positions[1:i],position,cardinality=length(cells[i+1]),score(i,i+1)...))
+    end
+    refinement = if !isnothing(common)
+        (;fiber,other_positions) = common
+        event_relation = [Any[j==fiber.position ? findfirst(==(value),targets[j]["domain"])-1 :
+                isnothing(actual[j]) ? nothing : observed[j]-1 for j in eachindex(targets)]
+                for value in fiber.values]
+        a,b,c=common.public_index,common.effect_index,common.joint_index
+        (;fiber,other_positions,event_relation=(;disjoint=event_relation),
+            public_event=score(1,a),effects_event=score(1,b),
+            joint_given_public=score(a,c),joint_given_effects=score(b,c),
+            exact_given_joint=score(c,length(positions)+1))
     end
     return (;status=isempty(unresolved) ? "finite_posterior_estimate" : "bounds_on_frozen_member_estimates",
-        unresolved_members=unresolved,layers)
+        unresolved_members=unresolved,layers,refinement)
 end
 
 function circuit_design_input(memory,agenda,context,item,groups,declarations)
@@ -1201,7 +1246,7 @@ function frozen_outcome_mass(worker,store,job,p,member,encoded,event)
     posterior = circuit_blob(store,member["posterior"])
     evidence = [Any[p["conditions"]...;fill(nothing,length(job["schema"])-length(p["conditions"]))]]
     payload = (;artifact=fit["artifact"],target=Int.(job["targets"]).-1,evidence,
-        outcome_evidence=[encoded],random_evidence=[p["random"]],posterior,
+        outcome_evidence=[(;disjoint=[encoded])],random_evidence=[p["random"]],posterior,
         contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
     result = compute_request!(worker,p["scope"],"query_circuit",payload;evidence_cutoff=event)
     return compute_has_value(result) ? only(result.value["rows"]) :
@@ -1339,9 +1384,21 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     if row.structure_growth
         first_conflict=isnothing(layered_mass) ? nothing :
             findfirst(layer->layer.status=="structural_zero",layered_mass.layers)
-        scope=isnothing(first_conflict) ? p["targets"] : p["targets"][layered_mass.layers[first_conflict].positions]
+        refinement=isnothing(layered_mass) ? nothing : get(layered_mass,:refinement,nothing)
+        rejected = if isnothing(refinement)
+            nothing
+        elseif refinement.public_event.status=="structural_zero"
+            (;positions=[refinement.fiber.position],layer="public_outcome")
+        elseif refinement.effects_event.status=="structural_zero"
+            (;positions=refinement.other_positions,layer="effect_outputs")
+        elseif refinement.joint_given_public.status=="structural_zero"
+            (;positions=sort!([refinement.fiber.position;refinement.other_positions]),layer="common_refinement")
+        end
+        scope = !isnothing(rejected) ? p["targets"][rejected.positions] :
+            isnothing(first_conflict) ? p["targets"] : p["targets"][layered_mass.layers[first_conflict].positions]
         atomic_json(store_path(store,"learning","circuit-obligations",id*".json"),(;event=id,source=ref,
             scope=p["scope"],stratum=p["stratum"],action=p["action"],targets=p["targets"],conflict_projection=scope,
+            rejected,
             reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate"))
     end
     return memory.evaluations[id]

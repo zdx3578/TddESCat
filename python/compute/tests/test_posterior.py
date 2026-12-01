@@ -71,6 +71,13 @@ class JointReceiptPosterior(unittest.TestCase):
         self.assertNotIn("probabilities",admitted)
         with self.assertRaisesRegex(ValueError,"target order"):
             worker.dispatch("query_circuit",{**query,"outcome_evidence":[[0]]})
+        relations = [{"disjoint":[[None,1],[1,0]]}, {"disjoint":[]}]
+        admitted, empty = worker.dispatch("query_circuit",{
+            **query,"evidence":[[0,None,None]]*2,"outcome_evidence":relations})["rows"]
+        self.assertEqual((admitted["event_probability"],admitted["event_supported"]), (1.0,True))
+        self.assertEqual((empty["event_probability"],empty["event_supported"]), (0.0,False))
+        with self.assertRaisesRegex(ValueError,"overlap"):
+            worker.dispatch("query_circuit",{**query,"outcome_evidence":[{"disjoint":[[None,1],[1,None]]}]})
         subset = worker.dispatch("query_circuit",{**query,"target":[2]})["rows"][0]
         self.assertEqual((subset["posterior"],subset["probabilities"]),(saved["target"],[0,1]))
         projected = worker.dispatch("query_circuit",{**query,"projections":[[0],[]]})["rows"][0]

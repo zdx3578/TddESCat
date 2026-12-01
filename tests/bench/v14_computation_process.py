@@ -340,6 +340,68 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
             norm-math.log(len(weights)),logs,supported)
 
 
+def checked_response_refinement(targets, actual, members, enumerated_members, refinement):
+    response, = (i for i, t in enumerate(targets) if t["id"] == "public-action-response"
+                 and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3])
+    allowed = [2, 3] if actual[response] in (2, 3) else [0, 1]
+    remaining = [i for i, v in enumerate(actual) if i != response and v is not None]
+    rows = list(itertools.product(*(t["domain"] for t in targets)))
+    cubes = [[v if i == response else None if x is None else t["domain"].index(x)
+              for i, (x, t) in enumerate(zip(actual, targets, strict=True))] for v in allowed]
+    insist(actual[response] is not None and refinement["fiber"] == {
+        "position": response + 1, "values": allowed,
+        "meaning": "advancement_or_failure" if allowed[0] else "local_response"}
+        and refinement["other_positions"] == [i + 1 for i in remaining]
+        and refinement["event_relation"] == {"disjoint": cubes},
+        "Abstract response fiber changed the frozen observable domain")
+    root = set(range(len(rows)))
+    public_cells = {i for i, row in enumerate(rows) if row[response] in allowed}
+    effect_cells = {i for i, row in enumerate(rows) if all(row[j] == actual[j] for j in remaining)}
+    joint = public_cells & effect_cells
+    fine = {i for i in effect_cells if rows[i][response] == actual[response]}
+    eligible = [m for m in members if m["weight_status"] != "excluded"]
+    insist(all(isinstance(m["weight"], (int, float)) for m in eligible),
+           "Unresolved model weights supplied a numeric refinement")
+    qualified = [m for m in eligible if m["id"] in enumerated_members and m["weight"] > 0]
+    debt = sum(m["weight"] for m in eligible if m["id"] not in enumerated_members)
+    exact = not any(m["weight"] > 0 for m in eligible if m["id"] not in enumerated_members)
+
+    def mass(cell):
+        return log_sum(m["log_weight"] + enumerated_members[m["id"]][i] for m in qualified for i in cell)
+
+    def same_number(value, expected):
+        return value is None if expected is None else close(value, expected)
+
+    for name, parent, child in (
+        ("public_event", root, public_cells), ("effects_event", root, effect_cells),
+        ("joint_given_public", public_cells, joint), ("joint_given_effects", effect_cells, joint),
+        ("exact_given_joint", joint, fine),
+    ):
+        insist(child <= parent, "Observable projection is not nested within its claimed parent")
+        a, b = mass(parent), mass(child)
+        upper = math.exp(b) + debt
+        got = refinement[name]
+        insist(all(close(x, y) for x, y in zip(got["mass"], (math.exp(b), min(1., upper)), strict=True))
+               and same_number(got["known_log_mass"], b if math.isfinite(b) else None)
+               and same_number(got["parent_log_mass"], a if math.isfinite(a) else None),
+               "Common refinement mass differs from the frozen-member enumeration")
+        log_debt = math.log(debt) if debt else -math.inf
+        upper_parent = log_sum((a, log_debt))
+        if math.isfinite(upper_parent):
+            interval = (math.exp(b - upper_parent), math.exp(log_sum((b, log_debt)) - upper_parent))
+            insist(all(close(x, min(1., y)) for x, y in zip(got["conditional"], interval, strict=True)),
+                   "Layered bounds used independent uncertainty for linked events")
+        else:
+            insist(got["conditional"] is None, "A zero-mass parent acquired a conditional probability")
+        expected = max(0., a - b) if exact and math.isfinite(a) and math.isfinite(b) else None
+        status = ("bounded_member_mass" if not exact else "zero_parent" if not math.isfinite(a)
+                  else "structural_zero" if not math.isfinite(b)
+                  else "numeric_underflow" if math.exp(b) == 0 else "estimate")
+        insist(same_number(got["conditional_surprise"], expected) and got["status"] == status,
+               "Layered surprise differs from the same-event likelihood ratio")
+    return True
+
+
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     event, _ = ledger[eid]
     insist(p["digest"] == digest({k:v for k,v in p.items() if k!="digest"}) and
@@ -367,6 +429,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     posterior_used = False
     weight_unknown=[]
     conditioning={}
+    enumerated_members={}
     parameter_info=[]
     structures={s["identity"]:s["tree"] for s in job["structures"]}
     if "construction_conflicts" in p:
@@ -454,6 +517,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         if p["random"]:
             insist(close(base[2],forecast["log_evidence"]), "Additional evidence mass differs from full enumeration")
         conditioning[member["id"]]=base[2]
+        enumerated_members[member["id"]]=base[3]
         positions = list(itertools.product(*(x["domain"] for x in p["targets"])))
         matching = [i for i,r in enumerate(positions) if all(a is None or v==a for a,v in zip(actual,r,strict=True))]
         insist(base[4]==forecast["structural_support"],"Frozen support differs from the actual structure")
@@ -542,9 +606,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         insist(close(sum((q-(i==observed))**2 for i,q in enumerate(mixture)),a["brier"]) and
                close(max(mixture),a["confidence"]), "Frozen calibration differs")
     live = p["provenance"]=="live_decision" and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention"
+    refinement = (feedback.get("layered_mass") or {}).get("refinement")
+    refined = refinement is not None and checked_response_refinement(
+        p["targets"], actual, p["members"], enumerated_members, refinement)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
-            "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],
+            "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 
