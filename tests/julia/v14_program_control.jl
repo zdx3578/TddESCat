@@ -25,12 +25,14 @@ const V14Control = TddESCat
     model(a) = T.EffectModel(:translation,T.shape_template(a),nothing,[1,0],T.ColorCell[],false)
     fragment(a) = (;family=:translation,basis=a,value=T.anchor(a),expected=(1,0))
     fragments = [fragment(other),fragment(agent)]
-    choice = (model=(rule=(effects=[model(other),model(agent)],),),fragments=fragments)
+    condition = (atoms=T.MotionPredicate[],)
+    choice = (model=(rule=(effects=[model(other),model(agent)],),condition=condition),fragments=fragments)
     item = only([(action=action,chosen=choice)])
     selected = T.current_program_step(cursor,(ranked=[item],))
     @test selected.program_ports == [2]
     local_key,remote_key = T.scope_key(fragments[2]),T.scope_key(fragments[1])
-    assessment = (assessments=Dict(local_key=>"supported",remote_key=>"refuted"),)
+    assessment = (actual=Dict(local_key=>(1,0),remote_key=>(0,0)),
+        assessments=Dict(local_key=>"supported",remote_key=>"refuted"))
     first_result = T.program_receipt!(cursor,selected,assessment,observed)
     @test first_result.response == "advance"
     @test [c.query for c in first_result.checks] == [local_key]
@@ -43,16 +45,18 @@ const V14Control = TddESCat
     next_choice = merge(choice,(fragments=next_parts,))
     next = T.current_program_step(cursor,(ranked=[(action=action,chosen=next_choice)],))
     @test !isnothing(next)
-    uncertain = T.program_receipt!(cursor,next,(assessments=Dict(),),receipt("e2",T.LocalEffect[],[(3,4)]))
+    probe_cursor = deepcopy(cursor)
+    uncertain = T.program_receipt!(cursor,next,(actual=Dict(),assessments=Dict()),receipt("e2",T.LocalEffect[],[(3,4)]))
     @test uncertain.response == "effect_query_unknown" && cursor.next_step == 2
     @test all(c->c.result == "unknown",uncertain.checks)
     # An untested compositional interface may predict a local output for
     # experiment while the ordinary mechanism abstains on its guard.
     rule = (id="move-rule",action_id=1,effects=[model(other),model(agent)])
-    knowledge = (active=[(rule=rule,)],)
+    knowledge = (active=[(;rule,condition)],)
     forecast = (choice=(model=rule,fragments=next_parts),claims=[],qualification="learned_condition_unknown")
     abstain = (action=action,chosen=nothing,forecasts=[forecast])
-    probe = T.program_interface_probe(cursor,(ranked=[abstain],),knowledge)
+    @test isnothing(T.program_interface_probe(cursor,(ranked=[abstain],),knowledge))
+    probe = T.program_interface_probe(probe_cursor,(ranked=[abstain],),knowledge)
     @test isnothing(probe.chosen) && probe.program_ports == [2]
     claim = T.freeze_program_probe((before_ref="e2",),probe,["training"],nothing)
     key = T.program_query(probe,only(T.program_fragments(probe)))
@@ -60,9 +64,9 @@ const V14Control = TddESCat
     @test claim.payload["predicted_values"][key] == (1,0) && "e2" in claim.payload["event_reads"]
     seen = receipt("e3",T.LocalEffect[],T.Pixel[])
     negative = T.measure_program_probe(probe,final,seen,T.public_components(final))
-    @test T.program_receipt!(cursor,probe,negative,seen).response == "effect_refuted"
+    @test T.program_receipt!(probe_cursor,probe,negative,seen).response == "effect_refuted"
     outside = merge(abstain,(forecasts=[merge(forecast,(qualification="learned_condition_false",))],))
-    @test isnothing(T.program_interface_probe(cursor,(ranked=[outside],),knowledge))
+    @test isnothing(T.program_interface_probe(probe_cursor,(ranked=[outside],),knowledge))
     twin = [(x+5,y,c) for (x,y,c) in after_agent]
     xx,yy = T.anchor(twin)
     click = (action=Dict("id"=>6,"x"=>xx,"y"=>yy),reason="public_selection",forecasts=[])
@@ -71,8 +75,8 @@ const V14Control = TddESCat
     @test length(probes)==1 && only(probes).item.action == click.action
     @test only(probes).note["observes_selection"] && isempty(only(probes).note["definitions"])
     @test cursor.next_step==2 && isnothing(cursor.repair)
-    @test !T.suffix_reads_residual(observed,local_effect)
-    @test T.suffix_reads_residual(receipt("r2",[local_effect],[(2,3)]),local_effect)
+    @test isempty(T.unresolved_sequence_reads(Dict((11,11)=>"e1"),[local_effect],nothing))
+    @test T.unresolved_sequence_reads(Dict((2,3)=>"r2"),[local_effect],nothing) == ["r2"]
     inputs = [agent[1:2],agent[3:4]]
     @test T.program_interfaces_match([(0,0),(0,1)],[agent],inputs)
     @test !T.program_interfaces_match([(0,0),(0,1)],[agent],[agent[1:2],agent[2:3]])
@@ -134,9 +138,17 @@ end
         T.settle_service!(prior,a,Dict("completion"=>"confirmed","event_id"=>"r$i","action"=>a.choice.action))
     end
     @test served == Set(1:3)
-    equivalent = merge(offer,(note=Dict("use_scope"=>"other-program","purpose"=>"execute_program"),))
-    joint = T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,goal_offers=(),
-        program_offers=[offer,equivalent],conditional=false,continuing_contact=false,object_probes=false)
+    shared = merge(offer,(note=Dict("use_scope"=>"different","service_question"=>"shared-output"),))
+    equivalent = merge(offer,(note=Dict("use_scope"=>"other-program","service_question"=>"shared-output"),))
+    joint_service = T.ServiceRound()
+    choose_joint() = T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,goal_offers=(),
+        program_offers=[shared,equivalent],conditional=false,continuing_contact=false,object_probes=false,
+        service=joint_service)
+    joint = choose_joint()
+    if joint.choice.action == base.action
+        T.settle_service!(joint_service,joint,Dict("completion"=>"confirmed","event_id"=>"joint-base","action"=>base.action))
+        joint = choose_joint()
+    end
     @test joint.choice.action == row(3).action
     @test length(intersect(joint.served,[p.question for p in joint.candidates if p.source == :program])) == 1
 end
@@ -153,13 +165,17 @@ end
     bad = only(g for g in T.public_components(blocked) if first(g)[3] == 6)
     act(id) = Dict("id"=>id)
     step = Dict{String,Any}("action"=>act(2),"before_ref"=>"learned-before","event_ref"=>"learned-after",
-        "effects"=>[],"interface_inputs"=>T.program_shape_facts(f))
+        "effects"=>[],"interface_inputs"=>T.program_shape_facts(f),
+        "interface_observation"=>T.program_interface_snapshot(f))
     p = T.LearnedProgram("pub","d",1,["learned-after"],[step,step],[Tuple{Int,Int}[]],nothing)
     cursor = T.ProgramCursor(p,2,Any[])
     obs = (levels_completed=0,available_actions=[1,2,3],frames=[blocked])
-    result = (response="effect_refuted",step=2,event="failed",checks=[(query="bound-output",result="refuted")])
+    result = (response="effect_refuted",step=2,before="failed-before",event="failed",interface="fixture-interface",
+        checks=[(query="bound-output",result="refuted",raw_effect=false)])
     gap = T.reopen_program_interface!(cursor,obs,result,"live-scope")
     @test gap.scope == "live-scope" && gap.step == 2 && gap.rejected_queries == ["bound-output"]
+    @test any(c->c.kind==:interface_query && c.query["kind"]=="template_membership",
+        Iterators.flatten(gap.alternatives))
     @test !T.program_repair_ready(cursor,blocked) && T.program_repair_ready(cursor,f)
     e = T.local_effect(:pigment,bad,good,[6,7],union(T.effect_points(bad),T.effect_points(good)))
     sample = T.PublicEffects("switch-witness","source",act(3),1,1,[e],T.Pixel[],String[],
@@ -170,6 +186,7 @@ end
     decision = (ranked=[(action=act(i),reason="ordinary",projection=nothing) for i in 1:3],groups=T.public_components(blocked))
     options = T.program_repair_offers(cursor,agenda,T.OnlineKnowledge(),obs,[0],decision,32,(),3)
     @test !isempty(options) && all(o->o.item.action == act(3),options)
+    @test all(o->o.note["status"]=="experimental" && isnothing(o.cursor),options)
     @test all(o->"failed" in o.note["event_reads"] && "switch-witness" in o.note["event_reads"],options)
     @test all(o->o.repair_cursor === cursor,options) && cursor.next_step == 2
     changed = copy(blocked)
@@ -179,19 +196,21 @@ end
     repeated = merge(result,(event="failed-again",))
     refined = T.reopen_program_interface!(cursor,again,repeated,"different-context")
     @test refined.scope=="live-scope" && refined.failures==["failed","failed-again"]
-    @test all(c->(c.template in T.program_shape_facts(changed)) != c.present,refined.conditions)
-    @test all(c->c in gap.conditions,refined.conditions)
+    @test !T.program_repair_ready(cursor,changed) && T.program_repair_ready(cursor,f)
+    @test any(g->all(c->T.program_condition_value(c,T.program_interface_snapshot(f))==T.proven,g),refined.alternatives)
     next_offers = T.program_repair_offers(cursor,agenda,T.OnlineKnowledge(),again,[0,1],decision,32,(),3)
     @test !isempty(next_offers) && all(o->all(ref->ref in o.note["event_reads"],refined.failures),next_offers)
     varied = copy(changed)
     varied[2:3,8:9] .= 0x07
     second_step = merge(step,Dict("interface_inputs"=>T.program_shape_facts(varied),
+        "interface_observation"=>T.program_interface_snapshot(varied),
         "before_ref"=>"different-before","event_ref"=>"different-success"))
     second = T.LearnedProgram("pub","d",1,["different-success"],[second_step,second_step],[Tuple{Int,Int}[]],nothing)
     fresh = T.ProgramCursor(p,2,Any[])
     many = T.reopen_program_interface!(fresh,obs,result,"shared-scope";programs=[p,second])
     @test all(ref->ref in many.reads,["learned-after","different-success","failed"])
-    @test all(c->(c.template in T.program_shape_facts(varied))==c.present,many.conditions)
+    @test T.program_repair_ready(fresh,f) && T.program_repair_ready(fresh,varied)
+    @test !T.program_repair_ready(fresh,blocked)
 end
 
 @testset "Several calibrated measurements can acquire distinct movement-use evidence" begin
@@ -225,7 +244,8 @@ end
     @test length(possible.value) == 2 && all(x->(1 in last(x) && 2 in last(x)),possible.value)
     @test all(ref->ref in possible.reads,["spend-1","spend-2","zero-1","zero-2"])
     @test !T.visual_exhaustion_proven(ctrl,(available_actions=[1],frames=[frame]))
-    p = T.LearnedProgram("pub","meter",1,["train"],[Dict(),Dict()],[[(0,0)]],nothing)
+    step = Dict{String,Any}("action"=>Dict("id"=>1),"effects"=>[])
+    p = T.LearnedProgram("pub","meter",1,["train"],[step,step],[[(0,0)]],nothing)
     c = T.ProgramCursor(p,2,[(instance=T.meter_identity(first(bindings)),value=3)])
     unchanged = T.PublicEffects("other","prior",Dict("id"=>1),0,0,T.LocalEffect[],T.Pixel[],
         String[],Dict{String,Any}(),true,0,bindings,String[])

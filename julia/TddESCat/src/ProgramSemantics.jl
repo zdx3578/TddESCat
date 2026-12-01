@@ -1695,7 +1695,12 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
                 "step"=>repair.step,"program"=>cursor.program.definition))
             push!(offers,merge(offer,(;note,repair_cursor=cursor)))
         end
-        c.kind==:template_membership || continue
+        template = if c.kind == :template_membership
+            c.template
+        elseif c.kind == :interface_query && c.query["kind"] == "template_membership"
+            c.query["template"]
+        end
+        isnothing(template) && continue
         # A directly observed producer can supply a local effect without
         # promising a full successor. A new input stays experimental.
         for item in decision.ranked
@@ -1705,8 +1710,8 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
                 for e in source.effects
                     local_output_observed(source,e) || continue
                     e.family in (:pigment,:translation) || continue
-                    before = semantic_hash(shape_template(e.before)) == c.template
-                    after = semantic_hash(shape_template(e.after)) == c.template
+                    before = semantic_hash(shape_template(e.before)) == template
+                    after = semantic_hash(shape_template(e.after)) == template
                     before != after && after == c.present || continue
                     push!(witnessed,source.event_id)
                 end
