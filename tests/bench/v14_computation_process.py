@@ -598,32 +598,43 @@ def checked_postdictive_update(prediction, actual, member_logs, record):
     return True
 
 
+def checked_structure_reference(hypothesis, active, job, random, member_logs, conditioning, *, uniform=False):
+    priors = {} if uniform else {
+        s["identity"]: s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
+    }
+    blocked = next((m for m in active if m["id"] not in member_logs or m["weight_status"] != "supported"), None)
+    if blocked is not None:
+        insist(hypothesis == {"status": "reset_member_unresolved", "member": blocked["id"]},
+               "The structure reference omitted an unresolved member")
+        return None
+    prior = [priors.get(m["id"], 0.0) + (conditioning[m["id"]] if random else 0.0) for m in active]
+    normalizer = log_sum(prior)
+    alternative = [v - normalizer for v in prior]
+    reason = ("reset_condition_unresolved" if not active else
+              "reset_weight_numeric_unknown" if any(math.exp(v) == 0 for v in alternative) else None)
+    if reason is not None:
+        insist(hypothesis == {"status": reason}, "An undefined structure reference supplied weights")
+        return None
+    kind = "uniform_structures_with_shared_parameters" if uniform else "reset_prospective_structure_scores"
+    insist(hypothesis["status"] == "declared" and hypothesis["kind"] == kind,
+           "A qualified hypothesis lost its frozen definition")
+    for m, v, h in zip(active, alternative, hypothesis["members"], strict=True):
+        insist((h["id"], h["posterior"]) == (m["id"], m["posterior_ref"]) and close(h["log_weight"], v),
+               "The frozen reference differs from its original structure probabilities or parameter checkpoint")
+    return alternative
+
+
 def checked_change_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, record):
     hypothesis = prediction.get("change_hypothesis")
     if hypothesis is None or not prediction["weight_events"]:
         insist(record is None and (hypothesis is None or hypothesis == {"status": "no_prospective_weight_evidence"}),
                "Change comparison used unavailable prospective weights")
         return False
-    priors = {s["identity"]: s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]}
     active = [m for m in prediction["members"] if m["id"] not in excluded_by_random]
-    blocked = next((m for m in active if m["id"] not in member_logs or m["weight_status"] != "supported"), None)
-    if blocked is not None:
-        insist(hypothesis == {"status": "reset_member_unresolved", "member": blocked["id"]} and record is None,
-               "The change prior omitted an unresolved member")
+    alternative = checked_structure_reference(hypothesis,active,job,prediction["random"],member_logs,conditioning)
+    if alternative is None:
+        insist(record is None, "A missing structure reference supplied a change score")
         return False
-    prior = [priors[m["id"]] + (conditioning[m["id"]] if prediction["random"] else 0.0) for m in active]
-    normalizer = log_sum(prior)
-    alternative = [v - normalizer for v in prior]
-    reason = ("reset_condition_unresolved" if not active else
-              "reset_weight_numeric_unknown" if any(math.exp(v) == 0 for v in alternative) else None)
-    if reason is not None:
-        insist(hypothesis == {"status": reason} and record is None, "An undefined change prior supplied a score")
-        return False
-    insist(hypothesis["status"] == "declared" and hypothesis["kind"] == "reset_prospective_structure_scores",
-           "A qualified change hypothesis lost its frozen definition")
-    for m, v, h in zip(active, alternative, hypothesis["members"], strict=True):
-        insist((h["id"], h["posterior"]) == (m["id"], m["posterior_ref"]) and close(h["log_weight"], v),
-               "The frozen change prior differs from its original structure probabilities or parameter checkpoint")
     targets = prediction["targets"]
     positions = sorted((i for i, value in enumerate(actual) if value is not None),
                        key=lambda i: (targets[i]["kind"] != "response", i))
@@ -685,6 +696,65 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
         verify(coarse["joint_given_public"], joint, public)
         verify(coarse["exact_given_joint"], parent, joint)
     return True
+
+
+def checked_confidence_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, feedback):
+    references = prediction.get("confidence_references")
+    record = feedback.get("confidence_comparison")
+    if references is None:
+        insist(record is None, "A confidence comparison had no frozen reference")
+        return False
+    active = [m for m in prediction["members"] if m["id"] not in excluded_by_random]
+    targets = prediction["targets"]
+    support = feedback["mass_status"] != "unresolved"
+    cells = [i for i, row in enumerate(itertools.product(*(t["domain"] for t in targets)))
+             if all(v is None or v == y for v,y in zip(actual,row,strict=True))] if support else ()
+    verified = False
+    for label in ("uniform","reset"):
+        reference = references[label]
+        weights = checked_structure_reference(reference,active,job,prediction["random"],member_logs,conditioning,
+                                              uniform=label=="uniform")
+        if not support:
+            insist(record is None,"An unresolved original forecast acquired confidence scores")
+            continue
+        insist(record is not None, "A qualified original forecast lost its declared confidence references")
+        got = record[label]
+        if weights is None:
+            insist(got is None,"Confidence correction skipped unknown reference members")
+            continue
+        posterior = [w + log_sum(member_logs[m["id"]][i] for i in cells)
+                     for w,m in zip(weights,active,strict=True)]
+        probability = log_sum(posterior)
+        if probability == -math.inf:
+            insist(got == {"status":"zero_observation_support"}, "A zero likelihood acquired confidence weights")
+            continue
+        excluded = [i for i,p in enumerate(posterior,1) if p==-math.inf]
+        structure = got["structure"]
+        insist(got["reference"]==reference["kind"] and got["unit"]=="nats" and close(got["log_probability"],probability),
+               "Confidence comparison changed references or its observation")
+        insist(structure["outside"]==excluded,"Confidence comparison lost excluded original support")
+        bayesian = feedback.get("bayesian_update") or {}
+        parameter = bayesian.get("parameter")
+        insist((got["conditional_parameter_kl"] is None if parameter is None else
+                close(got["conditional_parameter_kl"],parameter)), "Confidence correction changed the shared parameter law")
+        if excluded:
+            insist(got["status"]==structure["status"]=="support_excluded" and structure["kl"] is None
+                   and got["structural_and_parameter_kl"] is None and got["joint_qualification"] is None,
+                   "An excluded original member acquired a finite confidence divergence")
+        else:
+            expected = max(0.,math.fsum(m["weight"]*(m["log_weight"]-(w-probability))
+                                       for m,w in zip(active,posterior,strict=True)))
+            insist(got["status"]==structure["status"]=="finite_estimate" and close(structure["kl"],expected),
+                   "Structure confidence divergence differs from conditioning the frozen reference")
+            if parameter is None:
+                insist(got["structural_and_parameter_kl"] is None and got["joint_qualification"] is None,
+                       "An unknown parameter divergence acquired a joint score")
+            else:
+                insist(close(got["structural_and_parameter_kl"],expected+parameter) and
+                       got["joint_qualification"]==bayesian["status"],
+                       "Structure and parameter confidence divergence does not follow the conditional chain")
+        verified = True
+    return verified
 
 
 def checked_parameter_update(member, outcome, matching, store_model, chain, evidence, targets, random, cache, key):
@@ -977,10 +1047,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
     change = checked_change_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,
                                       feedback.get("change_comparison"))
+    confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
-            "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,"change_comparison_verified":change,
+            "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
+            "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 

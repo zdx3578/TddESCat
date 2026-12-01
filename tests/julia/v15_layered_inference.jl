@@ -171,3 +171,31 @@ end
     b["forecast"] = Dict("status"=>"unknown")
     @test freeze([])==(;status="reset_member_unresolved",member="b")
 end
+
+@testset "Confidence correction uses a frozen reference and the same parameter law" begin
+    a = Dict("id"=>"a","log_weight"=>log(0.6),"weight_status"=>"supported","posterior_ref"=>"pa",
+             "forecast"=>Dict("status"=>"supported","log_evidence"=>log(0.9)))
+    b = Dict("id"=>"b","log_weight"=>log(0.4),"weight_status"=>"supported","posterior_ref"=>"pb",
+             "forecast"=>Dict("status"=>"supported","log_evidence"=>log(0.3)))
+    job = Dict("structures"=>[Dict("identity"=>"a","prior"=>0.8),Dict("identity"=>"b","prior"=>0.2)])
+    refs = Layered.circuit_confidence_references(job,[a,b],[0])
+    @test exp.(getproperty.(refs.uniform.members,:log_weight))≈[0.75,0.25]
+    @test exp.(getproperty.(refs.reset.members,:log_weight))≈[0.72/0.78,0.06/0.78]
+    frozen=Layered.parse_json(Layered.JSON.json(refs))
+    score(p)=(;status="scored",log_probability=log(p))
+    zero=(;status="structural_conflict",log_probability=nothing)
+    measured=Layered.circuit_confidence_comparison(frozen,[(a,score(0.7)),(b,score(0.2))],
+        (;status="finite_draw_comparison",parameter=0.03))
+    terms=[0.75*0.7,0.25*0.2]
+    @test measured.uniform.log_probability≈log(sum(terms))
+    expected=sum(p*log(p/q) for (p,q) in zip([0.6,0.4],terms./sum(terms)))
+    @test measured.uniform.structure.kl≈expected
+    @test measured.uniform.structural_and_parameter_kl≈expected+0.03
+    @test measured.uniform.joint_qualification=="finite_draw_comparison"
+    @test !isapprox(measured.uniform.structure.kl,measured.reset.structure.kl)
+    excluded=Layered.circuit_confidence_comparison(frozen,[(a,score(0.7)),(b,zero)],nothing)
+    @test excluded.reset.status=="support_excluded" && excluded.reset.structure.outside==[2]
+    @test isnothing(excluded.reset.structural_and_parameter_kl)
+    @test Layered.circuit_confidence_comparison(frozen,[(a,zero),(b,zero)],nothing).uniform==
+          (;status="zero_observation_support")
+end

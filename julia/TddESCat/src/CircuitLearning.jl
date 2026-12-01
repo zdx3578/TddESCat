@@ -1397,10 +1397,8 @@ function comparable_circuit_design_scores(designs,scores)
     return length(designs)==length(scores) && length(unique(v.comparison_domain for v in values(designs)))==1 ? scores : empty(scores)
 end
 
-"""Compare continued learning to resetting only the prospective structure scores."""
-function circuit_change_hypothesis(job,members,weight_events,random)
-    isempty(weight_events) && return (;status="no_prospective_weight_evidence")
-    priors = Dict(s["identity"]=>get(s,"log_prior",log(s["prior"])) for s in job["structures"])
+function circuit_structure_reference(job,members,random; uniform=false)
+    priors = uniform ? nothing : Dict(s["identity"]=>get(s,"log_prior",log(s["prior"])) for s in job["structures"])
     terms = Dict{String,Float64}()
     for member in members
         id = response_field(member,:id)
@@ -1412,7 +1410,7 @@ function circuit_change_hypothesis(job,members,weight_events,random)
         weight=="supported" && forecast["status"]=="supported" ||
             return (;status="reset_member_unresolved",member=id)
         evidence = isempty(random) ? 0.0 : forecast["log_evidence"]
-        terms[id] = priors[id]+evidence
+        terms[id] = (uniform ? 0.0 : priors[id])+evidence
     end
     isempty(terms) && return (;status="reset_condition_unresolved")
     normalized = normalized_log_weights(terms)
@@ -1420,7 +1418,19 @@ function circuit_change_hypothesis(job,members,weight_events,random)
         return (;status="reset_weight_numeric_unknown")
     reweighted = [(;id=response_field(m,:id),posterior=response_field(m,:posterior_ref),
         log_weight=normalized[response_field(m,:id)]) for m in members if haskey(normalized,response_field(m,:id))]
-    return (;status="declared",kind="reset_prospective_structure_scores",members=reweighted)
+    kind = uniform ? "uniform_structures_with_shared_parameters" : "reset_prospective_structure_scores"
+    return (;status="declared",kind,members=reweighted)
+end
+
+"""Compare continued learning to resetting only the prospective structure scores."""
+function circuit_change_hypothesis(job,members,weight_events,random; reference=nothing)
+    isempty(weight_events) && return (;status="no_prospective_weight_evidence")
+    return isnothing(reference) ? circuit_structure_reference(job,members,random) : reference
+end
+
+function circuit_confidence_references(job,members,random)
+    return (;uniform=circuit_structure_reference(job,members,random;uniform=true),
+             reset=circuit_structure_reference(job,members,random))
 end
 
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;provenance="live_decision")
@@ -1435,8 +1445,11 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         design = rows[key]
     end
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown forecast provenance")
-    change_hypothesis = circuit_change_hypothesis(memory.ensemble.job,design.members,design.weight_events,design.random)
-    prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis)
+    job = memory.ensemble.job
+    confidence_references = circuit_confidence_references(job,design.members,design.random)
+    change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
+        reference=confidence_references.reset)
+    prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -1486,6 +1499,26 @@ function circuit_change_comparison(p,actual,previous)
         change_probability=nothing,change_probability_status="no_qualified_change_rate")
 end
 
+function circuit_confidence_comparison(references,active,bayesian)
+    isnothing(references) && return nothing
+    prior = [m["log_weight"] for (m,_) in active]
+    function corrected(reference)
+        reference["status"]=="declared" || return nothing
+        base = Dict(r["id"]=>r["log_weight"] for r in reference["members"])
+        scores = [updated_circuit_log_score(base[m["id"]],o) for (m,o) in active]
+        observed = circuit_logsumexp(Float64[x for x in scores if !isnothing(x)])
+        isnothing(observed) && return (;status="zero_observation_support")
+        after = [isnothing(s) ? nothing : s-observed for s in scores]
+        structure = compared_log_distributions(prior,after)
+        parameter = isnothing(bayesian) ? nothing : bayesian.parameter
+        joint = isnothing(structure.kl) || isnothing(parameter) ? nothing : structure.kl+parameter
+        return (;status=structure.status,reference=reference["kind"],log_probability=observed,structure,
+            conditional_parameter_kl=parameter,structural_and_parameter_kl=joint,
+            joint_qualification=isnothing(joint) ? nothing : bayesian.status,unit="nats")
+    end
+    return (;uniform=corrected(references["uniform"]),reset=corrected(references["reset"]))
+end
+
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing)
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
@@ -1523,8 +1556,15 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             Set(m["id"] for m in p["members"])==setdiff(identities,conflicts) ||
             error("Frozen forecast silently dropped a competing circuit member")
     end
+    references = if haskey(p,"confidence_references")
+        expected = circuit_confidence_references(job,p["members"],p["random"])
+        p["confidence_references"]==parse_json(JSON.json(expected)) ||
+            error("Frozen confidence references changed their structure or conditioning")
+        expected
+    end
     if haskey(p,"change_hypothesis")
-        expected = circuit_change_hypothesis(job,p["members"],p["weight_events"],p["random"])
+        expected = circuit_change_hypothesis(job,p["members"],p["weight_events"],p["random"];
+            reference=isnothing(references) ? nothing : references.reset)
         p["change_hypothesis"]==parse_json(JSON.json(expected)) || error("Frozen change hypothesis changed its structure prior")
     end
     id ∉ job["construction_events"] && id ∉ p["weight_events"] || error("A construction event cannot validate its model")
@@ -1610,11 +1650,13 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         end
     end
     postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing
+    bayesian_update = circuit_bayesian_update(active,postdictive_update)
+    confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update) : nothing
     row=(;format="circuit-feedback/v5",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
         forecast_statistics=get(p,"statistics",nothing),
-        postdictive_update,bayesian_update=circuit_bayesian_update(active,postdictive_update),
+        postdictive_update,bayesian_update,confidence_comparison,
         change_comparison=circuit_change_comparison(p,actual,layered_mass),
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
