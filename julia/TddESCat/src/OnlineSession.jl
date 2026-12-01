@@ -1853,13 +1853,17 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             event,declarations=get(item,:forecasts,()),checks=query_checks,worker=get(backends,"circuit_python",nothing)) : nothing
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
+    model_comparison=compare_frozen_response_models(get(decision_record,"circuit_prediction",nothing),
+        get(decision_record,"history_prediction",nothing),circuit_feedback,history_feedback,event)
     if relation_tasks && haskey(backends,"circuit_python")
         refinement = get(relation_feedback,:history_refinement,nothing)
         batch = config.learning["batch_confirmed_events"]
         worker = backends["circuit_python"]
         observe_response!(responses,relations;refinement,declarations=get(item,:forecasts,()),checks=query_checks)
         closed_test = !isnothing(history_feedback) && any(r->r.status!="continuation",get(history_feedback,:protocols,()))
-        request_history_model!(responses,worker,relations,event["event_id"],batch;priority=!isnothing(refinement) || closed_test)
+        history_conflict=!isnothing(model_comparison) && "history_model" in model_comparison.revisions
+        request_history_model!(responses,worker,relations,event["event_id"],batch;
+            priority=!isnothing(refinement) || closed_test || history_conflict)
         request_response_model!(responses,worker,relations,event["event_id"],batch;
             policy=get(config.learning,"circuit_policy",nothing),store)
     end
@@ -2140,6 +2144,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "public_outcome_facts"=>public_results,"effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
             "question_settlement"=>service_result,
             "circuit_prediction_feedback"=>circuit_feedback,"history_prediction_feedback"=>history_feedback,
+            "independent_response_feedback"=>model_comparison,
             "evidence"=>public_effect_record(effects),"coverage"=>coverage_record(decision,item,effects,assessment;checks=query_checks,
                 service=arbitration,confirmation=confirmation_feedback,public_input=obs,history,
                 context_coverage=get(decision_record,"context_coverage",nothing),

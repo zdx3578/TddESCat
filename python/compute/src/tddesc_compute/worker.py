@@ -95,6 +95,7 @@ def capabilities():
             "numeric": "normalized_float",
             "artifact": "normalized-categorical-circuit-v2",
             "event_carrier": "disjoint_partial_assignments",
+            "output_projections": "categorical_axes_and_quotients",
         }
     except PackageNotFoundError:
         pass

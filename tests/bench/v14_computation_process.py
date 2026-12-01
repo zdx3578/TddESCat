@@ -277,7 +277,7 @@ def admitted(node, assignment):
     raise ValueError("Unrecognized circuit expression")
 
 
-def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False):
+def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -336,8 +336,40 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     norm=log_sum(log_weights)
     logs=[log_sum(w+row[i] for w,row in zip(log_weights,log_means,strict=True))-norm for i in range(len(supported))]
     weights=[math.exp(w-norm) for w in log_weights]
+    projected = None
+    if quotient is not None:
+        position, classes = quotient
+        fibres = [[i for i, outcome in enumerate(itertools.product(*(range(d) for d in shape)))
+                   if classes[outcome[position]] == k] for k in range(max(classes) + 1)]
+        projected = ([math.exp(log_sum(logs[i] for i in f)) for f in fibres],
+            information(weights, [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]))
     return ([math.exp(v) for v in logs],information(weights,[[math.exp(v) for v in row] for row in log_means]),
-            norm-math.log(len(weights)),logs,supported)
+            norm-math.log(len(weights)),logs,supported,projected)
+
+
+def checked_quotient_information(prediction, loss, weights, projections):
+    probabilities = [v[0] for v in projections]
+    structural = information(weights, probabilities)
+    insist(loss["unit"] == "nats" and loss["target"] == "structure_and_finite_posterior_draws"
+           and loss["domain"] == [len(t["domain"]) for t in prediction["targets"]]
+           and close(loss["structure_retained"], structural)
+           and close(loss["structure_lost"], max(0., prediction["structure_information"] - structural)),
+           "Quotient changed the frozen structure-information comparison")
+    fitted = [m for m in prediction["members"] if m["weight_status"] == "supported"]
+    projected_parameters = [next(r for r in m["forecast"]["projections"]
+                                 if r.get("quotient") == loss["quotient"]) for m in fitted]
+    if any(r["status"] != "supported" for r in projected_parameters):
+        insist(all(loss[k] is None for k in ("parameter_retained","parameter_lost","joint_lost")),
+               "Unqualified projected draws received a joint information score")
+    else:
+        for row, (_, expected) in zip(projected_parameters, projections, strict=True):
+            insist(close(row["parameter_information"], expected),
+                   "Coarse parameter information differs on the same posterior draws")
+        param=sum(w*p[1] for w,p in zip(weights,projections,strict=True))
+        difference=max(0.,prediction["parameter_information"]-param)
+        insist(close(loss["parameter_retained"],param) and close(loss["parameter_lost"],difference)
+               and close(loss["joint_lost"],loss["structure_lost"]+difference),
+               "Coarse information mixed structural and parameter uncertainty")
 
 
 def checked_response_refinement(targets, actual, members, enumerated_members, refinement):
@@ -402,6 +434,44 @@ def checked_response_refinement(targets, actual, members, enumerated_members, re
     return True
 
 
+def checked_independent_response(circuit, decision, check, event, actual, members):
+    record=check["independent_response_feedback"]
+    history=decision.get("history_prediction") or {}
+    feedback=check.get("history_prediction_feedback") or {}
+    point=history.get("point") or {}
+    def category(output):
+        parts=(output or "").split(":",1)
+        return int(parts[0]) if len(parts)==2 and parts[1] and parts[0] in ("0","1","2","3") else None
+    expected=category(point.get("output"))
+    measured=category(feedback.get("actual"))
+    target=next((i for i,t in enumerate(circuit["targets"]) if t["id"]=="public-action-response"
+                 and t["kind"]=="response" and t["domain"]==[0,1,2,3]),None)
+    active=[m for m in circuit["members"] if m["weight_status"]!="excluded"]
+    comparable=(target is not None and expected is not None and measured is not None and active
+                and all(m["weight_status"]=="supported" and m["id"] in members for m in active))
+    wanted=None
+    if comparable:
+        insist(measured==actual[target] and history["before_ref"]==circuit["before_ref"]==event["before_ref"]
+               and history["action"]==circuit["action"]==event["action"]
+               and history["command"]==circuit["command"]==event["command_ref"]
+               and feedback["prediction"]==history["digest"],
+               "Independent forecasts do not share the same confirmed design and public outcome")
+        outputs=list(itertools.product(*(t["domain"] for t in circuit["targets"])))
+        supported=sorted({row[target] for i,row in enumerate(outputs) for m in active
+                          if m["weight"]>0 and math.isfinite(members[m["id"]][i])})
+        if expected not in supported:
+            revisions=[]
+            if measured!=expected:
+                revisions.append("history_model")
+            if measured not in supported:
+                revisions.append("circuit_structure")
+            wanted=dict(event=event["event_id"], before=event["before_ref"], action=event["action"],
+                circuit=circuit["digest"], history=history["digest"], circuit_model=circuit["model_ref"],
+                history_model=history["model_ref"], target=circuit["targets"][target], public_actual=measured,
+                history_expected=expected, circuit_support=supported, revisions=revisions)
+    insist(record==wanted,"Model comparison does not match the independently verified response support")
+
+
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     event, _ = ledger[eid]
     insist(p["digest"] == digest({k:v for k,v in p.items() if k!="digest"}) and
@@ -431,6 +501,15 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     conditioning={}
     enumerated_members={}
     parameter_info=[]
+    projected=[]
+    loss=p.get("public_outcome_loss")
+    quotient=None
+    if loss is not None:
+        response, = (i for i,t in enumerate(p["targets"]) if t["id"]=="public-action-response"
+                     and t["kind"]=="response" and t["domain"]==[0,1,2,3])
+        insist(loss["quotient"]=={"position":response,"classes":[0,0,1,1]},
+               "Forecast quotient does not represent the original public outcome classes")
+        quotient=(response,(0,0,1,1))
     structures={s["identity"]:s["tree"] for s in job["structures"]}
     if "construction_conflicts" in p:
         removed=set(p["construction_conflicts"])
@@ -504,10 +583,11 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             checksum=hashlib.sha256(json.dumps(legacy,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
             insist(post["status"]=="qualified" and post["sample_events"]==stored["events"] and post["target"]==checksum,
                    "Historical artifact changed its original posterior target")
-        key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]))
+        key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]),quotient)
         if key not in cache:
             normalization=("normalized",*key[:2])
-            cache[key] = enumerated(stored["artifact"],post,evidence,targets,p["random"],verify_full_mass=normalization not in cache)
+            cache[key] = enumerated(stored["artifact"],post,evidence,targets,p["random"],
+                                    verify_full_mass=normalization not in cache,quotient=quotient)
             cache[normalization]=True
         base = cache[key]
         insist(base is not None and all(close(x,y) for x,y in zip(base[0],forecast["probabilities"],strict=True)),
@@ -531,6 +611,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             w.append(member["weight"])
             rows.append(base[0])
             parameter_info.append(base[1])
+            if quotient is not None:
+                projected.append(base[5])
         verified.append(member["id"])
     if all("weight_status" in m for m in p["members"]):
         loss={s["identity"]:s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
@@ -606,6 +688,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         insist(close(sum((q-(i==observed))**2 for i,q in enumerate(mixture)),a["brier"]) and
                close(max(mixture),a["confidence"]), "Frozen calibration differs")
     live = p["provenance"]=="live_decision" and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention"
+    if loss is not None:
+        insist(not p["unresolved"] and close(sum(w),1.), "Unfinished structure masses were projected and normalized away")
+        checked_quotient_information(p,loss,w,projected)
+    decision, check, *_ = values(eid)
+    if "independent_response_feedback" in check:
+        checked_independent_response(p,decision,check,event,actual,enumerated_members)
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
         p["targets"], actual, p["members"], enumerated_members, refinement)

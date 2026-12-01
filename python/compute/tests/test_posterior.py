@@ -105,6 +105,12 @@ class JointReceiptPosterior(unittest.TestCase):
         for row,expected in zip(result,[0,0,math.log(2),math.log(2)],strict=True):
             self.assertEqual(row["status"],"supported")
             self.assertAlmostEqual(row["parameter_information"],expected)
+        quotient={"position":0,"classes":[0,0,1,1]}
+        axes=posterior.projection_axes([quotient],1,[4])
+        projected,=posterior.projected_parameter_information(draws,[4],[quotient],axes,weights,policy)
+        self.assertEqual(projected,{"quotient":quotient,"parameter_information":0.0,"status":"supported"})
+        with self.assertRaisesRegex(ValueError,"one class per value"):
+            posterior.projection_axes([{"position":0,"classes":[0,0,8,8]}],1,[4])
 
     def test_same_generation_resume_and_target_change(self):
         policy = {**self.policy,"chains":2,"warmup":3,"min_draws":8,"transitions_per_slice":3}

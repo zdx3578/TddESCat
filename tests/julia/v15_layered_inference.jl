@@ -55,3 +55,32 @@ end
     @test loss.parameter_lost≈0.05
     @test loss.joint_lost≈log(2)+0.05
 end
+
+@testset "Public result classes aggregate the frozen response labels" begin
+    t=[Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3])]
+    map=Layered.public_response_quotient(t)
+    @test Layered.project_output([0.1,0.2,0.3,0.4],[4],map)≈[0.3,0.7]
+    forecasts=[Dict("probabilities"=>p,"projections"=>[Dict("quotient"=>Dict("position"=>0,"classes"=>[0,0,1,1]),
+        "status"=>"supported","parameter_information"=>0.05)]) for p in ([0.6,0,0.4,0],[0,0.6,0,0.4])]
+    loss=Layered.output_information_loss([0.5,0.5],forecasts,t,map;structure=log(2),parameter=0.14)
+    @test loss.structure_retained≈0.0
+    @test loss.structure_lost≈log(2)
+    @test loss.parameter_lost≈0.09
+end
+
+@testset "Independent response disagreements retain the actual falsified models" begin
+    event=Dict("event_id"=>"result","before_ref"=>"prefix","action"=>Dict("id"=>1),"command_ref"=>"command")
+    design=(;before_ref="prefix",action=event["action"],command="command")
+    history=(;design...,digest="history",model_ref="h",point=(;output="2:context"))
+    m=(;weight_status="supported",weight=1.0,
+        forecast=Dict("status"=>"supported","structural_support"=>[true,true,false,false]))
+    circuit=(;design...,digest="circuit",model_ref="c",
+        targets=[Dict("id"=>"public-action-response","kind"=>"response","domain"=>[0,1,2,3])],members=[m])
+    compare(c,result)=Layered.compare_frozen_response_models(c,history,(actual=[result],),
+        (actual=string(result)*":context",),event)
+    @test compare(circuit,0).revisions==["history_model"]
+    @test compare(circuit,2).revisions==["circuit_structure"]
+    @test compare(circuit,3).revisions==["history_model","circuit_structure"]
+    unavailable=merge(m,(;weight_status="numeric_unknown",weight=nothing))
+    @test isnothing(compare(merge(circuit,(;members=[unavailable])),3))
+end

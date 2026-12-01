@@ -381,24 +381,45 @@ def sample(payload):
             "parameter_diagnostics":pdiag,"predictive_diagnostics":fdiag}
 
 
-def projection_axes(projections, width):
+def projection_axes(projections, width, dimensions=None):
     if not isinstance(projections,list):
         raise ValueError("Output projections must be an ordered list")
     seen=set()
+    axes=[]
     for columns in projections:
+        if isinstance(columns,dict):
+            column=columns.get("position")
+            classes=columns.get("classes")
+            if (set(columns)!={"position","classes"} or dimensions is None
+                    or type(column) is not int or not 0<=column<width or not isinstance(classes,list)
+                    or len(classes)!=dimensions[column]
+                    or any(type(c) is not int or not 0<=c<len(classes) for c in classes)
+                    or set(classes)!=set(range(max(classes)+1))):
+                raise ValueError("Output quotient needs one class per value in a frozen coordinate")
+            key=(column,tuple(classes))
+            if key in seen:
+                raise ValueError("Repeated output quotient")
+            seen.add(key)
+            axes.append(tuple(i for i in range(width) if i != column))
+            continue
         if (not isinstance(columns,list) or any(type(i) is not int or not 0<=i<width for i in columns)
                 or columns!=sorted(set(columns)) or tuple(columns) in seen):
             raise ValueError("Projection must identify distinct positions in the frozen output")
         seen.add(tuple(columns))
-    return [tuple(i for i in range(width) if i not in columns) for columns in projections]
+        axes.append(tuple(i for i in range(width) if i not in columns))
+    return axes
 
 
 def projected_parameter_information(array, dimensions, projections, axes, weights, policy):
     records=[]
     shaped=array.reshape(*array.shape[:2],*dimensions)
-    for columns, dropped in zip(projections,axes,strict=True):
+    for projection, dropped in zip(projections,axes,strict=True):
         marginal=shaped.sum(axis=tuple(i+2 for i in dropped)).reshape(*array.shape[:2],-1)
-        row={"positions":columns}
+        row={"positions":projection}
+        if isinstance(projection,dict):
+            classes=np.asarray(projection["classes"])
+            marginal=np.stack([marginal[:,:,classes==c].sum(axis=-1) for c in range(int(classes.max())+1)],axis=-1)
+            row={"quotient":projection}
         if weights is None:
             records.append({**row,"parameter_information":0.0,"status":"supported"})
             continue
@@ -431,8 +452,8 @@ def query(payload):
     targets = [payload["target"]] if type(payload["target"]) is int else payload["target"]
     target.check_targets(targets)
     projections=payload.get("projections",[])
-    axes=projection_axes(projections,len(targets))
     dimensions=[target.model.dimensions[i] for i in targets]
+    axes=projection_axes(projections,len(targets),dimensions)
     rows = payload["evidence"]
     random = payload.get("random_evidence",[[] for _ in rows])
     events = payload.get("outcome_evidence",[None for _ in rows])

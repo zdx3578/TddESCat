@@ -876,7 +876,18 @@ function output_information_loss(weights,forecasts,targets,projection;structure,
     kept = model_information(weights,coarse)
     dropped = structure-kept
     dropped >= -1e-8 || error("Projection increased frozen structural information")
-    rows = [findfirst(r->r["positions"]==projection.-1,get(f,"projections",())) for f in forecasts]
+    scope = if projection isa NamedTuple
+        (;quotient=projection)
+    else
+        (;positions=projection)
+    end
+    matching(r) = if projection isa NamedTuple
+        q=get(r,"quotient",nothing)
+        !isnothing(q) && q["position"]==projection.position && q["classes"]==projection.classes
+    else
+        get(r,"positions",nothing)==projection.-1
+    end
+    rows = [findfirst(matching,get(f,"projections",())) for f in forecasts]
     kept_parameter = if all(!isnothing,rows)
         qualified = [f["projections"][i] for (f,i) in zip(forecasts,rows)]
         if all(r->r["status"]=="supported",qualified)
@@ -888,9 +899,18 @@ function output_information_loss(weights,forecasts,targets,projection;structure,
     structure_lost=max(0.0,dropped)
     parameter_lost=isnothing(lost_parameter) ? nothing : max(0.0,lost_parameter)
     joint_lost=isnothing(parameter_lost) ? nothing : structure_lost+parameter_lost
-    return (;positions=projection,domain=sizes,structure_retained=kept,structure_lost,parameter_retained=kept_parameter,
+    return (;scope...,domain=sizes,structure_retained=kept,structure_lost,parameter_retained=kept_parameter,
         parameter_lost,joint_lost,unit="nats",
         target="structure_and_finite_posterior_draws")
+end
+
+function project_output(probabilities,sizes,quotient::NamedTuple)
+    marginal=project_output(probabilities,sizes,[quotient.position+1])
+    masses=zeros(Float64,maximum(quotient.classes)+1)
+    for (c,p) in zip(quotient.classes,marginal)
+        masses[c+1]+=p
+    end
+    return masses
 end
 
 function frozen_forecast_statistics(weights,forecasts,reference)
@@ -915,17 +935,77 @@ function frozen_forecast_statistics(weights,forecasts,reference)
     return (;status="comparable_finite_estimates",entropy,cross_entropy=cross,kl=max(0.0,cross-entropy),unit="nats")
 end
 
-function public_response_fiber(targets,actual)
+function public_response_quotient(targets)
     at = findfirst(t->get(t,"id",nothing)=="public-action-response" && t["kind"]=="response" &&
         t["domain"]==[0,1,2,3],targets)
     isnothing(at) && return nothing
-    value=actual[at]
+    return (;position=at-1,classes=[0,0,1,1])
+end
+
+function public_response_fiber(targets,actual)
+    quotient=public_response_quotient(targets)
+    isnothing(quotient) && return nothing
+    position=quotient.position+1
+    value=actual[position]
     isnothing(value) && return nothing
     # Response class distinguishes unchanged/changed from advance/failure.
     # These two preimages use only the original response coordinate.
-    outcome=value>=2
-    return (;position=at,values=outcome ? [2,3] : [0,1],
-        meaning=outcome ? "advancement_or_failure" : "local_response")
+    outcome=quotient.classes[value+1]
+    domain=targets[position]["domain"]
+    return (;position,values=domain[findall(==(outcome),quotient.classes)],
+        meaning=isone(outcome) ? "advancement_or_failure" : "local_response")
+end
+
+function history_response_class(output)
+    output isa AbstractString || return nothing
+    fields=split(output,':';limit=2)
+    length(fields)==2 && !isempty(last(fields)) || return nothing
+    value=tryparse(Int,first(fields))
+    return !isnothing(value) && 0<=value<=3 ? value : nothing
+end
+
+function compare_frozen_response_models(circuit,history,circuit_feedback,history_feedback,event)
+    (isnothing(circuit_feedback) || isnothing(history_feedback)) && return nothing
+    c(k)=response_field(circuit,k)
+    h(k)=response_field(history,k)
+    c(:before_ref)==h(:before_ref)==event["before_ref"] &&
+        c(:action)==h(:action)==event["action"] && c(:command)==h(:command)==event["command_ref"] ||
+        error("Cross-model comparison moved to another public design")
+    point=h(:point)
+    isnothing(point) && return nothing
+    expected=history_response_class(response_field(point,:output))
+    targets=c(:targets)
+    quotient=public_response_quotient(targets)
+    (isnothing(expected) || isnothing(quotient)) && return nothing
+    position=quotient.position+1
+    actual=response_field(circuit_feedback,:actual)[position]
+    measured=history_response_class(response_field(history_feedback,:actual))
+    (isnothing(actual) || isnothing(measured)) && return nothing
+    actual==measured || error("Independent models did not measure the same public response class")
+    members=filter(m->response_field(m,:weight_status)!="excluded",c(:members))
+    all(m->response_field(m,:weight_status)=="supported" &&
+           response_field(m,:forecast)["status"]=="supported",members) || return nothing
+    weights=[response_field(m,:weight) for m in members]
+    isempty(weights) && return nothing
+    isnothing(normalized_probability_total(weights)) && return nothing
+    sizes=[length(t["domain"]) for t in targets]
+    possible=Set{Int}()
+    for m in members
+        response_field(m,:weight)>0 || continue
+        support=response_field(m,:forecast)["structural_support"]
+        retained=project_output(support,sizes,[position])
+        union!(possible,targets[position]["domain"][findall(>(0),retained)])
+    end
+    # The history model predicts one response class. A circuit can retain
+    # other possibilities without contradicting that prediction.
+    expected in possible && return nothing
+    revisions=String[]
+    actual!=expected && push!(revisions,"history_model")
+    actual ∉ possible && push!(revisions,"circuit_structure")
+    return (;event=event["event_id"],before=event["before_ref"],action=event["action"],
+        circuit=c(:digest),history=h(:digest),circuit_model=c(:model_ref),history_model=h(:model_ref),
+        target=targets[position],public_actual=actual,history_expected=expected,
+        circuit_support=sort!(collect(possible)),revisions)
 end
 
 function frozen_event_layer(parent,child,log_debt;exact)
@@ -1111,7 +1191,10 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     targets = Int.(job["targets"])
     target_definitions = job["schema"][targets]
     projection = findall(v->v["kind"]=="response",target_definitions)
-    projections = length(projection)<length(targets) ? [projection.-1] : Vector{Int}[]
+    projections=Any[]
+    length(projection)<length(targets) && push!(projections,projection.-1)
+    outcome_quotient=public_response_quotient(target_definitions)
+    isnothing(outcome_quotient) || push!(projections,outcome_quotient)
     inputs = [circuit_design_input(memory,agenda,context,item,decision.groups,declarations) for item in decision.ranked]
     rows = unique([(Tuple(inpt.conditions),Tuple(inpt.random)) for inpt in inputs if isempty(inpt.outside)])
     # Cache only the mathematical conditional. Weights, provenance, and the live
@@ -1182,8 +1265,11 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             sum(w*m.forecast["parameter_information"] for (w,m) in zip(relative,available))
         subtotal=isnothing(parameter_information) ? nothing : info+parameter_information
         total=isempty(unresolved) ? subtotal : nothing
-        output_loss=isnothing(total) || isempty(projections) ? nothing :
+        output_loss=isnothing(total) || length(projection)==length(targets) ? nothing :
             output_information_loss(relative,[m.forecast for m in available],target_definitions,projection;
+                structure=info,parameter=parameter_information)
+        public_outcome_loss=isnothing(total) || isnothing(outcome_quotient) ? nothing :
+            output_information_loss(relative,[m.forecast for m in available],target_definitions,outcome_quotient;
                 structure=info,parameter=parameter_information)
         statistics=isnothing(total) ? nothing :
             frozen_forecast_statistics(relative,[m.forecast for m in available],job["baseline"])
@@ -1206,7 +1292,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             posterior_contract=job["posterior_contract"],targets=target_definitions,baseline=job["baseline"],
             members,construction_conflicts=ensemble.conflicts,structure_information=info,parameter_information,
             subset_model_information=subtotal,declared_model_information=total,covered_members,covered_weight,uncovered_weight,
-            unresolved,value=total,metric,qualification,unit="nats",output_loss,statistics,
+            unresolved,value=total,metric,qualification,unit="nats",output_loss,public_outcome_loss,statistics,
             target="declared-structure-ensemble",parameter="qualified-joint-receipt-HMC",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
