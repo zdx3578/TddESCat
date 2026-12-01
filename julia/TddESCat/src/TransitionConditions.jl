@@ -24,6 +24,19 @@ end
 
 const EMPTY_ENDPOINT_HISTORY = (actions=(),reads=())
 
+endpoint_receipt_keys(history) = get(history,:receipt_keys,())
+endpoint_history_binding(history) = (history.actions,endpoint_receipt_keys(history))
+endpoint_receipt_reads(history) = history.reads[end-length(endpoint_receipt_keys(history))+1:end]
+
+function endpoint_history_from(agenda,indices,receipt_width=0)
+    history=(actions=Tuple(agenda.samples[i].effects.action["id"] for i in indices),
+        reads=Tuple(relation_ref(agenda.samples[i]) for i in indices))
+    (iszero(receipt_width) || isempty(indices)) && return history
+    receipt_indices=indices[max(1,length(indices)-receipt_width+1):end]
+    receipt_keys=Tuple((action_key(agenda.samples[i].effects.action),agenda.samples[i].receipt) for i in receipt_indices)
+    return merge(history,(;receipt_keys))
+end
+
 function endpoint_history(agenda,context;before_ref=nothing)
     !hasproperty(agenda,:previous) && return EMPTY_ENDPOINT_HISTORY
     previous=agenda.previous
@@ -33,8 +46,8 @@ function endpoint_history(agenda,context;before_ref=nothing)
         return EMPTY_ENDPOINT_HISTORY
     width=maximum((scope.width for scope in values(agenda.history_scopes));init=1)
     indices=frontier_prior(agenda,previous,width)
-    return (actions=Tuple(agenda.samples[i].effects.action["id"] for i in indices),
-        reads=Tuple(relation_ref(agenda.samples[i]) for i in indices))
+    scope=history_scope(agenda,context)
+    return endpoint_history_from(agenda,indices,scope.receipts ? scope.width : 0)
 end
 
 function transition_condition_observation(view,origin,history=EMPTY_ENDPOINT_HISTORY)
@@ -91,8 +104,8 @@ function condition_value(atom,observation)
         count=get(counts,key,0)
         valid=kind=="component_member" ? count>0 : count==last(atom)
         return valid ? proven : disproven
-    elseif kind=="public_action_suffix"
-        prior=observation.history.actions
+    elseif kind in ("public_action_suffix","public_receipt_suffix")
+        prior=kind=="public_action_suffix" ? observation.history.actions : endpoint_receipt_keys(observation.history)
         suffix=last(atom)
         length(prior)>=length(suffix) || return unknown_truth
         return prior[end-length(suffix)+1:end]==suffix ? proven : disproven
@@ -135,6 +148,8 @@ function transition_condition_pool(rows)
         union!(atoms,(("component_member",extent,key) for key in keys(o.members)))
         actions=o.history.actions
         union!(atoms,(("public_action_suffix",actions[i:end]) for i in eachindex(actions)))
+        receipts=endpoint_receipt_keys(o.history)
+        union!(atoms,(("public_receipt_suffix",receipts[i:end]) for i in eachindex(receipts)))
     end
     for o in observations
         extent=o.extent
@@ -240,9 +255,19 @@ function advance_transition_condition!(condition,work;effect=nothing)
     anchor=rows[searchsortedfirst(ids,seed)]
     selection=[anchor;negative]
     evaluate=(p,i)->condition_term(p,selection[i].observation)
+    history_reads=[row.observation.history.reads for row in selection]
+    receipt_reads=[endpoint_receipt_reads(row.observation.history) for row in selection]
     scope=(kind="transition_support_domain",anchor.definition,anchor.version,window=string(anchor.window),anchor.phase,
-        anchor=seed,effect,history_reads=[row.observation.history.reads for row in selection])
-    groundings=()->[(before=r.source,history_reads=r.observation.history.reads) for r in selection]
+        anchor=seed,effect,history_reads)
+    if any(!isempty,receipt_reads)
+        scope=merge(scope,(;receipt_reads))
+    end
+    groundings=()->map(selection) do r
+        history=r.observation.history
+        raw=(before=r.source,history_reads=history.reads)
+        reads=endpoint_receipt_reads(history)
+        isempty(reads) ? raw : merge(raw,(receipt_reads=reads,))
+    end
     result=search_guards([r.event for r in selection],[1],2:length(selection),pool,evaluate;max_work=work,
         local_scopes=false,keep_frontier=true,frontier=get(previous.frontiers,seed,nothing),query_scope=scope,groundings)
     previous.frontiers[seed]=result.frontier
@@ -278,7 +303,8 @@ function applicable_condition(condition,observation)
     isnothing(selected) && return (;truth,qualified=false,clauses=nothing,reads=String[],guard=nothing)
     (;id,guard)=answers[selected]
     events=Set([guard.support;guard.excluded;guard.unresolved])
-    width=maximum((length(t.atom[2]) for t in guard.terms if first(t.atom)=="public_action_suffix");init=0)
+    width=maximum((length(t.atom[2]) for t in guard.terms
+        if first(t.atom) in ("public_action_suffix","public_receipt_suffix"));init=0)
     history_reads(h)=h.reads[max(1,length(h.reads)-width+1):end]
     reads=sort!(unique!([ref for row in rows if row.event in events
         for ref in (row.source,row.event,history_reads(row.observation.history)...)]))

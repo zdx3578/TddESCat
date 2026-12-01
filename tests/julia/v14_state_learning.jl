@@ -38,12 +38,30 @@ end
     shared = only(findall(v->v.id==cell.definition,m.schema))
     @test cell.reads==["event-1","event-2"]
     @test last(StateLearn.frontier_state(agenda,"origin",2))==cell.value
+    read=StateLearn.endpoint_history_from(agenda,[1,2],2)
+    @test StateLearn.endpoint_receipt_keys(read)==cell.value
+    @test StateLearn.endpoint_receipt_reads(read)==Tuple(cell.reads)
     @test m.schema[shared].domain[StateLearn.response_encoding(m,agenda,third).values[shared]+1]==StateLearn.response_digest(cell.value)
     @test StateLearn.model_information([0.5,0.5],[[0.5,0.5],[0.5,0.5]])==0
     @test StateLearn.model_information([0.5,0.5],[[1.0,0],[0.0,1]])≈log(2)
     structures,next=StateLearn.response_structures(m.schema,big(0),32)
     @test next==32 && length(unique(StateLearn.response_digest(s.tree) for s in structures))>=2
     @test all(s->StateLearn.circuit_scope(s.tree)==Set(0:length(m.schema)-1),structures)
+end
+
+@testset "Receipt language distinguishes previously identical endpoint inputs" begin
+    T=StateLearn
+    frame=zeros(UInt8,4,4)
+    view=T.EndpointView(frame,T.public_components(frame))
+    old=(actions=(1,),reads=("a",))
+    first=merge(old,(receipt_keys=(((1,-1,-1),"first-visible-response"),),))
+    second=(actions=(1,),reads=("b",),receipt_keys=(((1,-1,-1),"other-visible-response"),))
+    rows=[(;observation=T.transition_condition_observation(view,(0,0),h)) for h in (old,first,second)]
+    atom=("public_receipt_suffix",first.receipt_keys)
+    @test map(row->T.condition_value(atom,row.observation),rows)==[T.unknown_truth,T.proven,T.disproven]
+    @test any(p->p.atom==atom && p.required, T.transition_condition_pool(rows))
+    @test T.endpoint_history_binding(old)!=T.endpoint_history_binding(first)
+    @test T.endpoint_history_binding(first)!=T.endpoint_history_binding(second)
 end
 
 function response_worker()

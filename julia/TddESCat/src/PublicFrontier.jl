@@ -311,13 +311,16 @@ function reinterpret_endpoint_history!(agenda,refinement)
             sample=earlier[ref]
             row.source==sample.effects.before_id || error("Historical endpoint lost its original input")
             old=row.observation.history
-            prior=frontier_prior(agenda,sample.preceding,scope.width)
-            length(prior)>length(old.actions) || continue
-            history=(;actions=Tuple(agenda.samples[i].effects.action["id"] for i in prior),
-                reads=Tuple(relation_ref(agenda.samples[i]) for i in prior))
-            first_new=length(prior)-length(old.actions)+1
+            prior=frontier_prior(agenda,sample.preceding,max(scope.width,length(old.actions)))
+            history=endpoint_history_from(agenda,prior,scope.receipts ? scope.width : 0)
+            history==old && continue
+            length(history.actions)>=length(old.actions) || error("New history lost an earlier confirmed prefix")
+            first_new=length(history.actions)-length(old.actions)+1
             history.actions[first_new:end]==old.actions && history.reads[first_new:end]==old.reads ||
                 error("New history changed an earlier confirmed prefix")
+            old_values,new_values=endpoint_receipt_keys(old),endpoint_receipt_keys(history)
+            length(new_values)>=length(old_values) && new_values[end-length(old_values)+1:end]==old_values ||
+                error("New history changed an earlier qualified receipt cell")
             cell=public_history_cell(agenda,context,sample.preceding;scope)
             scope_key=(;transition=key,context,definition=cell.definition)
             reads=(;before=row.source,prefix=history.reads)

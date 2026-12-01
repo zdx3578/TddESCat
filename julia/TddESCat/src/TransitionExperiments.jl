@@ -381,8 +381,10 @@ function fit_revised_endpoint!(memory,key,event,advance)
     negatives=sort!([r.event for r in values(condition.rows) if r.outcome.truth==:refuted])
     reads=Dict(row.event=>row.observation.history.reads for row in values(condition.rows)
         if row.event in matching || row.event in negatives)
+    receipt_reads=Dict(row.event=>endpoint_receipt_reads(row.observation.history) for row in values(condition.rows)
+        if haskey(reads,row.event) && !isempty(endpoint_receipt_keys(row.observation.history)))
     isempty(matching) && return (;scope=key,version=candidate.version,refutation=event,
-        anchors=matching,negatives,reads,frontiers=NamedTuple[],status="awaiting_supporting_response")
+        anchors=matching,negatives,reads,receipt_reads,frontiers=NamedTuple[],status="awaiting_supporting_response")
     while true
         advance()
         index=findfirst(==(key),memory.condition_queue)
@@ -410,7 +412,7 @@ function fit_revised_endpoint!(memory,key,event,advance)
         (;ref,digest=f.digest,literals=f.literals,solutions=collect.(f.solutions))
     end
     return (;scope=key,version=candidate.version,refutation=event,
-        anchors=matching,negatives,reads,frontiers,status="finite_scope_evaluated")
+        anchors=matching,negatives,reads,receipt_reads,frontiers,status="finite_scope_evaluated")
 end
 
 function expand_transition_frontier!(memory,work)
@@ -566,7 +568,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         guard_question=!isnothing(guard) && guard.truth!=disproven && !inferred
         outside=!isnothing(guard) && guard.truth==disproven
         tested=guard_question && any(r->r.context==context &&
-            r.observation.history.actions==history.actions,values(candidate.condition.rows))
+            endpoint_history_binding(r.observation.history)==endpoint_history_binding(history),values(candidate.condition.rows))
         joint_applicable = (!joint_excluded || inferred) && !outside &&
             (!conflicted || !isnothing(local_witness) || inferred || guard_question) &&
             (!candidate.restricted || haskey(candidate.observed,signature) || inferred || guard_question)

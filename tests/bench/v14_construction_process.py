@@ -250,9 +250,17 @@ def guard_evidence(public,events,*,source=None):
             if operand["before"]!=before or "atom" not in atom or "required" not in atom:
                 raise ValueError("Support condition literal lost its original predecessor")
             syntax=atom["atom"]
-            history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
-                set(operand["history_reads"])) if syntax[0]=="public_action_suffix" else []
-            return transition_condition_truth([atom],raw(before)["frame"][-1],endpoint_scene(eid),history)
+            history, receipt_history = [], []
+            if syntax[0] == "public_action_suffix":
+                history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
+                    set(operand["history_reads"]))
+            elif syntax[0] == "public_receipt_suffix":
+                reads = operand.get("receipt_reads", [])
+                if reads and reads != operand["history_reads"][-len(reads):]:
+                    raise ValueError("Support condition changed the qualified receipt suffix")
+                receipt_history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
+                    set(reads),receipts=True)
+            return transition_condition_truth([atom],raw(before)["frame"][-1],endpoint_scene(eid),history,receipt_history)
         if atom["kind"]=="effect_port":
             return ground(atom["predicate"],eid,operand,atom["port"])
         if atom["kind"] in ("relative_component_color","destination_entry_color"):

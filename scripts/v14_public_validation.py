@@ -410,7 +410,7 @@ def transition_condition_scene(frame, action):
     return origin, forms, rectangles(groups)
 
 
-def transition_condition_value(atom, frame, scene, history):
+def transition_condition_value(atom, frame, scene, history, receipt_history=()):
     origin, forms, boxes = scene
     height, width = len(frame), len(frame[0])
     kind = atom[0]
@@ -450,23 +450,27 @@ def transition_condition_value(atom, frame, scene, history):
         else:
             count = sum(semantic_digest(template) == feature for _, _, _, template in forms)
         return count > 0 if kind == "component_member" else count == value[0]
-    if kind == "public_action_suffix":
+    if kind in ("public_action_suffix", "public_receipt_suffix"):
+        history = history if kind == "public_action_suffix" else receipt_history
         sequence = atom[1]
-        return history[-len(sequence):] == sequence if len(history) >= len(sequence) else None
+        return list(history[-len(sequence):]) == sequence if len(history) >= len(sequence) else None
     raise ValueError(f"Unknown transition condition fact {kind}")
 
 
-def transition_condition_truth(terms, frame, scene, history):
+def transition_condition_truth(terms, frame, scene, history, receipt_history=()):
     uncertain = False
     for term in terms:
-        value = transition_condition_value(term["atom"], frame, scene, history)
+        value = transition_condition_value(term["atom"], frame, scene, history, receipt_history)
         if value is not None and value != term["required"]:
             return False
         uncertain |= value is None
     return None if uncertain else True
 
 
-def transition_condition_history(before_ref, width, receipt, allowed):
+def transition_condition_history(before_ref, width, receipt, allowed, *, receipts=False):
+    if receipts:
+        from tests.bench.v14_computation_process import action_key, frame_identity, response_context
+
     actions = []
     while before_ref in allowed and len(actions) < width:
         row, actual = receipt(before_ref)
@@ -475,7 +479,11 @@ def transition_condition_history(before_ref, width, receipt, allowed):
         _, prior = receipt(row["before_ref"])
         if not transition_condition_continuous(row, prior, actual):
             break
-        actions.append(row["action"]["id"])
+        if receipts:
+            tag = semantic_digest([response_context(actual), [frame_identity(f) for f in actual["frame"][:-1]]])
+            actions.append([action_key(row["action"]), tag])
+        else:
+            actions.append(row["action"]["id"])
         before_ref = row["before_ref"]
     return list(reversed(actions))
 
@@ -603,13 +611,15 @@ def check_transition_condition(trial, frozen, event, prior, earlier, receipt):
             trial["key"] != definition["key"] or trial.get("domain_definition",definition) != definition or
             proof != frozen.get("transition-condition-"+trial["key"])):
         raise ValueError("Transition condition has no frozen original support domain")
-    width=max((len(t["atom"][1]) for t in terms if t["atom"][0] == "public_action_suffix"),default=0)
+    widths = {name: max((len(t["atom"][1]) for t in terms if t["atom"][0] == name), default=0)
+              for name in ("public_action_suffix", "public_receipt_suffix")}
 
     def read_guard(ref, source, action):
         frame = source["frame"][-1]
-        history = transition_condition_history(ref,width,receipt,reads)
+        history = transition_condition_history(ref,widths["public_action_suffix"],receipt,reads)
+        receipt_history = transition_condition_history(ref,widths["public_receipt_suffix"],receipt,reads,receipts=True)
         scene = transition_condition_scene(frame,action)
-        return transition_condition_truth(terms,frame,scene,history), scene
+        return transition_condition_truth(terms,frame,scene,history,receipt_history), scene
 
     if read_guard(event["before_ref"],prior,event["action"])[0] is not True:
         raise ValueError("Transition condition does not hold on the actual predecessor")
@@ -1278,9 +1288,10 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
     for fit in proof["repairs"]:
         revision = requested[fit["scope"]]
         anchors, negatives = fit["anchors"], fit["negatives"]
+        receipt_reads = fit.get("receipt_reads", {})
         if (fit["refutation"] != ref or fit["version"] != revision["withdrawn_ticket"]
                 or ref not in negatives or len(set(anchors + negatives)) != len(anchors) + len(negatives)
-                or set(fit["reads"]) != set(anchors + negatives)
+                or set(fit["reads"]) != set(anchors + negatives) or not set(receipt_reads) <= set(fit["reads"])
                 or fit["status"] != ("finite_scope_evaluated" if anchors else "awaiting_supporting_response")
                 or [f["ref"] for f in fit["frontiers"]] != anchors):
             raise ValueError("Endpoint closure collapsed a supporting or refuting scope")
@@ -1293,9 +1304,16 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             if (row["sequence"] > event["sequence"] or
                     transition_condition_effect(revision["replacement_meaning"], row, prior, response, scene) is not (eid in anchors)):
                 raise ValueError("Endpoint repair used an unobserved or mismatched effect")
-            reads = set(fit["reads"][eid])
+            original_reads = fit["reads"][eid]
+            reads = set(original_reads)
             history = transition_condition_history(row["before_ref"], len(reads), receipt, reads)
-            observed[eid] = (frame, scene, history)
+            typed_reads = receipt_reads.get(eid, [])
+            if typed_reads and (len(set(typed_reads)) != len(typed_reads) or original_reads[-len(typed_reads):] != typed_reads):
+                raise ValueError("Endpoint condition read a receipt outside the qualified suffix")
+            typed_history = transition_condition_history(row["before_ref"], len(typed_reads), receipt, set(typed_reads), receipts=True)
+            if len(typed_history) != len(typed_reads):
+                raise ValueError("Endpoint condition receipt suffix is discontinuous")
+            observed[eid] = (frame, scene, history, typed_history)
         for frontier in fit["frontiers"]:
             literals = frontier["literals"]
             atoms = [json.loads(key) for key in literals]
@@ -1484,6 +1502,7 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
     for row in rows:
         target, response=receipt(row["event"])
         old,new=row["previous"],row["history"]
+        old_keys,new_keys=old.get("receipt_keys",[]),new.get("receipt_keys",[])
         scope,reads=row["scope"],row["reads"]
         source=target["before_ref"]
         data=[row["event"],row["kind"],scope,reads]
@@ -1491,11 +1510,19 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
                 or row["kind"]!="endpoint_history_condition" or row["work"]!=semantic_digest(data)
                 or scope["definition"]!=definition or scope["context"]!=context
                 or reads!={"before":source,"prefix":new["reads"]} or row["work"] in used
-                or not len(old["reads"])<len(new["reads"])<=width
+                or not len(old["reads"])<=len(new["reads"])<=max(width,len(old["reads"]))
+                or not len(old_keys)<=len(new_keys)<=width
+                or (len(new["reads"])==len(old["reads"]) and len(new_keys)==len(old_keys))
+                or len(new_keys)!=(min(width,len(new["reads"])) if refinement["receipts"] else 0)
+                or old_keys!=new_keys[len(new_keys)-len(old_keys):]
                 or len(old["reads"])!=len(old["actions"]) or len(new["reads"])!=len(new["actions"])
                 or old["reads"]!=new["reads"][len(new["reads"])-len(old["reads"]):]
                 or old["actions"]!=new["actions"][len(new["actions"])-len(old["actions"]):]):
             raise ValueError("Reinterpreted history changed or duplicated the original source")
+        if new_keys:
+            reconstructed=transition_condition_history(source,len(new_keys),receipt,set(new["reads"]),receipts=True)
+            if reconstructed!=new_keys:
+                raise ValueError("Reinterpreted receipt vocabulary did not come from the original response")
         for ref, action in reversed(list(zip(new["reads"],new["actions"],strict=True))):
             r, measured=receipt(ref)
             _, prior=receipt(r["before_ref"])
