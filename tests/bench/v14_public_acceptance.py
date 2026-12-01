@@ -137,6 +137,8 @@ def bounded_source(root,runtime,task,bundle,game,build,official):
 
 def run_replay(root, task, run, bundle, *, campaign=None):
     verifier_root=Path(__file__).resolve().parents[2]
+    if campaign is not None:
+        campaign=campaign.resolve()
     suite=read_task(root/"config/acceptance/arc_public25.toml")
     games=suite["game_ids"]
     assert len(games)==len(set(games))==25

@@ -157,6 +157,7 @@ def freeze_prefix(public, destination, selected):
         raise ValueError("The retained public prefix must start with its confirmed RESET")
     destination.mkdir(parents=True)
     known = set()
+    shared_frames = set()
     def transfer(name):
         data, info = read_public_file(public,name)
         dst = destination / name
@@ -164,18 +165,18 @@ def freeze_prefix(public, destination, selected):
         dst.write_bytes(data)
         os.utime(dst,ns=(info.st_atime_ns,info.st_mtime_ns))
         return dst
-    def decode_graph(owner):
+    def owner_bytes(owner):
         raw_indices=set(owner.get("raw_chunks", ()))
         raw=b"".join(b if i in raw_indices else zlib.decompress(b) for i,b in enumerate(
             (public_blob(public,k) for k in owner["chunks"]),1))
         assert len(raw)==owner["bytes"] and hashlib.sha256(raw).hexdigest()==owner["sha256"]
-        walk(json.loads(raw))
+        return raw
     def walk(item):
         if isinstance(item,dict):
             for value in item.values():
                 walk(value)
             if item.get("codec") in ("zlib-gear-v1","gear-v2") and "chunks" in item:
-                decode_graph(item)
+                walk(json.loads(owner_bytes(item)))
         elif isinstance(item,list):
             for value in item:
                 walk(value)
@@ -192,6 +193,31 @@ def freeze_prefix(public, destination, selected):
                 except (ValueError,UnicodeDecodeError):
                     return
                 walk(decoded)
+    def transfer_shared_frames(event,grounding):
+        response=json.loads(public_blob(public,event["response_blob"]))
+        for row in grounding["frames"]:
+            ref=row.get("shared_frame")
+            if ref is None:
+                continue
+            if not re.fullmatch("[a-f0-9]{64}",ref):
+                raise ValueError("Invalid shared public frame identity")
+            ordinal=row["frame"]
+            if type(ordinal) is not int or not 0<=ordinal<len(response["frame"]):
+                raise ValueError("Shared frame escaped its recorded receipt window")
+            frame=response["frame"][ordinal]
+            material=bytes(value for line in frame for value in line)
+            dimensions=[len(frame),len(frame[0])]
+            sha=hashlib.sha256(material).hexdigest()
+            expected=hashlib.sha256(json.dumps([dimensions,sha],separators=(",",":")).encode()).hexdigest()
+            if row["shape"]!=dimensions or ref!=expected:
+                raise ValueError("Shared frame does not identify the raw public frame")
+            if ref in shared_frames:
+                continue
+            artifact=json.loads(transfer(Path("learning/public-frames")/(ref+".json")).read_bytes())
+            if artifact["dimensions"]!=dimensions or owner_bytes(artifact["owner"])!=material:
+                raise ValueError("Shared public frame content differs from its raw receipt")
+            walk(artifact["owner"]["chunks"])
+            shared_frames.add(ref)
     for item in ("supervision.json","native-access.json","agent.toml","arc-source.json","supervisor.lock"):
         transfer(item)
     tracked = tracks_source_semantics(public)
@@ -214,6 +240,7 @@ def freeze_prefix(public, destination, selected):
         transfer(Path("predictions")/cmd)
         if tracked:
             raw=transfer(Path("grounding")/(ref+".json")).read_bytes()
+            transfer_shared_frames(e,json.loads(raw))
             path,pointer=checked_source_epoch(public,e,raw)
             transfer(path)
             walk(pointer)
