@@ -2262,7 +2262,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         last_sequence_check,last_relation_policy_check,last_job,program_jobs,
         inflight=isnothing(inflight) ? nothing : basename(inflight.job),
         synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
-    epoch = CognitiveEpoch()
+    epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
     function checkpoint(entry,ticket=nothing)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state=current_state(),jobs=current_jobs(),ticket)),
             build;response_refs=response_artifact_refs(responses),epoch)
@@ -3270,7 +3270,7 @@ function recover_learning!(store, config, repo_root)
     end
     if !isnothing(restored)
         checkpoint_cognition!(store,last(sources).event,(;run=(;state=restored.state,jobs=restored.jobs,ticket=restored.ticket)),
-            restored.build;response_refs=restored.response_refs)
+            restored.build;response_refs=restored.response_refs,epoch=restored.epoch)
     end
     return (;pending=summarize_learning!(store),programs=pending_program_jobs(store),
             cognition=isnothing(restored) ? nothing : restored.report)

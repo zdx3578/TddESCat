@@ -223,11 +223,14 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     return (;schema_version=1,types,nodes,root)
 end
 
-function unpack_cognition(wire;store=nothing)
+function unpack_cognition(wire;store=nothing,epoch=nothing)
     wire["schema_version"] == 1 || error("Unsupported cognitive checkpoint")
     types = restore_type.(wire["types"])
+    nodes = wire["nodes"]
     objects = Dict{Int,Any}()
     visiting = BitSet()
+    edges = isnothing(epoch) ? nothing : [Int[] for _ in nodes]
+    enclosing = Ref(0)
     function unpack(row)
         !(row isa AbstractVector) && return row
         tag = row[1]
@@ -238,10 +241,13 @@ function unpack_cognition(wire;store=nothing)
         tag == "number" && return parse(types[row[2]],row[3])
         tag == "ref" || error("Invalid cognitive reference")
         id = Int(row[2])
+        parent = enclosing[]
+        isnothing(edges) || parent == 0 || push!(edges[parent],id)
         haskey(objects,id) && return objects[id]
         id in visiting && error("Cyclic cognitive data")
         push!(visiting,id)
-        entry = wire["nodes"][id]
+        enclosing[] = id
+        entry = nodes[id]
         kind = entry[1]
         result = if kind == "associations"
             AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]))
@@ -256,6 +262,12 @@ function unpack_cognition(wire;store=nothing)
                 entry[4] isa AbstractDict ? read_blob(store,entry[4]["blob"]) : hex2bytes(entry[4])
             else
                 element[unpack(v) for v in entry[4]]
+            end
+            if !isnothing(epoch)
+                # Keep the same in-memory representation as the writer. The
+                # verified page remains responsible for the exact disk bytes.
+                entry[3] = dims
+                entry[4] isa AbstractDict && (entry[4] = (;blob=entry[4]["blob"]))
             end
             shaped = reshape(raw,dims)
             entry[5] ? BitArray(shaped) : shaped
@@ -276,9 +288,24 @@ function unpack_cognition(wire;store=nothing)
         end
         objects[id] = result
         delete!(visiting,id)
+        enclosing[] = parent
         return result
     end
-    return unpack(wire["root"])
+    root = unpack(wire["root"])
+    if !isnothing(epoch)
+        identities = IdDict{Any,Int}(object=>id for (id,object) in objects)
+        # Decoder interning can make equal immutable values share an identity.
+        # In that case retain the decoded graph and start a fresh writer.
+        if length(identities)==length(objects)
+            epoch.objects = identities
+            epoch.nodes = nodes
+            epoch.edges = edges
+            epoch.free = findall(isnothing,nodes)
+            epoch.types = wire["types"]
+            epoch.type_ids = IdDict{Any,Int}(t=>i for (i,t) in enumerate(types))
+        end
+    end
+    return root
 end
 
 function cognitive_build(store,config=nothing)
@@ -452,7 +479,7 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
     end
 end
 
-function unpack_epoch_graph(store,graph)
+function unpack_epoch_graph(store,graph;epoch=nothing)
     n,width = graph["nodes"],graph["page_size"]
     width==COGNITIVE_PAGE_NODES && length(graph["pages"])==cld(n,width) || error("Invalid cognitive page directory")
     nodes = Any[]
@@ -462,11 +489,17 @@ function unpack_epoch_graph(store,graph)
         append!(nodes,rows)
     end
     types = parse_json(String(read_blob(store,graph["types"])))
-    root = unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>nodes,"root"=>graph["root"]);store)
+    root = unpack_cognition(Dict("schema_version"=>1,"types"=>types,"nodes"=>nodes,"root"=>graph["root"]);store,epoch)
+    if !isnothing(epoch) && !isempty(epoch.nodes)
+        epoch.saved_types,epoch.types_ref = length(types),graph["types"]
+        for (i,page) in enumerate(graph["pages"])
+            epoch.pages[i] = page
+        end
+    end
     return Dict(String(name)=>root[name] for name in keys(root))
 end
 
-function recover_cognition(store,events;build=cognitive_build(store))
+function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch=false)
     file = store_path(store,"learning","cognitive-current.json")
     isfile(file) || return nothing
     digest = read_json(file)["manifest"]
@@ -478,10 +511,12 @@ function recover_cognition(store,events;build=cognitive_build(store))
     event = events[pos].event
     (manifest["sequence"],manifest["response"]) == (event["sequence"],event["response_blob"]) ||
         error("Cognitive checkpoint receipt changed")
-    owners = manifest["schema_version"] == 3 ? unpack_epoch_graph(store,manifest["graph"]) :
+    epoch = reuse_epoch ? CognitiveEpoch() : nothing
+    owners = manifest["schema_version"] == 3 ? unpack_epoch_graph(store,manifest["graph"];epoch) :
         Dict(name=>unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
             for (name,ref) in manifest["owners"])
-    return (;manifest,digest,owners,remaining=events[pos+1:end])
+    isnothing(epoch) || (epoch.parent = digest)
+    return (;manifest,digest,owners,remaining=events[pos+1:end],epoch)
 end
 
 
@@ -500,7 +535,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     path = store_path(store,"learning","cognitive-current.json")
     isfile(path) || return nothing
     build = cognitive_build(store,config)
-    saved = recover_cognition(store,sources;build)
+    saved = recover_cognition(store,sources;build,reuse_epoch=true)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
     verify_cognitive_decision(store,ticket)
@@ -550,7 +585,8 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
         pending_questions=sort!(collect(keys(state.service.pending))),
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
         transport="offline",online_resume="unverified_public_session",sent=0)
-    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket)),build;response_refs)
+    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket)),build;
+        response_refs,epoch=saved.epoch)
     atomic_json(store_path(store,"learning","cognitive-recovery.json"),report)
-    return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket)
+    return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket,epoch=saved.epoch)
 end

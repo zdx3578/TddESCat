@@ -52,6 +52,23 @@ function measured_epochs(public,directory,limit)
     owners=(;run=(;state,jobs=(),ticket=nothing))
     final_event=last(entries).event
     concurrent=T.checkpoint_cognition!(store,final_event,owners,build;epoch=T.CognitiveEpoch())
+    decoded=@timed T.recover_cognition(store,entries;build,reuse_epoch=true)
+    resumed=decoded.value
+    resumed_state=resumed.owners["run"].state
+    resumed_write=@timed T.checkpoint_cognition!(store,final_event,(;run=resumed.owners["run"]),build;epoch=resumed.epoch)
+    successor=T.recover_cognition(store,entries;build)
+    @assert successor.manifest["parent"]==concurrent && successor.digest==resumed_write.value
+    duplicate=successor.owners["run"].state
+    @assert duplicate.latest.observation === last(duplicate.history).observation
+    @assert duplicate.latest.observation.frames === last(duplicate.history).observation.frames
+    @assert T.relation_ref.(duplicate.agenda.samples)==T.relation_ref.(resumed_state.agenda.samples)==T.relation_ref.(agenda.samples)
+    @assert all(r.observation.frames==s.observation.frames for (r,s) in zip(duplicate.history,history))
+    previous=resumed.manifest["graph"]["pages"]
+    verified=successor.manifest["graph"]["pages"]
+    reused=count(i->previous[i]==verified[i],1:min(length(previous),length(verified)))
+    @assert reused>=successor.manifest["changes"]["reused_pages"]>0
+    cold=(;reused,original_pages=length(previous),changes=successor.manifest["changes"],
+        read_seconds=decoded.time,write_seconds=resumed_write.time,write_stages=resumed.epoch.metrics)
     denied=false
     try
         T.checkpoint_cognition!(store,final_event,owners,build;epoch)
@@ -59,8 +76,8 @@ function measured_epochs(public,directory,limit)
         occursin("epoch parent changed",sprint(showerror,err)) || rethrow()
         denied=true
     end
-    @assert denied && T.recover_cognition(store,entries;build).digest==concurrent
-    T.atomic_json(joinpath(directory,"cognitive-epoch-verification.json"),(;game,public,build,results,stale_writer_denied=denied))
+    @assert denied && T.recover_cognition(store,entries;build).digest==resumed_write.value
+    T.atomic_json(joinpath(directory,"cognitive-epoch-verification.json"),(;game,public,build,results,cold,stale_writer_denied=denied))
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
