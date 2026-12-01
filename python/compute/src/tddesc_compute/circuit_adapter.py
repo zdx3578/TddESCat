@@ -132,6 +132,11 @@ class Mixture:
             circuit = self.views.get(missing)
             if circuit is None:
                 circuit = self.context.integrate(self.compiled, scope=Scope(missing))
+                # New integrated constants are compiled at the default dtype,
+                # including when HMC has already converted the source to float64.
+                parameter = next((p for p in self.compiled.parameters() if p.is_floating_point()), None)
+                if parameter is not None:
+                    circuit.to(dtype=parameter.dtype)
                 self.views[missing] = circuit
             if len(missing) == len(self.active):
                 values = circuit().reshape(1).expand(len(indexes))

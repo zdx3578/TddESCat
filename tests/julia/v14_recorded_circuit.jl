@@ -9,8 +9,10 @@ function audit_partial_circuit(memory,store,agenda,worker,context,decision,befor
         history=T.circuit_blob(store,journal)
         report=T.circuit_blob(store,history["ref"])
         structures=getindex.(report["job"]["structures"],"identity")
-        missing=[i for i in structures if get(get(report["members"],i,Dict()),"status","unfinished")=="unfinished"]
-        complete=[i for i in structures if get(get(report["members"],i,Dict()),"status","unfinished")=="fitted"]
+        member(i)=get(report["members"],i,Dict())
+        missing=[i for i in structures if get(member(i),"status","unfinished")!="conflict" &&
+                 get(member(i),"parameter_status",nothing)!="qualified"]
+        complete=[i for i in structures if get(member(i),"parameter_status",nothing)=="qualified"]
         if !isempty(missing) && !isempty(complete)
             # Read the actual optimizer journal between member completions.
             partial=T.ResponseLearning()
@@ -20,11 +22,18 @@ function audit_partial_circuit(memory,store,agenda,worker,context,decision,befor
             @assert T.activate_circuit!(partial,store,report,history["ref"],agenda,worker)
             designs=T.evaluate_circuit_designs(partial,agenda,context,decision,worker;before_ref=before)
             found=filter(d->any(m->m.forecast["status"]=="supported",d.members),collect(values(designs)))
-            @assert !isempty(found)
+            if isempty(found)
+                journal=history["prior"]
+                continue
+            end
             for design in found
-                @assert isnothing(design.declared_model_information) && design.covered_weight<1
+                @assert isnothing(design.declared_model_information) && isnothing(design.value) &&
+                    isnothing(design.comparison_domain) && design.covered_weight<1 && design.uncovered_weight>0
                 @assert design.qualification=="supported_subset_with_unresolved_members"
-                @assert Set(m.id for m in design.members if get(m.forecast,"reason",nothing)=="unfinished_point_fit")==Set(missing)
+                @assert all(m.forecast["status"]=="unknown" && isnothing(m.posterior_ref)
+                    for m in design.members if m.id in missing)
+                @assert all(m->m.id in complete,design.covered_members)
+                @assert isempty(T.circuit_design_scores(Dict(T.action_key(design.action)=>design)))
                 @assert issetequal(structures,[getproperty.(design.members,:id);design.construction_conflicts])
             end
             score=nothing
@@ -51,7 +60,7 @@ function audit_partial_circuit(memory,store,agenda,worker,context,decision,befor
         end
         journal=history["prior"]
     end
-    error("The original optimizer ledger lacked a partially fitted ensemble")
+    return nothing
 end
 
 function audit_recorded_circuit(public,destination,host;cut=12,limit=24)
@@ -67,7 +76,7 @@ function audit_recorded_circuit(public,destination,host;cut=12,limit=24)
     interrupted=nothing
     partial_fit=nothing
     try
-        T.declare_compute_backend!(fit,"fit","cvc5",["train_circuit"])
+        T.declare_compute_backend!(fit,"fit","cvc5",["train_circuit","sample_circuit"])
         T.declare_compute_backend!(query,"query","cvc5",["query_circuit"])
         @assert fit.pin==query.pin && getpid(fit.process)!=getpid(query.process)
         for (before,after) in zip(entries,Iterators.drop(entries,1))

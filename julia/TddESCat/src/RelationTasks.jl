@@ -1056,7 +1056,7 @@ function separates_current_effects(obligation,tests)
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
-                             circuit_ref=nothing,history_model=nothing,frontier=nothing)
+                             circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing)
     offers = history_test_proposals(history_model,decision)
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
@@ -1239,6 +1239,11 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
         circuit = isnothing(circuit_ref) ? baseline : argmin(row->(priority(row),-information(row),row.rank),rows)
         preferred = isnothing(history_model) ? circuit :
             argmin(row->(priority(row),!unseen(row),-information(row),row.rank),rows)
+        if !isnothing(circuit_ref) && !isnothing(circuit_comparison)
+            circuit_comparison[]=(;baseline=baseline.action,circuit=circuit.action,preferred=preferred.action,
+                history_active=!isnothing(history_model),rows=[(;row.action,row.rank,priority=priority(row),
+                    unseen=unseen(row),information=information(row)) for row in rows])
+        end
         prefix_reads = isnothing(history_model) ? String[] : [s.event for s in recorded_history_prefix(agenda,context).steps]
         for row in sort(rows;by=r->r.action!=preferred.action,alg=Base.Sort.MergeSort)
             history = if unseen(row)

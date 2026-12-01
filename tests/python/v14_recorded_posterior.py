@@ -1,18 +1,57 @@
 """Audit native posterior dynamics using a fitted circuit on original public events."""
 import argparse
 import hashlib
+import itertools
 import json
 import math
 from pathlib import Path
+import subprocess
+import sys
+import tomllib
 
 import torch
 
-from tddesc_compute import posterior
-from tddesc_compute.circuit_adapter import conditional
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/"python/compute/src"))
+from tddesc_compute import posterior, worker
+from tddesc_compute.circuit_adapter import supported_assignment
 
 
 def load(path):
     return json.loads(path.read_bytes())
+
+
+def native_request(operation,payload,snapshot,configuration):
+    runtime=tomllib.loads((ROOT/"config/runtime.local.toml").read_text())["compute_python"]
+    python=runtime["executable"]
+    assert Path(sys.executable).resolve()==Path(python).resolve() and sys.prefix==sys.base_prefix
+    launcher=ROOT/"python/compute/src/tddesc_compute/launch.py"
+    scope={"protocol":worker.PROTOCOL,"request_id":0,"snapshot":snapshot,"operation":operation,
+           "backend_pin":worker.backend_pin(),"input_digest":worker.digest(payload),
+           "config_digest":hashlib.sha256(configuration).hexdigest(),"evidence_cutoff":snapshot}
+    with subprocess.Popen([python,"-I",str(launcher)],stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE,text=True) as process:
+        output,_=process.communicate(json.dumps({**scope,"payload":payload},allow_nan=False)+"\n",timeout=120)
+        assert process.returncode==0 and len(output.splitlines())==1
+        result=json.loads(output)
+        assert result["requested_scope"]==scope
+        if result["execution_status"]=="completed":
+            assert result["covered_scope"]==scope and result["completeness"]=="complete"
+            assert result["read_dependencies"]==worker.dependencies(payload)
+        return result,process.pid
+
+
+def full_masses(target):
+    cells=list(itertools.product(*(range(s) for s in target.model.dimensions)))
+    with torch.no_grad():
+        probabilities=target.model.log_mass(cells).exp().tolist()
+    structure=target.model.structure
+    return [(cell,p if supported_assignment(structure,cell) else 0.0)
+            for cell,p in zip(cells,probabilities,strict=True)]
+
+
+def finite_mass(table,mask):
+    return sum(p for cell,p in table if all(x is None or x==v for x,v in zip(mask,cell,strict=True)))
 
 
 def audit(archive, destination, slices):
@@ -38,13 +77,40 @@ def audit(archive, destination, slices):
         assert real["completion"]=="confirmed" and real["event_id"]==s["event"]==command["event_id"]
         assert hashlib.sha256((public/"blobs"/real["response_blob"]).read_bytes()).hexdigest()==real["response_blob"]
     targets=[i-1 for i in job["targets"]]
-    policy=job["fitting"]["posterior"]
-    payload={"artifact":model["artifact"],"samples":samples,"targets":targets,"policy":policy,
+    config=(ROOT/"config/circuit-posterior.toml").read_bytes()
+    policy=tomllib.loads(config.decode())
+    contract={"version":posterior.CONTRACT,"missing":posterior.MISSING,
+              **{phase:[i for i,v in enumerate(job["schema"]) if v["phase"]==phase] for phase in ("before","receipt")}}
+    payload={"artifact":model["artifact"],"samples":samples,"contract":contract,"policy":policy,
              "schema_sha256":job["schema_digest"],"threads":job["fitting"]["backend"]["threads"]}
-    target=posterior.CircuitTarget(model["artifact"],samples,targets,policy["prior_scale"])
+    target=posterior.CircuitTarget(model["artifact"],samples,contract,policy["prior_scale"])
     torch.set_num_threads(payload["threads"])
-    saved=blob(member["posterior"])
-    z=torch.tensor(saved["chains"][0]["draws"][0],dtype=torch.float64)
+    old=blob(member["posterior"])
+    if old["format"]!=posterior.FORMAT:
+        rejected,_=native_request("sample_circuit",{**payload,"resume":old},job["snapshot"],config)
+        assert rejected["execution_status"]=="invalid_input"
+    reply,pid=native_request("sample_circuit",payload,job["snapshot"],config)
+    assert reply["execution_status"]=="completed"
+    saved=reply["value"]
+    processes=[pid]
+    for _ in range(slices):
+        if saved["status"] not in ("continuation_required","readaptation_required"):
+            break
+        before=saved
+        reply,pid=native_request("sample_circuit",{**payload,"resume":saved},job["snapshot"],config)
+        assert reply["execution_status"]=="completed" and pid not in processes
+        processes.append(pid)
+        saved=reply["value"]
+        assert saved["target"]==before["target"]
+        if before["status"]=="continuation_required":
+            assert saved["generation"]==before["generation"]
+            assert all(new["draws"][:len(old["draws"])]==old["draws"]
+                       for new,old in zip(saved["chains"],before["chains"],strict=True))
+        else:
+            assert saved["generation"]==before["generation"]+1 and saved["history"][-1]["chains"]==before["chains"]
+    (destination/"chains.json").write_text(json.dumps(saved,allow_nan=False))
+    draw=next((d for c in saved["chains"] for d in c["draws"]),None)
+    z=torch.tensor(draw,dtype=torch.float64) if draw else torch.zeros(target.dimension,dtype=torch.float64)
     _,gradient=target.potential(z)
     # Independent centered difference on free parameter coordinates, using the
     # true marginal denominator and the joint response of the original events.
@@ -56,19 +122,24 @@ def audit(archive, destination, slices):
         minus=target.potential(z-offset)[0]
         errors.append(abs(float(gradient[i])-(plus-minus)/(2e-5)))
     assert max(errors)<1e-6, max(errors)
-    completed=[c["completed"] for c in saved["chains"]]
-    for iteration in range(slices):
-        if saved["status"]=="qualified":
-            break
-        saved=posterior.sample({**payload,"resume":saved})
-        assert all(c["completed"]>=n for c,n in zip(saved["chains"],completed,strict=True))
-        (destination/"chains.json").write_text(json.dumps(saved,allow_nan=False))
+    target.set_position(z)
+    table=full_masses(target)
+    masks=list(itertools.product(*((None,*range(size)) for size in target.model.dimensions)))
+    native=target.model.log_mass(masks).exp().detach().tolist()
+    mask_error=max(abs(a-finite_mass(table,mask)) for a,mask in zip(native,masks,strict=True))
+    assert mask_error<1e-10 and abs(sum(p for _,p in table)-1)<1e-10
+    for mask,before,p in zip(target.data,target.designs,target.diagnostic_prediction(),strict=True):
+        assert abs(p-finite_mass(table,mask)/finite_mass(table,before))<1e-10
     validations=[]
     if saved["status"]=="qualified":
         decision=load(sorted((archive/"decisions").glob("*.json"))[0])["circuit_prediction"]
         evidence=decision["conditions"]+[None]*(len(job["schema"])-len(decision["conditions"]))
         for random in ([],[0]):
-            q=posterior.query({"artifact":model["artifact"],"target":targets,"evidence":[evidence],"random_evidence":[random],"posterior":saved})["rows"][0]
+            query={"artifact":model["artifact"],"target":targets,"evidence":[evidence],"random_evidence":[random],
+                   "posterior":saved,"contract":contract,"schema_sha256":job["schema_digest"]}
+            reply,_=native_request("query_circuit",query,job["snapshot"],config)
+            assert reply["execution_status"]=="completed"
+            q=reply["value"]["rows"][0]
             if q["status"]!="supported":
                 validations.append(q)
                 continue
@@ -76,11 +147,16 @@ def audit(archive, destination, slices):
             for chain in saved["chains"]:
                 for draw in chain["draws"]:
                     target.set_position(torch.tensor(draw,dtype=torch.float64))
-                    f=conditional(target.model,evidence,targets)
+                    table=full_masses(target)
                     fixed=[None if i in random else value for i,value in enumerate(evidence)]
-                    with torch.no_grad():
-                        joint,base=target.model.log_mass([evidence,fixed]).tolist()
-                    stats.append((math.exp(joint-base),f["probabilities"]))
+                    joint,base=finite_mass(table,evidence),finite_mass(table,fixed)
+                    probabilities=[]
+                    for outcome in itertools.product(*(range(target.model.dimensions[i]) for i in targets)):
+                        mask=evidence.copy()
+                        for i,value in zip(targets,outcome,strict=True):
+                            mask[i]=value
+                        probabilities.append(finite_mass(table,mask)/joint)
+                    stats.append((joint/base,probabilities))
             denom=sum(w for w,_ in stats)
             mean=[sum(w*p[j] for w,p in stats)/denom for j in range(len(q["probabilities"]))]
             info=sum(w*sum(v*math.log(v/m) for v,m in zip(p,mean,strict=True) if v>0) for w,p in stats)/denom
@@ -89,7 +165,10 @@ def audit(archive, destination, slices):
             validations.append({"status":q["status"],"random_inputs":random,"information":info,"diagnostics":q["diagnostics"]})
     result={"source":readback["source"],"job":readback["job"],"target":saved["target"],"parameters":len(z),
             "max_derivative_error":max(errors),"events":len(samples),"chains":len(saved["chains"]),"completed":[c["completed"] for c in saved["chains"]],
-            "status":saved["status"],"diagnostics":saved["parameter_diagnostics"],"validated_queries":validations}
+            "status":saved["status"],"diagnostics":saved["parameter_diagnostics"],"validated_queries":validations,
+            "contract":contract,"masks":len(masks),"max_mask_error":mask_error,"worker_processes":processes,
+            "artifact":member["artifact"],"original_chain":member["posterior"],"original_target":old["target"],
+            "qualification":"archived_artifact_numerical_equivalence"}
     (destination/"readback.json").write_text(json.dumps(result))
     return result
 

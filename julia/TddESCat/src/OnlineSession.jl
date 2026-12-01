@@ -2580,10 +2580,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];before_ref=rec.before_ref) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
         circuit_offers = relation_tasks ? circuit_information_proposals(decision,circuit_scores,responses.scope;designs=circuit_designs) : NamedTuple[]
+        relation_scores = comparable_circuit_design_scores(circuit_designs,circuit_scores)
+        relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
         relation_offers = if relation_tasks
             proposed = relation_experiments(relations,obs,decision,interventions,context;meters,
-                uncertainty=circuit_scores,
-                circuit_ref=responses.scope,
+                uncertainty=relation_scores,
+                circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
+                circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
@@ -2902,7 +2905,12 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 response_blob=entry.event["response_blob"])
             if served_circuit
                 decision_record["circuit_experiment"] = (;circuit_offer.action,circuit_offer.information,circuit_offer.obligation,
-                    without_circuit=arbitration.without_circuit.action)
+                    without_circuit=arbitration.without_circuit.action,
+                    comparison=circuit_comparison_receipt(arbitration,circuit_designs))
+            end
+            if !isnothing(relation_comparison) && !isnothing(relation_comparison[])
+                decision_record["circuit_relation_order"]=(;relation_comparison[]...,
+                    designs=[circuit_designs[action_key(row.action)] for row in relation_comparison[].rows])
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.service_index)

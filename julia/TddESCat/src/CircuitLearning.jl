@@ -476,6 +476,21 @@ function outcome_category(row,targets,dimensions)
     return n+1
 end
 
+function response_posterior_contract(schema)
+    phases = [response_field(v,:phase) for v in schema]
+    before,receipt = findall(==("before"),phases),findall(==("receipt"),phases)
+    !isempty(receipt) && [before;receipt]==collect(eachindex(schema)) ||
+        error("The response schema must partition the public before and receipt columns")
+    return Dict("version"=>"public-before-joint-receipt/v1","missing"=>"marginalize-unobserved",
+        "before"=>before.-1,"receipt"=>receipt.-1)
+end
+
+function circuit_posterior_contract_matches(job)
+    return get(job,"format",nothing)=="frozen-response-fit/v4" &&
+        get(job,"posterior_contract",nothing)==response_posterior_contract(job["schema"]) &&
+        all(i->i-1 in job["posterior_contract"]["receipt"],job["targets"])
+end
+
 function response_training_policy(config)
     source = isnothing(config) ? (;) : config
     getparam(k,d) = response_field(source,k,d)
@@ -558,11 +573,24 @@ function resume_point_fit!(store,worker,job,members,key,payload)
     return member
 end
 
+function circuit_member_pending(member)
+    status=get(member,"status","unfinished")
+    if status=="unfinished"
+        return get(member,"execution",nothing) ∉ ("invalid_input","unsupported")
+    end
+    return status=="fitted" &&
+        get(member,"parameter_status","unfinished") in ("unfinished","continuation_required","readaptation_required")
+end
+
 function run_circuit_job!(memory,store,worker,id)
     report = read_circuit_job(store,id)
     job = report["job"]
     if job["worker_pin"]!=worker.pin || job["config_digest"]!=worker.config_digest
         defer_circuit_job!(memory,store,report,"changed_compute_backend")
+        return
+    end
+    if !circuit_posterior_contract_matches(job)
+        defer_circuit_job!(memory,store,report,"changed_posterior_contract")
         return
     end
     if job["schema_digest"]!=response_digest(memory.schema) || job["level"]!=memory.level
@@ -575,7 +603,7 @@ function run_circuit_job!(memory,store,worker,id)
         for s in job["structures"]
             key = s["identity"]
             prior = get(members,key,nothing)
-            !isnothing(prior) && (prior["status"]=="conflict" || get(prior,"parameter_status",nothing)=="qualified") && continue
+            !isnothing(prior) && !circuit_member_pending(prior) && continue
             config = job["fitting"]
             payload = (;dimensions=job["dimensions"],units=1,steps=config["steps"],samples=job["samples"],
                 seed=config["seed"],schema_sha256=job["schema_digest"],structure=s["tree"],policy=config["backend"])
@@ -586,23 +614,34 @@ function run_circuit_job!(memory,store,worker,id)
                 m = members[key]
                 if m["status"]=="fitted"
                     model = circuit_blob(store,m["artifact"])
-                    sampling = (;artifact=model["artifact"],samples=job["samples"],targets=Int.(job["targets"]).-1,
+                    sampling = (;artifact=model["artifact"],samples=job["samples"],contract=job["posterior_contract"],
                         schema_sha256=job["schema_digest"],threads=config["backend"]["threads"],policy=config["posterior"])
                     prior_chain = get(m,"posterior",nothing)
                     isnothing(prior_chain) || (sampling=merge(sampling,(resume=circuit_blob(store,prior_chain),)))
                     answer = compute_request!(worker,job["snapshot"],"sample_circuit",sampling)
-                    if compute_has_value(answer) && get(answer.value,"status",nothing) in ("qualified","continuation_required")
+                    if answer.execution_status=="completed" && answer.value isa AbstractDict &&
+                            get(answer.value,"status",nothing) in ("qualified","continuation_required","readaptation_required",
+                                "diagnostic_unresolved","unknown","conflict")
+                        answer.value["contract"]==job["posterior_contract"] &&
+                            answer.value["schema_sha256"]==job["schema_digest"] &&
+                            answer.value["artifact_sha256"]==m["parameters"] &&
+                            answer.value["sample_events"]==[row["event"] for row in job["samples"]] ||
+                            error("Posterior changed its frozen circuit, phase or interventions")
                         m["posterior"] = save_circuit_blob(store,answer.value)
                         m["parameter_status"] = answer.value["status"]
+                        m["parameter_reason"] = answer.value["reason"]
+                        delete!(m,"parameter_failure")
                     else
-                        m["parameter_status"]="unfinished"
+                        m["parameter_status"]=answer.execution_status in ("invalid_input","unsupported") ? "invalid_input" : "unfinished"
+                        m["parameter_reason"]=answer.execution_status
                         m["parameter_failure"]=(;answer.execution_status,answer.semantic_status,answer.detail,answer.value)
                     end
                 end
             catch err
                 err isa InterruptException && rethrow()
                 if haskey(members,key) && members[key]["status"]=="fitted"
-                    members[key]["parameter_status"]="unfinished"
+                    members[key]["parameter_status"]="invalid_input"
+                    members[key]["parameter_reason"]="invalid_posterior_contract_or_artifact"
                     members[key]["parameter_failure"]=sprint(showerror,err)
                 else
                     merge!(get!(()->Dict{String,Any}(),members,key),Dict("status"=>"unfinished","reason"=>sprint(showerror,err)))
@@ -610,8 +649,18 @@ function run_circuit_job!(memory,store,worker,id)
             end
             checkpoint_circuit_job!(store,job,members;state="working",worker)
         end
-        unresolved = any(m->m["status"]=="unfinished" || (m["status"]=="fitted" && get(m,"parameter_status","unfinished")!="qualified"),values(members))
-        return checkpoint_circuit_job!(store,job,members;state=unresolved ? "continuation_required" : "settled",worker)
+        unresolved = [k for (k,m) in members if m["status"]!="conflict" && get(m,"parameter_status",nothing)!="qualified"]
+        state = any(circuit_member_pending,values(members)) ? "continuation_required" : isempty(unresolved) ? "settled" : "unresolved"
+        ref = checkpoint_circuit_job!(store,job,members;state,worker)
+        for key in unresolved
+            member=members[key]
+            circuit_member_pending(member) && continue
+            obligation=(;job=id,member=key,checkpoint=ref,posterior=get(member,"posterior",nothing),
+                status=get(member,"parameter_status",member["status"]),
+                reason=get(member,"parameter_reason",get(member,"execution",nothing)))
+            atomic_json(store_path(store,"learning","circuit-obligations",id*"-"*key*"-"*response_digest(obligation)*".json"),obligation)
+        end
+        return ref
     end
     return
 end
@@ -657,7 +706,8 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     # that full construction prefix before a candidate can predict any action.
     construction_events = relation_ref.(agenda.samples)
     schema_digest = response_digest(schema)
-    job = (;format="frozen-response-fit/v3",snapshot,batch,submitted=n,schema,schema_digest,dimensions,targets,baseline,
+    posterior_contract = response_posterior_contract(schema)
+    job = (;format="frozen-response-fit/v4",snapshot,batch,submitted=n,schema,schema_digest,dimensions,targets,baseline,posterior_contract,
         structures=copy(memory.catalogue),samples=[(;r.event,r.values) for r in rows],events_digest=response_digest(rows),
         construction_events,role_domain=copy(memory.roles),history_feature=memory.history_feature,
         history_definitions=[(;context,scope.width,scope.receipts) for (context,scope) in sort!(collect(agenda.history_scopes);by=first)],
@@ -679,7 +729,8 @@ function store_response_record(store,folder,result)
 end
 
 function circuit_inputs_match(memory,agenda,job)
-    job["level"]==memory.level && job["schema_digest"]==response_digest(memory.schema) || return false
+    job["level"]==memory.level && job["schema_digest"]==response_digest(memory.schema) &&
+        circuit_posterior_contract_matches(job) || return false
     sources = job["construction_events"]
     !isempty(sources) && length(agenda.samples)>=length(sources) &&
         relation_ref.(agenda.samples[1:length(sources)])==sources || return false
@@ -709,23 +760,27 @@ function activate_circuit!(memory,store,report,ref,agenda,worker)
             continue
         end
         model=status=="fitted" ? circuit_blob(store,member["artifact"]) : nothing
-        posterior_ref=get(member,"parameter_status",nothing)=="qualified" ? member["posterior"] : nothing
+        parameter_status=get(member,"parameter_status",isnothing(model) ? "unfinished_point_fit" : "unfinished")
+        parameter_checkpoint=get(member,"posterior",nothing)
+        posterior_ref=parameter_status=="qualified" ? parameter_checkpoint : nothing
+        posterior=isnothing(posterior_ref) ? nothing : circuit_blob(store,posterior_ref)
+        isnothing(posterior) || (posterior["format"]=="conditional-pc-hmc/v2" && posterior["status"]=="qualified" &&
+            posterior["contract"]==job["posterior_contract"] && posterior["schema_sha256"]==job["schema_digest"] &&
+            posterior["artifact_sha256"]==member["parameters"]) || error("Qualified posterior changed its source")
         push!(models,(;id,prior=s["prior"],log_prior=get(s,"log_prior",log(s["prior"])),
-            parameters=get(member,"parameters",nothing),model,posterior_ref,
-            posterior=isnothing(posterior_ref) ? nothing : circuit_blob(store,posterior_ref)))
+            parameters=get(member,"parameters",nothing),model,posterior_ref,posterior,parameter_status,
+            parameter_checkpoint,parameter_reason=get(member,"parameter_reason",nothing)))
     end
     fitted=filter(m->!isnothing(m.model),models)
     isempty(fitted) && return false
     all(m->m.model["parameter_sha256"]==m.parameters &&
         m.model["events"]==[s["event"] for s in job["samples"]],fitted) || error("Circuit member identity changed")
-    integrated = all(m->!isnothing(m.posterior),fitted)
-    read_scope = response_digest((;job=report["id"],members=[(m.id,m.parameters,
-        isnothing(m.model) ? "unfinished_point_fit" : integrated ? m.posterior_ref : nothing) for m in models]))
-    memory.ensemble = (;job,models,conflicts,read_scope,integrated)
+    read_scope = response_digest((;job=report["id"],members=[(m.id,m.parameters,m.posterior_ref) for m in models]))
+    memory.scope==read_scope || empty!(memory.design_cache)
+    memory.ensemble = (;job,models,conflicts,read_scope)
     memory.scope = read_scope
     memory.circuit_ref = ref
     memory.targets = Int.(job["targets"])
-    empty!(memory.design_cache)
     return true
 end
 
@@ -739,7 +794,7 @@ function service_response_continuation!(memory,store,agenda)
         policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],
             threads=fit["backend"]["threads"],checkpoint_steps=get(fit,"checkpoint_steps",fit["steps"]))
         request_response_model!(memory,memory.worker,agenda,relation_ref(last(agenda.samples)),job["batch"];store,policy)
-    elseif memory.worker.available && any(m->get(m,"parameter_status",nothing)=="continuation_required",values(report["members"]))
+    elseif memory.worker.available && any(circuit_member_pending,values(report["members"]))
         run_circuit_job!(memory,store,memory.worker,report["id"])
     end
 end
@@ -890,12 +945,12 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     # Cache only the mathematical conditional. Weights, provenance, and the live
     # binding are attached again for each distinct design and public predecessor.
     for m in ensemble.models
-        isnothing(m.model) && continue
+        isnothing(m.posterior) && continue
         fresh = [r for r in rows if !haskey(memory.design_cache,(ensemble.read_scope,m.id,r))]
         isempty(fresh) && continue
         evidence = [Any[r...;fill(nothing,length(job["schema"])-length(r))] for (r,_) in fresh]
-        payload = (;artifact=m.model["artifact"],evidence,target=targets.-1,random_evidence=[collect(last(r)) for r in fresh])
-        ensemble.integrated && (payload=merge(payload,(posterior=m.posterior,)))
+        payload = (;artifact=m.model["artifact"],evidence,target=targets.-1,random_evidence=[collect(last(r)) for r in fresh],
+            m.posterior,contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
         answer = compute_request!(worker,ensemble.read_scope,"query_circuit",payload;evidence_cutoff=before_ref)
         values = compute_has_value(answer) ? answer.value["rows"] :
             [Dict("status"=>"unknown","reason"=>answer.execution_status,"detail"=>answer.detail) for _ in fresh]
@@ -914,12 +969,15 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
                 Dict("status"=>"revoked_in_scope")
             elseif isnothing(m.model)
                 Dict("status"=>"unknown","reason"=>"unfinished_point_fit")
+            elseif isnothing(m.posterior)
+                Dict("status"=>"unknown","reason"=>"parameter_chains_unqualified")
             elseif !isempty(inpt.outside)
                 Dict("status"=>"out_of_domain","reason"=>"observed_input_outside_schema")
             else
                 memory.design_cache[(ensemble.read_scope,m.id,(Tuple(inpt.conditions),Tuple(inpt.random)))]
             end
-            push!(members,merge((;m.id,m.parameters,forecast),circuit_weight(get(basis.logs,m.id,nothing))))
+            push!(members,merge((;m.id,m.parameters,m.parameter_status,m.parameter_checkpoint,m.parameter_reason,
+                m.posterior_ref,forecast),circuit_weight(get(basis.logs,m.id,nothing))))
         end
         if !isempty(inpt.random)
             resolved = all(m->m.weight_status=="excluded" || !isnothing(m.log_weight) &&
@@ -939,19 +997,25 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         available=filter(m->m.weight_status=="supported" && m.forecast["status"]=="supported",active)
         unresolved=[(;m.id,status=m.weight_status!="supported" ? m.weight_status : m.forecast["status"],
             reason=m.weight_status=="numeric_unknown" ? "unrepresentable_model_weight" : m.weight_status=="conditioning_unknown" ?
-                "additional_random_evidence_mass_unresolved" : get(m.forecast,"reason",nothing))
+                "additional_random_evidence_mass_unresolved" : get(m.forecast,"reason",nothing),
+            m.parameter_status,m.parameter_checkpoint,m.parameter_reason)
             for m in active if m.weight_status!="supported" || m.forecast["status"]!="supported"]
-        covered_weight=sum((m.weight for m in available);init=0.0)
-        relative=[m.weight/covered_weight for m in available]
+        known_weight = all(m->m.weight_status=="supported",active)
+        covered_weight=known_weight ? sum((m.weight for m in available);init=0.0) : nothing
+        uncovered_weight=isnothing(covered_weight) ? nothing : max(0.0,1.0-covered_weight)
+        subset_weight=sum((m.weight for m in available);init=0.0)
+        relative=[m.weight/subset_weight for m in available]
         info=isempty(available) ? nothing : model_information(relative,[m.forecast["probabilities"] for m in available])
-        parameter_information= !isempty(available) && ensemble.integrated ?
-            sum(w*m.forecast["parameter_information"] for (w,m) in zip(relative,available)) : nothing
+        parameter_information=isempty(available) ? nothing :
+            sum(w*m.forecast["parameter_information"] for (w,m) in zip(relative,available))
         subtotal=isnothing(parameter_information) ? nothing : info+parameter_information
         total=isempty(unresolved) ? subtotal : nothing
-        metric=ensemble.integrated ? "structure_and_parameter_information" : "point_fit_structure_information"
+        metric="structure_and_parameter_information"
         qualification=isnothing(info) ? "unresolved" : isempty(unresolved) ? "model_domain_estimate" : "supported_subset_with_unresolved_members"
         weight_version=response_digest((;generation=ensemble.read_scope,weights=[(m.id,m.log_weight,m.weight_status) for m in members],basis.prior_events))
-        comparison_domain=response_digest((;scope=ensemble.read_scope,metric,targets,weights=[(m.id,w) for (m,w) in zip(available,relative)]))
+        covered_members=[(;m.id,m.posterior_ref,weight=m.weight) for m in available]
+        comparison_domain=isnothing(total) ? nothing :
+            response_digest((;scope=ensemble.read_scope,metric,targets,covered_members))
         prior_live=[memory.evaluations[event] for event in basis.prior_events if
             memory.evaluations[event]["qualification"]=="frozen_forecast_on_confirmed_intervention"]
         same_weights=[r for r in prior_live if r["weight_version"]==weight_version]
@@ -962,10 +1026,11 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             input_definitions=[(v.kind,v.id) for v in memory.schema if v.phase=="before"]))
         results[key] = (;inpt...,question_scope,calibration,before_ref,scope=ensemble.read_scope,stratum,weight_version,comparison_domain,weight_events=basis.prior_events,
             model_ref=memory.circuit_ref,construction_cutoff=job["snapshot"],schema_digest=job["schema_digest"],
-            targets=job["schema"][targets],baseline=job["baseline"],members,construction_conflicts=ensemble.conflicts,
-            structure_information=info,parameter_information,
-            declared_model_information=total,covered_weight,unresolved,value=ensemble.integrated ? subtotal : info,metric,qualification,unit="nats",
-            target="declared-structure-ensemble",parameter=ensemble.integrated ? "qualified-conditional-HMC" : "point-fit",
+            posterior_contract=job["posterior_contract"],targets=job["schema"][targets],baseline=job["baseline"],
+            members,construction_conflicts=ensemble.conflicts,structure_information=info,parameter_information,
+            subset_model_information=subtotal,declared_model_information=total,covered_members,covered_weight,uncovered_weight,
+            unresolved,value=total,metric,qualification,unit="nats",
+            target="declared-structure-ensemble",parameter="qualified-joint-receipt-HMC",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
     end
@@ -975,6 +1040,11 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
 end
 
 circuit_design_scores(designs) = Dict(k=>v.value for (k,v) in designs if !isnothing(v.value))
+
+function comparable_circuit_design_scores(designs,scores)
+    isempty(scores) && return scores
+    return length(designs)==length(scores) && length(unique(v.comparison_domain for v in values(designs)))==1 ? scores : empty(scores)
+end
 
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;provenance="live_decision")
     isnothing(memory.ensemble) && return nothing
@@ -1009,10 +1079,20 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     job = publication["job"]
     identities=Set(s["identity"] for s in job["structures"])
     response_digest(job)==publication["id"] && p["schema_digest"]==job["schema_digest"] &&
+        circuit_posterior_contract_matches(job) && p["posterior_contract"]==job["posterior_contract"] &&
         job["schema"][Int.(job["targets"])]==p["targets"] && job["baseline"]==p["baseline"] &&
         all(m->m["id"] in identities &&
             get(get(publication["members"],m["id"],Dict()),"parameters",nothing)==m["parameters"],p["members"]) ||
         error("Frozen predictions changed their model contract")
+    for m in p["members"]
+        frozen = get(publication["members"],m["id"],Dict())
+        get(frozen,"posterior",nothing)==m["parameter_checkpoint"] ||
+            error("Frozen forecast changed its member parameter checkpoint")
+        if m["forecast"]["status"]=="supported"
+            get(frozen,"parameter_status",nothing)=="qualified" &&
+                m["posterior_ref"]==frozen["posterior"] || error("Unqualified member supplied a frozen probability")
+        end
+    end
     if haskey(p,"construction_conflicts")
         conflicts=Set(id for (id,m) in publication["members"] if m["status"]=="conflict")
         Set(p["construction_conflicts"])==conflicts &&
@@ -1097,13 +1177,31 @@ function circuit_information_proposals(decision,scores,scope;designs=Dict())
         design=get(designs,key,nothing)
         certificate=isnothing(design) ? (;) : (;design.model_ref,design.weight_version,design.qualification,
             design.schema_digest,design.targets,design.parameter,design.metric,design.parameter_information,design.structure_information,
-            design.declared_model_information,design.unresolved,design.covered_weight,design.intervention_control,design.comparison_domain,
+            design.declared_model_information,design.unresolved,design.covered_members,design.covered_weight,
+            design.uncovered_weight,design.intervention_control,design.comparison_domain,
             design.question_scope,comparison_scope=design.comparison_domain)
         reads=isnothing(design) ? String[] : unique([design.before_ref;design.reads;design.weight_events])
         push!(offers,(;row.action,intent=:test_circuit_structure,tests=NamedTuple[],reads,information=info,
             obligation=(;circuit=scope,baseline,unit="nats",target="declared-structure-ensemble",certificate...)))
     end
     return offers
+end
+
+function circuit_comparison_receipt(arbitration,designs)
+    choice=arbitration.choice
+    choice.source==:circuit || return nothing
+    ready=[p for p in arbitration.candidates if p.ready && p.question in arbitration.ready]
+    compared=[p for p in ready if p.comparison_scope==choice.comparison_scope]
+    rows = map(compared) do p
+        design=designs[action_key(p.action)]
+        p.source==:circuit && design.comparison_domain==choice.comparison_domain.target &&
+            p.information==design.declared_model_information || error("A circuit comparison used incompatible information")
+        ready_questions=length(Set(q.question for q in ready if q.action==p.action))
+        return (;p.action,p.question,p.information,ready_questions,design)
+    end
+    return (;scope=choice.comparison_scope,domain=choice.comparison_domain,
+        merit="information",tie_break="more_ready_questions_then_lexicographic_public_action",
+        selection=(;choice.action,choice.question),rows)
 end
 
 function circuit_information_proposal(decision,scores,scope;designs=Dict())

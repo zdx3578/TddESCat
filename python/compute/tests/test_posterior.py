@@ -1,0 +1,113 @@
+"""Statistical and lifecycle contracts on constructed finite-domain circuits."""
+
+import itertools
+import json
+import math
+from pathlib import Path
+import tomllib
+import unittest
+
+import torch
+
+from tddesc_compute import posterior, worker
+from tddesc_compute.circuit_adapter import Mixture
+
+
+class JointReceiptPosterior(unittest.TestCase):
+    def setUp(self):
+        path = Path(__file__).resolve().parents[3] / "config/circuit-posterior.toml"
+        self.policy = tomllib.loads(path.read_text())
+        self.contract = {"version":posterior.CONTRACT,"missing":posterior.MISSING,"before":[0],"receipt":[1,2]}
+        self.artifact = Mixture([2,2,2],2).artifact()
+        self.samples = [
+            {"event":"joint","values":[0,0,1]},
+            {"event":"one-missing","values":[1,None,0]},
+            {"event":"missing-before","values":[None,1,None]},
+            {"event":"no-outcomes","values":[0,None,None]},
+        ]
+        self.payload = {"artifact":self.artifact,"samples":self.samples,"contract":self.contract,
+                        "schema_sha256":"a"*64,"threads":1,"policy":self.policy}
+        torch.set_num_threads(1)
+
+    def test_training_masks_and_subset_share_one_target(self):
+        target = posterior.CircuitTarget(self.artifact,self.samples,self.contract,self.policy["prior_scale"])
+        self.assertEqual(target.sample_events,[r["event"] for r in self.samples])
+        self.assertEqual(target.observed_events,["joint","one-missing","missing-before"])
+        self.assertEqual(target.designs,[[0,None,None],[1,None,None],[None,None,None]])
+        position = torch.linspace(-1,1,target.dimension,dtype=torch.float64)
+        target.set_position(position)
+        domain = list(itertools.product(range(2),repeat=3))
+        probs = target.model.mass(domain).detach().tolist()
+
+        def mass(mask):
+            return sum(p for row,p in zip(domain,probs,strict=True)
+                       if all(v is None or v==x for v,x in zip(mask,row,strict=True)))
+
+        for row,base,observed in zip(target.data,target.designs,target.diagnostic_prediction(),strict=True):
+            self.assertAlmostEqual(observed,mass(row)/mass(base),places=11)
+        leaky_base = [0,None,1]
+        self.assertGreater(abs(mass(target.data[0])/mass(leaky_base)-target.diagnostic_prediction()[0]),0.01)
+        self.assertAlmostEqual(mass([None]*3),1,places=11)
+
+        # A fixed circuit isolates the public partition and query contract from diagnostics.
+        tree = {"kind":"product","children":[{"kind":"indicator","variable":i,"value":value}
+                                             for i,value in enumerate([0,0,1])]}
+        artifact = Mixture([2,2,2],1,tree).artifact()
+        payload = {**self.payload,"artifact":artifact,"samples":self.samples[:1]}
+        saved = posterior.sample(payload)
+        self.assertEqual((saved["status"],saved["reason"]),("qualified","no_free_coordinates"))
+        query = {"artifact":artifact,"posterior":saved,"contract":self.contract,"schema_sha256":"a"*64,
+                 "evidence":[[0,None,None]],"target":[1,2]}
+        row = worker.dispatch("query_circuit",query)["rows"][0]
+        self.assertEqual(row["probabilities"],[0,1,0,0])
+        subset = worker.dispatch("query_circuit",{**query,"target":[2]})["rows"][0]
+        self.assertEqual((subset["posterior"],subset["probabilities"]),(saved["target"],[0,1]))
+        with self.assertRaisesRegex(ValueError,"Receipt variables"):
+            worker.dispatch("query_circuit",{**query,"target":[1],"evidence":[[0,None,1]]})
+        with self.assertRaisesRegex(ValueError,"receipt variables"):
+            worker.dispatch("query_circuit",{**query,"target":[0],"evidence":[]})
+        with self.assertRaisesRegex(ValueError,"phase contract"):
+            worker.dispatch("query_circuit",{**query,"schema_sha256":"b"*64})
+
+    def test_same_generation_resume_and_target_change(self):
+        policy = {**self.policy,"chains":2,"warmup":3,"min_draws":8,"transitions_per_slice":3}
+        payload = {**self.payload,"policy":policy}
+        first = posterior.sample(payload)
+        self.assertEqual((first["status"],first["generation"]),("continuation_required",0))
+        self.assertEqual([c["completed"] for c in first["chains"]],[3,3])
+        resumed = posterior.sample({**payload,"resume":json.loads(json.dumps(first))})
+        self.assertEqual((resumed["status"],resumed["generation"]),("continuation_required",0))
+        self.assertEqual([c["completed"] for c in resumed["chains"]],[6,6])
+        whole = posterior.sample({**payload,"policy":{**policy,"transitions_per_slice":6}})
+        self.assertEqual((resumed["target"],resumed["chains"]),(whole["target"],whole["chains"]))
+        different_contract = {**self.contract,"before":[0,1],"receipt":[2]}
+        self.assertNotEqual(first["target"],posterior.target_identity({**payload,"contract":different_contract}))
+        for change in ({"contract":different_contract},{"schema_sha256":"b"*64}):
+            with self.assertRaisesRegex(ValueError,"target, phase"):
+                posterior.sample({**payload,**change,"resume":first})
+        spoiled = json.loads(json.dumps(first))
+        spoiled["chains"][0]["rng"] = [1]
+        with self.assertRaisesRegex(ValueError,"generator checkpoint"):
+            posterior.sample({**payload,"resume":spoiled})
+
+    def test_retained_divergence_archives_without_reusing_draws(self):
+        policy = {**self.policy,"chains":2,"warmup":1,"min_draws":4,"transitions_per_slice":8,
+                  "step_size":100000.0,"max_energy_error":1e-8,"max_adaptation_generations":2}
+        payload = {**self.payload,"policy":policy}
+        first = posterior.sample(payload)
+        self.assertEqual((first["status"],first["generation"]),("readaptation_required",0))
+        self.assertEqual(first["failure"]["phase"],"retained")
+        self.assertEqual(first["chains"][0]["divergences"],1)
+        second = posterior.sample({**payload,"resume":json.loads(json.dumps(first))})
+        self.assertEqual((second["status"],second["generation"]),("diagnostic_unresolved",1))
+        self.assertEqual(second["reason"],"adaptation_generations_exhausted")
+        self.assertEqual(second["target"],first["target"])
+        self.assertEqual(second["history"],[{k:first[k] for k in ("generation","strategy","failure","chains")}])
+        self.assertLess(second["strategy"]["initial_step_size"],first["strategy"]["initial_step_size"])
+        self.assertNotEqual(second["chains"][0]["rng"],first["chains"][0]["rng"])
+        self.assertEqual(posterior.sample({**payload,"resume":second}),second)
+        self.assertTrue(math.isfinite(second["chains"][0]["step_size"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,10 +9,44 @@ import torch
 from .circuit_adapter import Mixture, checked_row, conditional, design_conditioning, encode_training, stable_bytes, supported_assignment
 
 
+FORMAT = "conditional-pc-hmc/v2"
+CONTRACT = "public-before-joint-receipt/v1"
+MISSING = "marginalize-unobserved"
+
+
+def checked_contract(contract, width):
+    if not isinstance(contract, dict) or set(contract) != {"version", "missing", "before", "receipt"}:
+        raise ValueError("Invalid posterior phase contract")
+    if contract["version"] != CONTRACT or contract["missing"] != MISSING:
+        raise ValueError("Unsupported posterior phase or missing-data semantics")
+    before, receipt = contract["before"], contract["receipt"]
+    if (not all(isinstance(cols, list) and all(type(i) is int for i in cols) and cols == sorted(cols)
+                for cols in (before, receipt)) or not receipt or sorted(before + receipt) != list(range(width))):
+        raise ValueError("Posterior phases must partition the circuit variables")
+    return before, receipt
+
+
+def checked_schema_digest(value):
+    if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise ValueError("Invalid posterior schema digest")
+    return value
+
+
+def digest(value):
+    return hashlib.sha256(stable_bytes(value)).hexdigest()
+
+
+def target_identity(payload):
+    return digest({**{k: payload[k] for k in ("artifact", "samples", "contract", "schema_sha256")},
+                   "prior": {k: payload["policy"][k] for k in ("prior", "prior_scale")}, "format": FORMAT})
+
+
 def validate_policy(policy):
-    positive = {"prior_scale", "mass", "step_size", "max_energy_error", "max_rhat", "min_ess", "max_probability_mcse"}
-    ints = {"chains", "warmup", "transitions_per_slice", "leapfrog_steps", "min_draws"}
-    if set(policy) != positive | ints | {"seed", "prior", "target_acceptance"}:
+    positive = {"prior_scale", "mass", "step_size", "max_energy_error", "max_rhat", "min_ess", "max_probability_mcse",
+                "readaptation_step_factor", "target_acceptance"}
+    ints = {"chains", "warmup", "transitions_per_slice", "leapfrog_steps", "min_draws",
+            "max_adaptation_generations", "max_transitions_per_generation"}
+    if not isinstance(policy, dict) or set(policy) != positive | ints | {"seed", "prior"}:
         raise ValueError("Incomplete HMC policy")
     if policy["prior"] != "reference-logit-normal" or type(policy["seed"]) is not int or policy["seed"] < 0:
         raise ValueError("Invalid free-coordinate prior or seed")
@@ -20,16 +54,17 @@ def validate_policy(policy):
         raise ValueError("Invalid HMC transition count")
     if any(type(policy[k]) not in (float, int) or not math.isfinite(policy[k]) or policy[k] <= 0 for k in positive):
         raise ValueError("Invalid HMC scale")
-    if policy["chains"] < 2 or policy["min_draws"] < 4 or not 0 < policy["target_acceptance"] < 1:
+    if (policy["chains"] < 2 or policy["min_draws"] < 4 or not 0 < policy["target_acceptance"] < 1
+            or not 0 < policy["readaptation_step_factor"] < 1
+            or policy["max_transitions_per_generation"] < policy["warmup"] + policy["min_draws"]
+            or policy["step_size"]*policy["readaptation_step_factor"]**(policy["max_adaptation_generations"]-1)<=0):
         raise ValueError("HMC requires independent chains and a diagnostic window")
 
 
 class CircuitTarget:
-    def __init__(self, artifact, samples, targets, prior_scale):
+    def __init__(self, artifact, samples, contract, prior_scale):
         self.model = Mixture.restore(artifact)
-        self.targets = list(targets)
-        if not self.targets or len(set(targets)) != len(targets) or any(type(i) is not int or not 0 <= i < len(self.model.dimensions) for i in targets):
-            raise ValueError("Invalid joint posterior target")
+        self.before, self.receipt = checked_contract(contract, len(self.model.dimensions))
         if self.model.compiled is not None:
             self.model.compiled.double()
         self.params = [] if self.model.compiled is None else [
@@ -40,11 +75,35 @@ class CircuitTarget:
         self.sigma = prior_scale
         self.data = []
         self.designs = []
-        for row in encode_training(samples, self.model.dimensions).values():
-            if all(row[i] is None for i in targets):
+        encoded = encode_training(samples, self.model.dimensions)
+        self.sample_events = list(encoded)
+        self.observed_events = []
+        for event, row in encoded.items():
+            if all(row[i] is None for i in self.receipt):
                 continue
             self.data.append(row)
-            self.designs.append([None if i in targets else value for i,value in enumerate(row)])
+            fixed = [None]*len(row)
+            for i in self.before:
+                fixed[i] = row[i]
+            self.designs.append(fixed)
+            self.observed_events.append(event)
+
+    def conditional_log_masses(self):
+        return self.model.log_mass(self.data) - self.model.log_mass(self.designs)
+
+    def check_targets(self, targets):
+        if (not isinstance(targets, list) or not targets or any(type(i) is not int or i not in self.receipt for i in targets)
+                or len(targets) != len(set(targets))):
+            raise ValueError("Posterior queries must target distinct receipt variables")
+
+    def check_query(self, row, random_columns):
+        checked_row(row, self.model.dimensions)
+        if any(row[i] is not None for i in self.receipt):
+            raise ValueError("Receipt variables cannot condition a prospective posterior query")
+        if (not isinstance(random_columns, list) or any(type(i) is not int or i not in self.before or row[i] is None
+                                                        for i in random_columns)
+                or len(random_columns) != len(set(random_columns))):
+            raise ValueError("Additional evidence must name distinct observed before variables")
 
     def set_position(self, position):
         at = 0
@@ -60,9 +119,9 @@ class CircuitTarget:
 
     def potential(self, position):
         self.set_position(position)
-        log_likelihood = (self.model.log_mass(self.data)-self.model.log_mass(self.designs)).sum()
+        log_likelihood = self.conditional_log_masses().sum()
         log_prior = -0.5*position.square().sum()/self.sigma**2
-        if not torch.isfinite(log_likelihood):
+        if not torch.isfinite(log_likelihood) or not torch.isfinite(log_prior):
             raise ArithmeticError("nonfinite_conditional_log_mass")
         gradients = torch.autograd.grad(log_likelihood, [p for _,p in self.params], allow_unused=True)
         grad = torch.cat([(torch.zeros_like(p) if g is None else g)[..., :-1].reshape(-1) for (_,p),g in zip(self.params,gradients,strict=True)])
@@ -75,7 +134,10 @@ class CircuitTarget:
         # This function is evaluated on the identifiable frozen observations.
         # Query-specific effective sample sizes are checked again at use.
         with torch.no_grad():
-            return (self.model.log_mass(self.data)-self.model.log_mass(self.designs)).exp().tolist()
+            values = self.conditional_log_masses().exp()
+            if not torch.isfinite(values).all():
+                raise ArithmeticError("nonfinite_diagnostic_prediction")
+            return values.tolist()
 
 
 def chain_diagnostics(chains):
@@ -121,85 +183,225 @@ def qualified(d, policy, *, probabilities):
         not probabilities or d["max_mcse"]<=policy["max_probability_mcse"])
 
 
+def adaptation_strategy(policy, generation):
+    return {"initial_step_size": policy["step_size"] * policy["readaptation_step_factor"]**generation,
+            "seed": policy["seed"] + generation*policy["chains"]}
+
+
+def fresh_chain(target, strategy, index):
+    rng = torch.Generator().manual_seed((strategy["seed"]+index) % 2**64)
+    position = torch.randn(target.dimension, generator=rng, dtype=torch.float64)*target.sigma
+    if not torch.isfinite(position).all():
+        raise ValueError("HMC prior cannot initialize finite coordinates")
+    return {"position":position.tolist(),"completed":0,"rng":rng.get_state().tolist(),
+            "step_size":strategy["initial_step_size"],"draws":[],"predictive":[],"divergences":0,"warmup_divergences":0}
+
+
+def checkpoint_rng(values):
+    if not isinstance(values, list) or any(type(v) is not int or not 0 <= v <= 255 for v in values):
+        raise ValueError("Invalid HMC generator checkpoint")
+    rng = torch.Generator()
+    try:
+        rng.set_state(torch.tensor(values,dtype=torch.uint8))
+    except RuntimeError as error:
+        raise ValueError("Invalid HMC generator checkpoint") from error
+    return rng
+
+
+def checked_chains(chains, policy, dimension, observed):
+    if not isinstance(chains,list) or len(chains)!=(policy["chains"] if dimension else 0):
+        raise ValueError("HMC checkpoint has a different chain count")
+
+    def vector(values, width):
+        return isinstance(values,list) and len(values)==width and all(
+            type(v) in (int,float) and math.isfinite(v) for v in values)
+
+    for chain in chains:
+        n, warm = chain["completed"], policy["warmup"]
+        failed, warm_failed = chain["divergences"], chain["warmup_divergences"]
+        draws, predictions = chain["draws"], chain["predictive"]
+        size = chain["step_size"]
+        if (type(n) is not int or not 0 <= n <= policy["max_transitions_per_generation"]
+                or type(failed) is not int or not 0 <= failed <= min(1,max(0,n-warm))
+                or type(warm_failed) is not int or not 0 <= warm_failed <= min(n,warm)
+                or type(size) not in (int,float) or not math.isfinite(size) or size <= 0
+                or not vector(chain["position"],dimension)
+                or len(draws)!=max(0,n-warm)-failed or len(predictions)!=len(draws)
+                or not all(vector(row,dimension) for row in draws)
+                or not all(vector(row,observed) for row in predictions)):
+            raise ValueError("Invalid HMC chain checkpoint")
+        checkpoint_rng(chain["rng"])
+
+
+def check_progress(state, base, dimension):
+    if not isinstance(state, dict) or any(state.get(k)!=v for k,v in base.items()):
+        raise ValueError("Posterior target, phase, parameter map or sampling policy changed")
+    generation, history, status = state["generation"], state["history"], state["status"]
+    policy = base["policy"]
+    if (type(generation) is not int or not 0 <= generation < policy["max_adaptation_generations"]
+            or not isinstance(history,list) or len(history)!=generation
+            or status not in ("qualified","continuation_required","readaptation_required","diagnostic_unresolved","unknown","conflict")
+            or state["strategy"]!=adaptation_strategy(policy,generation)):
+        raise ValueError("Invalid HMC adaptation generation")
+    for i, old in enumerate(history):
+        if old["generation"]!=i or old["strategy"]!=adaptation_strategy(policy,i) or not old["failure"]:
+            raise ValueError("Invalid archived HMC generation")
+        checked_chains(old["chains"],policy,dimension,len(base["observed_events"]))
+    if status not in ("unknown","conflict"):
+        checked_chains(state["chains"],policy,dimension,len(base["observed_events"]))
+    if status in ("qualified","continuation_required") and (state["failure"] is not None
+                or any(c["divergences"] for c in state["chains"])
+                or len({c["completed"] for c in state["chains"]})>1):
+        raise ValueError("A failed HMC generation cannot qualify or continue")
+    if status=="readaptation_required" and (not state["failure"] or generation+1>=policy["max_adaptation_generations"]):
+        raise ValueError("No valid HMC readaptation remains")
+    if status=="qualified" and dimension and not (
+            all(len(c["draws"])>=policy["min_draws"] for c in state["chains"])
+            and qualified(state["parameter_diagnostics"],policy,probabilities=False)
+            and qualified(state["predictive_diagnostics"],policy,probabilities=True)):
+        raise ValueError("Posterior lacks its qualified diagnostic window")
+
+
+def hmc_move(target, position, epsilon, policy, rng):
+    try:
+        logp, grad = target.potential(position)
+    except ArithmeticError as error:
+        return position,0.0,str(error),True
+    mom = torch.randn(position.shape,dtype=torch.float64,generator=rng)*math.sqrt(policy["mass"])
+    q,p = position.clone(),mom.clone()
+    accept,reason = 0.0,None
+    try:
+        p += 0.5*epsilon*grad
+        for j in range(policy["leapfrog_steps"]):
+            q += epsilon*p/policy["mass"]
+            proposed,grad = target.potential(q)
+            p += (0.5 if j==policy["leapfrog_steps"]-1 else 1)*epsilon*grad
+        delta = proposed-logp+float((mom.square()-p.square()).sum())/(2*policy["mass"])
+        if not math.isfinite(delta):
+            reason = "nonfinite_energy_error"
+        elif abs(delta)>policy["max_energy_error"]:
+            reason = "excessive_energy_error"
+        else:
+            accept = math.exp(min(0.0,delta))
+    except ArithmeticError as error:
+        reason = str(error)
+    if float(torch.rand((),generator=rng)) < accept:
+        position = q
+    return position,accept,reason,False
+
+
+def continue_chain(target, saved, index, policy):
+    rng = checkpoint_rng(saved["rng"])
+    pos = torch.tensor(saved["position"],dtype=torch.float64)
+    count,epsilon = saved["completed"],saved["step_size"]
+    rows,pred = list(saved["draws"]),list(saved["predictive"])
+    divergent,warmup_divergent = saved["divergences"],saved["warmup_divergences"]
+    limit = min(count+policy["transitions_per_slice"],policy["max_transitions_per_generation"])
+    failure = None
+    while count<limit:
+        pos,accept,reason,invalid_position = hmc_move(target,pos,epsilon,policy,rng)
+        count += 1
+        warmup = count<=policy["warmup"]
+        if warmup:
+            warmup_divergent += reason is not None
+            step = epsilon * math.exp((accept-policy["target_acceptance"])/math.sqrt(count))
+            if not math.isfinite(step) or step<=0:
+                reason,invalid_position = "invalid_adapted_step_size",True
+            else:
+                epsilon = step
+        elif reason is None:
+            try:
+                target.set_position(pos)
+                prediction = target.diagnostic_prediction()
+            except ArithmeticError as error:
+                reason = str(error)
+            else:
+                rows.append(pos.tolist())
+                pred.append(prediction)
+        if invalid_position or not warmup and reason is not None:
+            divergent += not warmup
+            failure = {"chain":index,"transition":count,"phase":"warmup" if warmup else "retained","reason":reason}
+            break
+    return ({"position":pos.tolist(),"completed":count,"rng":rng.get_state().tolist(),"step_size":epsilon,
+             "draws":rows,"predictive":pred,"divergences":divergent,"warmup_divergences":warmup_divergent}, failure)
+
+
 def sample(payload):
     policy = payload["policy"]
     validate_policy(policy)
-    torch.set_num_threads(payload["threads"])
-    target = CircuitTarget(payload["artifact"],payload["samples"],payload["targets"],policy["prior_scale"])
-    identity = hashlib.sha256(stable_bytes({k:payload[k] for k in ("artifact","samples","targets","schema_sha256","policy","threads")})).hexdigest()
-    base = {"format":"conditional-pc-hmc/v1","target":identity,"layout":target.layout,"policy":policy,
-            "artifact_sha256":hashlib.sha256(stable_bytes(payload["artifact"])).hexdigest(),
-            "conditioning":"fixed_design_conditional_likelihood","targets":target.targets,"sample_events":list(encode_training(payload["samples"],target.model.dimensions))}
-    if not target.data:
-        return {**base,"status":"unknown","reason":"no_observed_joint_outputs"}
-    if any(not supported_assignment(target.model.structure,row) for row in target.data):
-        return {**base,"status":"conflict","reason":"outside_structural_support"}
-    if not target.dimension:
-        return {**base,"status":"qualified","reason":"no_free_coordinates","chains":[]}
+    threads = payload["threads"]
+    if type(threads) is not int or threads<1:
+        raise ValueError("Invalid posterior thread count")
+    torch.set_num_threads(threads)
+    contract = payload["contract"]
+    schema = checked_schema_digest(payload["schema_sha256"])
+    target = CircuitTarget(payload["artifact"],payload["samples"],contract,policy["prior_scale"])
+    base = {"format":FORMAT,"target":target_identity(payload),"layout":target.layout,"policy":policy,"threads":threads,
+            "artifact_sha256":digest(payload["artifact"]),"schema_sha256":schema,"contract":contract,
+            "sample_events":target.sample_events,"observed_events":target.observed_events}
     state = payload.get("resume")
-    if state is not None and (state["target"] != identity or state["layout"] != target.layout):
-        raise ValueError("Posterior target or parameter map changed")
-    chains = []
-    for chain in range(policy["chains"]):
-        rng = torch.Generator().manual_seed(policy["seed"]+chain)
-        if state is None:
-            pos = torch.randn(target.dimension,generator=rng,dtype=torch.float64)*policy["prior_scale"]
-            rows, pred, count, divergent = [], [], 0, 0
-            epsilon = policy["step_size"]
-        else:
-            saved = state["chains"][chain]
-            rng.set_state(torch.tensor(saved["rng"],dtype=torch.uint8))
-            pos = torch.tensor(saved["position"],dtype=torch.float64)
-            rows,pred,count,divergent,epsilon = list(saved["draws"]),list(saved["predictive"]),saved["completed"],saved["divergences"],saved["step_size"]
-        for _ in range(policy["transitions_per_slice"]):
-            mom = torch.randn(pos.shape,dtype=torch.float64,generator=rng)*math.sqrt(policy["mass"])
-            q,p = pos.clone(),mom.clone()
-            logp,grad = target.potential(pos)
-            accept = 0.0
-            try:
-                p += 0.5*epsilon*grad
-                for j in range(policy["leapfrog_steps"]):
-                    q += epsilon*p/policy["mass"]
-                    proposed,grad = target.potential(q)
-                    p += (0.5 if j==policy["leapfrog_steps"]-1 else 1)*epsilon*grad
-                delta = proposed-logp+float((mom.square()-p.square()).sum())/(2*policy["mass"])
-                if not math.isfinite(delta) or abs(delta)>policy["max_energy_error"]:
-                    divergent += count>=policy["warmup"]
-                else:
-                    accept = math.exp(min(0.0,delta))
-            except ArithmeticError:
-                divergent += count>=policy["warmup"]
-            if float(torch.rand((),generator=rng)) < accept:
-                pos=q
-            count += 1
-            if count<=policy["warmup"]:
-                epsilon *= math.exp((accept-policy["target_acceptance"])/math.sqrt(count))
-            else:
-                target.set_position(pos)
-                rows.append(pos.tolist())
-                pred.append(target.diagnostic_prediction())
-        chains.append({"position":pos.tolist(),"completed":count,"rng":rng.get_state().tolist(),"step_size":epsilon,
-                       "draws":rows,"predictive":pred,"divergences":divergent})
+    if state is not None:
+        check_progress(state,base,target.dimension)
+        if state["status"] not in ("continuation_required","readaptation_required"):
+            return state
+    generation = 0 if state is None else state["generation"]
+    history = [] if state is None else list(state["history"])
+    if state is not None and state["status"]=="readaptation_required":
+        history.append({k:state[k] for k in ("generation","strategy","failure","chains")})
+        generation += 1
+        state = None
+    strategy = adaptation_strategy(policy,generation)
+    record = {**base,"generation":generation,"strategy":strategy,"history":history,"failure":None,
+              "chains":[],"parameter_diagnostics":None,"predictive_diagnostics":None}
+    if not target.data:
+        return {**record,"status":"unknown","reason":"no_observed_joint_outputs"}
+    if any(not supported_assignment(target.model.structure,row) for row in target.data):
+        return {**record,"status":"conflict","reason":"outside_structural_support"}
+    if not target.dimension:
+        return {**record,"status":"qualified","reason":"no_free_coordinates"}
+    chains = [fresh_chain(target,strategy,i) for i in range(policy["chains"])] if state is None else list(state["chains"])
+    for index, chain in enumerate(chains):
+        chains[index],failure = continue_chain(target,chain,index,policy)
+        if failure is not None:
+            again = generation+1 < policy["max_adaptation_generations"]
+            return {**record,"status":"readaptation_required" if again else "diagnostic_unresolved",
+                    "reason":"failed_adaptation_generation" if again else "adaptation_generations_exhausted",
+                    "failure":failure,"chains":chains}
     enough = all(len(c["draws"])>=policy["min_draws"] for c in chains)
     pdiag = chain_diagnostics([c["draws"] for c in chains]) if enough else None
     fdiag = chain_diagnostics([c["predictive"] for c in chains]) if enough else None
-    good = enough and not any(c["divergences"] for c in chains) and qualified(pdiag,policy,probabilities=False) and qualified(fdiag,policy,probabilities=True)
-    return {**base,"status":"qualified" if good else "continuation_required","chains":chains,
+    good = enough and qualified(pdiag,policy,probabilities=False) and qualified(fdiag,policy,probabilities=True)
+    exhausted = all(c["completed"]>=policy["max_transitions_per_generation"] for c in chains)
+    status = "qualified" if good else "diagnostic_unresolved" if exhausted else "continuation_required"
+    reason = None if good else "diagnostic_budget_exhausted" if exhausted else "diagnostics_imprecise" if enough else "insufficient_retained_draws"
+    return {**record,"status":status,"reason":reason,"chains":chains,
             "parameter_diagnostics":pdiag,"predictive_diagnostics":fdiag}
 
 
 def query(payload):
     posterior = payload["posterior"]
+    contract = payload["contract"]
+    schema = checked_schema_digest(payload["schema_sha256"])
+    if (posterior.get("format")!=FORMAT or posterior["artifact_sha256"]!=digest(payload["artifact"])
+            or posterior["contract"]!=contract or posterior["schema_sha256"]!=schema):
+        raise ValueError("Cannot use posterior draws with another circuit or phase contract")
+    validate_policy(posterior["policy"])
+    target = CircuitTarget(payload["artifact"],[],contract,posterior["policy"]["prior_scale"])
+    if target.layout!=posterior["layout"]:
+        raise ValueError("Posterior parameter map changed")
+    targets = [payload["target"]] if type(payload["target"]) is int else payload["target"]
+    target.check_targets(targets)
+    rows = payload["evidence"]
+    random = payload.get("random_evidence",[[] for _ in rows])
+    for row, columns in zip(rows,random,strict=True):
+        target.check_query(row,columns)
     if posterior["status"] != "qualified":
-        return {"status":"unknown","reason":"parameter_chains_unqualified"}
-    target = CircuitTarget(payload["artifact"],[],payload["target"],posterior["policy"]["prior_scale"])
-    if target.targets!=posterior["targets"] or target.layout!=posterior["layout"] or posterior["artifact_sha256"]!=hashlib.sha256(stable_bytes(payload["artifact"])).hexdigest():
-        raise ValueError("Cannot use posterior draws with another circuit")
+        return {"status":"unknown","reason":"parameter_chains_unqualified","parameter_status":posterior["status"]}
+    base = {k:posterior[k] for k in ("format","target","layout","policy","threads","artifact_sha256","schema_sha256",
+                                     "contract","sample_events","observed_events")}
+    check_progress(posterior,base,target.dimension)
     output=[]
-    evidence=payload["evidence"]
-    random=payload.get("random_evidence",[[] for _ in evidence])
-    for row, columns in zip(evidence,random,strict=True):
-        checked_row(row,target.model.dimensions)
+    for row, columns in zip(rows,random,strict=True):
         if columns and not supported_assignment(target.model.structure,row) and supported_assignment(target.model.structure,[None if i in columns else value for i,value in enumerate(row)]):
             output.append({"status":"excluded_by_evidence","reason":"structurally_impossible_random_evidence"})
             continue

@@ -14,3 +14,8 @@ min_draws = 16
 max_rhat = 1.05
 min_ess = 24.0
 max_probability_mcse = 0.05
+
+# A failed retained chain requires a new adaptation generation under the same posterior target.
+max_adaptation_generations = 4
+readaptation_step_factor = 0.5
+max_transitions_per_generation = 4096

@@ -151,6 +151,29 @@ def class_cells(public, ledger, eid):
     return decision, check, pre, post
 
 
+def public_phase_contract(schema):
+    before,receipt=[i for i,v in enumerate(schema) if v["phase"]=="before"],[i for i,v in enumerate(schema) if v["phase"]=="receipt"]
+    insist(receipt and before+receipt==list(range(len(schema))),"Invalid public probability variable partition")
+    return {"version":"public-before-joint-receipt/v1","missing":"marginalize-unobserved",
+            "before":before,"receipt":receipt}
+
+
+def posterior_identity(job, artifact, post):
+    phase=public_phase_contract(job["schema"])
+    policy=job["fitting"]["posterior"]
+    payload={"artifact":artifact,"samples":job["samples"],"contract":phase,"schema_sha256":job["schema_digest"],
+             "prior":{k:policy[k] for k in ("prior","prior_scale")},"format":"conditional-pc-hmc/v2"}
+    target=hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+    events=[r["event"] for r in job["samples"]]
+    observed=[r["event"] for r in job["samples"] if any(r["values"][i] is not None for i in phase["receipt"])]
+    insist(job["posterior_contract"]==phase==post["contract"] and post["format"]==payload["format"]
+           and post["schema_sha256"]==job["schema_digest"] and post["target"]==target
+           and post["sample_events"]==events and post["observed_events"]==observed
+           and post["policy"]==policy and post["threads"]==job["fitting"]["backend"]["threads"],
+           "Posterior did not preserve the real joint before/receipt target")
+    return target
+
+
 def training(public, ledger, report, values):
     job = report["job"]
     ids = [r["event"] for r in job["samples"]]
@@ -158,6 +181,10 @@ def training(public, ledger, report, values):
     insist(report["id"] == digest(job) and job["schema_digest"] == digest(job["schema"])
            and len(ids) == len(set(ids)) and set(ids) <= set(job["construction_events"]),
            "Frozen circuit input is inconsistent")
+    if job.get("format")=="frozen-response-fit/v4":
+        phase=public_phase_contract(job["schema"])
+        insist(job["posterior_contract"]==phase and all(i-1 in phase["receipt"] for i in job["targets"]),
+               "Frozen posterior target is outside the published receipt phase")
     cutoff = ledger[job["snapshot"]][0]["sequence"]
     insist(all(ledger[e][0]["sequence"] <= cutoff for e in job["construction_events"]), "Training saw a future event")
     for row in job["samples"]:
@@ -331,9 +358,16 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     partial, w, rows, verified, zero_denominator = False, [], [], [], []
     targets = [i-1 for i in job["targets"]]
     evidence = p["conditions"] + [None]*(len(job["dimensions"])-len(p["conditions"]))
+    joint=job.get("format")=="frozen-response-fit/v4"
+    if joint:
+        phase=public_phase_contract(job["schema"])
+        insist(p["posterior_contract"]==job["posterior_contract"]==phase and len(p["conditions"])==len(phase["before"])
+               and set(p["random"])<=set(phase["before"]) and set(targets)<=set(phase["receipt"]),
+               "Prospective forecast conditioned on a receipt variable")
     posterior_used = False
     weight_unknown=[]
     conditioning={}
+    parameter_info=[]
     structures={s["identity"]:s["tree"] for s in job["structures"]}
     if "construction_conflicts" in p:
         removed=set(p["construction_conflicts"])
@@ -363,6 +397,14 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         stored = blob(m["artifact"])
         insist(stored["events"] == [s["event"] for s in job["samples"]] and member["parameters"] == m["parameters"] ==
                stored["parameter_sha256"] and member["id"]==outcome["id"], "Foreign circuit member")
+        if joint:
+            insist(member["parameter_status"]==m.get("parameter_status","unfinished")
+                   and member["parameter_checkpoint"]==m.get("posterior"),
+                   "Member checkpoint disappeared from the frozen forecast")
+            if member["parameter_status"]!="qualified":
+                insist(member["forecast"]["status"] in ("unknown","out_of_domain","revoked_in_scope")
+                       and member["posterior_ref"] is None and outcome["status"] in ("unknown","out_of_domain","already_revoked"),
+                       "An unfinished parameter member was treated as a fitted probability")
         mass_status=member.get("weight_status","supported" if member["weight"] else "excluded")
         if mass_status=="excluded" and member["forecast"]["status"]=="revoked_in_scope":
             continue
@@ -387,14 +429,18 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             partial = True
             continue
         post = blob(m["posterior"]) if "posterior" in forecast else None
-        if post:
-            signature={"artifact":stored["artifact"],"samples":job["samples"],"targets":targets,
-                       "schema_sha256":job["schema_digest"],"threads":job["fitting"]["backend"]["threads"],
-                       "policy":job["fitting"]["posterior"]}
-            target_sha=hashlib.sha256(json.dumps(signature,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
-            insist(post["status"]=="qualified" and post["sample_events"]==stored["events"] and post["target"]==target_sha,
-                   "Unqualified or different posterior target")
-            posterior_used = True
+        if joint:
+            insist(post and member["posterior_ref"]==m["posterior"] and post["status"]=="qualified"
+                   and forecast["posterior"]==posterior_identity(job,stored["artifact"],post),
+                   "A live joint probability did not integrate its qualified member")
+            posterior_used=True
+        elif post:
+            legacy={"artifact":stored["artifact"],"samples":job["samples"],"targets":targets,
+                    "schema_sha256":job["schema_digest"],"threads":job["fitting"]["backend"]["threads"],
+                    "policy":job["fitting"]["posterior"]}
+            checksum=hashlib.sha256(json.dumps(legacy,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+            insist(post["status"]=="qualified" and post["sample_events"]==stored["events"] and post["target"]==checksum,
+                   "Historical artifact changed its original posterior target")
         key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]))
         if key not in cache:
             normalization=("normalized",*key[:2])
@@ -420,6 +466,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         if mass_status=="supported":
             w.append(member["weight"])
             rows.append(base[0])
+            parameter_info.append(base[1])
         verified.append(member["id"])
     if all("weight_status" in m for m in p["members"]):
         loss={s["identity"]:s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
@@ -462,6 +509,32 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                    and p["declared_model_information"] is None,"An incomplete weight distribution was scored as a complete model")
     if w:
         insist(close(information([v/sum(w) for v in w],rows),p["structure_information"]), "Between-model information differs")
+    if joint:
+        active=[m for m in p["members"] if m["weight_status"]!="excluded"]
+        covered=[m for m in active if m["weight_status"]=="supported" and m["forecast"]["status"]=="supported"]
+        unknown=[m["id"] for m in active if m not in covered]
+        insist(set(unknown)=={m["id"] for m in p["unresolved"]} and
+               [(m["id"],m["posterior_ref"],m["weight"]) for m in covered]==
+               [(m["id"],m["posterior_ref"],m["weight"]) for m in p["covered_members"]],
+               "Forecast coverage omitted an independently qualified or unresolved member")
+        mass=sum(w)
+        expected=mass if all(m["weight_status"]=="supported" for m in active) else None
+        if expected is None:
+            insist(p["covered_weight"] is None and p["uncovered_weight"] is None,"Unknown evidence received a precise coverage mass")
+        else:
+            insist(close(p["covered_weight"],expected) and close(p["uncovered_weight"],max(0,1-expected)),
+                   "Qualification coverage normalized away an unfinished member")
+        if w:
+            param=sum(a*b for a,b in zip(w,parameter_info,strict=True))/mass
+            insist(close(p["parameter_information"],param) and close(p["subset_model_information"],p["structure_information"]+param),
+                   "Partial joint posterior information differs")
+        if unknown or not w:
+            insist(all(p[k] is None for k in ("value","declared_model_information","comparison_domain")) and
+                   feedback["accuracy"] is None and feedback["log_probability"] is None,
+                   "A partial posterior supplied a comparable total")
+        else:
+            insist(close(p["value"],p["subset_model_information"]) and close(p["value"],p["declared_model_information"]),
+                   "Full-domain posterior information differs")
     a = feedback.get("accuracy")
     if a and len(p["targets"])==1 and actual[0] in p["targets"][0]["domain"] and not partial and w:
         observed=p["targets"][0]["domain"].index(actual[0])
@@ -473,6 +546,97 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
+
+
+def design_information(design, blob, cache):
+    report=blob(design["model_ref"])
+    job=report["job"]
+    phase=public_phase_contract(job["schema"])
+    targets=[i-1 for i in job["targets"]]
+    insist(not design["unresolved"] and design["metric"]=="structure_and_parameter_information"
+           and design["unit"]=="nats" and design["qualification"]=="model_domain_estimate"
+           and phase==job["posterior_contract"]==design["posterior_contract"]
+           and len(design["conditions"])==len(phase["before"]) and set(design["random"])<=set(phase["before"])
+           and set(targets)<=set(phase["receipt"]),"Arbitration compared an incomplete or different posterior domain")
+    expected=digest({"scope":design["scope"],"metric":design["metric"],"targets":job["targets"],
+                     "covered_members":design["covered_members"]})
+    insist(expected==design["comparison_domain"],"Comparison domain does not identify its frozen members")
+    evidence=design["conditions"]+[None]*len(phase["receipt"])
+    weights,rows,parameter=[],[],[]
+    for member in design["covered_members"]:
+        stored=report["members"][member["id"]]
+        value=blob(stored["artifact"])
+        post=blob(stored["posterior"])
+        insist(stored["parameter_status"]=="qualified" and post["status"]=="qualified"
+               and stored["posterior"]==member["posterior_ref"],"Arbitration used an unqualified parameter estimate")
+        posterior_identity(job,value["artifact"],post)
+        key=(stored["artifact"],stored["posterior"],tuple(evidence),tuple(targets),tuple(design["random"]))
+        if key not in cache:
+            cache[key]=enumerated(value["artifact"],post,evidence,targets,design["random"])
+        probability,part,_,_,_=cache[key]
+        weights.append(member["weight"])
+        rows.append(probability)
+        parameter.append(part)
+    insist(weights and close(sum(weights),1),"Comparable designs must cover all posterior weight")
+    total=information(weights,rows)+sum(w*p for w,p in zip(weights,parameter,strict=True))
+    insist(close(total,design["declared_model_information"]) and close(total,design["value"]),
+           "Comparative information did not follow the circuit draws")
+    return total
+
+
+def verified_information_order(decision,event,prediction,blob,cache):
+    trial=decision.get("circuit_experiment") or {}
+    comparison=trial.get("comparison")
+    secondary=decision.get("circuit_relation_order")
+    selected,secondary_result=None,None
+    if comparison:
+        task=decision["task_arbitration"]
+        ready=[p for p in task["candidates"] if p["ready"] and p["question"] in task["ready"]]
+        domains=sorted({p["comparison_scope"] for p in ready})
+        domain=domains[task["service_index"]%len(domains)]
+        rows=comparison["rows"]
+        candidates=[p for p in ready if p["comparison_scope"]==domain]
+        insist(domain==comparison["scope"]==task["choice"]["comparison_scope"] and
+               comparison["domain"]==task["choice"]["comparison_domain"] and comparison["domain"]["unit"]=="nats"
+               and comparison["merit"]=="information"
+               and comparison["tie_break"]=="more_ready_questions_then_lexicographic_public_action",
+               "The circuit comparison does not match the actual ready ranking domain")
+        for row,candidate in zip(rows,candidates,strict=True):
+            count=len({p["question"] for p in ready if p["action"]==row["action"]})
+            insist(candidate["source"]=="circuit" and all(row[k]==candidate[k] for k in ("action","question","information"))
+                   and count==row["ready_questions"] and row["design"]["action"]==row["action"]
+                   and row["design"]["comparison_domain"]==comparison["domain"]["target"]
+                   and row["design"]["before_ref"]==event["before_ref"]
+                   and close(row["information"],design_information(row["design"],blob,cache)),
+                   "Comparable action lost its frozen information or ready-question count")
+        # All rows are in the chosen unit. Stable first ties inside an action
+        # follow the order in which the dispatch received the proposals.
+        peak=min(rows,key=lambda r:(-r["information"],-r["ready_questions"],action_key(r["action"])))
+        answer={"question":peak["question"],"action":peak["action"]}
+        insist(answer==comparison["selection"] and answer["question"]==task["choice"]["question"]
+               and answer["action"]==task["choice"]["action"]==event["action"]==prediction["action"]
+               and close(peak["information"],prediction["value"]),
+               "The actual dispatch did not win its frozen numerical comparison")
+        selected={"event":event["event_id"],"domain":domain,"rows":len(rows),"action":event["action"],
+                  "numerical_alternatives":len({r["information"] for r in rows})}
+    if secondary:
+        rows=secondary["rows"]
+        domains={d["comparison_domain"] for d in secondary["designs"]}
+        insist(len(domains)==1 and rows,"Secondary ranking mixed comparison domains")
+        for row,design in zip(rows,secondary["designs"],strict=True):
+            insist(row["action"]==design["action"] and design["before_ref"]==event["before_ref"]
+                   and close(row["information"],design_information(design,blob,cache)),
+                   "Secondary ranking used a different frozen design")
+        base=min(rows,key=lambda r:(r["priority"],r["rank"]))
+        circuit=min(rows,key=lambda r:(r["priority"],-r["information"],r["rank"]))
+        preferred=(min(rows,key=lambda r:(r["priority"],not r["unseen"],-r["information"],r["rank"]))
+                   if secondary["history_active"] else circuit)
+        insist((base["action"],circuit["action"],preferred["action"])==
+               (secondary["baseline"],secondary["circuit"],secondary["preferred"]),
+               "Secondary comparison did not reproduce the order read by the experiment producer")
+        secondary_result={"event":event["event_id"],"domain":next(iter(domains)),"rows":len(rows),
+                          "preferred":preferred["action"],"changed":base["action"]!=circuit["action"]}
+    return selected,secondary_result
 
 
 def canonical(x):
@@ -900,17 +1064,29 @@ def numerical_journal(public, blob, ledger):
                 old_ref,old_pid,initial=old
                 insist(initial["target"]==chain["target"] and initial["layout"]==chain["layout"],
                        "Old parameter chain reached a different target")
-                for before,after in zip(initial["chains"],chain["chains"],strict=True):
-                    insist(after["completed"]>=before["completed"] and after["draws"][:len(before["draws"])]==before["draws"],
-                           "Lost or duplicated chain history")
-                if old_pid and entry["worker_pid"] and old_pid!=entry["worker_pid"] and initial["status"]=="continuation_required":
+                generation=chain.get("generation",0)
+                if generation==initial.get("generation",0):
+                    for before,after in zip(initial["chains"],chain["chains"],strict=True):
+                        insist(after["completed"]>=before["completed"] and after["draws"][:len(before["draws"])]==before["draws"],
+                               "Lost or duplicated chain history")
+                else:
+                    insist(initial["status"]=="readaptation_required" and generation==initial["generation"]+1
+                           and chain["history"]==initial["history"]+
+                           [{k:initial[k] for k in ("generation","strategy","failure","chains")}],
+                           "A failed HMC generation was lost or reused")
+                if (old_pid and entry["worker_pid"] and old_pid!=entry["worker_pid"]
+                        and job.get("format")=="frozen-response-fit/v4"
+                        and initial["status"] in ("continuation_required","readaptation_required")):
                     from tddesc_compute import posterior
                     artifact=blob(member["artifact"])
-                    payload={"artifact":artifact["artifact"],"samples":job["samples"],"targets":[i-1 for i in job["targets"]],
+                    posterior_identity(job,artifact["artifact"],chain)
+                    payload={"artifact":artifact["artifact"],"samples":job["samples"],"contract":job["posterior_contract"],
                              "schema_sha256":job["schema_digest"],"threads":job["fitting"]["backend"]["threads"],
                              "policy":job["fitting"]["posterior"]}
                     continuous=posterior.sample(payload)
-                    while continuous["chains"] and continuous["chains"][0]["completed"]<chain["chains"][0]["completed"]:
+                    while (continuous!=chain and continuous["status"] in ("continuation_required","readaptation_required")
+                           and (continuous["generation"],continuous["chains"][0]["completed"]) <=
+                           (generation,chain["chains"][0]["completed"])):
                         continuous=posterior.sample({**payload,"resume":continuous})
                     insist(continuous==chain,"Uninterrupted HMC target, draws, RNG or diagnostics differ")
                     rows.append({"kind":"posterior","job":pointer["id"],"member":key,"from":old_ref,"to":ref,"pids":[old_pid,entry["worker_pid"]],
@@ -1015,7 +1191,7 @@ def observe(public):
     ledger,blob=authenticated(public)
     values=lru_cache(maxsize=1024)(lambda eid:class_cells(public,ledger,eid))
     circuits,cache={},{}
-    choices=[]
+    choices,agenda_changes,information_orders,relation_orders=[],[],[],[]
     for eid,(e,_) in ledger.items():
         if not e["action"]["id"]:
             continue
@@ -1030,11 +1206,19 @@ def observe(public):
         row=circuit_observation(public,ledger,blob,eid,p,feedback,values,cache)
         circuits[eid]=row
         trial=d.get("circuit_experiment") or {}
+        if row["live"]:
+            order,secondary=verified_information_order(d,e,p,blob,cache)
+            if order:
+                information_orders.append(order)
+                if order["numerical_alternatives"]>1:
+                    choices.append(eid)
+            if secondary:
+                relation_orders.append(secondary)
         if row["live"] and trial and trial["action"]==e["action"]:
             insist(trial["obligation"]["model_ref"]==p["model_ref"] and trial["obligation"]["weight_version"]==p["weight_version"]
                    and close(trial["information"],p["value"]), "Arbitration credited a different information calculation")
             if p["value"]>0 and circuit_dispatch_changed(d):
-                choices.append(eid)
+                agenda_changes.append(eid)
     jobs=[v for k,v in cache.items() if type(k) is str]
     scopes={j["schema"] for j in jobs}
     schema_reencoded=any(a["schema"]!=b["schema"] and set(a["events"])<=set(b["events"]) and not
@@ -1112,7 +1296,8 @@ def observe(public):
         "I13":(bool(with_frontier),search_evidence),
         "I16":(bool(repaired and pairs and probes and any(x["scope"]=="merged_state_prediction" for x in hist_preds)),history_evidence),
         "learned_probabilistic_state":(identified and bool(experiments),{"circuit_choices":choices,"history_choices":experiments}),
-        "public_circuit_choice":(bool(choices),{"action_changes":choices,"checked_models":jobs}),
+        "public_circuit_choice":(bool(choices),{"action_changes":agenda_changes,"numerical_choices":information_orders,
+                                                "secondary_orders":relation_orders,"checked_models":jobs}),
         "public_history_choice":(bool(probes),history_evidence),
         "stitch_growth":(bool(lineage),search_evidence),
     }

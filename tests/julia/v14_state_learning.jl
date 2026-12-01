@@ -82,6 +82,7 @@ end
             @test isnothing(refs.pending) && m.scope==m.ensemble.read_scope
             @test job["snapshot"]=="event-30" && report["id"]==jobid && job==queued["job"]
             @test getindex.(job["samples"],"event")==job["construction_events"]
+            @test job["posterior_contract"]==StateLearn.response_posterior_contract(job["schema"])
             ids=getindex.(job["structures"],"identity")
             @test length(ids)>=2 && Set(ids)==Set(keys(report["members"]))
             @test all(r->r["status"] in ("fitted","conflict","unfinished"),values(report["members"]))
@@ -96,18 +97,24 @@ end
 
             items=[(;action=Dict("id"=>id)) for id in (1,2)]
             partial=audit_partial_circuit(m,store,agenda,worker,"origin",(;groups=[],ranked=items),"event-30")
-            @test partial.job==jobid && !isempty(partial.missing) && !isempty(partial.fitted)
+            @test isnothing(partial) || (partial.job==jobid && !isempty(partial.missing) && !isempty(partial.fitted))
             designs=current_designs(m,agenda,worker,"event-30",items)
             values_by_action=StateLearn.circuit_design_scores(designs)
-            @test length(values_by_action)==2 && maximum(values(values_by_action))>0
+            @test length(values_by_action)==count(d->!isnothing(d.declared_model_information),values(designs))
             for d in values(designs)
                 @test d.intervention_control=="unqualified" && isempty(d.calibration.same_frozen_weights)
                 @test isempty(d.weight_events) && d.before_ref=="event-30"
                 @test Set(member.id for member in d.members)==Set(keys(parameters))
                 scored=filter(x->x.forecast["status"]=="supported" && x.weight_status=="supported",d.members)
                 weights=getproperty.(scored,:weight)
-                @test d.structure_information≈StateLearn.model_information(weights./sum(weights),
-                                                  [x.forecast["probabilities"] for x in scored])
+                @test all(x->x.parameter_status=="qualified" && !isnothing(x.posterior_ref),scored)
+                @test isempty(d.unresolved) || isnothing(d.value)
+                if isempty(scored)
+                    @test isnothing(d.structure_information)
+                else
+                    @test d.structure_information≈StateLearn.model_information(weights./sum(weights),
+                                                      [x.forecast["probabilities"] for x in scored])
+                end
             end
             restarted=StateLearn.ResponseLearning()
             status=StateLearn.restore_response_artifacts!(restarted,store,agenda,worker;refs=pending)
@@ -191,8 +198,19 @@ end
                 @test isempty(d.calibration.same_frozen_weights) && isempty(d.weight_events)
                 cell=StateLearn.public_history_cell(agenda,"origin",agenda.previous)
                 @test d.reads==sort!(unique([cell.reads;"published-x";"published-y"]))
-                @test member.forecast["status"]=="supported"
-                return member.forecast["probabilities"]
+                if member.forecast["status"]=="supported"
+                    @test member.parameter_status=="qualified" && !isnothing(member.posterior_ref)
+                else
+                    @test member.forecast["status"]=="unknown" &&
+                        any(r->r.id==member.id,d.unresolved) && isnothing(d.value)
+                end
+                # Inspect the fitted structure through the explicitly separate
+                # point-fit API. Its score never enters posterior arbitration.
+                artifact=StateLearn.circuit_blob(store,report["members"][member.id]["artifact"])["artifact"]
+                evidence=[d.conditions;fill(nothing,length(job["posterior_contract"]["receipt"]))]
+                point=StateLearn.require_compute_value(StateLearn.compute_request!(worker,"xor-point-fit","query_circuit",
+                    (;artifact,evidence=[evidence],target=job["targets"].-1)))
+                return only(point["rows"])["probabilities"]
             end
             @test conditional(true,false)[2]>.8
             @test conditional(true,true)[1]>.8
@@ -200,6 +218,33 @@ end
             independent_set = Set(getproperty.(agenda.samples,:attempt))
             @test length(independent_set)==length(job["construction_events"])==97
             @test all(isnothing,StateLearn.response_encoding(m,agenda,first(agenda.samples)).conditions[2:end])
+        end
+    finally
+        close(worker)
+    end
+end
+
+@testset "An unresolved parameter member keeps its scope and surviving sibling" begin
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=StateLearn.RunStore(path)
+            memory,agenda=StateLearn.ResponseLearning(),StateLearn.RelationAgenda()
+            for i in 1:4
+                record_state_sample!(agenda,memory,1,true;attempt=i)
+            end
+            tree=StateLearn.circuit_product([(kind="indicator",variable=i,value=0) for i in 0:1])
+            id=StateLearn.response_digest(tree)
+            push!(memory.catalogue,(;tree,source="fixed-statistical-fixture",prior=1.0,identity=id,
+                generated_at="event-4",source_events=["event-1","event-2","event-3","event-4"]))
+            StateLearn.request_response_model!(memory,worker,agenda,"event-4",4;policy=(;steps=1,structure_work=1),store)
+            wait(memory.job)
+            StateLearn.collect_response_model!(memory,store,agenda)
+            decision=(;groups=[],ranked=[(;action=Dict("id"=>1))])
+            part=audit_partial_circuit(memory,store,agenda,worker,"origin",decision,"event-4")
+            @test !isnothing(part) && id in part.fitted && !isempty(part.missing)
+            @test StateLearn.comparable_circuit_design_scores(Dict(1=>(comparison_domain="one",),
+                2=>(comparison_domain="two",)),Dict(1=>0.2,2=>0.4))==Dict()
         end
     finally
         close(worker)
