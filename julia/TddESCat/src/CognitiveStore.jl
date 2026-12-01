@@ -26,7 +26,7 @@ const COGNITIVE_TYPES = let
         FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
         RelationScope RelationRead RelationEvaluation RelationTable RelationPostings AssociationIndex AssociationExample
         ConceptTerm Literal Slot Parameter Call Primitive ProgramInterfacePredicate ProgramTemplateMembership
-        GuardQueryFrame EndpointView SupportCorrespondence MotionClaim
+        GuardQueryFrame EndpointView SupportCorrespondence MotionClaim CountRelationBinding
     """)
         table[name] = getfield(@__MODULE__,Symbol(name))
     end
@@ -166,7 +166,7 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             # Derive process-local hash buckets and synchronization state again.
             # The frozen ranges and independent evidence bindings survive.
             lock(x.orders.lock) do
-                ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders)]
+                ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders),x.next_path_depth]
             end
         elseif x isa NamedTuple
             labels = get!(field_labels,typeof(x)) do
@@ -258,7 +258,9 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         entry = nodes[id]
         kind = entry[1]
         result = if kind == "associations"
-            AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]))
+            depth=length(entry)>=6 ? Int(entry[6]) : 2
+            depth>=2 || error("Invalid relation path depth in cognition")
+            AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth)
         elseif kind == "named"
             NamedTuple{Tuple(Symbol.(entry[2]))}(Tuple(unpack(v) for v in entry[3]))
         elseif kind == "tuple"

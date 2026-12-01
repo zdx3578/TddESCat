@@ -253,14 +253,14 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         indices = sort!([support;broken])
         for slot in eachindex(rule.effects)
             bound = filter(i->checkbounds(Bool,chosen[i].roles,slot) &&
-                !isnothing(chosen[i].roles[slot].binding),eachindex(chosen))
-            examples = [AssociationExample(rows[i],chosen[i].roles[slot].binding,chosen[i].verdict) for i in bound]
+                !isnothing(chosen[i].roles[slot].relation_binding),eachindex(chosen))
+            examples = [AssociationExample(rows[i],chosen[i].roles[slot].relation_binding,chosen[i].verdict) for i in bound]
             index = isnothing(knowledge) ? AssociationIndex() :
                 scoped_associations!(knowledge.association_indexes,association_scope,rule.id,slot,examples)
             !isempty(support) && issubset(indices,bound) || continue
             query = construct_relation(examples;index,registered=!isnothing(knowledge))
             isnothing(query) && continue
-            all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].binding,
+            all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
             push!(alternatives,MotionPredicate[slot == default ? query : EffectPortPredicate(slot,query)])
         end

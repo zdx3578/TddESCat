@@ -9,18 +9,23 @@ predicate_record(p::EffectPortPredicate) = Dict("kind"=>"effect_port","port"=>p.
 inner_predicate(p::EffectPortPredicate) = p.predicate
 inner_predicate(p::MotionPredicate) = p
 
+relation_guard_binding(predicate,role) = haskey(predicate.certificate,"count_domain") ?
+    get(role,:relation_binding,nothing) : role.binding
+
 function effect_role(part)
     if !isnothing(part) && part.family in (:translation,:selection,:pigment)
-        return (;binding=MotionBinding(part.basis,anchor(part.basis)),
+        binding=MotionBinding(part.basis,anchor(part.basis))
+        return (;binding,relation_binding=binding,
             delta=part.family == :translation ? part.expected : (0,0))
     end
     if !isnothing(part) && part.family in (:count,:measurement) && hasproperty(part,:operand)
         operand = part.operand
         cells = reduce(vcat,operand.members;init=ColorCell[])
         binding = isempty(cells) ? nothing : MotionBinding(sort!(cells),anchor(cells))
-        return (;binding,delta=(0,0),operand)
+        relation_binding = part.family == :count ? CountRelationBinding(operand.instance,operand.members,cells) : binding
+        return (;binding,relation_binding,delta=(0,0),operand)
     end
-    return (;binding=nothing,delta=(0,0))
+    return (;binding=nothing,relation_binding=nothing,delta=(0,0))
 end
 
 # The implicit mover is a port in the trained definition. A shorter, partial
@@ -155,7 +160,7 @@ function effect_condition_value(atom,roles,default,frame,history,parts,transient
     role = isnothing(port) || !checkbounds(Bool,roles,port) ? effect_role(nothing) : roles[port]
     predicate = inner_predicate(atom)
     if predicate isa RelationPredicate
-        return evaluate_relation_predicate(predicate,frame,role.binding,source)
+        return evaluate_relation_predicate(predicate,frame,relation_guard_binding(predicate,role),source)
     end
     return evaluate_predicate(predicate,frame,role.binding,role.delta,history,parts,transients)
 end
@@ -169,11 +174,15 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
         expression = inner_predicate(atom)
         if expression isa RelationPredicate
             slot = atom isa EffectPortPredicate ? atom.port : default
-            binding = isnothing(slot) || !checkbounds(Bool,roles,slot) ? nothing : roles[slot].binding
+            binding = isnothing(slot) || !checkbounds(Bool,roles,slot) ? nothing : relation_guard_binding(expression,roles[slot])
             answers = relation_predictions(expression,frame,binding,source)
+            function read(id)
+                row = (;port=slot,definition=id,certificate=expression.certificate_sha,
+                    truth=string(answers[id].verdict),support=isnothing(binding) ? nothing : binding.support)
+                return binding isa CountRelationBinding ? merge(row,(count_domain=binding.instance,members=binding.members)) : row
+            end
             return [(;tree=(;port=slot,definition=id),truth=answers[id].verdict,
-                read=(;port=slot,definition=id,certificate=expression.certificate_sha,truth=string(answers[id].verdict),
-                    support=isnothing(binding) ? nothing : binding.support)) for id in sort!(collect(keys(answers)))]
+                read=read(id)) for id in sort!(collect(keys(answers)))]
         end
         return [(;tree=predicate_record(atom),
             truth=effect_condition_value(atom,roles,default,frame,history,parts,transients,source;available))]

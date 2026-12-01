@@ -84,7 +84,7 @@ GuardQueryFrame(event,frame) = GuardQueryFrame(event,frame,Dict())
 
 function guard_context(frame,binding,source::GuardQueryFrame)
     frame === source.frame || throw(ArgumentError("Guard query belongs to a different public frame"))
-    key = semantic_hash(sort(binding.support))
+    key = semantic_hash(relation_binding_identity(binding))
     return get!(source.bindings,key) do
         observed_relation_context(frame,binding,source.event)
     end
@@ -95,8 +95,9 @@ guard_context(frame,binding,::Nothing) = observed_relation_context(frame,binding
     semantic_hash([size(frame),frame_key(frame)]);episode="hypothetical-frame")
 
 function observed_relation_context(frame,binding,event; slot=0,episode="visible-frame")
-    views = [(connectivity,support_features(frame,binding.support;connectivity)) for connectivity in (4,8)]
-    view = "color-support-" * semantic_hash(sort(binding.support))
+    views = [(connectivity,support_features(frame,binding;connectivity)) for connectivity in (4,8)]
+    view = (binding isa CountRelationBinding ? "count-domain-" : "color-support-") *
+        semantic_hash(relation_binding_identity(binding))
     scope = RelationScope(episode,event,"components-exact",view,"before")
     context = RelationEvaluation(scope,Dict(event=>0),1;slot)
     subjects = Dict{Int,Union{String,Nothing}}()
@@ -106,19 +107,30 @@ function observed_relation_context(frame,binding,event; slot=0,episode="visible-
             support.neighbor;event_reads=[event],domain_complete=true)
         observe_relation!(context,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN],
             support.colors;event_reads=[event],domain_complete=true)
+        if hasproperty(support,:membership) && !isnothing(support.subject)
+            observe_relation!(context,"member-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN],
+                support.membership;event_reads=[event],domain_complete=true)
+            observe_relation!(context,"count-domain-" * string(connectivity),[BEFORE_ROLE_COLUMN],
+                [(support.subject,)];event_reads=[event],domain_complete=true)
+        end
     end
     return (; context,subjects,predictions=Dict{Tuple,NamedTuple}())
 end
 
-function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_count=nothing)
-    edges = relation_atom!(signature,"adjacent-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN];slot)
+function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_count=nothing,membership=false,count_subject=membership)
+    graph = membership ? "member-" : "adjacent-"
+    edges = relation_atom!(signature,graph * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_ROLE_COLUMN];slot)
+    scope = count_subject ? relation_atom!(signature,"count-domain-" * string(connectivity),[BEFORE_ROLE_COLUMN];slot) : nothing
+    if count_subject && !membership && !isnothing(neighbor_count)
+        edges = relation_join!(signature,edges,scope;shared=[(0,0)],output=[0,1])
+    end
     colors = relation_atom!(signature,"color-" * string(connectivity),[BEFORE_ROLE_COLUMN,BEFORE_COLOR_COLUMN];slot)
     selected = relation_operator!(signature,"SelectEqual",[colors.sort],colors.sort;
         layout=Dict("left"=>1,"value"=>pigment))
     filtered = (; term=Call(selected,colors.term),sort=colors.sort)
     joined = relation_join!(signature,edges,filtered;shared=[(1,0)],output=[0,1,3])
     if !isnothing(neighbor_count)
-        domain = relation_project!(signature,colors,[0])
+        domain = isnothing(scope) ? relation_project!(signature,colors,[0]) : scope
         counts = relation_count_distinct!(signature,joined,domain;groups=[0],distinct=[1])
         matches = relation_operator!(signature,"SelectEqual",[counts.sort],counts.sort;
             layout=Dict("left"=>1,"value"=>neighbor_count))
@@ -128,10 +140,12 @@ function relation_condition!(signature,connectivity,pigment;slot=0,neighbor_coun
     return relation_project!(signature,joined,[0])
 end
 
-function observed_neighbor_counts(observed,connectivity)
+function observed_neighbor_counts(observed,connectivity;membership=false)
     subject = observed.subjects[connectivity]
     isnothing(subject) && return nothing
     suffix = string(connectivity)
+    graph = (membership ? "member-" : "adjacent-") * suffix
+    haskey(observed.context.atoms,graph) || return nothing
     pigments = observed.context.atoms["color-" * suffix]
     colors = Dict{String,Vector{Int}}()
     for (role,pigment) in keys(pigments.rows)
@@ -140,7 +154,7 @@ function observed_neighbor_counts(observed,connectivity)
     counts = zeros(Int,16)
     cursor = nothing
     while true
-        page = relation_page!(observed.context,"adjacent-" * suffix,(subject,nothing),64;cursor)
+        page = relation_page!(observed.context,graph,(subject,nothing),64;cursor)
         page.execution == "completed" || return nothing
         for ((_,neighbor),_) in page.rows, pigment in colors[neighbor]
             counts[pigment+1] += 1
@@ -204,7 +218,7 @@ The graph is finite. A repeated frontier has identical continuations at all
 later depths. This compression affects search work only, not already created
 definition IDs or evidence. Unknown role bindings leave the obligation open.
 """
-function invent_path_conditions(contexts,examples,connectivity)
+function invent_path_conditions(contexts,examples,connectivity;max_depth=typemax(Int),outstanding=Ref(false))
     edges = Dict{String,Set{String}}[]
     pigments = Dict{String,Set{Int}}[]
     fronts = Set{String}[]
@@ -230,6 +244,10 @@ function invent_path_conditions(contexts,examples,connectivity)
     while true
         key = Tuple(Tuple(sort!(collect(f))) for f in fronts)
         key in visited && return result
+        if depth>max_depth
+            outstanding[]=true
+            return result
+        end
         push!(visited,key)
         if depth > 1
             values = [Set(c for v in f for c in get(pigments[i],v,())) for (i,f) in enumerate(fronts)]
@@ -286,9 +304,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
     closures = NamedTuple[]
     factorizations=NamedTuple[]
     labelled=findall(e->e.verdict!=unknown_truth,recalled)
-    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1)
+    count_subject = first(recalled).binding isa CountRelationBinding
+    function test_candidate(connectivity,pigment;generator,neighbor_count=nothing,depth=1,membership=false)
         query = depth > 1 ? path_condition!(signature,connectivity,pigment,depth) : pigment isa Tuple ? conjoined_relation_condition!(signature,connectivity,pigment) :
-            relation_condition!(signature,connectivity,pigment;neighbor_count)
+            relation_condition!(signature,connectivity,pigment;neighbor_count,membership,count_subject)
         term = render_term(query.term)
         if haskey(generated_by,term)
             push!(generated_by[term],generator)
@@ -298,7 +317,7 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
         judged = [relation_truth(term,signature,observed,connectivity) for observed in contexts]
         all(i->judged[i].verdict==recalled[i].verdict,labelled) || return
         entry = relation_definition(term,signature)
-        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth))
+        push!(candidates,(;term,entry,connectivity,pigment,judged,neighbor_count,depth,membership))
     end
     for connectivity in (4,8)
         counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
@@ -333,9 +352,32 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
             length(pigments)>1 && test_candidate(connectivity,pigments;generator="minimal_conjunction")
         end
     end
-    if isempty(candidates) && any(row->row.verdict == disproven,recalled)
-        for connectivity in (4,8), path in invent_path_conditions(contexts[labelled],recalled[labelled],connectivity)
+    if count_subject
+        values = [observed_neighbor_counts(ctx,4;membership=true) for ctx in contexts]
+        if all(i->!isnothing(values[i]),labelled)
+            positive = findall(row->row.verdict==proven,recalled)
+            negative = findall(row->row.verdict==disproven,recalled)
+            for pigment in 0:15
+                n = values[first(positive)][pigment+1]
+                all(i->values[i][pigment+1]==n,positive) && all(i->values[i][pigment+1]!=n,negative) || continue
+                n == 0 && isempty(negative) && continue
+                test_candidate(4,pigment;neighbor_count=n,generator="count_domain_members",membership=true)
+            end
+        end
+    end
+    if any(row->row.verdict == disproven,recalled)
+        # Continue testing relational paths when a shorter explanation already
+        # fits. The previous finite graph closure never excludes a new scope.
+        max_depth=isempty(candidates) ? typemax(Int) : lock(()->index.next_path_depth,index.orders.lock)
+        outstanding=Ref(false)
+        for connectivity in (4,8), path in invent_path_conditions(contexts[labelled],recalled[labelled],connectivity;
+                                                                  max_depth,outstanding)
             test_candidate(connectivity,path.pigment;depth=path.depth,generator="invented_path")
+        end
+        if outstanding[]
+            lock(index.orders.lock) do
+                index.next_path_depth=max(index.next_path_depth,max_depth+1)
+            end
         end
     end
     isempty(candidates) && return nothing
@@ -356,8 +398,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
                 certificate["pigment"] = candidate.pigment
             end
             isnothing(candidate.neighbor_count) || (certificate["neighbor_count"] = candidate.neighbor_count)
+            candidate.membership && (certificate["relation"] = "domain_membership")
             certificate
         end for candidate in candidates])
+    count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
     return RelationPredicate([candidate.entry["stable_id"] for candidate in candidates],
         [candidate.term for candidate in candidates],signature,certificate,semantic_hash(certificate),
         Dict{String,Any}[],String[])
@@ -380,7 +424,8 @@ evaluate_predicate(predicate::RelationPredicate,frame,binding,delta,history) =
 
 """Each definition predicts independently even when all currently agree."""
 function relation_predictions(predicate::RelationPredicate,frame,binding,source)
-    if isnothing(binding)
+    domain = get(predicate.certificate,"count_domain",nothing)
+    if isnothing(binding) || (!isnothing(domain) && (!(binding isa CountRelationBinding) || binding.instance!=domain))
         return Dict(ref=>(verdict=unknown_truth,witness=nothing) for ref in predicate.candidates)
     end
     observed = guard_context(frame,binding,source)

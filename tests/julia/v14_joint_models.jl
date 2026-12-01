@@ -174,7 +174,11 @@ end
     end
     goal = Set([3])
     M.solve_policy(model,Set([1]),goal;on_revision=revision)
+    @test isempty(gaps)
+    belief = Set([1,2])
+    M.solve_policy(model,belief,goal;on_revision=revision)
     @test !isempty(gaps)
+    sort!(gaps;by=w->w.state)
     decision = (ranked=[(action=act,reason="ordinary")],)
     sem = M.ObservedGoal(0x04,[(0,0)],[(2,2,0x07)],nothing,0)
     projection = M.GoalProjection(model,states,Dict(),goal,gaps,0,0)
@@ -190,7 +194,7 @@ end
     refined = M.abstraction_queries(knowledge.projections,receipt(1),states)
     @test refined.reads == ["e-observed"] && only(refined.queries)[1] && !only(refined.queries)[2]
     empty!(gaps)
-    M.solve_policy(model,Set([1]),goal;on_revision=revision,queries=refined.queries)
+    M.solve_policy(model,belief,goal;on_revision=revision,queries=refined.queries)
     @test isempty(gaps)
     counter = M.observe_abstraction_trial!(knowledge.projections,snapshot,act,"e-disputed",receipt(1),receipt(4),[1])
     @test counter["verdicts"] == ["counterexample","compatible"]
@@ -358,11 +362,16 @@ end
     context=M.relation_context(teststate)
     proposal=M.transition_experiment(agenda,teststate,decision,context)
     @test proposal.action==right && proposal.separation>0
-    offer=M.task_arbitration(first(decision.ranked),nothing,nothing,proposal,nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=true)
+    service=M.ServiceRound()
+    arbitrate()=M.task_arbitration(first(decision.ranked),nothing,nothing,nothing,nothing;
+        endpoint=[proposal],program=false,continuing_contact=false,conditional=false,object_probes=true,service)
+    question=only(p.question for p in arbitrate().candidates if p.source==:endpoint)
+    push!(service.remaining,question)
+    offer=arbitrate()
     @test offer.choice.action==right
+    frozen=M.bind_transition_trials(agenda,offer.relation_offer,teststate,right,groups(teststate);context,before_ref="e1")
     returned=obs(copy(frame),right)
-    checked=M.observe_transitions!(agenda.transitions,teststate,returned,"e2","e1",proposal,
+    checked=M.observe_transitions!(agenda.transitions,teststate,returned,"e2","e1",frozen,
         groups(teststate),groups(returned);context)
     @test any(c->c.status==:refuted,checked.checks) && any(c->c.status==:established,checked.checks)
     revised=M.transition_experiment(agenda,returned,decision,context)
@@ -386,15 +395,16 @@ end
     restored=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(memory))))
     l,r=M.expand_transition_frontier!(memory,35),M.expand_transition_frontier!(restored,35)
     @test l.added==r.added && Set(keys(memory.candidates))==Set(keys(restored.candidates))
-    worlds=[c.rule for c in values(memory.candidates) if c.rule isa M.JointSupportTransform]
+    worlds=[c.rule for c in values(memory.candidates) if c.rule isa M.JointSupportTransform &&
+        Set(p.input_color for p in c.rule.parts)==Set([2,3])]
     @test !isempty(worlds)
     for rule in worlds[1:1]
         input=M.endpoint_input(rule,before,(0,0))
         claim=M.endpoint_expectation(rule,input,before,(0,0))
         checked=M.endpoint_agreement(rule,claim,before,after)
-        @test checked.status==:established && all(c->!isempty(c.actual.ports),checked.actual.parts)
+        @test checked.status==:established && all(c->!isempty(c.ports),checked.actual.parts)
         # A single after-component can be the output of several input parts.
-        incidence=unique(vcat([c.actual.ports for c in checked.actual.parts]...))
+        incidence=unique(vcat([c.ports for c in checked.actual.parts]...))
         @test length(unique(first.(incidence)))>length(unique(last.(incidence)))
         bad=copy(dest)
         bad[2,3]=5

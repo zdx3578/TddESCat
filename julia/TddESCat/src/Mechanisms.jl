@@ -20,6 +20,16 @@ struct MotionBinding
     anchor::Pixel
 end
 
+struct CountRelationBinding
+    instance::String
+    members::Vector{MotionShape}
+    support::MotionShape
+end
+
+relation_binding_identity(binding::MotionBinding) = sort(binding.support)
+relation_binding_identity(binding::CountRelationBinding) =
+    [binding.instance,sort!([sort(member) for member in binding.members];by=canonical_bytes)]
+
 function receipt_transient_colors(frames;baseline=nothing)
     isempty(frames) && return nothing
     start,stop = isnothing(baseline) ? first(frames) : baseline,last(frames)

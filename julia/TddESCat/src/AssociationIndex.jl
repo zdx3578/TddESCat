@@ -289,17 +289,19 @@ end
 
 struct AssociationExample
     sample::MotionExample
-    binding::MotionBinding
+    binding::Union{MotionBinding,CountRelationBinding}
     verdict::Truth
 end
 
-struct AssociationIndex
+mutable struct AssociationIndex
     entries::Dict{String,AssociationExample}
     ports::Dict{Tuple{Int,String},Vector{String}}
     inverse_features::Dict{String,Set{String}}
     orders::AssociationOrders
+    next_path_depth::Int
 end
 
+AssociationIndex(entries,ports,inverse_features,orders) = AssociationIndex(entries,ports,inverse_features,orders,2)
 AssociationIndex() = AssociationIndex(Dict(),Dict(),Dict(),AssociationOrders())
 
 function full_region_members(frame,subject,groups,owner)
@@ -314,13 +316,18 @@ function full_region_members(frame,subject,groups,owner)
     return members
 end
 
-function support_features(frame, subject; connectivity=4)
-    components = color_components(frame,connectivity)
+support_features(frame,binding::MotionBinding;connectivity=4) = support_features(frame,binding.support;connectivity)
+support_features(frame,binding::CountRelationBinding;connectivity=4) =
+    support_features(frame,binding.support;connectivity,domain=binding.instance,members=binding.members)
+
+function support_features(frame, subject; connectivity=4,domain=nothing,members=())
+    components = color_components(frame,isnothing(domain) ? connectivity : 4)
     groups, owner = components.groups, components.owner
     role(i) = "role-" * string(i)
-    subject_index = findfirst(==(subject),groups)
+    separate_members = !isnothing(domain)
+    subject_index = separate_members ? nothing : findfirst(==(subject),groups)
     region_roles = collect(eachindex(groups))
-    if isnothing(subject_index)
+    if isnothing(subject_index) && !separate_members
         members = full_region_members(frame,subject,groups,owner)
         if !isnothing(members)
             if length(members) == 1
@@ -363,13 +370,30 @@ function support_features(frame, subject; connectivity=4)
     locations = Dict(role(i)=>let cell = minimum(groups[i])
         (cell[1]-x0,cell[2]-y0)
     end for i in sort!(unique(region_roles)))
+    neighbors = [(role(a),role(b)) for (a,b) in adjacency]
+    if separate_members
+        members_by_role = [findfirst(==(member),groups) for member in members]
+        if any(isnothing,members_by_role) || !allunique(members_by_role)
+            return (;subject=nothing,composite=false,hints,locations,neighbor=neighbors,colors,
+                membership=Tuple{String,String}[])
+        end
+        subject_role = "count-domain-" * domain
+        ids = Set(members_by_role)
+        external = unique([(subject_role,role(b)) for (a,b) in adjacency if a in ids && b ∉ ids])
+        append!(neighbors,external)
+        return (;subject=subject_role,composite=false,hints,locations,neighbor=neighbors,colors,
+            membership=[(subject_role,role(i)) for i in members_by_role])
+    end
     return (; subject=isnothing(subject_index) ? nothing : role(subject_index), composite, hints,locations,
-        neighbor=[(role(a),role(b)) for (a,b) in adjacency],
-        colors)
+        neighbor=neighbors,colors)
 end
 
-association_port(example) =
-    (example.sample.action,semantic_hash(["color-support",isempty(example.binding.support) ? [] : shape_template(example.binding.support)]))
+function association_port(example)
+    binding = example.binding
+    role = binding isa CountRelationBinding ? ["count-domain",binding.instance] :
+        ["color-support",isempty(binding.support) ? [] : shape_template(binding.support)]
+    return (example.sample.action,semantic_hash(role))
+end
 
 function observed_orders(example,support)
     sample,shape = example.sample,example.binding.support
@@ -394,10 +418,10 @@ function observed_orders(example,support)
 end
 
 function association_instance(index,example)
-    shape = sort(example.binding.support)
+    shape = relation_binding_identity(example.binding)
     source = canonical_bytes(shape)
     ref = example.sample.event_id * "/" * semantic_hash(source)
-    while haskey(index.entries,ref) && sort(index.entries[ref].binding.support)!=shape
+    while haskey(index.entries,ref) && relation_binding_identity(index.entries[ref].binding)!=shape
         ref *= "/" * source
     end
     return ref
@@ -414,7 +438,7 @@ function index_association!(index,example;identity=nothing)
             prior.verdict==example.verdict && prior.sample.previous_actions==example.sample.previous_actions && return index
             invalidate_order_read!(index.orders,ref)
         end
-        support = support_features(example.sample.before,example.binding.support)
+        support = support_features(example.sample.before,example.binding)
         measures = observed_orders(example,support)
         index.entries[ref] = example
         port = get!(Vector{String},index.ports,association_port(example))
@@ -467,7 +491,7 @@ end
 function recall_associations(index,current)
     lock(index.orders.lock) do
         action = current.sample.action
-        support = support_features(current.sample.before,current.binding.support)
+        support = support_features(current.sample.before,current.binding)
         r = observed_orders(current,support)
         query(values) = query_orders(index.orders,[(value=v,) for v in values])
         all_axes = query(r)
@@ -476,7 +500,9 @@ function recall_associations(index,current)
         # condition across shapes. A missed/partial index still has the original
         # public action scan, including competing negative examples.
         functional = Set(row["instance"] for row in query((r.mechanism,r.condition)).rows)
-        ids = [id for (id,entry) in index.entries if entry.sample.action==action]
+        count_domain = current.binding isa CountRelationBinding ? current.binding.instance : nothing
+        ids = [id for (id,entry) in index.entries if entry.sample.action==action &&
+            (entry.binding isa CountRelationBinding ? entry.binding.instance : nothing)==count_domain]
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
         sort!(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
