@@ -6,7 +6,10 @@ import math
 import numpy as np
 import torch
 
-from .circuit_adapter import Mixture, checked_row, conditional, design_conditioning, encode_training, stable_bytes, supported_assignment
+from .circuit_adapter import (
+    Mixture, checked_row, conditional, conditional_event, design_conditioning, encode_training,
+    event_probability, stable_bytes, supported_assignment,
+)
 
 
 FORMAT = "conditional-pc-hmc/v2"
@@ -393,6 +396,7 @@ def query(payload):
     target.check_targets(targets)
     rows = payload["evidence"]
     random = payload.get("random_evidence",[[] for _ in rows])
+    events = payload.get("outcome_evidence",[None for _ in rows])
     for row, columns in zip(rows,random,strict=True):
         target.check_query(row,columns)
     if posterior["status"] != "qualified":
@@ -401,19 +405,24 @@ def query(payload):
                                      "contract","sample_events","observed_events")}
     check_progress(posterior,base,target.dimension)
     output=[]
-    for row, columns in zip(rows,random,strict=True):
+    for row, columns, observed in zip(rows,random,events,strict=True):
+        def prediction():
+            if observed is None:
+                return conditional(target.model,row,payload["target"])
+            return conditional_event(target.model,row,payload["target"],observed)
+
         if columns and not supported_assignment(target.model.structure,row) and supported_assignment(target.model.structure,[None if i in columns else value for i,value in enumerate(row)]):
             output.append({"status":"excluded_by_evidence","reason":"structurally_impossible_random_evidence"})
             continue
         if not target.dimension:
-            forecast=conditional(target.model,row,payload["target"])
+            forecast=prediction()
             if forecast["status"]=="supported":
                 log_evidence=design_conditioning(target.model,row,columns)
                 if log_evidence is None:
                     forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
                 else:
                     forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=log_evidence)
-            output.append(forecast)
+            output.append(forecast if observed is None else event_probability(forecast))
             continue
         chains=[]
         logrows=[]
@@ -423,7 +432,7 @@ def query(payload):
             draws=[]
             for draw in chain["draws"]:
                 target.set_position(torch.tensor(draw,dtype=torch.float64))
-                forecast=conditional(target.model,row,payload["target"])
+                forecast=prediction()
                 if forecast["status"]!="supported":
                     unknown=forecast
                     break
@@ -456,9 +465,13 @@ def query(payload):
         if not qualified(diagnostics,posterior["policy"],probabilities=True):
             output.append({"status":"unknown","reason":"design_parameter_integral_unqualified","diagnostics":diagnostics})
             continue
-        safe=np.where(array>0,array,1)
-        information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))
-        output.append({"status":"supported","probabilities":mean.tolist(),"log_probabilities":[v if math.isfinite(v) else None for v in logs],
-                       "structural_support":forecast["structural_support"],"parameter_information":max(0.0,information),
-                       "log_evidence":lognormal-math.log(len(weights)),"posterior":posterior["target"],"diagnostics":diagnostics})
+        result = {"status":"supported","probabilities":mean.tolist(),
+                  "log_probabilities":[v if math.isfinite(v) else None for v in logs],
+                  "structural_support":forecast["structural_support"],"log_evidence":lognormal-math.log(len(weights)),
+                  "posterior":posterior["target"],"diagnostics":diagnostics}
+        if observed is None:
+            safe=np.where(array>0,array,1)
+            information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))
+            result["parameter_information"] = max(0.0,information)
+        output.append(result if observed is None else event_probability(result))
     return {"status":"supported","rows":output}

@@ -162,7 +162,20 @@ def audit(archive, destination, slices):
             info=sum(w*sum(v*math.log(v/m) for v,m in zip(p,mean,strict=True) if v>0) for w,p in stats)/denom
             assert max(abs(x-y) for x,y in zip(mean,q["probabilities"],strict=True))<1e-10
             assert abs(info-q["parameter_information"])<1e-10
-            validations.append({"status":q["status"],"random_inputs":random,"information":info,"diagnostics":q["diagnostics"]})
+            observed = [samples[0]["values"][i] for i in targets]
+            if len(observed)>1:
+                observed[-1] = None
+            direct,_=native_request("query_circuit",{**query,"outcome_evidence":[observed]},job["snapshot"],config)
+            assert direct["execution_status"]=="completed"
+            value=direct["value"]["rows"][0]
+            if value["status"]=="supported":
+                outcomes=itertools.product(*(range(target.model.dimensions[i]) for i in targets))
+                expected=sum(p for cell,p in zip(outcomes,mean,strict=True)
+                             if all(x is None or x==v for x,v in zip(observed,cell,strict=True)))
+                assert abs(value["event_probability"]-expected)<1e-10
+                assert abs(value["log_evidence"]-q["log_evidence"])<1e-10
+            validations.append({"status":q["status"],"random_inputs":random,"information":info,
+                                "diagnostics":q["diagnostics"],"event_mass":value,"observed":observed})
     result={"source":readback["source"],"job":readback["job"],"target":saved["target"],"parameters":len(z),
             "max_derivative_error":max(errors),"events":len(samples),"chains":len(saved["chains"]),"completed":[c["completed"] for c in saved["chains"]],
             "status":saved["status"],"diagnostics":saved["parameter_diagnostics"],"validated_queries":validations,

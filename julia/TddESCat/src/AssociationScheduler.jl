@@ -1,5 +1,7 @@
 const EVIDENCE_INTERPRETATION = "bounded-event-effects-v1"
 
+interpretation_work_id(event,kind,scope,reads) = semantic_hash([event,kind,scope,reads])
+
 function register_evidence_obligation!(store, item; frozen=false)
     event = item.event
     event["completion"] == "confirmed" || error("Only confirmed events can enter the evidence ledger")
@@ -55,6 +57,21 @@ function learning_dispositions(store)
                 error("Completed intervention was scheduled again")
             end
             records_by_event[ref] = record
+        end
+    end
+    directory = store_path(store,"learning","synthesis")
+    if isdir(directory)
+        work = Set{String}()
+        for path in sort!(readdir(directory;join=true))
+            endswith(path,".json") || continue
+            for row in get(read_json(path),"reinterpretations",())
+                row["work"] == interpretation_work_id(row["event"],row["kind"],row["scope"],row["reads"]) ||
+                    error("Reinterpretation changed its semantic reads")
+                row["work"] in work && continue
+                push!(work,row["work"])
+                record = get!(() -> Dict("result"=>"pending","complete"=>false),records_by_event,row["event"])
+                push!(get!(Vector{Any},record,"reinterpretations"),row)
+            end
         end
     end
     return records_by_event

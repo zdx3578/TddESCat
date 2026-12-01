@@ -60,6 +60,16 @@ class JointReceiptPosterior(unittest.TestCase):
                  "evidence":[[0,None,None]],"target":[1,2]}
         row = worker.dispatch("query_circuit",query)["rows"][0]
         self.assertEqual(row["probabilities"],[0,1,0,0])
+        events = {**query,"evidence":[[0,None,None]]*2,
+                  "outcome_evidence":[[None,1],[1,None]],"random_evidence":[[],[0]]}
+        admitted, impossible = worker.dispatch("query_circuit",events)["rows"]
+        self.assertEqual((admitted["event_probability"],admitted["event_log_probability"],admitted["event_supported"]),
+                         (1.0,0.0,True))
+        self.assertEqual((impossible["event_probability"],impossible["event_log_probability"],impossible["event_supported"]),
+                         (0.0,None,False))
+        self.assertNotIn("probabilities",admitted)
+        with self.assertRaisesRegex(ValueError,"target order"):
+            worker.dispatch("query_circuit",{**query,"outcome_evidence":[[0]]})
         subset = worker.dispatch("query_circuit",{**query,"target":[2]})["rows"][0]
         self.assertEqual((subset["posterior"],subset["probabilities"]),(saved["target"],[0,1]))
         with self.assertRaisesRegex(ValueError,"Receipt variables"):

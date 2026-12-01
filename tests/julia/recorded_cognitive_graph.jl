@@ -93,7 +93,19 @@ function import_recorded_slot_graph(store,events;build,reuse_epoch=false)
     wire = read_recorded_graph(store,manifest["graph"])
     slots = append_empty_slot_evidence!(wire)
     conditions = import_empty_transition_conditions!(wire)
-    migration = (;slots,conditions)
+    sources = 0
+    for node in wire["nodes"]
+        node isa Vector && node[1]=="struct" || continue
+        tag,fields = node[2:3]
+        name = wire["types"][tag]
+        (name==["type","PublicEffects"] && length(fields)==13 ||
+            name==["type","ReceiptRegions"] && length(fields)==5) || continue
+        # An older diagnostic checkpoint supplies no phase-complete pattern.
+        # Its original receipts can be processed again by the typed reader.
+        push!(fields,nothing)
+        sources += 1
+    end
+    migration = (;slots,conditions,uninterpreted_sources=sources)
     epoch = reuse_epoch ? T.CognitiveEpoch() : nothing
     root = T.unpack_cognition(wire;store,epoch)
     owners = Dict(String(name)=>root[name] for name in keys(root))

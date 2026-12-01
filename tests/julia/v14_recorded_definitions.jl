@@ -63,6 +63,7 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
         activated=T.activate_constructed_schemas!(knowledge,firstbatch,train,limits)
         @assert allunique(activated)
         checks=NamedTuple[]
+        reinterpretations=NamedTuple[]
         memory=T.TransitionMemory()
         function seed!(a,b)
             T.receipt_query_boundary(a.observation,b.observation).reason==:continuous || return
@@ -74,7 +75,7 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
             isnothing(binding) && return
             T.queue_supports!(memory,before,after,(a.observation.levels_completed,action["id"],binding.profile),
                 0,binding.origin,b.event["event_id"],a.event["event_id"],T.relation_context(a.observation))
-            T.expand_support_transitions!(memory,24)
+            T.expand_support_transitions!(memory,24;reinterpretations)
         end
         for (a,b) in train
             seed!(a,b)
@@ -151,6 +152,12 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
         later=T.relation_corpus(test;previous_signature=restored.signature,library=restored.snapshot,
             prior_constructions=restored.evidence,observations=knowledge.observations)
         earlier=Set(e["stable_id"] for e in restored.snapshot.entries)
+        @assert allunique(getproperty.(reinterpretations,:work))
+        for row in reinterpretations
+            @assert row.event in original
+            @assert T.interpretation_work_id(row.event,row.kind,row.scope,row.reads)==row.work
+            @assert all(T.semantic_hash(knowledge.role_language[ref])==digest for (ref,digest) in row.reads)
+        end
         calls=[(;event=r.output.event_id,definition=a.definition,port=a.port,sources=a.sources,source_proof=a.source_proof) for r in later.compiled
             for a in r.applications if a.definition in earlier]
         @assert all(c->c.event ∉ original,calls)
@@ -220,7 +227,8 @@ function recorded_definitions(public,train_count,total,catalog;native=false,log=
                 heldout_predictions=unique(filter(r->(r.definition,r.source) in residual_origins,checks))),
             heldout_calls=length(calls),called_events=length(unique(r.event for r in calls)),
             prospective_checks=length(checks),checked_events=length(unique(r.event for r in checks)),
-            registered_roles=length(knowledge.role_language),reopened_work,role_terms=length(role_terms),
+            registered_roles=length(knowledge.role_language),reopened_work,reinterpretations,
+            role_terms=length(role_terms),
             supported_roles=length(supported_roles),support_rebindings=length(support_rebindings),
             nested_definitions=length(nested),native_rounds,historical_publication=preserved,call=isempty(calls) ? nothing : first(calls),
             judgment=isempty(checks) ? nothing : first(checks),head=reopened.ref)

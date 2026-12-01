@@ -155,26 +155,37 @@ end
 function sync_support_language!(memory,language)
     added=sort!([name for name in keys(language) if !haskey(memory.role_language,name)])
     isempty(added) && return
+    forms = Dict(name=>canonical_bytes(language[name].template) for name in added)
     for name in added
         memory.role_language[name]=language[name]
     end
     # Previously visited sources remain valid. Outstanding work will consider
     # the additional vocabulary even when its original search was exhausted.
     for scope in sort!(collect(keys(memory.support_observations));by=repr)
-        for source in sort!(collect(keys(memory.support_observations[scope])))
-            push!(memory.role_reopen,(;scope,source,added))
+        bank = memory.support_observations[scope]
+        for source in sort!(collect(keys(bank)))
+            row = bank[source]
+            changed_forms = get(row,:changed_forms,nothing)
+            selected = isnothing(changed_forms) ? added : filter(name->forms[name] in changed_forms,added)
+            isempty(selected) && continue
+            reads = [(name,semantic_hash(language[name])) for name in selected]
+            push!(memory.role_reopen,(;scope,source,added=selected,reads))
         end
     end
 end
 
-function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context;residuals=(),condition_before=nothing)
+function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context;
+        residuals=(),condition_before=nothing,edits=nothing)
     archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,phase))
     haskey(archive,event) && return
     for problem in residuals
         memory.residual_problems[problem.id]=problem
     end
-    archive[event] = (;previous,context,origin,before=before.frame,after=after.frame,residuals=[p.id for p in residuals],condition_before)
-    batch = support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=memory.role_language,residuals)
+    batch = support_frontiers(before,after,trigger,phase,origin,event,previous,context;
+        language=memory.role_language,residuals,edits)
+    changed_forms = Set(a.shape for frontier in batch for a in frontier.atoms if a.kind=="shape")
+    archive[event] = (;previous,context,origin,before=before.frame,after=after.frame,
+        residuals=[p.id for p in residuals],condition_before,edits,changed_forms)
     append!(memory.support_queue,batch)
     if trigger[2]==6
         general = (trigger[1],trigger[2],"public-role-intervention")
@@ -230,7 +241,7 @@ function record_joint_assignment!(memory,key,phase,before,event,claim)
         (;claim.roles,claim.conflicts,claim.pending,claim.read_set,claim.write_set)
 end
 
-function expand_support_transitions!(memory,work)
+function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
     added = String[]
     views = IdDict{Matrix{UInt8},EndpointView}()
     ground(frame) = get!(() -> EndpointView(frame,public_components(frame)),views,frame)
@@ -242,9 +253,16 @@ function expand_support_transitions!(memory,work)
             trigger,phase=scope
             row=memory.support_observations[scope][source]
             language=Dict(n=>memory.role_language[n] for n in pending.added)
-            append!(memory.support_queue,support_frontiers(ground(row.before),ground(row.after),trigger,phase,
+            frontiers = support_frontiers(ground(row.before),ground(row.after),trigger,phase,
                 row.origin,source,row.previous,row.context;language,reopening=true,
-                residuals=[memory.residual_problems[id] for id in get(row,:residuals,())]))
+                residuals=[memory.residual_problems[id] for id in get(row,:residuals,())],edits=get(row,:edits,nothing))
+            append!(memory.support_queue,frontiers)
+            kind = "support_role_interpretation"
+            reads = get(pending,:reads,[(name,semantic_hash(language[name])) for name in pending.added])
+            work_id = interpretation_work_id(source,kind,scope,reads)
+            push!(reinterpretations,(;work=work_id,event=source,kind,scope,reads,before=row.previous,
+                admitted=[(;f.source_color,f.target_color,
+                    roles=[a.ref for a in f.atoms if a.kind=="definition"]) for f in frontiers]))
             continue
         end
         isempty(memory.support_queue) && isempty(memory.joint_frontier) && break
@@ -370,10 +388,11 @@ function expand_transition_frontier!(memory,work)
         div(work,2)+Int(isodd(work) && memory.support_turn)
     work>0 && (memory.support_turn = !memory.support_turn)
     scalar = work>support_work ? expand_scalar_transitions!(memory,work-support_work) : nothing
-    support = expand_support_transitions!(memory,support_work)
-    isnothing(scalar) && isempty(support) && isnothing(condition) && return nothing
-    isnothing(scalar) && return (;scope="support",frontier=nothing,added=support,condition)
-    return merge(scalar,(added=[scalar.added;support],condition))
+    reinterpretations=NamedTuple[]
+    support = expand_support_transitions!(memory,support_work;reinterpretations)
+    isnothing(scalar) && isempty(support) && isempty(reinterpretations) && isnothing(condition) && return nothing
+    isnothing(scalar) && return (;scope="support",frontier=nothing,added=support,condition,reinterpretations)
+    return merge(scalar,(added=[scalar.added;support],condition,reinterpretations))
 end
 
 function transition_binding(action,groups)
@@ -951,7 +970,7 @@ function register_transition!(candidate,key,trigger,origin,input,output,context,
 end
 
 function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
-        context=relation_context(prev),after_regions=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY)
+        context=relation_context(prev),after_regions=nothing,pattern=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)
@@ -1019,7 +1038,8 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     if !changed
         archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,0))
         row = get!(archive,event) do
-            (previous=before_ref,context,origin=binding.origin,before=left,after=right,condition_before=condition_before())
+            (previous=before_ref,context,origin=binding.origin,before=left,after=right,
+                condition_before=condition_before(),changed_forms=Set{String}())
         end
         if trigger[2]==6
             general = (trigger[1],trigger[2],"public-role-intervention")
@@ -1137,6 +1157,10 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         push!(checks,settled)
     end
+    endpoint_edits = if !isnothing(pattern)
+        pattern.event==event && pattern.before==before_ref || error("Endpoint evidence changed its public source")
+        receipt_endpoint_edits(pattern)
+    end
     for phase in 0:(length(next.frames)>1 ? length(next.frames) : 0)
         phase == 0 && !changed && continue
         if phase > 0
@@ -1144,8 +1168,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             frame == left && continue
         end
         target = stage_view(phase)
+        edits = isnothing(endpoint_edits) ? nothing : endpoint_edits[phase==0 ? length(endpoint_edits) : phase]
         queue_supports!(memory,before,target,trigger,phase,binding.origin,event,before_ref,context;
-            residuals=iszero(phase) ? residuals : (),condition_before=condition_before())
+            residuals=iszero(phase) ? residuals : (),condition_before=condition_before(),edits)
         push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
         for example in endpoint_examples(before,target,binding.origin)
             key = example.rule isa EdgeExpression ? numeric_endpoint_key(trigger,phase,example.rule,()) :

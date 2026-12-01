@@ -426,13 +426,21 @@ mutable struct SupportFrontier
     position::BigInt
 end
 
-function support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=nothing,reopening=false,residuals=())
+function support_frontiers(before,after,trigger,phase,origin,event,previous,context;
+        language=nothing,reopening=false,residuals=(),edits=nothing)
     changes = Dict{Tuple{Int,Int},Vector{Pixel}}()
-    for j in CartesianIndices(before.frame)
-        checkbounds(Bool,after.frame,j) || continue
-        l,r = Int(before.frame[j]),Int(after.frame[j])
-        l==r && continue
-        push!(get!(Vector{Pixel},changes,(l,r)),(j[2]-1,j[1]-1))
+    if isnothing(edits)
+        for j in CartesianIndices(before.frame)
+            checkbounds(Bool,after.frame,j) || continue
+            l,r = Int(before.frame[j]),Int(after.frame[j])
+            l==r && continue
+            push!(get!(Vector{Pixel},changes,(l,r)),(j[2]-1,j[1]-1))
+        end
+    else
+        for i in 1:4:length(edits)
+            x,y,l,r = (Int(edits[j]) for j in i:i+3)
+            push!(get!(Vector{Pixel},changes,(l,r)),(x,y))
+        end
     end
     result = SupportFrontier[]
     populations = Dict{Int,Int}()

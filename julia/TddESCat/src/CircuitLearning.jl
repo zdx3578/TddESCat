@@ -1066,7 +1066,21 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     return (;prediction...,digest=response_digest(prediction))
 end
 
-function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=())
+function frozen_outcome_mass(worker,store,job,p,member,encoded,event)
+    worker.pin==job["worker_pin"] && worker.config_digest==job["config_digest"] ||
+        error("Event-mass worker differs from the frozen member")
+    fit = circuit_blob(store,member["artifact"])
+    posterior = circuit_blob(store,member["posterior"])
+    evidence = [Any[p["conditions"]...;fill(nothing,length(job["schema"])-length(p["conditions"]))]]
+    payload = (;artifact=fit["artifact"],target=Int.(job["targets"]).-1,evidence,
+        outcome_evidence=[encoded],random_evidence=[p["random"]],posterior,
+        contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
+    result = compute_request!(worker,p["scope"],"query_circuit",payload;evidence_cutoff=event)
+    return compute_has_value(result) ? only(result.value["rows"]) :
+        Dict("status"=>"unknown","reason"=>result.execution_status)
+end
+
+function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing)
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
@@ -1109,6 +1123,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     measured = frozen_response_features(id,declarations,checks)
     actual = [t["kind"]=="response" ? response_class(row) : get(measured.post,t["id"],nothing) for t in p["targets"]]
     outside = any(!isnothing(value) && value ∉ t["domain"] for (value,t) in zip(actual,p["targets"]))
+    partial = !outside && any(isnothing,actual) && any(!isnothing,actual)
+    encoded = partial ? [isnothing(value) ? nothing : findfirst(==(value),t["domain"])-1
+        for (value,t) in zip(actual,p["targets"])] : nothing
     sizes = [length(t["domain"]) for t in p["targets"]]
     matches = Int[]
     for k in 0:prod(sizes)-1
@@ -1123,6 +1140,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     outcomes = NamedTuple[]
     for m in p["members"]
         f=m["forecast"]
+        direct = nothing
         status,logp = if f["status"]=="revoked_in_scope"
             ("already_revoked",nothing)
         elseif outside || f["status"]=="out_of_domain"
@@ -1139,12 +1157,31 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
                 ("scored",circuit_logsumexp(Float64[f["log_probabilities"][i] for i in admitted]))
             end
         end
-        push!(outcomes,(id=m["id"],status,log_probability=logp,reason=get(f,"reason",nothing)))
+        if partial && !isnothing(worker) && status in ("scored","structural_conflict") &&
+                (isnothing(m["weight"]) || m["weight"]>0)
+            member = publication["members"][m["id"]]
+            direct = frozen_outcome_mass(worker,store,job,p,member,encoded,id)
+            if direct["status"]=="supported"
+                isapprox(direct["log_evidence"],f["log_evidence"];atol=1e-8,rtol=1e-8) ||
+                    error("Frozen random evidence weighting changed during event scoring")
+                (status=="scored") == direct["event_supported"] ||
+                    error("Direct event mass and frozen forecast disagree on structural support")
+                if status=="scored"
+                    direct_logp = direct["event_log_probability"]
+                    isfinite(direct_logp) && isapprox(direct_logp,logp;atol=2e-5,rtol=1e-6) ||
+                        error("Direct event mass and frozen forecast disagree on conditional mass")
+                    logp = direct_logp
+                end
+            end
+        end
+        push!(outcomes,(id=m["id"],status,log_probability=logp,reason=get(f,"reason",nothing),direct))
     end
     active=[(m,o) for (m,o) in zip(p["members"],outcomes) if isnothing(m["weight"]) || m["weight"]>0]
     closed=!isempty(active) && all(pair->!isnothing(first(pair)["weight"]) && last(pair).status in ("scored","structural_conflict"),active)
     scores=[get(m,"log_weight",log(m["weight"]))+o.log_probability for (m,o) in active if o.status=="scored" && !isnothing(m["weight"])]
     mixture=closed ? circuit_logsumexp(scores) : nothing
+    mass_status = !closed ? "unresolved" : isempty(scores) ? "structural_zero" :
+        iszero(exp(mixture)) ? "numeric_underflow" : "supported"
     baseline_probability=sum(p["baseline"][matches])
     accuracy=if closed && length(matches)==1
         full=[sum(m["weight"]*m["forecast"]["probabilities"][k] for (m,_) in active) for k in eachindex(p["baseline"])]
@@ -1155,7 +1192,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     end
     row=(;format="circuit-feedback/v3",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
-        actual,members=outcomes,log_probability=mixture,accuracy,baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
+        actual,members=outcomes,log_probability=mixture,mass_status,accuracy,
+        baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
     ref = store_response_record(store,"circuit-feedback",row)

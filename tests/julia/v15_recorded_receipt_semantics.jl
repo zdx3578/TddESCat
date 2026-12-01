@@ -16,6 +16,12 @@ function record_source_semantics(output,paths,limit)
                     if !isnothing(prior) && entry.observation.action["id"]!=0
                         effects = T.observed_effects(prior,entry;before_regions=prior_regions,after_regions=view)
                         @test effects.pattern === view.pattern
+                        before = last(prior.observation.frames)
+                        for (edits,after) in zip(T.receipt_endpoint_edits(view.pattern),entry.observation.frames)
+                            isnothing(edits) && continue
+                            endpoint = T.receipt_window(before,after,:aligned)
+                            @test edits == endpoint.edits
+                        end
                     end
                     consumed = @timed T.consume_receipt_pattern(view.pattern,prior,entry)
                     @test consumed.value.event == entry.event["event_id"]

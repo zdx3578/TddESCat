@@ -225,6 +225,52 @@ function receipt_pattern(previous,entry)
         isnothing(prior) ? nothing : receipt_public_reads(prior),receipt_public_reads(current))
 end
 
+"""Compose adjacent screen edits at each phase with the original pre-action read."""
+function receipt_endpoint_edits(pattern::ReceiptPattern)
+    if length(pattern.windows)==1
+        window = only(pattern.windows)
+        return [window.alignment==:aligned ? window.edits : nothing]
+    end
+    composed = Union{Nothing,Vector{UInt8}}[]
+    current = Dict{Tuple{UInt8,UInt8},Tuple{UInt8,UInt8}}()
+    aligned = true
+    for (phase,window) in enumerate(pattern.windows)
+        aligned &= window.alignment==:aligned
+        if !aligned
+            push!(composed,nothing)
+            continue
+        end
+        edits = window.edits
+        if phase>1 && isempty(edits)
+            push!(composed,last(composed))
+            continue
+        end
+        for i in 1:4:length(edits)
+            point = (edits[i],edits[i+1])
+            old,new = edits[i+2],edits[i+3]
+            original,previous = get(current,point,(old,old))
+            previous==old || error("Screen composition reads a different intermediate phase")
+            if original==new
+                delete!(current,point)
+            else
+                current[point] = (original,new)
+            end
+        end
+        if phase==1
+            push!(composed,edits)
+            continue
+        end
+        data = UInt8[]
+        sizehint!(data,4*length(current))
+        for (x,y) in sort!(collect(keys(current)))
+            old,new = current[(x,y)]
+            push!(data,x,y,old,new)
+        end
+        push!(composed,data)
+    end
+    return composed
+end
+
 function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     entry.event["completion"] == "confirmed" || error("Only confirmed receipts can publish regions")
     frames = entry.observation.frames

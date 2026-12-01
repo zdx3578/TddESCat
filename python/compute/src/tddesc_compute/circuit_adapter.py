@@ -349,13 +349,18 @@ def train(payload):
     }
 
 
-def conditional(model, evidence, target):
-    row = list(checked_row(evidence, model.dimensions))
+def conditional_columns(row, target):
     targets = [target] if type(target) is int else target
     if not isinstance(targets, list) or not targets or any(
         type(i) is not int or not 0 <= i < len(row) or row[i] is not None for i in targets
     ) or len(set(targets)) != len(targets):
         raise ValueError("Conditional targets must be distinct unbound columns")
+    return targets
+
+
+def conditional(model, evidence, target):
+    row = list(checked_row(evidence, model.dimensions))
+    targets = conditional_columns(row, target)
     with torch.no_grad():
         if not supported_assignment(model.structure, row):
             return {"status": "out_of_domain", "reason": "structurally_unsupported_input"}
@@ -392,6 +397,43 @@ def conditional(model, evidence, target):
         }
 
 
+def conditional_event(model, evidence, target, observed):
+    """Reduce an observed conjunction without enumerating the target carrier."""
+    row = list(checked_row(evidence, model.dimensions))
+    columns = conditional_columns(row, target)
+    if not isinstance(observed, list) or len(observed)!=len(columns):
+        raise ValueError("Observed event must follow the declared target order")
+    joint = row.copy()
+    for i, value in zip(columns,observed,strict=True):
+        joint[i] = value
+    joint = list(checked_row(joint,model.dimensions))
+    if not supported_assignment(model.structure,row):
+        return {"status":"out_of_domain","reason":"structurally_unsupported_input"}
+    admitted = supported_assignment(model.structure,joint)
+    with torch.no_grad():
+        denominator = float(model.log_mass([row])[0])
+        if not math.isfinite(denominator):
+            return {"status":"unknown","reason":"nonfinite_input_log_mass"}
+        value = None
+        if admitted:
+            log_ratio = float(model.log_mass([joint])[0])-denominator
+            if not math.isfinite(log_ratio) or log_ratio>math.log1p(2e-5):
+                return {"status":"unknown","reason":"invalid_conditioned_event_mass"}
+            value = min(0.0,log_ratio)
+    return {"status":"supported","probabilities":[math.exp(value) if admitted else 0.0],
+            "log_probabilities":[value],"structural_support":[admitted]}
+
+
+def event_probability(forecast):
+    if forecast["status"]!="supported":
+        return forecast
+    return {**{k:v for k,v in forecast.items() if k not in (
+                "probabilities","log_probabilities","structural_support","parameter_information")},
+            "event_probability":forecast["probabilities"][0],
+            "event_log_probability":forecast["log_probabilities"][0],
+            "event_supported":forecast["structural_support"][0]}
+
+
 @lru_cache(maxsize=8)
 def restored_model(encoded):
     return Mixture.restore(json.loads(encoded))
@@ -417,9 +459,10 @@ def query_model(payload):
     target = payload["target"]
     evidence = payload["evidence"]
     random = payload.get("random_evidence", [[] for _ in evidence])
+    events = payload.get("outcome_evidence",[None for _ in evidence])
     result=[]
-    for row, columns in zip(evidence,random,strict=True):
-        forecast=conditional(model,row,target)
+    for row, columns, observed in zip(evidence,random,events,strict=True):
+        forecast=conditional(model,row,target) if observed is None else conditional_event(model,row,target,observed)
         if forecast["status"]=="out_of_domain" and columns:
             fixed=[None if i in columns else value for i,value in enumerate(row)]
             if supported_assignment(model.structure,fixed):
@@ -430,5 +473,5 @@ def query_model(payload):
                 forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
             else:
                 forecast["log_evidence"]=weight
-        result.append(forecast)
+        result.append(forecast if observed is None else event_probability(forecast))
     return {"status":"supported","rows":result}

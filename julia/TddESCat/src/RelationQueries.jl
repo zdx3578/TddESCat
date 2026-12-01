@@ -676,10 +676,9 @@ function receipt_pixel_query(pattern::ReceiptPattern,index,prior,entry,x,y)
     # extent of this particular atom. The pattern owns the complete rectangle.
     name *= "-$x-$y"
     observe_relation!(evaluation,name,columns,rows;event_reads=keys(sequence),domain_complete=true)
-    signature = Dict{String,Any}("schema_version"=>3,"sorts"=>Any[],"operators"=>Any[])
-    atom = relation_atom!(signature,name,columns;phase)
-    table = evaluate_relation(atom.term,evaluation,signature;
-        slots=[phase=="transition" ? "ReceiptTransition" : "SceneAfter"])
+    # The exact point atom is already typed and phase-bound. Its range read
+    # does not need expression decoding or a per-pixel signature.
+    table = read_relation_range!(evaluation,name,ntuple(_->nothing,length(columns)))
     row = only(keys(table.rows))
     return (;row,read=only(values(evaluation.reads)),sources=sort!(collect(keys(sequence))))
 end

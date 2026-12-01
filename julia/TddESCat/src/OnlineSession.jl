@@ -1830,7 +1830,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     circuit_feedback = relation_tasks && haskey(decision_record,"circuit_prediction") ?
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
-            event,declarations=get(item,:forecasts,()),checks=query_checks) : nothing
+            event,declarations=get(item,:forecasts,()),checks=query_checks,worker=get(backends,"circuit_python",nothing)) : nothing
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
     if relation_tasks && haskey(backends,"circuit_python")
