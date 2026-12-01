@@ -907,9 +907,214 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
             if i+1==len(q["steps"]):
                 status="matched" if matched else "mismatched"
         insist(status==r["status"],"Prospective multi-step test verdict differs from its original receipts")
-        actual.append({"model":t["model_ref"],"test":t["column"],"witness":t["source"],"selection":q["source"]["selection"],
+        actual.append({"ticket":t["id"],"model":t["model_ref"],"test":t["column"],"witness":t["source"],"selection":q["source"]["selection"],
                        "events":window,"status":status,"qualification":decision["provenance"]})
     return actual
+
+
+def checked_prospective_protocol(public, ledger, blob, values, protocol, snapshot):
+    test = blob(protocol["model_ref"])
+    original = test["spectral"]["tests"][protocol["column"]]
+    encoding = test["spectral"].get("output_scope_digest")
+    if encoding is None and "scopes" in test:
+        encoding = digest(test["scopes"])
+    trace = protocol["steps"]
+    inspected = {s["event"] for ep in test["episodes"] for s in ep["steps"]}
+    insist(protocol["format"] == "frozen-history-protocol/v1" and protocol["projection"] == "all_declared_action_prefixes"
+           and protocol["ticket"] == digest({"model_ref":protocol["model_ref"],"column":protocol["column"],"before_ref":protocol["start"]})
+           and protocol["origin"] == test["spectral"]["origin"]
+           and digest(protocol["scopes"]) == encoding
+           and trace == original["steps"] and protocol["source"] == original["source"]["counterexample"] in inspected,
+           "Prospective protocol lost its original test or output definition")
+    start = protocol["start"]
+    history = protocol["history"]
+    prefix = test["spectral"]["prefix_root"]
+    for i, s in enumerate(history):
+        e, _ = ledger[s["event"]]
+        insist(s["input"] == ":".join(map(str,action_key(e["action"]))) and s["event"] not in inspected
+               and s["output"] == historical_output(ledger,s["event"],protocol["scopes"])
+               and (i == 0 or e["before_ref"] == history[i-1]["event"]), "Prospective test changed its initial public history")
+        prefix = digest([prefix,s["input"],s["output"]])
+    insist(prefix == protocol["prefix"] == original["source"]["prefix"]
+           and (history[-1]["event"] == start if history else protocol["origin"] == protocol["context"])
+           and response_context(ledger[start][1]) == protocol["context"]
+           and ledger[start][1]["levels_completed"] == protocol["level"], "Prospective test lost its original starting opportunity")
+    status, reason, before, applied = "continuation", None, start, []
+    feedback = None
+    for i, r in enumerate(protocol["receipts"]):
+        eid = r["event"]
+        event, raw = ledger[eid]
+        insist(status == "continuation" and i < len(trace) and eid not in inspected
+               and event["sequence"] <= ledger[snapshot][0]["sequence"]
+               and r["before"] == event["before_ref"] == before and r["command"] == event["command_ref"],
+               "Prospective test reused or skipped a real receipt")
+        a = ":".join(map(str,action_key(event["action"])))
+        if event["action"]["id"] == 0:
+            selected, output, prediction, boundary = False, None, None, "public_reset"
+            feedback = load(public/"learning/history-protocol-boundaries"/(eid+".json"))
+        else:
+            decision, checks, _, _ = values(eid)
+            p = decision["history_prediction"]
+            dispatch = p.get("prospective_dispatch")
+            arb = decision["task_arbitration"]
+            choice = arb["choice"]
+            selected = (choice["source"] == "relation" and choice["reason"] == "test_history_response"
+                        and choice["question"] in arb["served"] and (choice["subject"][4] or {}).get("history",{}).get("ticket") == protocol["ticket"])
+            exact_tickets = [t for t in p["future_tests"] if t["id"] == protocol["ticket"]]
+            insist(len(exact_tickets) == 1 and exact_tickets[0]["steps"] == trace and exact_tickets[0]["scopes"] == protocol["scopes"]
+                   and exact_tickets[0]["events"] == [r["event"] for r in applied]
+                   and p["provenance"] == "live_decision" and p["command"] == event["command_ref"]
+                   and p["before_ref"] == before and p["action"] == event["action"]
+                   and p["digest"] == digest({k:v for k,v in p.items() if k != "digest"}),
+                   "Prospective test was not frozen for the aligned dispatch")
+            if selected:
+                insist(dispatch and dispatch["ticket"] == protocol["ticket"]
+                       and dispatch["question"] == choice["question"] == protocol["question"],
+                       "Public action was not selected to service the prospective test")
+            if i == 0:
+                insist(selected and dispatch["history"] == history and dispatch["context"] == protocol["context"]
+                       and dispatch["level"] == protocol["level"] and p["digest"] == protocol["prediction"],
+                       "First prospective command did not preregister the opportunity")
+            output, prediction = historical_output(ledger,eid,protocol["scopes"]), p["digest"]
+            boundary = ({"WIN":"win","GAME_OVER":"game_over"}.get(raw["state"]) or
+                        ("level_advance" if raw_class(ledger,eid) == 2 else None))
+            feedback = checks["history_prediction_feedback"]
+        observed = selected and a == trace[i][0] and output is not None
+        insist((a,output,boundary,selected,observed,prediction) ==
+               tuple(r[k] for k in ("input","output","boundary","selected","applied","prediction")),
+               "Prospective alignment changed its parameterized command or output")
+        if observed:
+            applied.append(r)
+        if boundary == "public_reset":
+            status, reason = "terminated", boundary
+        elif not observed:
+            status, reason = "deviated", "not_selected" if a == trace[i][0] else "outside_action_protocol"
+        elif len(applied) == len(trace):
+            status = "completed"
+        elif boundary:
+            status, reason = "terminated", boundary
+        before = eid
+    linked = [r for r in feedback["protocols"] if r["ticket"] == protocol["ticket"]]
+    insist(len(linked) == 1 and blob(linked[0]["ref"]) == protocol and (status, reason) == (protocol["status"], protocol["reason"]),
+           "Prospective corpus did not retain the confirmed protocol version")
+    return applied
+
+
+def check_prospective_history(public, ledger, blob, values, model):
+    import numpy as np
+
+    records = model.get("prospective_tests", [])
+    spec = (model["spectral"] or {}).get("prospective_identification")
+    if not records or spec is None:
+        insist(not spec, "Prospective model has no source tickets")
+        return None
+    corpus = {k:model[k] for k in ("episodes","counterexamples","prospective_tests")}
+    insist(digest(corpus) == model["corpus_digest"], "Frozen history corpus changed its prospective tests")
+    by_ticket = {r["ticket"]:r for r in records}
+    applied = {t:checked_prospective_protocol(public,ledger,blob,values,r,model["snapshot"]) for t,r in by_ticket.items()}
+    owners = defaultdict(set)
+    for ticket, receipts in applied.items():
+        for r in receipts:
+            owners[r["event"]].add(ticket)
+    overlap = {t for group in owners.values() if len(group) > 1 for t in group}
+    insist(len(by_ticket) == len(records) and set(spec["overlapping_tickets"]) == overlap,
+           "Duplicate receipts were treated as independent controlled evidence")
+    scopes = defaultdict(list)
+    for r in records:
+        scopes[digest({k:r[k] for k in ("origin","scopes","projection")})].append(r)
+    insist({b["scope"] for b in spec["blocks"]} == set(scopes), "Prospective research lost a declared scope")
+    qualified = []
+    for block in spec["blocks"]:
+        ordered = sorted(scopes[block["scope"]],key=lambda r: (ledger[r["receipts"][0]["event"]][0]["sequence"],r["ticket"]))
+        cut = max(1,len(ordered)*4//5)
+        train, later = ordered[:cut], ordered[cut:]
+        insist([r["ticket"] for r in train] == block["training_tickets"] and [r["ticket"] for r in later] == block["validation_tickets"],
+               "Prospective holdout is not a later frozen opportunity")
+
+        def cell(prefix, query):
+            word, expected = tuple(zip(*query))
+            seen, missing = [], []
+            for r in train:
+                if r["prefix"] != prefix or tuple(a for a,_ in r["steps"][:len(word)]) != word:
+                    continue
+                ticket = r["ticket"]
+                receipts = applied[ticket][:len(word)]
+                row = {"ticket":ticket,"events":[s["event"] for s in receipts]}
+                if ticket in overlap or len(receipts) != len(word):
+                    missing.append({**row,"reason":"overlapping_receipts" if ticket in overlap else r["reason"] or r["status"]})
+                else:
+                    seen.append({**row,"matches":tuple(s["output"] for s in receipts) == expected})
+            matched = sum(s["matches"] for s in seen)
+            return {"opportunities":len(seen)+len(missing),"observed":seen,"missing":missing,"matched":matched,
+                    "probability":matched/len(seen) if seen and not missing else None}
+
+        words = {tuple(a for a,_ in q) for q in block["tests"]}
+        insist({r["prefix"] for r in train} == {r["prefix"] for r in block["matrix"]}
+               and len(block["matrix"]) == len({r["prefix"] for r in train}), "Lost a measured starting history")
+        for row in block["matrix"]:
+            written = {x["column"] for x in row["cells"]}
+            actual = {i for i,q in enumerate(block["tests"]) if cell(row["prefix"],q)["opportunities"]}
+            insist(written == actual and len(written) == len(row["cells"]), "Prospective matrix shifted or omitted an opportunity")
+            for c in row["cells"]:
+                insist({k:v for k,v in c.items() if k != "column"} == cell(row["prefix"],block["tests"][c["column"]]),
+                       "Prospective matrix counts differ from the actual preregistered command prefixes")
+        for q in block["queries"]:
+            if q["status"] != "qualified":
+                insist("operators" not in q and "probability" not in q,"Published an unresolved controlled query")
+                continue
+            starts = [r for r in later if r["prefix"] == q["prefix"] and r["steps"] == q["steps"]]
+            train_events = {s["event"] for r in train for s in r["receipts"]}
+            later_events = {s["event"] for r in starts for s in r["receipts"]}
+            insist(starts and q["later_tickets"] == [r["ticket"] for r in starts] and not q["blocked_later_tickets"]
+                   and train_events.isdisjoint(later_events)
+                   and max(ledger[e][0]["sequence"] for e in train_events) < min(ledger[e][0]["sequence"] for e in later_events)
+                   and all(r["status"] == "completed" and r["ticket"] not in overlap for r in starts),
+                   "Controlled query has no independent later use of its original protocol")
+            insist(tuple(a for a,_ in q["steps"]) in words
+                   and any(r["prefix"] == q["prefix"] and r["steps"] == q["steps"] for r in train)
+                   and cell(q["prefix"],q["steps"])["probability"] is not None, "Qualified a missing controlled response")
+            fit = q["fit"]
+            hankel = np.array([[1.0,*[cell(h,t)["probability"] for t in q["basis"]]] for h in q["basis_prefixes"]])
+            vectors = np.array(fit["observation_basis"])
+            coordinates = hankel @ vectors.T
+            index = q["basis_prefixes"].index(q["prefix"])
+            insist(np.linalg.matrix_rank(hankel) == fit["rank"] and np.allclose(coordinates[index],q["state"])
+                   and np.allclose(vectors[:,0],q["termination"]),"Controlled state has a different measured rank or normalization")
+            ops = {tuple(d["test"]):np.array(d["matrix"]) for d in q["operators"]}
+            expected_shifts = {(h,pair) for h in q["basis_prefixes"] for pair in ops}
+            insist({(r["prefix"],tuple(r["symbol"])) for r in q["shifted_cells"]} == expected_shifts
+                   and len(q["shifted_cells"]) == len(expected_shifts), "Lost a registered controlled shift")
+            for row in q["shifted_cells"]:
+                h, pair = row["prefix"], row["symbol"]
+                expected = [cell(h,[pair]),*[cell(h,[pair,*t]) for t in q["basis"]]]
+                insist(row["cells"] == expected, "Controlled shift was inferred from an unregistered action window")
+                measured = [x["probability"] for x in expected]
+                if all(v is not None for v in measured):
+                    state = coordinates[q["basis_prefixes"].index(h)]
+                    insist(np.allclose(state@ops[tuple(pair)]@vectors,measured,atol=1e-8,rtol=1e-8),
+                           "Controlled shift is outside the recorded closed test space")
+
+            def mass(trace):
+                state, weight = np.array(q["state"]), 1.0
+                for action, output in trace:
+                    distribution = {o:float(state@op@q["termination"]) for (a,o),op in ops.items() if a == action}
+                    insist(output in distribution and np.isclose(sum(distribution.values()),1,atol=1e-8,rtol=0)
+                           and all(-1e-8 <= v <= 1+1e-8 for v in distribution.values()), "Invalid controlled conditional distribution")
+                    p = distribution[output]
+                    if p <= 0:
+                        return 0.0
+                    weight *= min(1.0,p)
+                    state = state@ops[action,output]/p
+                return weight
+
+            later_mass = [mass([(r["input"],r["output"]) for r in applied[t["ticket"]]]) for t in starts]
+            insist(all(p > 0 for p in later_mass) and np.isclose(-np.log(later_mass).mean(),q["heldout_log_loss"],atol=1e-8,rtol=0)
+                   and np.isclose(mass(q["steps"]),q["probability"],atol=1e-8,rtol=0)
+                   and np.isclose(cell(q["prefix"],q["steps"])["probability"],q["probability"],atol=1e-8,rtol=0),
+                   "Controlled query score differs from the measured and later responses")
+            qualified.append({"scope":block["scope"],"prefix":q["prefix"],"steps":q["steps"],
+                              "later_tickets":q["later_tickets"],"later_events":sorted(later_events),"rank":fit["rank"]})
+    return {"tickets":len(records),"overlapping":sorted(overlap),"qualified_queries":qualified}
 
 
 def history_checks(public, ledger, blob, values):
@@ -942,8 +1147,10 @@ def history_checks(public, ledger, blob, values):
                     insist(edge and edge["output"]==s["output"], "Learned Mealy transition disagrees with its source")
                     state=edge["state"]
         result = history_matrix(model)
+        controlled = check_prospective_history(public,ledger,blob,values,model)
         artifacts[model["snapshot"]]={"source_cells":exact,"states":len(model["model"]["edges"]) if model["model"] else 0,
-            "events":[s["event"] for s in steps],"matrix":result,"counterexamples":model["counterexamples"]}
+            "events":[s["event"] for s in steps],"matrix":result,"prospective_identification":controlled,
+            "counterexamples":model["counterexamples"]}
     for eid,(e,raw) in ledger.items():
         if not e["action"]["id"]:
             continue
@@ -1324,12 +1531,11 @@ def observe(public):
     joint=any(r["member"] in evaluated and max(r["single"])<1e-12 and r["joint"]>1e-8 for r in interactions)
     rare=any(r["member"] in evaluated and r["min_count"]<r["max_count"] for r in interactions)
     consumed_families={j["member_families"][m] for j in jobs for r in live if j["id"]==r["model"] for m in r["verified"]}
-    validated_histories={cut for cut,h in histories.items() if h["source_cells"] and (x:=h["matrix"])
-                         and x["status"]=="validated_observed_tests" and x["independent"] and x["multi_step"]
-                         and x["rank"] and x["checked_shifts"]}
+    qualified_later_tickets={ticket for h in histories.values() if h["source_cells"] and (x:=h["prospective_identification"])
+                             for q in x["qualified_queries"] for ticket in q["later_tickets"]}
     refined_future=any(t["qualification"]=="live_decision" and t["status"] in ("matched","mismatched")
                        and t["selection"]=="frozen_history_conflict" and t["witness"] in history_refuted
-                       and blob(t["model"])["snapshot"] in validated_histories for t in future_tests)
+                       and t["ticket"] in qualified_later_tickets for t in future_tests)
     identified=any(r["event"] in choices and r["posterior"] and any(j["id"]==r["model"] and "public_history" in j["variables"] for j in jobs) for r in live)
     return {
         "P28":(bool(joint and independent and rare),posterior_evidence),

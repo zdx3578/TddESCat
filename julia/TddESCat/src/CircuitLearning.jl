@@ -7,9 +7,10 @@ mutable struct HistoryLearning
     pending::Any
     counterexamples::Set{String}
     future_tests::Dict{String,Any}
+    protocols::Dict{String,Any}
 end
 
-HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict())
+HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict(),Dict())
 
 response_digest(value) = compute_digest(parse_json(JSON.json(value)))
 
@@ -70,7 +71,7 @@ function history_step(agenda,index;scope=history_scope(agenda,agenda.samples[ind
     return (input=history_action(row.effects.action),output,event=relation_ref(row))
 end
 
-function response_history_task(agenda,level;counterexamples=())
+function response_history_task(agenda,level;counterexamples=(),protocols=Dict())
     starts = Dict{Tuple{Int,Int},Vector{NamedTuple}}()
     origins = Dict{Tuple{Int,Int},String}()
     for (index,row) in enumerate(agenda.samples)
@@ -86,9 +87,12 @@ function response_history_task(agenda,level;counterexamples=())
     scope = origins[active]
     episodes = [(;origin=scope,steps=starts[key]) for key in sort!(collect(keys(starts)))
         if origins[key] == scope]
-    length(episodes) >= 2 || return nothing
     refs = Set(s.event for ep in episodes for s in ep.steps)
-    return (;episodes,counterexamples=sort!([e for e in counterexamples if e in refs]))
+    prospective_tests = sort!([x.record for x in values(protocols) if x.record["level"]==level &&
+        x.record["origin"]==scope && first(x.record["receipts"])["event"] in refs];by=x->x["ticket"])
+    length(episodes)>=2 || !isempty(prospective_tests) || return nothing
+    corpus=(;episodes,counterexamples=sort!([e for e in counterexamples if e in refs]))
+    return isempty(prospective_tests) ? corpus : (;corpus...,prospective_tests)
 end
 
 function invalidate_response_scores!(memory)
@@ -1346,7 +1350,21 @@ function checked_future_test(ticket,record,constructed)
         error("Future test lost its frozen source, scope or continuation")
 end
 
-function freeze_history_prediction(memory,agenda,context,action,before_ref,command;provenance="live_decision")
+function history_dispatch_ticket(arbitration)
+    p=response_field(arbitration,:choice)
+    question=response_field(p,:question)
+    string(response_field(p,:source))=="relation" && response_field(p,:reason)=="test_history_response" &&
+        question in response_field(arbitration,:served) || return nothing
+    subject=response_field(p,:subject,())
+    length(subject)>=5 || return nothing
+    obligation=something(subject[5],(;))
+    target=response_field(obligation,:history,nothing)
+    t=isnothing(target) ? nothing : response_field(target,:ticket,nothing)
+    return isnothing(t) ? nothing : (;ticket=t,question)
+end
+
+function freeze_history_prediction(memory,agenda,context,action,before_ref,command;
+        provenance="live_decision",selected_ticket=nothing)
     fit=memory.history
     isnothing(memory.history_ref) && isnothing(memory.spectral_ref) && isempty(fit.future_tests) && return nothing
     prefix=recorded_history_prefix(agenda,context)
@@ -1366,12 +1384,115 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
     spectral=spectral_history_state(memory.spectral,prefix;scopes)
     distribution=isnothing(spectral) || spectral.kind!="observed_predictive_state" ? nothing : get(spectral.edges,symbol,nothing)
     tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
-    isnothing(point) && isnothing(distribution) && isempty(tests) && return nothing
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
+    if !isnothing(selected_ticket)
+        provenance=="live_decision" && any(t->response_field(t,:id)==selected_ticket.ticket &&
+            response_field(t,:next_before)==before_ref &&
+            response_field(t,:steps)[length(response_field(t,:events))+1][1]==symbol,tests) ||
+            error("Selected history question has no matching prospective dispatch")
+    end
+    isnothing(point) && isnothing(distribution) && isempty(tests) && return nothing
     body=(;format="history-prediction/v3",command,before_ref,action,origin=prefix.origin,model_ref=isnothing(point) ? nothing : memory.history_ref,
         spectral_ref=isnothing(distribution) ? nothing : memory.spectral_ref,point,distribution,scopes,reads=[s.event for s in prefix.steps],provenance)
     isempty(tests) || (body=merge(body,(future_tests=tests,)))
+    isnothing(selected_ticket) || (body=merge(body,(prospective_dispatch=(;selected_ticket...,
+        context,level=memory.level,history=prefix.steps),)))
     return (;body...,digest=response_digest(body))
+end
+
+function history_test_output(agenda,index,scopes)
+    frozen=get(scopes,agenda.samples[index].next_context,nothing)
+    scope=isnothing(frozen) ? RelationHistoryScope(1,false) : RelationHistoryScope(frozen["width"],frozen["receipts"])
+    return history_step(agenda,index;scope).output
+end
+
+function history_spectral_record(record)
+    spectral=record["spectral"]
+    scopes=get(record,"scopes",nothing)
+    (isnothing(spectral) || haskey(spectral,"output_scope_digest") || isnothing(scopes)) && return spectral
+    return merge(spectral,Dict("output_scope_digest"=>response_digest(scopes)))
+end
+
+function open_history_protocol(ticket,p,prediction,source)
+    selected=p["prospective_dispatch"]
+    history=selected["history"]
+    p["provenance"]=="live_decision" && selected["ticket"]==ticket["id"] &&
+        ticket["start"]==p["before_ref"] && isempty(ticket["events"]) &&
+        p["reads"]==[s["event"] for s in history] || error("Unknown initial history protocol dispatch")
+    get(history_spectral_record(source),"output_scope_digest",nothing)==response_digest(ticket["scopes"]) ||
+        error("Prospective history dispatch has no matching original output definition")
+    prefix=foldl((h,s)->response_digest([h,s["input"],s["output"]]),history;
+        init=response_digest(["controlled-history-prefix",p["origin"]]))
+    prefix==ticket["prefix"] || error("Prospective dispatch changed its original public history")
+    return Dict{String,Any}("format"=>"frozen-history-protocol/v1","ticket"=>ticket["id"],
+        "model_ref"=>ticket["model_ref"],"column"=>ticket["column"],"source"=>ticket["source"],
+        "start"=>ticket["start"],"prefix"=>prefix,"origin"=>p["origin"],"context"=>selected["context"],
+        "level"=>selected["level"],"history"=>history,"scopes"=>ticket["scopes"],"steps"=>ticket["steps"],
+        "question"=>selected["question"],"projection"=>"all_declared_action_prefixes",
+        "prediction"=>prediction,"receipts"=>[],"status"=>"continuation","reason"=>nothing)
+end
+
+function history_protocol_boundary(row)
+    row.state=="WIN" && return "win"
+    row.state=="GAME_OVER" && return "game_over"
+    row.advanced && return "level_advance"
+    return nothing
+end
+
+function advance_history_protocol(record,event,output,boundary,selected,prediction)
+    receipts=record["receipts"]
+    any(r->r["event"]==event["event_id"],receipts) && return record
+    record["status"]=="continuation" || error("Prospective history protocol is already closed")
+    idx=length(receipts)+1
+    expected=record["steps"][idx][1]
+    before=isempty(receipts) ? record["start"] : last(receipts)["event"]
+    event["before_ref"]==before || error("Prospective history protocol skipped a public receipt")
+    input=history_action(event["action"])
+    selected_here=!isnothing(selected) && selected["ticket"]==record["ticket"]
+    selected_here && selected["question"]!=record["question"] && error("Prospective question changed during service")
+    applied=selected_here && input==expected && !isnothing(output)
+    status,reason = if boundary=="public_reset"
+        "terminated",boundary
+    elseif !applied
+        "deviated",input!=expected ? "outside_action_protocol" : "not_selected"
+    elseif idx==length(record["steps"])
+        "completed",nothing
+    elseif !isnothing(boundary)
+        "terminated",boundary
+    else
+        "continuation",nothing
+    end
+    receipt=Dict("command"=>event["command_ref"],"event"=>event["event_id"],"before"=>before,
+        "input"=>input,"output"=>output,"boundary"=>boundary,"selected"=>selected_here,
+        "applied"=>applied,"prediction"=>prediction)
+    return merge(record,Dict("receipts"=>[receipts;receipt],"status"=>status,"reason"=>reason))
+end
+
+function stage_history_protocol!(updates,store,record,previous)
+    ticket=record["ticket"]
+    ref=!isnothing(previous) && previous.record==record ? previous.ref : save_circuit_blob(store,record)
+    updates[ticket]=(;ref,record)
+    return (;ticket,ref,status=record["status"],reason=record["reason"])
+end
+
+function close_history_protocols_at_reset!(memory,store,event)
+    fit=memory.history
+    boundaries=NamedTuple[]
+    updates=Dict{String,Any}()
+    for (id,saved) in fit.protocols
+        saved.record["status"]=="continuation" || continue
+        record=advance_history_protocol(saved.record,event,nothing,"public_reset",nothing,nothing)
+        push!(boundaries,stage_history_protocol!(updates,store,record,saved))
+    end
+    isempty(boundaries) && return nothing
+    atomic_json(store_path(store,"learning","history-protocol-boundaries",event["event_id"]*".json"),
+        (;event=event["event_id"],protocols=boundaries))
+    merge!(fit.protocols,updates)
+    fit.needed=true
+    for id in keys(updates)
+        delete!(fit.future_tests,id)
+    end
+    return nothing
 end
 
 function settle_history_prediction!(memory,store,prediction,agenda;event)
@@ -1391,9 +1512,7 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     index=length(agenda.samples)
     row=agenda.samples[index]
     relation_ref(row)==id && row.effects.before_id==p["before_ref"] || error("Unknown history receipt")
-    frozen=get(p["scopes"],row.next_context,nothing)
-    scope=isnothing(frozen) ? RelationHistoryScope(1,false) : RelationHistoryScope(frozen["width"],frozen["receipts"])
-    measured=history_step(agenda,index;scope).output
+    measured=history_test_output(agenda,index,p["scopes"])
     point=p["point"]
     verdict=isnothing(point) ? "unknown" : point["output"]==measured ? "supported" : "refuted"
     dist=p["distribution"]
@@ -1401,6 +1520,9 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     tested=NamedTuple[]
     continuing=Dict{String,Any}()
     models=Dict{String,Any}()
+    prospective=NamedTuple[]
+    protocol_updates=Dict{String,Any}()
+    selected=get(p,"prospective_dispatch",nothing)
     for t in get(p,"future_tests",())
         record,constructed=get!(models,t["model_ref"]) do
             record=circuit_blob(store,t["model_ref"])
@@ -1410,13 +1532,10 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         id in constructed && error("Future test would reuse an event inspected by the frozen model")
         idx=length(t["events"])+1
         steps=t["steps"]
+        output=history_test_output(agenda,index,t["scopes"])
         status = if t["next_before"]!=p["before_ref"] || steps[idx][1]!=history_action(p["action"])
             :outside_action_protocol
         else
-            definition=get(t["scopes"],row.next_context,nothing)
-            frozen_scope=isnothing(definition) ? RelationHistoryScope(1,false) :
-                RelationHistoryScope(definition["width"],definition["receipts"])
-            output=history_step(agenda,index;scope=frozen_scope).output
             matches=t["matches"] && output==steps[idx][2]
             if idx<length(steps)
                 continuing[t["id"]]=merge(t,Dict("events"=>[t["events"];id],"matches"=>matches,"next_before"=>id))
@@ -1427,10 +1546,19 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         end
         push!(tested,(;ticket=t["id"],model_ref=t["model_ref"],column=t["column"],source=t["source"],
             start=t["start"],prefix=t["prefix"],events=[t["events"];id],status=string(status)))
+        saved=get(memory.history.protocols,t["id"],nothing)
+        starts=isnothing(saved) && !isnothing(selected) && selected["ticket"]==t["id"] && isempty(t["events"])
+        if starts || !isnothing(saved)
+            original=starts ? open_history_protocol(t,p,checksum,record) : saved.record
+            protocol=advance_history_protocol(original,event,output,history_protocol_boundary(row),selected,checksum)
+            push!(prospective,stage_history_protocol!(protocol_updates,store,protocol,saved))
+            protocol["status"]=="continuation" || delete!(continuing,t["id"])
+        end
     end
     feedback=(;format="history-feedback/v3",snapshot=id,model_ref=p["model_ref"],spectral_ref=p["spectral_ref"],prediction=checksum,verdict,
         actual=measured,log_probability=!isnothing(weight) && weight>0 ? log(weight) : nothing,provenance=p["provenance"])
     isempty(tested) || (feedback=merge(feedback,(future_tests=tested,)))
+    isempty(prospective) || (feedback=merge(feedback,(protocols=prospective,)))
     spectral_status=isnothing(dist) ? nothing : isnothing(weight) ? "outside_observed_outputs" : weight==0 ? "zero_observed_mass" : "scored"
     isnothing(spectral_status) || (feedback=merge(feedback,(;spectral_status)))
     path=store_path(store,"learning","history-feedback",id*".json")
@@ -1438,6 +1566,10 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         read_json(path)==parse_json(JSON.json(feedback)) || error("Conflicting history feedback for a single event")
     else
         store_response_record(store,"history-feedback",feedback)
+    end
+    if !isempty(protocol_updates)
+        merge!(memory.history.protocols,protocol_updates)
+        memory.history.needed=true
     end
     if !isempty(tested)
         for r in tested
@@ -1459,7 +1591,7 @@ function request_history_model!(memory,worker,agenda,snapshot,batch;priority=fal
     n > fit.submitted && (priority || n-fit.submitted >= batch) || return
     fit.submitted = n
     level = memory.level
-    corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples)
+    corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples,protocols=fit.protocols)
     isnothing(corpus) && return
     scopes = Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
     fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),worker.pin,worker.config_digest)
@@ -1470,6 +1602,19 @@ function request_history_model!(memory,worker,agenda,snapshot,batch;priority=fal
     return nothing
 end
 
+function history_protocol_sources_match(frozen,corpus)
+    wanted=response_field(frozen,:prospective_tests,())
+    isempty(wanted) && return true
+    actual=Dict(t["ticket"]=>t for t in response_field(corpus,:prospective_tests,()))
+    return all(get(actual,t["ticket"],nothing)==t for t in wanted)
+end
+
+function history_corpus_digest(record)
+    corpus=(episodes=record["episodes"],counterexamples=record["counterexamples"])
+    haskey(record,"prospective_tests") && (corpus=(;corpus...,prospective_tests=record["prospective_tests"]))
+    return response_digest(corpus)
+end
+
 function collect_history_model!(memory,store,agenda)
     fit = memory.history
     (isnothing(fit.job) || !istaskdone(fit.job)) && return
@@ -1478,10 +1623,11 @@ function collect_history_model!(memory,store,agenda)
     reply = result.response
     learned = compute_has_value(reply) && reply.value["status"] == "learned"
     model = learned ? reply.value : nothing
-    corpus = result.level == memory.level ? response_history_task(agenda,result.level;counterexamples=fit.counterexamples) : nothing
+    corpus = result.level == memory.level ? response_history_task(agenda,result.level;
+        counterexamples=fit.counterexamples,protocols=fit.protocols) : nothing
     frozen_corpus = isnothing(corpus) ? nothing : Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
     same_sources = !isnothing(frozen_corpus) && all(get(frozen_corpus,s.event,nothing)==(ep.origin,s.input,s.output)
-        for ep in result.corpus.episodes for s in ep.steps)
+        for ep in result.corpus.episodes for s in ep.steps) && history_protocol_sources_match(result.corpus,corpus)
     applicable = if learned && same_sources
         reads = sort!([step.event for ep in result.corpus.episodes for step in ep.steps])
         model["read_events"] == reads || error("History learner changed the source evidence")
@@ -1495,6 +1641,7 @@ function collect_history_model!(memory,store,agenda)
         corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,
         scopes=result.scopes,model,applicable,spectral,
         reply.execution_status,reply.semantic_status,reply.detail)
+    hasproperty(result.corpus,:prospective_tests) && (record=(;record...,result.corpus.prospective_tests))
     ref = store_response_record(store,"histories",record)
     reply.execution_status=="completed" && (fit.pending=nothing)
     if applicable
@@ -1567,6 +1714,7 @@ function response_artifact_refs(memory)
     return (;format="response-refs/v3",circuit=memory.circuit_ref,history=memory.history_ref,spectral=memory.spectral_ref,
         schema=response_digest(memory.schema),frontier=string(memory.frontier),level=memory.level,checkpoint=memory.checkpoint_ref,
         history_counterexamples=sort!(collect(memory.history.counterexamples)),history_future_tests=copy(memory.history.future_tests),
+        history_protocols=Dict(ticket=>saved.ref for (ticket,saved) in memory.history.protocols),
         evaluation_refs=copy(memory.evaluation_refs),unfinished=copy(memory.unfinished),submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
 end
 
@@ -1596,6 +1744,67 @@ function recover_response_observations!(memory,store,agenda)
     end
 end
 
+function restore_history_protocols!(fit,store,agenda,refs)
+    frozen=response_field(refs,:history_protocols,Dict())
+    isempty(frozen) && return nothing
+    indices=Dict(relation_ref(r)=>i for (i,r) in enumerate(agenda.samples))
+    for (ticket,ref) in frozen
+        record=circuit_blob(store,ref)
+        record["format"]=="frozen-history-protocol/v1" && ticket==record["ticket"] &&
+            !isempty(record["receipts"]) || error("Invalid saved history protocol")
+        model=circuit_blob(store,record["model_ref"])
+        inspected=Set(s["event"] for ep in model["episodes"] for s in ep["steps"])
+        rebuilt=nothing
+        for r in record["receipts"]
+            event=read_json(store_path(store,"events",r["event"]*".json"))
+            event["event_id"]==r["event"] && event["completion"]=="confirmed" && r["event"] ∉ inspected ||
+                error("Prospective history protocol lost an independent receipt")
+            if event["action"]["id"]==0
+                isnothing(rebuilt) && error("A reset cannot originate a prospective history protocol")
+                rebuilt=advance_history_protocol(rebuilt,event,nothing,"public_reset",nothing,nothing)
+                continue
+            end
+            decision=read_json(store_path(store,"decisions",event["command_ref"]*".json"))
+            p=copy(decision["history_prediction"])
+            checksum=pop!(p,"digest")
+            response_digest(p)==checksum && p["command"]==event["command_ref"] &&
+                p["before_ref"]==event["before_ref"] && p["action"]==event["action"] ||
+                error("Prospective history protocol lost its frozen command")
+            selected=get(p,"prospective_dispatch",nothing)
+            premise=history_dispatch_ticket(decision["task_arbitration"])
+            if !isnothing(selected)
+                !isnothing(premise) && premise.ticket==selected["ticket"] && premise.question==selected["question"] ||
+                    error("Prospective history protocol was not selected at dispatch")
+            end
+            index=indices[r["event"]]
+            row=agenda.samples[index]
+            t=only(t for t in p["future_tests"] if t["id"]==ticket)
+            checked_future_test(t,model,inspected)
+            events=isnothing(rebuilt) ? [] : [x["event"] for x in rebuilt["receipts"] if x["applied"]]
+            t["events"]==events || error("History protocol resume lost the confirmed sequence")
+            if isnothing(rebuilt)
+                rebuilt=open_history_protocol(t,p,checksum,model)
+                prefix=rebuilt["history"]
+                row.context==rebuilt["context"] && row.level==rebuilt["level"] &&
+                    (isempty(prefix) ? row.context==rebuilt["origin"] : last(prefix)["event"]==record["start"]) ||
+                    error("History protocol start changed its context or level")
+                for s in prefix
+                    pos=indices[s["event"]]
+                    pos<index && s["event"] ∉ inspected &&
+                        history_action(agenda.samples[pos].effects.action)==s["input"] &&
+                        history_test_output(agenda,pos,rebuilt["scopes"])==s["output"] ||
+                        error("History protocol did not retain its original start history")
+                end
+            end
+            output=history_test_output(agenda,index,rebuilt["scopes"])
+            rebuilt=advance_history_protocol(rebuilt,event,output,history_protocol_boundary(row),selected,checksum)
+        end
+        rebuilt==record || error("Saved history protocol differs from confirmed dispatches")
+        fit.protocols[ticket]=(;ref,record)
+    end
+    return nothing
+end
+
 function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     recover_response_observations!(memory,store,agenda)
     isnothing(refs) && return (;circuit=:absent,history=:absent)
@@ -1610,6 +1819,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     union!(memory.history.counterexamples,response_field(refs,:history_counterexamples,[]))
     memory.unfinished = String.(response_field(refs,:unfinished,[]))
     observed = Set(relation_ref.(agenda.samples))
+    restore_history_protocols!(memory.history,store,agenda,refs)
     continuations=response_field(refs,:history_future_tests,Dict())
     indices=isempty(continuations) ? Dict() : Dict(relation_ref(r)=>i for (i,r) in enumerate(agenda.samples))
     for (id,test) in pairs(continuations)
@@ -1631,8 +1841,12 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
             before=event
         end
         matches==t["matches"] || error("Future test changed its partial response")
-        validate(record,"response-history/v3") && (memory.history.future_tests[id]=t)
+        if validate(record,"response-history/v3") || haskey(memory.history.protocols,id)
+            memory.history.future_tests[id]=t
+        end
     end
+    all(saved.record["status"]!="continuation" || haskey(memory.history.future_tests,id)
+        for (id,saved) in memory.history.protocols) || error("Saved history protocol lost its remaining actions")
     for (event,ref) in pairs(response_field(refs,:evaluation_refs,Dict()))
         recovered = circuit_blob(store,ref)
         recovered["format"]=="circuit-feedback/v3" && recovered["event"]==event && event in observed ||
@@ -1671,14 +1885,14 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     if !isnothing(history_ref)
         history = :rebuild
         r = parse_json(String(read_blob(store,history_ref)))
-        corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples)
+        corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
         if validate(r,"response-history/v3") && !isnothing(corpus)
             current = Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
             deps = all(get(current,s["event"],nothing)==(ep["origin"],s["input"],s["output"])
                 for ep in r["episodes"] for s in ep["steps"]) &&
-                r["corpus_digest"]==response_digest((episodes=r["episodes"],counterexamples=r["counterexamples"]))
+                r["corpus_digest"]==history_corpus_digest(r) && history_protocol_sources_match(r,corpus)
             if deps
-                memory.spectral = r["spectral"]
+                memory.spectral = history_spectral_record(r)
                 model = r["model"]
                 if r["applicable"] && !isnothing(model) &&
                         all(ep->ep.origin==model["origin"] && history_walk(model,ep.steps).status!=:contradicted,corpus.episodes)
@@ -1696,12 +1910,12 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     spectral_ref=response_field(refs,:spectral)
     if !isnothing(spectral_ref)
         r=circuit_blob(store,spectral_ref)
-        corpus=response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples)
+        corpus=response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
         if validate(r,"response-history/v3") && !isnothing(corpus) && !isnothing(r["spectral"])
             actual=Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
             if all(get(actual,s["event"],nothing)==(ep["origin"],s["input"],s["output"]) for ep in r["episodes"] for s in ep["steps"]) &&
-                    r["corpus_digest"]==response_digest((episodes=r["episodes"],counterexamples=r["counterexamples"]))
-                memory.spectral=r["spectral"]
+                    r["corpus_digest"]==history_corpus_digest(r) && history_protocol_sources_match(r,corpus)
+                memory.spectral=history_spectral_record(r)
                 memory.spectral_ref=spectral_ref
                 history==:absent && (history=:research_restored)
             end
@@ -1746,7 +1960,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     if !isnothing(history_pending)
         memory.history.pending = history_pending
         if !isnothing(worker) && !isempty(agenda.samples)
-            corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples)
+            corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
             exact = !isnothing(corpus) && response_digest(corpus)==response_field(history_pending,:corpus_digest) &&
                 response_field(history_pending,:pin)==worker.pin && response_field(history_pending,:config_digest)==worker.config_digest
             cut = exact ? response_field(history_pending,:snapshot) : relation_ref(last(agenda.samples))

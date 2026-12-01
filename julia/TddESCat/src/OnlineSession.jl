@@ -1834,7 +1834,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         batch = config.learning["batch_confirmed_events"]
         worker = backends["circuit_python"]
         observe_response!(responses,relations;refinement,declarations=get(item,:forecasts,()),checks=query_checks)
-        request_history_model!(responses,worker,relations,event["event_id"],batch;priority=!isnothing(refinement))
+        closed_test = !isnothing(history_feedback) && any(r->r.status!="continuation",get(history_feedback,:protocols,()))
+        request_history_model!(responses,worker,relations,event["event_id"],batch;priority=!isnothing(refinement) || closed_test)
         request_response_model!(responses,worker,relations,event["event_id"],batch;
             policy=get(config.learning,"circuit_policy",nothing),store)
     end
@@ -2149,7 +2150,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
 end
 
 Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry,
-        @nospecialize(state),@nospecialize(ticket),config;frozen)
+        @nospecialize(state),@nospecialize(ticket),config,responses;frozen)
     (;effect_comparisons,sequence_events,continuation,goal_pending,program_cursor,contact_pending,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,
         measurement,attempts,program_attempts,program_frontier,program_refutations,intervention_memory,visual,relations,
@@ -2157,6 +2158,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     event,obs = reset_entry.event,entry.observation
     ticket.before == entry.event["event_id"] == event["before_ref"] && event["action"]["id"] == 0 ||
         error("Reset settlement lost its public predecessor")
+    frozen || close_history_protocols_at_reset!(responses,store,event)
     (;failed,retry) = ticket
     limits = mechanism_limits(config)
     sequence_enabled = !frozen && get(config.learning,"sequences",false)
@@ -2376,7 +2378,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             reset["completion"] == "confirmed" || break
             event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
             reset_entry = (;event,observation=rec.observation)
-            settled = settle_cognitive_reset!(rec.store,entry,reset_entry,current_state(),ticket,config;frozen)
+            settled = settle_cognitive_reset!(rec.store,entry,reset_entry,current_state(),ticket,config,responses;frozen)
             (;entry,history,effect_comparisons,continuation,goal_pending,program_cursor,contact_pending,pending_policy,
         policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,spatial_origin,measurement) = settled
             checkpoint(entry)
@@ -2881,7 +2883,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
         if relation_tasks
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
-            history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id)
+            history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
+                selected_ticket=history_dispatch_ticket(arbitration))
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
         end
         if relation_tasks && haskey(backends,"circuit_query")

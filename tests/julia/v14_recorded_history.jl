@@ -12,6 +12,7 @@ function audit_recorded_history(paths,destination,host,limit)
     artifacts=NamedTuple[]
     proposals=NamedTuple[]
     resumed=String[]
+    original_dispatches=NamedTuple[]
     try
         T.declare_compute_backend!(worker,"history","cvc5",["learn_history"])
         for (attempt,ep) in enumerate(prefixes)
@@ -22,9 +23,12 @@ function audit_recorded_history(paths,destination,host,limit)
                     continue
                 end
                 context=T.relation_context(before.observation)
+                decision=T.read_json(joinpath(paths[attempt],"decisions",after.event["command_ref"]*".json"))
+                recorded_ticket=get(decision,"task_arbitration",nothing)
+                selected=isnothing(recorded_ticket) ? nothing : T.history_dispatch_ticket(recorded_ticket)
+                isnothing(selected) || push!(original_dispatches,(;event=after.event["event_id"],selected))
                 view=T.history_experiment(memory,agenda,context,before.observation.levels_completed;before_ref=before.event["event_id"])
                 if !isnothing(view) && !isempty(view.next_tests)
-                    decision=T.read_json(joinpath(paths[attempt],"decisions",after.event["command_ref"]*".json"))
                     ranked=[(;action=c["action"]) for c in get(decision,"candidates",[]) if haskey(c,"action")]
                     for offer in T.history_test_proposals(view,(;ranked))
                         @assert all(r->startswith(r,"e-"),offer.reads) && offer.obligation.history.scope ∉ offer.reads
@@ -42,6 +46,7 @@ function audit_recorded_history(paths,destination,host,limit)
                 score=T.settle_history_prediction!(memory,store,p,agenda;event=after.event)
                 if !isnothing(score)
                     @assert score==T.settle_history_prediction!(memory,store,p,agenda;event=after.event)
+                    @assert !hasproperty(score,:protocols)
                     push!(scores,score)
                 end
                 T.observe_response!(memory,agenda)
@@ -59,6 +64,7 @@ function audit_recorded_history(paths,destination,host,limit)
                 T.collect_history_model!(memory,store,agenda)
                 spec=memory.spectral
                 @assert !isnothing(spec)
+                @assert !haskey(spec,"prospective_identification") && spec["intervention_control"]=="unqualified"
                 @assert isdisjoint(spec["training_events"],spec["validation_events"])
                 queries=spec["tests"]
                 multi=filter(q->length(q["steps"])>1,queries)
@@ -75,8 +81,9 @@ function audit_recorded_history(paths,destination,host,limit)
                     actual_counterexamples=length(memory.history.counterexamples),rows=length(rows)))
             end
         end
-        @assert !isempty(artifacts)
-        report=(;sources=paths,games=length(paths),ordinary=length(agenda.samples),artifacts,scores,proposals,resumed,
+        @assert !isempty(artifacts) && isempty(memory.history.protocols)
+        report=(;sources=paths,games=length(paths),ordinary=length(agenda.samples),artifacts,scores,proposals,resumed,original_dispatches,
+            controlled_opportunities=length(memory.history.protocols),
             provenance="ordered_recorded_recomputation")
         T.atomic_json(T.store_path(store,"readback.json"),report)
         return report

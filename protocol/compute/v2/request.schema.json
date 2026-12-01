@@ -2,6 +2,71 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.tddescat.org/compute/v2/request.schema.json",
   "$defs": {
+    "history_symbol": {"type": "string", "minLength": 1},
+    "history_step": {
+      "type": "object",
+      "properties": {
+        "input": {"$ref": "#/$defs/history_symbol"},
+        "output": {"$ref": "#/$defs/history_symbol"},
+        "event": {"$ref": "#/$defs/history_symbol"}
+      },
+      "required": ["input", "output", "event"],
+      "additionalProperties": false
+    },
+    "prospective_history_receipt": {
+      "type": "object",
+      "properties": {
+        "command": {"$ref": "#/$defs/history_symbol"},
+        "event": {"$ref": "#/$defs/history_symbol"},
+        "before": {"$ref": "#/$defs/history_symbol"},
+        "input": {"$ref": "#/$defs/history_symbol"},
+        "output": {"oneOf": [{"$ref": "#/$defs/history_symbol"}, {"type": "null"}]},
+        "prediction": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "boundary": {"enum": [null, "win", "game_over", "level_advance", "public_reset"]},
+        "selected": {"type": "boolean"},
+        "applied": {"type": "boolean"}
+      },
+      "required": ["command", "event", "before", "input", "output", "prediction", "boundary", "selected", "applied"],
+      "additionalProperties": false
+    },
+    "prospective_history_test": {
+      "type": "object",
+      "properties": {
+        "format": {"const": "frozen-history-protocol/v1"},
+        "projection": {"const": "all_declared_action_prefixes"},
+        "ticket": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "model_ref": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "prediction": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "question": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "prefix": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "column": {"type": "integer", "minimum": 0},
+        "level": {"type": "integer", "minimum": 0},
+        "source": {"$ref": "#/$defs/history_symbol"},
+        "start": {"$ref": "#/$defs/history_symbol"},
+        "origin": {"$ref": "#/$defs/history_symbol"},
+        "context": {"$ref": "#/$defs/history_symbol"},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/history_step"}},
+        "scopes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {"width": {"type": "integer", "minimum": 1}, "receipts": {"type": "boolean"}},
+            "required": ["width", "receipts"],
+            "additionalProperties": false
+          }
+        },
+        "steps": {
+          "type": "array", "minItems": 2,
+          "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/history_symbol"}}
+        },
+        "receipts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/prospective_history_receipt"}},
+        "status": {"enum": ["continuation", "completed", "deviated", "terminated"]},
+        "reason": {"enum": [null, "outside_action_protocol", "not_selected", "win", "game_over", "level_advance", "public_reset"]}
+      },
+      "required": ["format", "projection", "ticket", "model_ref", "prediction", "question", "prefix", "column", "level",
+                   "source", "start", "origin", "context", "history", "scopes", "steps", "receipts", "status", "reason"],
+      "additionalProperties": false
+    },
     "posterior_phase": {
       "type": "object",
       "properties": {
@@ -1583,29 +1648,7 @@
                     },
                     "steps": {
                       "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "input": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "output": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "event": {
-                            "type": "string",
-                            "minLength": 1
-                          }
-                        },
-                        "required": [
-                          "input",
-                          "output",
-                          "event"
-                        ],
-                        "additionalProperties": false
-                      }
+                      "items": {"$ref": "#/$defs/history_step"}
                     }
                   },
                   "required": [
@@ -1622,6 +1665,10 @@
                   "minLength": 1
                 },
                 "uniqueItems": true
+              },
+              "prospective_tests": {
+                "type": "array",
+                "items": {"$ref": "#/$defs/prospective_history_test"}
               }
             },
             "required": [

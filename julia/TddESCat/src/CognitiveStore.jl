@@ -560,7 +560,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
             !isnothing(ticket) && event["before_ref"] == entry.event["event_id"] ||
                 error("A confirmed receipt has no matching frozen cognition")
             if ticket.kind == :reset
-                settled = settle_cognitive_reset!(store,entry,resulting,state,ticket,config;frozen)
+                settled = settle_cognitive_reset!(store,entry,resulting,state,ticket,config,responses;frozen)
             else
                 seq = event["sequence"]
                 sent = filter(c->c["sequence"] <= seq && c["kind"] in ("reset","action") &&

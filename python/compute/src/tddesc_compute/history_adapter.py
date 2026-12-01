@@ -34,7 +34,7 @@ def learn_history(payload):
                     "read_events": [examples[key][1], event],
                 }
             examples[key] = (output, event)
-    spectral = spectral_history(episodes,payload.get("counterexamples",()))
+    spectral = spectral_history(episodes,payload.get("counterexamples",()),payload.get("prospective_tests",()))
     if conflict is not None:
         return {**conflict, "spectral_research": spectral}
     if len(episodes) < 2 or len({value for value, _ in examples.values()}) < 2:

@@ -7,7 +7,15 @@ from .worker import digest
 import numpy as np
 
 
-def spectral_history(episodes, counterexamples=()):
+def spectral_history(episodes, counterexamples=(), prospective_tests=()):
+    result = observational_history(episodes, counterexamples)
+    if prospective_tests:
+        from .prospective_history import prospective_history
+        result["prospective_identification"] = prospective_history(episodes, prospective_tests, fit_history_operators)
+    return result
+
+
+def observational_history(episodes, counterexamples):
     witnesses = set(counterexamples)
     events = {s["event"] for ep in episodes for s in ep["steps"]}
     if not witnesses <= events:
@@ -170,6 +178,41 @@ def spectral_history(episodes, counterexamples=()):
     result["complete_prefixes"]=len(basis)
     if not eligible or root not in basis:
         return {**result,"reason":"missing_complete_initial_test_block"}
+    _,initial,omega,ops=fit_history_operators(result,basis,root,eligible,singles,probability)
+    if not ops:
+        return {**result,"reason":"missing_or_unclosed_measured_shifted_tests"}
+    if not validation:
+        return {**result,"reason":"missing_independent_episode_after_test_selection"}
+    losses=[]
+    scored_events=[]
+    unknown_events=[]
+    for ep in validation:
+        state=initial.copy()
+        for s in ep["steps"]:
+            action,actual=s["input"],s["output"]
+            if action not in {a for a,_ in ops}:
+                # No state update is identified after this action. Only the
+                # independent prefix through the preceding update was scored.
+                unknown_events.append(s["event"])
+                break
+            mass={o:float(state@op@omega) for (a,o),op in ops.items() if a==action}
+            if actual not in mass:
+                return {**result,"reason":"new_output_in_heldout_action_scope","event":s["event"]}
+            if not all(np.isfinite(v) and 0<=v<=1 for v in mass.values()) or not np.isclose(sum(mass.values()),1,atol=1e-8,rtol=0):
+                return {**result,"reason":"invalid_heldout_distribution","event":s["event"]}
+            if mass[actual]<=0:
+                return {**result,"reason":"heldout_zero_likelihood","event":s["event"]}
+            losses.append(-np.log(mass[actual]))
+            scored_events.append(s["event"])
+            state=state@ops[action,actual]/mass[actual]
+    result.update(scored_validation_events=scored_events,unmeasured_validation_boundaries=unknown_events)
+    if not losses:
+        return {**result,"reason":"empty_holdout"}
+    return {**result,"status":"validated_observed_tests","initial":initial.tolist(),"termination":omega.tolist(),
+            "operators":[{"test":[a,o],"matrix":m.tolist()} for (a,o),m in ops.items()],"heldout_log_loss":float(np.mean(losses))}
+
+
+def fit_history_operators(result,basis,root,eligible,singles,probability):
     h=np.array([[1.0,*(probability(p,q) for q in eligible)] for p in basis])
     _, singular, vt=np.linalg.svd(h,full_matrices=False)
     tol=np.finfo(float).eps*max(h.shape)*singular[0]
@@ -210,34 +253,4 @@ def spectral_history(episodes, counterexamples=()):
         ops[a,o]=op
     result["blocked_operations"]=blocked
     ops={(a,o):op for (a,o),op in ops.items() if a not in blocked}
-    if not ops:
-        return {**result,"reason":"missing_or_unclosed_measured_shifted_tests"}
-    if not validation:
-        return {**result,"reason":"missing_independent_episode_after_test_selection"}
-    losses=[]
-    scored_events=[]
-    unknown_events=[]
-    for ep in validation:
-        state=initial.copy()
-        for s in ep["steps"]:
-            action,actual=s["input"],s["output"]
-            if action not in {a for a,_ in ops}:
-                # No state update is identified after this action. Only the
-                # independent prefix through the preceding update was scored.
-                unknown_events.append(s["event"])
-                break
-            mass={o:float(state@op@omega) for (a,o),op in ops.items() if a==action}
-            if actual not in mass:
-                return {**result,"reason":"new_output_in_heldout_action_scope","event":s["event"]}
-            if not all(np.isfinite(v) and 0<=v<=1 for v in mass.values()) or not np.isclose(sum(mass.values()),1,atol=1e-8,rtol=0):
-                return {**result,"reason":"invalid_heldout_distribution","event":s["event"]}
-            if mass[actual]<=0:
-                return {**result,"reason":"heldout_zero_likelihood","event":s["event"]}
-            losses.append(-np.log(mass[actual]))
-            scored_events.append(s["event"])
-            state=state@ops[action,actual]/mass[actual]
-    result.update(scored_validation_events=scored_events,unmeasured_validation_boundaries=unknown_events)
-    if not losses:
-        return {**result,"reason":"empty_holdout"}
-    return {**result,"status":"validated_observed_tests","initial":initial.tolist(),"termination":omega.tolist(),
-            "operators":[{"test":[a,o],"matrix":m.tolist()} for (a,o),m in ops.items()],"heldout_log_loss":float(np.mean(losses))}
+    return coordinates,initial,omega,ops

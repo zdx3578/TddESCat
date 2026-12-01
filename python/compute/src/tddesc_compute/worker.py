@@ -72,7 +72,7 @@ PAYLOAD_FIELDS = {
     "capabilities": (set(), set()),
     "solve": ({"variables", "assertions"}, set()),
     "synthesize_guard": ({"features", "samples"}, set()),
-    "learn_history": ({"episodes"}, {"counterexamples"}),
+    "learn_history": ({"episodes"}, {"counterexamples", "prospective_tests"}),
     "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence","contract","schema_sha256"}),
     "sample_circuit": ({"artifact", "samples", "contract", "schema_sha256", "policy", "threads"}, {"resume"}),
     "train_circuit": ({"dimensions", "units", "steps", "samples"}, {"seed", "resume", "structure", "policy", "schema_sha256"}),
