@@ -3,7 +3,37 @@ using TddESCat
 import TOML
 const T = TddESCat
 
-function check_recorded_publication(source, output)
+function run_recorded_effect_tail(store,entries,cfg,run,effect)
+    pointer = T.store_path(store,"learning","cognitive-current.json")
+    mv(pointer,T.store_path(store,"learning","source-cognitive-current.json"))
+    entry = last(entries)
+    build = T.cognitive_build(store,cfg)
+    epoch = T.CognitiveEpoch()
+    # Keep the original job and set its ownership for this tail-only exercise.
+    # The recorder uses the original confirmed count as its action limit.
+    jobs = merge(run.jobs,(;inflight=basename(effect.job)))
+    first = T.checkpoint_cognition!(store,entry.event,(;run=merge(run,(;jobs))),build;epoch)
+    commands = T.records(store,"commands")
+    refs = [row.event["event_id"] for row in entries]
+    sequences = Dict(r.event["event_id"]=>r.event["sequence"] for r in entries)
+    ordinary = count(row->row["kind"]=="action" && row["completion"]=="confirmed",commands)
+    rec = T.Recorder(store,T.open_client(cfg),length(commands)+1,ordinary,nothing,
+        ordinary,ordinary,nothing,entry.observation,last(refs),false,ReentrantLock(),sequences,refs)
+    @assert !T.public_budget_available(rec) && run.state.count==ordinary
+    restored = (;run.state,jobs,run.ticket,epoch,response_refs=nothing)
+    repo = normpath(joinpath(@__DIR__,"../.."))
+    result = T.run_online!(rec,entry,cfg,repo;restored)
+    checkpoint = T.recover_cognition(store,entries;build)
+    @assert isnothing(checkpoint.owners["run"].jobs.inflight)
+    intermediate = T.parse_json(String(T.read_blob(store,checkpoint.manifest["parent"])))
+    @assert intermediate["parent"]==first
+    @assert checkpoint.owners["run"].jobs.publications==result.publications
+    @assert T.records(store,"commands")==commands
+    @assert isfile(joinpath(effect.job,"assessment.json"))
+    return (;publication=only(result.publications),checkpoint=checkpoint.digest,ordinary,worker=jobs.inflight)
+end
+
+function check_recorded_publication(source, output;tail=false)
     original = T.RunStore(source)
     supervision = T.read_json(joinpath(source,"supervision.json"))
     catalog = T.read_json(joinpath(@__DIR__,"../../config/official-public25-sources.json"))
@@ -35,7 +65,8 @@ function check_recorded_publication(source, output)
     @assert sort(activated)==sort(saved["activated"])
     original_lengths = sort!(unique(length(rule.references) for rule in run.state.knowledge.rules))
     @assert length(original_lengths)==1
-    publication = T.collect_effect_learning!(run.state.knowledge,cfg,store,effect.prepared,status)
+    finishing = tail ? run_recorded_effect_tail(store,entries,cfg,run,effect) : nothing
+    publication = tail ? finishing.publication : T.collect_effect_learning!(run.state.knowledge,cfg,store,effect.prepared,status)
     @assert !isnothing(publication)
     rules = run.state.knowledge.rules
     resulting_lengths = sort!(unique(length(rule.references) for rule in rules))
@@ -46,7 +77,7 @@ function check_recorded_publication(source, output)
     @assert key.(rules)==key.(run.state.knowledge.rules)
     report = (;game,receipts=length(entries),watermark=manifest["event"],worker=status["frozen_search"]["manifest"],
         publication,prior_reference_lengths=original_lengths,reference_lengths=resulting_lengths,
-        confirmed_rules=length(rules),idempotent=true)
+        confirmed_rules=length(rules),idempotent=true,finishing)
     T.atomic_json(joinpath(output,"recorded-publication-verification.json"),report)
     println(T.JSON.json(report))
 end
@@ -78,6 +109,11 @@ function check_recorded_offers(source, output)
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
-    publication = first(ARGS)=="publication"
-    (publication ? check_recorded_publication : check_recorded_offers)(abspath(ARGS[2]),abspath(ARGS[3]))
+    mode,prior,output = ARGS
+    if mode in ("publication","tail")
+        check_recorded_publication(abspath(prior),abspath(output);tail=mode=="tail")
+    else
+        @assert mode=="offers"
+        check_recorded_offers(abspath(prior),abspath(output))
+    end
 end

@@ -88,6 +88,8 @@ function restore_type(row,variables=TypeVar[])
 end
 
 const COGNITIVE_PAGE_NODES = 128
+const CognitiveScalarFields = Tuple{Vararg{Union{Nothing,Bool,Int,UInt8,Float64,Symbol,String}}}
+const CognitiveScalarRecord = Union{CognitiveScalarFields,NamedTuple{Names,T} where {Names,T<:CognitiveScalarFields}}
 
 """Writer-local identities. A disk root never relies on these process addresses."""
 mutable struct CognitiveEpoch
@@ -111,7 +113,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
     type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
+    field_labels = IdDict{Any,Vector{String}}()
     seen = BitSet()
+    reused = BitSet()
     enclosing = Int[]
     sealed = Ref(0)
     function typeid(t)
@@ -146,10 +150,11 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             end
             isempty(enclosing) || push!(epoch.edges[last(enclosing)],slot)
             slot in seen && return ["ref",slot]
-            # Confirmed observations and historical samples are append-only.
-            # Reinterpreting a local effect installs a new PublicEffects value.
-            # Mutable model/index holders are always examined independently.
-            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample}) && !isnothing(nodes[slot])
+            # Observations and historical samples are append-only. Scalar
+            # records cannot reach mutable owners, even if they carry strings.
+            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,CognitiveScalarRecord}) &&
+                    !isnothing(nodes[slot])
+                push!(reused,slot)
                 sealed[] += 1
                 return ["ref",slot]
             end
@@ -164,7 +169,10 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders)]
             end
         elseif x isa NamedTuple
-            ["named",string.(collect(keys(x))),[pack(v) for v in values(x)]]
+            labels = get!(field_labels,typeof(x)) do
+                String[String(key) for key in keys(x)]
+            end
+            ["named",labels,[pack(v) for v in values(x)]]
         elseif x isa Tuple
             ["tuple",[pack(v) for v in x]]
         elseif x isa AbstractArray
@@ -200,25 +208,25 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
     end
     root = pack(value)
     if !isnothing(epoch)
-        # Trace stable edges, including sealed subgraphs, before recycling
-        # identities. Historical roots keep their original content addresses.
-        reachable = BitSet()
-        todo = root isa Vector && first(root)=="ref" ? [Int(root[2])] : Int[]
+        # Packing already marked everything it visited. Only descendants of
+        # the reused records can still be missing from the new root.
+        examined = length(seen)
+        reachable = seen
+        todo = collect(reused)
         while !isempty(todo)
             slot = pop!(todo)
             slot in reachable && continue
             push!(reachable,slot)
             append!(todo,epoch.edges[slot])
         end
-        for (x,slot) in collect(objects)
-            slot in reachable && continue
-            delete!(objects,x)
+        for x in Any[x for (x,slot) in objects if slot ∉ reachable]
+            slot = pop!(objects,x)
             nodes[slot] = nothing
             empty!(epoch.edges[slot])
             push!(epoch.free,slot)
             push!(epoch.dirty,cld(slot,COGNITIVE_PAGE_NODES))
         end
-        return (;root,examined=length(seen),sealed=sealed[],reachable=length(reachable))
+        return (;root,examined,sealed=sealed[],reachable=length(reachable))
     end
     return (;schema_version=1,types,nodes,root)
 end

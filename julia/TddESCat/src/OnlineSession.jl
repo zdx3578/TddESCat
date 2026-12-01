@@ -1594,14 +1594,8 @@ function pending_learning_work(store)
     return work
 end
 
-function finalize_learning!(knowledge, config, store, pairs, repo_root; frozen, inflight)
+function finalize_learning!(knowledge, config, store, pairs, repo_root; frozen)
     publications = String[]
-    if !isnothing(inflight)
-        frozen && error("A background job crossed the evaluation boundary")
-        status = wait_worker(inflight.job,store_path(store))
-        publication = collect_effect_learning!(knowledge,config,store,inflight,status)
-        isnothing(publication) || push!(publications,publication)
-    end
     if !frozen
         for batch in Iterators.partition(pairs,config.learning["batch_confirmed_events"])
             publication = online_learn!(knowledge,config,store,batch,repo_root)
@@ -2292,7 +2286,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state=current_state(),jobs=current_jobs(),ticket)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
-    checkpoint(entry)
+    if isnothing(restored) || !isnothing(restored.ticket)
+        checkpoint(entry)
+    end
     ready_at = time_ns()
     while public_budget_available(rec) && !rec.frozen
         if !isnothing(inflight) && isfile(joinpath(inflight.job,"worker-status.json"))
@@ -3080,9 +3076,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         status = wait_worker(inflight.job,store_path(rec.store))
         collect_online_job!(knowledge,config,rec,inflight,status,publications,program_jobs,completed_cohorts;
             live_agenda=relations)
+        inflight = nothing
     end
     final = defer_tail ? (;publications=String[],pending=summarize_learning!(rec.store)) :
-        finalize_learning!(knowledge,config,rec.store,pairs,repo_root;frozen,inflight=nothing)
+        finalize_learning!(knowledge,config,rec.store,pairs,repo_root;frozen)
     append!(publications,final.publications)
     sequence = nothing
     if sequence_enabled && !rec.frozen
