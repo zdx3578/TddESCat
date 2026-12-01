@@ -240,7 +240,7 @@ function next_effect_comparison(memory,obs,groups;context,confirmation)
 end
 
 function expected_comparison(proposal)
-    expected = proposal.series.response
+    expected = comparison_response_value(proposal.series)
     if proposal.stage == :other_binding && expected.changed && !isnothing(expected.origin)
         displacement = action_key(proposal.action)[2:3] .- proposal.series.action[2:3]
         return merge(expected,(;rebound_origin=expected.origin .+ displacement))
@@ -297,31 +297,51 @@ function comparison_local_checks(proposal,relation)
 end
 
 repeated_response(judgments) = length(judgments)>=2 && all(in((:same_at_origin,:same_displaced,:same_no_change)),judgments)
-conditional_scope(action,frame,available) = (action,size(frame),content_hash(vec(frame)),Tuple(sort(available)))
+comparison_response_value(series) = Base.structdiff(series.response,(state_history=nothing,))
+
+function comparison_history_equivalent(left,right)
+    lhs=get(left.response,:state_history,nothing)
+    rhs=get(right.response,:state_history,nothing)
+    isnothing(lhs) && isnothing(rhs) && return true
+    lhs,rhs=qualified_history_read(lhs),qualified_history_read(rhs)
+    return !isnothing(lhs) && !isnothing(rhs) && lhs.scope==rhs.scope && lhs.value==rhs.value
+end
+
+function conditional_scope(action,frame,available,state_history=nothing)
+    history=isnothing(state_history) ? () : history_read_binding(state_history)
+    isnothing(history) && return nothing
+    return (action,size(frame),content_hash(vec(frame)),Tuple(sort(available)),history)
+end
 
 function register_controlled_pair!(memory,variant)
     original = variant.contrast.original
+    comparison_history_equivalent(original,variant) || return nothing
     distinct = compare_response(original.response,variant.response) ∉ (:same_at_origin,:same_no_change)
-    reads = unique([variant.ancestors;variant.reads])
     for (branch,s) in ((:original,original),(:variant,variant))
-        scope = conditional_scope(s.action,s.frame,s.available)
+        history = get(s.response,:state_history,nothing)
+        scope = conditional_scope(s.action,s.frame,s.available,history)
+        isnothing(scope) && continue
+        reads = unique([variant.ancestors;variant.reads;isnothing(history) ? String[] : history.reads])
         model = (;pair=variant.reads[2],branch,condition=variant.contrast.difference,
-            expected=s.response,distinct,reads)
+            expected=comparison_response_value(s),distinct,reads)
         push!(get!(Vector{NamedTuple},memory.conditionals,scope),model)
     end
 end
 
-function controlled_response(memory,obs,action)
+function controlled_response(memory,obs,action;state_history=nothing)
     isempty(memory.conditionals) && return nothing
-    scope = conditional_scope(action_key(action),last(obs.frames),obs.available_actions)
+    !isnothing(state_history) && get(state_history,:qualification,:declared)!=:observed_public_prefix && return nothing
+    scope = conditional_scope(action_key(action),last(obs.frames),obs.available_actions,state_history)
+    isnothing(scope) && return nothing
     models = get(memory.conditionals,scope,nothing)
     isnothing(models) && return nothing
     applicable = filter(m->m.pair ∉ memory.withdrawn,models)
     isempty(applicable) && return nothing
     model = last(applicable)
     all(m->m.expected == model.expected,applicable) || return nothing
+    history_reads=isnothing(state_history) ? String[] : state_history.reads
     return (;model.branch,model.condition,model.expected,model.distinct,pairs=[m.pair for m in applicable],
-        reads=unique!(reduce(vcat,(m.reads for m in applicable))))
+        history=last(scope),reads=union(reduce(vcat,(m.reads for m in applicable)),history_reads))
 end
 
 function add_response_prediction(rec,item,prediction,query,test)
@@ -340,7 +360,8 @@ function add_response_prediction(rec,item,prediction,query,test)
 end
 
 function settle_effect_comparison!(memory,before,after,proposal;remaining,context,conditional=nothing,
-                                   allow_seed=true,confirmation_done=nothing,local_checks=comparison_local_checks(nothing,nothing),response_window=:ordered)
+                                   allow_seed=true,confirmation_done=nothing,local_checks=comparison_local_checks(nothing,nothing),
+                                   response_window=:ordered,state_history=nothing)
     obs,next = before.observation,after.observation
     action = action_key(next.action)
     ref = after.event["event_id"]
@@ -405,7 +426,12 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
         # A new binding is comparable only after the controlled condition and
         # both of its subsequent repeats have reproduced the response.
         ready = stage == :one_condition && repeated_response(proposal.series.judgments)
-        series = EffectSeries(action,last(obs.frames),copy(obs.available_actions),actual,footprint,
+        if !isnothing(state_history) && (get(state_history,:at,nothing)!=first(reads) ||
+                get(state_history,:qualification,:declared)!=:observed_public_prefix)
+            state_history=merge(state_history,(qualification=:unknown_update,value=nothing))
+        end
+        saved = isnothing(state_history) ? actual : merge(actual,(;state_history))
+        series = EffectSeries(action,last(obs.frames),copy(obs.available_actions),saved,footprint,
             reads,isnothing(proposal) ? String[] : unique([proposal.series.ancestors;proposal.series.reads]),
             Symbol[],stage,ready,0,Set{String}(local_checks.witnessed),Dict{Tuple{String,String},Symbol}[],
             stage == :one_condition ? transferable : Set{Tuple{String,String}}(),
@@ -417,12 +443,14 @@ function settle_effect_comparison!(memory,before,after,proposal;remaining,contex
     status = if something(confirmation_done,repeated_response(series.judgments))
         series.contrast_strength = comparison_strength(confidence)
         reproduced = repeated_response(series.judgments)
-        qualified_pair = series.transfer_ready && reproduced
+        qualified_pair = series.transfer_ready && reproduced && (series.stage!=:one_condition ||
+            comparison_history_equivalent(series.contrast.original,series))
         intersect!(series.transfer_candidates,supported_versions(series))
         series.transfer_ready = qualified_pair || !isempty(series.transfer_candidates)
         if series.stage == :seed || series.transfer_ready
             key = (series.stage,series.action,content_hash(vec(series.frame)),size(series.frame),
-                Tuple(sort(series.available)),series.response,Tuple(series.judgments),
+                Tuple(sort(series.available)),comparison_response_value(series),Tuple(series.judgments),
+                history_read_binding(get(series.response,:state_history,nothing)),
                 Tuple(Tuple(sort!(collect(checks))) for checks in series.local_checks),
                 Tuple(sort!(collect(series.transfer_candidates))),
                 isnothing(series.contrast) ? nothing : series.contrast.original.reads[2])

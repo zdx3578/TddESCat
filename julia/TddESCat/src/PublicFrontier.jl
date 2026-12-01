@@ -52,6 +52,67 @@ function public_history_cell(agenda,context,index;scope=history_scope(agenda,con
     return (;definition,value,reads=[relation_ref(agenda.samples[i]) for i in prior],scope)
 end
 
+function confirmed_history_read(agenda,observation,before;context=relation_context(observation))
+    index=agenda.previous
+    matched=if index==0
+        if observation.action["id"]==0
+            true
+        elseif isempty(agenda.samples)
+            false
+        else
+            row=last(agenda.samples)
+            row.advanced && relation_ref(row)==before && row.next_context==context && row.effects.action==observation.action
+        end
+    else
+        row=agenda.samples[index]
+        relation_ref(row)==before && row.next_context==context && row.effects.action==observation.action
+    end
+    cell=public_history_cell(agenda,context,index)
+    return merge(cell,(at=before,qualification=matched ? :observed_public_prefix : :unknown_update,
+        value=matched ? cell.value : nothing))
+end
+
+function qualified_history_read(cell)
+    !isnothing(cell) && get(cell,:qualification,:declared) in (:observed_public_prefix,:witnessed_successor) || return nothing
+    return cell
+end
+
+function history_read_binding(cell)
+    known=qualified_history_read(cell)
+    return isnothing(known) ? nothing : (known.definition,known.value)
+end
+
+function witnessed_history_successor(agenda,prior,latest,projected,action,coverage)
+    isnothing(agenda) && return nothing
+    isnothing(projected.available_actions) && return nothing
+    context=relation_context(projected)
+    haskey(agenda.history_scopes,context) || return nothing
+    declared=public_history_cell(agenda,context,0)
+    unknown=merge(declared,(at=nothing,qualification=:unknown_update,value=nothing,reads=String[]))
+    binding=history_read_binding(latest)
+    if isnothing(binding) || !coverage.frame_complete || !coverage.action_complete || isempty(coverage.reads)
+        return unknown
+    end
+    previous=relation_context(prior)
+    rows=get(agenda.visits,(previous,action_key(action)),Int[])
+    expected=nothing
+    witnessed=false
+    reads=copy(latest.reads)
+    for index in rows
+        row=agenda.samples[index]
+        before=public_history_cell(agenda,previous,row.preceding;scope=latest.scope)
+        (before.definition,before.value)==binding || continue
+        row.next_context==context && !row.advanced && row.state=="NOT_FINISHED" || return unknown
+        observed=public_history_cell(agenda,context,index)
+        isnothing(expected) || expected.value==observed.value || return unknown
+        expected=observed
+        witnessed |= relation_ref(row) in coverage.reads
+        union!(reads,relation_refs(row),before.reads,observed.reads)
+    end
+    witnessed || return unknown
+    return merge(expected,(at=nothing,qualification=:witnessed_successor,reads))
+end
+
 frontier_state(agenda,context,index) = (context,relation_history_key(agenda,context,index))
 
 function frontier_options(search,context,ranked,interventions)

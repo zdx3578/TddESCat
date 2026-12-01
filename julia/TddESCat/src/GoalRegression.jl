@@ -16,9 +16,9 @@ function goal_history_width(knowledge)
         for row in scope.conditions);init=width)
 end
 
-function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters)
+function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters;state_history=nothing)
     view = public_action_candidates(observation,coordinates)
-    facts = projected_goal_relations(goal,(;view.frame,history,observation.available_actions))
+    facts = projected_goal_relations(goal,(;view.frame,history,observation.available_actions,state_history))
     needs = NamedTuple[]
     for model in knowledge.active
         isempty(model.condition.atoms) && continue
@@ -44,8 +44,9 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
     return needs
 end
 
-function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs)
-    initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions))
+function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs;
+                                  state_history=nothing,history_agenda=nothing)
+    initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
     tail = nothing
@@ -63,7 +64,7 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 binding,producer=nothing,reads=after.coverage.reads,reopened=sort!(collect(reopened)))
             return true
         end
-        isnothing(after.available_actions) && return false
+        (isnothing(after.available_actions) || planning_history_open(after.state_history)) && return false
         producer = nothing
         if !isempty(needs)
             groups = public_components(after.frame)
@@ -77,7 +78,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 result.truth == proven || continue
                 projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),after.frame,after.history;
                     action=need.action,public_input=after)
-                next = projected_program_state(projection,after,[after.history;need.action["id"]])
+                next = projected_program_state(projection,after,[after.history;need.action["id"]];
+                    action=need.action,state_history=after.state_history,history_agenda)
                 isnothing(next) && continue
                 successors = projected_goal_relations(goal,next)
                 establishes = filter(key->getproperty(facts,key) != proven &&
@@ -90,7 +92,8 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         end
         isempty(fulfilled) && isnothing(producer) && return false
         index < limit || return false
-        remaining = search_observed_goal(knowledge,after,after.history,goal,width,coordinates,"relation-tail";meters)
+        remaining = search_observed_goal(knowledge,after,after.history,goal,width,coordinates,"relation-tail";
+            meters,state_history=after.state_history,history_agenda)
         isnothing(remaining.cursor) && return false
         trace = projected_trace(remaining.cursor)
         index + length(trace) <= limit || return false
@@ -101,14 +104,15 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        (_,_,_,_)->true,reaches,limit)
+        (_,_,_,_)->true,reaches,limit;state_history,history_agenda)
     isnothing(path) && return nothing
     return (contract="establishes_goal_relation",target=goal_target(goal),role=nothing,path,
         continuation=tail,regression=certificate)
 end
 
 function choose_goal_experiment(goal,knowledge,observation,history,decision,coordinates,meters)
-    needs = goal_producer_needs(knowledge,goal,observation,history,coordinates,meters)
+    needs = goal_producer_needs(knowledge,goal,observation,history,coordinates,meters;
+        state_history=get(decision,:state_history,nothing))
     isempty(needs) && return nothing
     for item in decision.ranked
         item.rejected && continue
@@ -235,7 +239,8 @@ function feasible_contact(domain,frame,previous,event;target=nothing,available_a
     return first(sort!(candidates;by=row->(row.rank,row.point,row.action)))
 end
 
-function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinates,meters,limit,event,baseline)
+function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinates,meters,limit,event,baseline;
+                                  state_history=nothing,history_agenda=nothing)
     limit > 1 || return nothing
     isnothing(feasible_contact(domain,last(obs.frames),last(history),event)) || return nothing
     required = nothing
@@ -246,7 +251,7 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
             for (site_point,site) in domain.facts.remaining)
     end
     function reaches(_,after)
-        isnothing(after.available_actions) && return false
+        (isnothing(after.available_actions) || planning_history_open(after.state_history)) && return false
         candidate = feasible_contact(domain,after.frame,last(after.history),event;after.available_actions)
         isnothing(candidate) && return false
         !isnothing(baseline) && baseline.progress.judgment == :progress && candidate.rank != 0 && return false
@@ -254,7 +259,7 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        preserves_domain,reaches,limit-1)
+        preserves_domain,reaches,limit-1;state_history,history_agenda)
     isnothing(path) && return nothing
     target = (point=required.point,action=required.action,scope=CONTACT_DOMAIN,origin=required.here)
     return (contract="establishes_contact_precondition",target=required.here,role=copy(domain.spatial.role),
@@ -277,7 +282,8 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     for goal in goals
-        facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions))
+        state_history=get(decision,:state_history,nothing)
+        facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
         if all(==(proven),facts)
             index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
             isnothing(index) && continue
@@ -295,7 +301,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         remaining>1 || continue
         direct=false
         for it in decision.ranked
-            witness=projected_preparation(goal,it,history)
+            witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda)
             isnothing(witness) && continue
             direct=true
             note=Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
@@ -305,7 +311,8 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         end
         direct && continue
         any(it->!isnothing(it.projection),decision.ranked) || continue
-        result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;meters)
+        result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;
+            meters,state_history,history_agenda=agenda)
         witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs)
         isnothing(witness) || push!(offers,witness)
         isnothing(result.cursor) && continue

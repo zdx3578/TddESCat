@@ -1015,7 +1015,8 @@ function program_decision_snapshot(decision,item)
     isnothing(obs) && return nothing
     history=get(decision,:public_history,())
     previous=hasproperty(obs,:action) ? obs.action["id"] : isempty(history) ? nothing : last(history)
-    return program_interface_snapshot(last(obs.frames);previous_action=previous,state_history=get(item,:state_history,nothing))
+    state_history=qualified_history_read(get(item,:state_history,get(decision,:state_history,nothing)))
+    return program_interface_snapshot(last(obs.frames);previous_action=previous,state_history)
 end
 
 function program_interface_domain(obs)
@@ -1424,7 +1425,7 @@ end
 function program_use_scope(cursor,item,obs,history,width)
     model = program_choice(item).model
     state = get(item,:state_history,nothing)
-    learned_history = isnothing(state) ? nothing : (state.definition,state.value)
+    learned_history = history_read_binding(state)
     material = Any[cursor.program.definition,cursor.program.publication,cursor.next_step,
         program_execution_ref(cursor),obs.game_id,obs.guid,obs.levels_completed,frame_key(last(obs.frames)),sort(obs.available_actions),
         last(history,min(length(history),width)),learned_history,action_key(item.action),active_id(model),
@@ -1684,7 +1685,9 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
         definition = content_hash(JSON.json((cursor.program.definition,repair.scope,c)))
         g = PublicPreparation(definition,obs.levels_completed,sort(obs.available_actions),action,
             c,repair.reads,nothing)
-        goal_truth(g,last(obs.frames),history) == proven && continue
+        facts=observed_goal_relations(g,last(obs.frames),history;
+            available_actions=obs.available_actions,state_history=get(decision,:state_history,nothing))
+        only(facts)==proven && continue
         # Read only qualified scene projections on the normal planning path.
         plans = public_goal_offers([g],agenda,knowledge,obs,history,decision,coordinates,meters,remaining)
         for offer in plans

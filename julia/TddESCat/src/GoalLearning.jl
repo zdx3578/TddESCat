@@ -166,14 +166,15 @@ goal_query_record(goal::PublicPreparation) = Dict("relation"=>"public_advancemen
     "preparation"=>goal.condition,"goal_action"=>goal.outcome_action,"reads"=>goal.reads,
     "outcome_query"=>"level_increased_or_win","source_level"=>goal.source_level,"level"=>goal.level)
 
-function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];available_actions=goal.actions)
+function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];available_actions=goal.actions,state_history=nothing)
     c = goal.condition
     fact = if c.kind == :observed_context
         isnothing(available_actions) && return (preparation=unknown_truth,)
         current = relation_context((levels_completed=goal.level,frames=[frame],available_actions))
         current == c.context ? proven : disproven
     elseif c.kind == :interface_query
-        program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history)))
+        known=qualified_history_read(state_history)
+        program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history),state_history=known))
     elseif c.kind == :template_membership
         template_holds(c,program_shape_facts(frame)) ? proven : disproven
     elseif c.kind == :role_output
@@ -194,18 +195,20 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];ava
 end
 
 projected_goal_relations(goal::PublicPreparation,after) = observed_goal_relations(goal,after.frame,after.history;
-    available_actions=after.available_actions)
+    available_actions=after.available_actions,state_history=get(after,:state_history,nothing))
 
 # A component claim reads its support and adjacent pixels in the *same*
 # successor. Unknown cells in the cached rendering cannot prove an absence.
-function projected_preparation(goal::PublicPreparation,item,history)
+function projected_preparation(goal::PublicPreparation,item,history;observation=nothing,history_agenda=nothing)
     projection=get(item,:projection_contract,nothing)
     isnothing(projection) && return nothing
     frame=projection.frame
     full=projection_allowed(projection)
     c=goal.condition
     facts=if full
-        successor=projected_program_state(projection,(levels_completed=goal.level,),[history;item.action["id"]])
+        prior=something(observation,(levels_completed=goal.level,))
+        successor=projected_program_state(projection,prior,[history;item.action["id"]];
+            action=item.action,state_history=get(item,:state_history,nothing),history_agenda)
         only(projected_goal_relations(goal,successor))
     elseif c.kind==:role_output || c.kind==:solid_rectangle ||
             c.kind==:template_membership && c.present
@@ -295,7 +298,7 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
 end
 
 
-function settle_public_goal!(note,action,previous,next,event)
+function settle_public_goal!(note,action,previous,next,event;state_history=nothing)
     isnothing(note) && return
     goal = get(note,"goal",nothing)
     goal isa AbstractDict && get(goal,"relation",nothing) == "public_advancement" || return
@@ -310,7 +313,8 @@ function settle_public_goal!(note,action,previous,next,event)
         if !local_window.readable
             :preparation_unknown
         elseif query.kind == :interface_query
-            answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"]))
+            known=qualified_history_read(state_history)
+            answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"],state_history=known))
             answer==proven ? :preparation_observed : answer==disproven ? :preparation_absent : :preparation_unknown
         elseif query.kind == :template_membership
             template_holds(query,program_shape_facts(frame)) ? :preparation_observed : :preparation_absent

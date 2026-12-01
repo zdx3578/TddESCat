@@ -580,7 +580,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     operands = [isnothing(p) ? nothing : program_input(p) for p in parts]
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = NamedTuple[]
-    history_cell = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
+    history_cell = history_read_binding(state_history)
     scope=(;version,digest,context,before_ref,action,
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
@@ -904,6 +904,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing)
+    qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
     guard_components = isnothing(regions) ? nothing : last(regions.frames)
@@ -925,7 +926,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     scene = hasproperty(observation,:levels_completed) ? relation_context(observation) :
         content_hash(JSON.json([frame_key(values.frame),sort(observation.available_actions)]))
-    history_key = isnothing(state_history) ? nothing : (state_history.definition,state_history.value)
+    history_key = history_read_binding(qualified_state_history)
     context = content_hash(JSON.json([scene,last(history,min(length(history),goal_history_width(knowledge))),history_key]))
     versions = Dict{String,String}()
     version(model) = get!(() -> active_id(model),versions,model.rule.id)
@@ -971,9 +972,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
-                source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history,version=version(model),digest=digest(model))
-            if !isnothing(state_history)
-                with_history(q) = merge(q,(;reads=union(q.reads,state_history.reads)))
+                source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
+                version=version(model),digest=digest(model))
+            if !isnothing(qualified_state_history)
+                with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = with_history.(claims)
                 retired = [merge(r,(;query=with_history(r.query))) for r in retired]
             end
@@ -1070,14 +1072,15 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         # All declarations in this ranking share the fixed public context.
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
-        return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history,separation,unvisited=trial_count==0,projection,projection_contract,
+        return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history=qualified_state_history,
+            separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count))
     end
     judged = [evaluate_action(action) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     return (;ranked=judged,values.click_count,values.groups,evaluate_action,
-        public_observation=observation,public_history=history)
+        public_observation=observation,public_history=history,state_history)
 end
 
 function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
@@ -1853,7 +1856,12 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             relation_policy_cursor.blocked.reason==:historical_policy_requires_replan
         relation_policy_cursor=nothing
     end
-    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id)
+    resulting_history = if !isempty(relations.history_scopes)
+        context=relation_context(resulting.observation)
+        haskey(relations.history_scopes,context) ?
+            confirmed_history_read(relations,resulting.observation,sample.event_id;context) : nothing
+    end
+    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history)
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
         settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
     end
@@ -1903,11 +1911,22 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             program_note["projection_feedback"] = "goal_projection_refuted"
             suffix_valid = false
         end
+        if !isnothing(program_forecast) && (length(program_forecast.path)>1 ||
+                !isnothing(program_forecast.continuation) || hasproperty(program_forecast,:contact_target) ||
+                goal_reads_history(get(program_forecast,:public_goal,nothing)))
+            expected_history=qualified_history_read(get(first(program_forecast.path).successor,:state_history,nothing))
+            if !isnothing(expected_history)
+                matches=history_read_binding(expected_history)==history_read_binding(resulting_history)
+                program_note["history_feedback"]=(expected=expected_history,actual=resulting_history,matched=matches)
+                suffix_valid &= matches
+            end
+        end
         if response in ("advance","completed") && !isnothing(program_forecast) && length(program_forecast.path) == 1
             here = last(resulting.observation.frames)
             context = [history;item.action["id"]]
             achieved = if hasproperty(program_forecast,:public_goal) && isnothing(program_forecast.continuation)
-                goal_truth(program_forecast.public_goal,here,context) == proven
+                all(==(proven),projected_goal_relations(program_forecast.public_goal,
+                    (frame=here,history=context,available_actions=resulting.observation.available_actions,state_history=resulting_history)))
             elseif hasproperty(program_forecast,:contact_target)
                 !isnothing(planned_contact_step(contact_domain,program_forecast.contact_target,
                     resulting.observation,sample.event_id))
@@ -1995,7 +2014,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         end
     end
     if !isnothing(goal_cursor)
-        feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment)
+        feedback = confirm_goal_step(goal_cursor,resulting.observation,assessment;state_history=resulting_history)
         policy_note["feedback"] = feedback.status
         if !isnothing(feedback.invalidation)
             feedback.invalidation["event_ref"] = sample.event_id
@@ -2072,6 +2091,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     comparison_feedback = if !isnothing(effect_comparisons)
         settle_effect_comparison!(effect_comparisons,entry,resulting,comparison;remaining=remaining,response_window=confirmation_window(relation_proposal),
             context=comparison_context,conditional=conditional_response,
+            state_history=get(ticket,:effect_history,nothing),
             allow_seed=!(!isnothing(certified_repeat) && isnothing(comparison)),
             confirmation_done=!isnothing(confirmation_feedback) && confirmation_feedback.status == "completed",
             local_checks=comparison_local_checks(relation_proposal,relation_feedback))
@@ -2331,9 +2351,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         confirmation_origin = confirmations.pending
         close_confirmation_boundary!(confirmations,obs,rec.before_ref)
         current_scene = relation_context(obs)
-        live_history = haskey(relations.history_scopes,current_scene) ?
-            public_history_cell(relations,current_scene,relations.previous) : nothing
-        confirmation = repeat_confirmation_candidate!(confirmations,obs,rec.before_ref;history_cell=live_history)
+        declared_history=haskey(relations.history_scopes,current_scene)
+        effect_history=declared_history || !isnothing(effect_comparisons) ?
+            confirmed_history_read(relations,obs,rec.before_ref;context=current_scene) : nothing
+        live_history=declared_history ? effect_history : nothing
+        confirmation = repeat_confirmation_candidate!(confirmations,obs,rec.before_ref;history_cell=qualified_history_read(live_history))
         persist_pending_confirmation!(rec.store,confirmations,confirmation_origin)
         if !isnothing(confirmation_origin) && isnothing(confirmation) && !isnothing(effect_comparisons)
             effect_comparisons.pending = nothing
@@ -2391,7 +2413,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         policy_note = nothing
         goal_cursor = nothing
         if composing
-            selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;meters)
+            selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;
+                meters,history_agenda=relations)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
                 request = argmin(candidate->(get(attempts,action_key(candidate.action),0),
@@ -2458,7 +2481,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         program_offers = NamedTuple[]
         if programs_pending
             goals = isnothing(goal) ? shared_goals : [goal;shared_goals]
-            goals_and_needs = [(;goal=g,needs=goal_producer_needs(knowledge,g,obs,history,coordinates,meters)) for g in goals]
+            goals_and_needs = [(;goal=g,needs=goal_producer_needs(knowledge,g,obs,history,coordinates,meters;
+                state_history=live_history)) for g in goals]
             needs = [n for g in goals_and_needs for n in g.needs]
             state = semantic_hash([obs.levels_completed,frame_key(last(obs.frames)),obs.available_actions,
                 last(history,min(length(history),maximum(history_widths)))])
@@ -2541,9 +2565,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 end
                 previous_count = length(program_offers)
                 for target in goals_and_needs
-                    goal_truth(target.goal,last(obs.frames),history) == proven && continue
+                    facts=projected_goal_relations(target.goal,(;frame=last(obs.frames),history,obs.available_actions,
+                        state_history=live_history))
+                    all(==(proven),facts) && continue
                     result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
-                        coordinates,meters,remaining,target.needs)
+                        coordinates,meters,remaining,target.needs;state_history=live_history,history_agenda=relations)
                     if !isnothing(result)
                         if target.goal isa PublicPreparation
                             reads = unique([result.regression.reads;target.goal.reads])
@@ -2555,14 +2581,14 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 if !isnothing(contact_domain)
                     baseline = isnothing(spatial_choice) ? nothing : get(spatial_choice,:contact,nothing)
                     result = program_prepares_contact(knowledge,contact_domain,obs,history,cursor,coordinates,
-                        meters,remaining,rec.before_ref,baseline)
+                        meters,remaining,rec.before_ref,baseline;state_history=live_history,history_agenda=relations)
                     isnothing(result) || offer(cursor,result,next)
                 end
                 if length(program_offers) == previous_count
                     if !isnothing(goal) || !isnothing(spatial_choice)
                         preview = isnothing(visual_ticket) ? nothing : visual_ticket
                         result = goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,
-                            preview,spatial_choice,remaining,goal_cursor)
+                            preview,spatial_choice,remaining,goal_cursor;state_history=live_history,history_agenda=relations)
                         if isnothing(result)
                             offer(cursor,nothing,next;experimental=true)
                         else
@@ -2762,6 +2788,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 for step in program_forecast.path
                     append!(plan_reads,recovery_reads(rec,step.item.chosen.model))
                     append!(plan_reads,step.item.projection_contract.reads)
+                    append!(plan_reads,step.successor.coverage.reads)
                 end
                 if !isnothing(program_forecast.continuation)
                     rules = Set(step["rule"] for step in program_forecast.continuation)
@@ -2802,7 +2829,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         isnothing(relation_task) || (prediction = relation_prediction(rec,item,prediction,relation_task;role_proof,resource_proof))
-        conditional_response = isnothing(effect_comparisons) ? nothing : controlled_response(effect_comparisons,obs,item.action)
+        conditional_response = isnothing(effect_comparisons) ? nothing :
+            controlled_response(effect_comparisons,obs,item.action;state_history=effect_history)
         isnothing(conditional_response) || (prediction = add_response_prediction(rec,item,prediction,"controlled-response",conditional_response))
         isnothing(comparison_task) || (prediction = add_response_prediction(rec,item,prediction,"repeat-response",comparison_task))
         if !isnothing(spatial_choice)
@@ -2878,7 +2906,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["goal_producers"]=(;before_ref=rec.before_ref,goals=goal_query_record.(shared_goals),alternatives)
         end
         if !isnothing(live_history)
-            decision_record["state_definition"] = (;live_history.definition,live_history.value,live_history.reads)
+            decision_record["state_definition"] = live_history
         end
         decision_record["adopted_proofs"] = adopted_control_proofs(selected,item,rec.before_ref,policy_note,relation_task)
         if !isempty(decision_record["adopted_proofs"])
@@ -3007,7 +3035,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,receipt.read_events,task,decision=decision_input,
+        conditional_response,effect_history,receipt.read_events,task,decision=decision_input,
             arbitration=service_ticket)
         checkpoint(entry,ticket)
         args = item.action["id"] == 6 ? (x=item.action["x"],y=item.action["y"]) : (;)
