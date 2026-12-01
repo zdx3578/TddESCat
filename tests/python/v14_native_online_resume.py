@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/"python/src")]
 
 from scripts.evaluate_public25 import prepare_cases
-from scripts.v14_public_prefix import choose_prefix, tracks_source_semantics
+from scripts.v14_public_prefix import choose_prefix, live_cognitive_progress, tracks_source_semantics
 from scripts.v14_public_validation import audit_game, original_play_counts
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.isolation import environment_server, host_policy, native_access_evidence, validate_public_access
@@ -55,6 +56,30 @@ def pidfd_call(name, *args):
 
 def process_signal(fd,sig):
     return pidfd_call("pidfd_send_signal",fd,int(sig),None,0)
+
+
+def process_start(pid):
+    return int((Path("/proc")/str(pid)/"stat").read_text().rsplit(")",1)[1].split()[19])
+
+
+@contextmanager
+def solver_signal(proc,case,julia,pid):
+    start=process_start(pid)
+    try:
+        fd=pidfd_call("pidfd_open",pid,0)
+    except OSError as exc:
+        if exc.errno!=errno.ENOSYS:
+            raise
+        def send(sig):
+            require(solver_pid(proc,case,julia)==pid and process_start(pid)==start,
+                    "The original native solver process changed")
+            os.kill(pid,sig)
+        yield send
+    else:
+        try:
+            yield lambda sig: process_signal(fd,sig)
+        finally:
+            os.close(fd)
 
 
 def stored(public, ref):
@@ -140,14 +165,15 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
     public=case/"public"
     last=None
     head=public/"learning/cognitive-current.json"
+    internal=phase in ("source_semantics","event_fit")
     while monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Fresh solver ended before the interruption (exit {proc.returncode})")
         events=sorted((public/"events").glob("*.json"))
-        if not events or not head.is_file() or (phase!="source_semantics" and events[-1]==last):
+        if not events or not head.is_file() or (not internal and events[-1]==last):
             sleep(.01)
             continue
-        if phase=="source_semantics":
+        if internal:
             point=stored(public,load(head)["manifest"])
             if point["changes"]["phase"]!=phase or events[-1].stem!=point["event"]:
                 sleep(.002)
@@ -157,9 +183,8 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
             last=events[-1]
             continue
         pid=solver_pid(proc,case,julia)
-        fd=pidfd_call("pidfd_open",pid,0)
-        try:
-            process_signal(fd,signal.SIGSTOP)
+        with solver_signal(proc,case,julia,pid) as send:
+            send(signal.SIGSTOP)
             stop_by=monotonic()+5
             while monotonic()<stop_by:
                 if re.search(r"^State:\s+[Tt]",(Path("/proc")/str(pid)/"status").read_text(),re.M):
@@ -173,10 +198,10 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
             confirmed=sorted((load(p) for p in (public/"events").glob("*.json")),key=lambda e:e["sequence"])
             completed=[c for c in commands if c["kind"] in ("action","reset") and c["completion"]=="confirmed"]
             if (commands[-1]["completion"]!="confirmed" or len(completed)!=len(confirmed)
-                    or (phase=="source_semantics" and (frozen["changes"]["phase"]!=phase or
+                    or (internal and (frozen["changes"]["phase"]!=phase or
                         frozen["event"]!=confirmed[-1]["event_id"]))
                     or len(confirmed)<2 or frozen["event"] not in {e["event_id"] for e in confirmed[-2:]}):
-                process_signal(fd,signal.SIGCONT)
+                send(signal.SIGCONT)
                 # A response can become visible just before its command descriptor
                 # is confirmed. Recheck this same prefix after letting its writer run.
                 sleep(.05)
@@ -188,19 +213,30 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
                 count=sum(bool(row["action"]["id"]) for row in confirmed)
                 if (scope["confirmed"]!=confirmed[-1]["event_id"] or scope["completed"]!=confirmed[-2]["event_id"]
                         or scope["continuation"]["dispatch"]!=frozen["parent"] or choose_prefix(public,count) is not None):
-                    process_signal(fd,signal.SIGCONT)
+                    send(signal.SIGCONT)
                     raise ValueError("The unfinished receipt advanced the verified source prefix")
+            if internal and frozen.get("cognitive_progress") is not None:
+                progress=live_cognitive_progress(public)
+                count=sum(bool(row["action"]["id"]) for row in confirmed)
+                require(progress["confirmed"]==confirmed[-1]["event_id"]
+                        and progress["completed"]==confirmed[-2]["event_id"]
+                        and progress["counts"]["N"]==count and progress["counts"]["O"]==1
+                        and choose_prefix(public,count) is None,
+                        "Confirmed intervention was omitted or passed before cognition finished")
+            if not internal and frozen.get("cognitive_progress") is not None and frozen["event"]!=confirmed[-1]["event_id"]:
+                progress=live_cognitive_progress(public)
+                require(progress["unregistered_receipt"]==confirmed[-1]["event_id"]
+                        and progress["counts"]["O"]>=1,
+                        "The confirmed transport tail was excluded from the live denominator")
             before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (public/"commands").glob("*.json")}
             interrupted={"supervisor":proc.pid,"solver":pid,"watermark":confirmed[-1]["event_id"],
                          "cognitive_manifest":watermark,"cognitive_event":frozen["event"],"commands":before,
                          "cognitive_phase":frozen["changes"]["phase"],
-                         "solver_start_ticks":int((Path("/proc")/str(pid)/"stat").read_text().rsplit(")",1)[1].split()[19]),
+                         "solver_start_ticks":process_start(pid),
                          "signal":"SIGKILL"}
             write_json(case/"grade/interruption.json",interrupted)
-            process_signal(fd,signal.SIGKILL)
+            send(signal.SIGKILL)
             return interrupted
-        finally:
-            os.close(fd)
     raise TimeoutError("No safe confirmed public prefix before the wall-clock deadline")
 
 
@@ -219,7 +255,7 @@ def verify(case,actions):
     restored,=audit["resumed_ledgers"]
     require(restored["watermark"]==cut["watermark"] and restored["original_manifest"]==cut["cognitive_manifest"],
             "The new solver did not recover the interrupted source")
-    if cut.get("cognitive_phase")=="source_semantics":
+    if cut.get("cognitive_phase") in ("source_semantics","event_fit"):
         require(restored["continued_interventions"]==[cut["watermark"]] and not restored["reprocessed"],
                 "The original ingested event did not continue without reprocessing")
         require(audit["source_semantics"]["events"]==len(audit["event_ids"]),
@@ -259,11 +295,6 @@ def run(args):
     output.mkdir(parents=True,exist_ok=False)
     runtime=runtime_paths(ROOT)
     require(host_policy(runtime)["mode"]=="current_user","This diagnostic uses the current native host user")
-    fd=pidfd_call("pidfd_open",os.getpid(),0)
-    try:
-        process_signal(fd,0)
-    finally:
-        os.close(fd)
     suite=read_task(ROOT/"config/acceptance/arc_public25.toml")
     require(args.game in suite["game_ids"] and 1<=args.interrupt_after<args.actions,"Invalid bounded original-game test")
     bundle=args.bundle.resolve()
@@ -304,7 +335,7 @@ if __name__=="__main__":
     parser.add_argument("--game",default="wa30-ee6fef47")
     parser.add_argument("--actions",type=int,default=6)
     parser.add_argument("--interrupt-after",type=int,default=2)
-    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics"),default="confirmed_tail")
+    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit"),default="confirmed_tail")
     parser.add_argument("--audit-existing",action="store_true",help="read an actual prior live case without dispatching commands")
     parser.add_argument("--timeout",type=int,default=1800)
     run(parser.parse_args())

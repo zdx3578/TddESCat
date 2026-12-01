@@ -2153,9 +2153,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         spatial_origin,consumed_depth)
 end
 
-function resume_intervention_semantics!(store,before,resulting,state,work)
+function resume_intervention_semantics!(store,before,resulting,state,work;commit)
     event = resulting.event
-    work.stage == :source_semantics &&
+    work.stage in (:source_semantics,:event_fit) &&
         work.event == event["event_id"] == state.knowledge.receipt.event &&
         work.before == before.event["event_id"] == event["before_ref"] &&
         work.response == event["response_blob"] ||
@@ -2164,8 +2164,29 @@ function resume_intervention_semantics!(store,before,resulting,state,work)
     pattern = state.knowledge.observations[work.event].pattern
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
-    publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
+    if work.stage==:source_semantics
+        complete_intervention_stage!(store,before,resulting,state,work,commit)
+        work = merge(work,(;stage=:event_fit,failure=nothing))
+        commit(resulting,state,work)
+    end
+    complete_intervention_stage!(store,before,resulting,state,work,commit)
+    commit(resulting,state,nothing)
     return nothing
+end
+
+function complete_intervention_stage!(store,before,resulting,state,work,commit)
+    try
+        if work.stage==:source_semantics
+            publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
+        else
+            adjudicate_intervention!(store,state,resulting.event,work)
+        end
+    catch ex
+        ex isa InterruptException && rethrow()
+        failure = (;owner=String(work.stage),error=sprint(showerror,ex))
+        commit(resulting,state,merge(work,(;failure)))
+        rethrow()
+    end
 end
 
 """Commit ingestion and the original ticket before evaluating source semantics."""
@@ -2177,10 +2198,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     current = merge(state,Base.structdiff(settled,(;entry=nothing)))
     event = resulting.event
     work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
-        response=event["response_blob"],ticket)
+        response=event["response_blob"],ticket,frozen,failure=nothing)
     commit(resulting,current,work)
-    resume_intervention_semantics!(store,before,resulting,current,work)
-    commit(resulting,current,nothing)
+    resume_intervention_semantics!(store,before,resulting,current,work;commit)
     return settled
 end
 
@@ -2280,6 +2300,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     pairs = []
     experiments = ExperimentSchedule()
     service = ServiceRound()
+    intervention_closure = InterventionClosure()
     intervention_memory = InterventionMemory()
     relations = RelationAgenda()
     confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
@@ -2334,7 +2355,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         publish_receipt_regions!(knowledge,rec.store,entry)
     else
         (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
-          confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,contact_pending,
+          confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,contact_pending,
           program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,measurement,
           policy_needs_review,policy_refutations,pending_policy,policy_counterexample,relation_policy_cursor,
           attempted_relation_policies,policy_experiment_after,spatial,spatial_origin,visual,consumed_depth,goal) = restored.state
@@ -2354,7 +2375,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     frozen_publication = frozen ? read_published_stitch(store_path(rec.store,"publication")) : nothing
     build = cognitive_build(rec.store,config)
     current_state() = (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
-        confirmations,effect_comparisons,exploration_frontier,count,continuation,goal_pending,
+        confirmations,effect_comparisons,exploration_frontier,intervention_closure,count,continuation,goal_pending,
         contact_pending,program_cursor,program_attempts,program_frontier,program_refutations,sequence_events,
         measurement,policy_needs_review,policy_refutations,pending_policy,policy_counterexample,
         relation_policy_cursor,attempted_relation_policies,policy_experiment_after,spatial,

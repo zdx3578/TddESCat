@@ -58,6 +58,45 @@ def tracks_source_semantics(public):
     return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("source_semantics_version")==1
 
 
+def tracks_cognitive_closure(public):
+    path=Path("learning/session.json")
+    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version")==1
+
+
+def live_cognitive_progress(public):
+    """Read complete epochs and the at-most-one still unregistered public receipt."""
+    marker=Path("learning/cognitive-current.json")
+    if not (public/marker).is_file() or not tracks_cognitive_closure(public):
+        return None
+    pointer=json.loads(read_public_file(public,marker)[0])
+    manifest=json.loads(public_blob(public,pointer["manifest"]))
+    progress=manifest["cognitive_progress"]
+    sequence=manifest["sequence"]
+    paths=sorted((public/"events").glob("*.json"),key=lambda p:int(p.stem.rsplit("-c",1)[-1]))
+    tail=[]
+    for path in reversed(paths):
+        event=json.loads(read_public_file(public,path.relative_to(public))[0])
+        if event["sequence"]<=sequence:
+            break
+        command=Path("commands")/(event["command_ref"]+".json")
+        if (public/command).is_file() and json.loads(read_public_file(public,command)[0])["completion"]=="confirmed":
+            tail.append(event)
+    # Read the pointer again before reporting a cross-file view. A newer
+    # epoch means the tail can already have moved into the committed owner.
+    if pointer!=json.loads(read_public_file(public,marker)[0]):
+        return None
+    if len(tail)>1 or (tail and tail[0]["before_ref"]!=progress["confirmed"]):
+        raise ValueError("Confirmed transport tail escaped its original cognitive predecessor")
+    if not tail:
+        return progress
+    ref=tail[0]["event_id"]
+    ordinary=bool(tail[0]["action"]["id"])
+    return {**progress,"confirmed":ref,
+            "counts":{**progress["counts"],"N":progress["counts"]["N"]+ordinary,
+                      "O":progress["counts"]["O"]+ordinary},
+            "unregistered_receipt":ref}
+
+
 def checked_source_epoch(public,event,raw):
     ref=event["event_id"]
     path=Path("learning/cognitive-journal")/(ref+"-settled.json")
@@ -80,7 +119,8 @@ def choose_prefix(public, budget):
         if not (public/path).is_file():
             return None
         current=json.loads(read_public_file(public,path)[0])
-        source=json.loads(public_blob(public,current["manifest"]))["source_watermarks"]
+        manifest=json.loads(public_blob(public,current["manifest"]))
+        source=manifest["cognitive_progress"] if tracks_cognitive_closure(public) else manifest["source_watermarks"]
         source_through=int(source["completed"].rsplit("-c",1)[-1])
     selected, ordinary = [], 0
     for path in files:
