@@ -971,7 +971,8 @@ def binding_record(row):
                 template_sha256=semantic_digest(row["template"]),port=row["port"],context=row.get("context"))
 
 
-def checked_changed_context_response(contract, row, event, prior, response, check, receipt, comparisons, first_binding):
+def checked_changed_context_response(contract, row, event, prior, response, check, receipt, comparisons, first_binding, *,
+                                     required=False, binding_visits=None):
     from tests.bench.v14_computation_process import clicked_role, response_context
 
     query = contract["public_query"]
@@ -991,27 +992,33 @@ def checked_changed_context_response(contract, row, event, prior, response, chec
     old_unchanged = same_context and all(f == old_before["frame"][-1] for f in old_response["frame"])
     current_role = clicked_role(prior["frame"][-1],action)
     old_role = clicked_role(old_before["frame"][-1],action)
+    last_prior = query["prior"] if binding_visits is None else binding_visits.get(
+        (query["previous_context"],action["id"],action["x"],action["y"]))
     scope = (prior["levels_completed"], action["x"], action["y"], query["appearance"])
     previous = comparisons.get(scope, ())
     latest = previous[-1] if previous else None
     count = len(previous) - (latest == event["event_id"])
     if latest == event["event_id"]:
         latest = previous[-2] if count else None
-    comparable = (first_binding and old_unchanged and old_before["levels_completed"] == prior["levels_completed"]
+    comparable = (first_binding and old_unchanged and last_prior == query["prior"]
+                  and old_before["levels_completed"] == prior["levels_completed"]
                   and query["previous_context"] == response_context(old_before)
                   and query["context"] == response_context(prior) != query["previous_context"]
                   and query["appearance"] == current_role == old_role and count == query["prior_confirmed_tests"])
-    relation = (check.get("public_relation_feedback") or {}).get("feedback") or {}
+    observation = check.get("public_relation_feedback") or {}
+    relation = observation.get("feedback") or {}
+    measured_relation = observation.get("context_comparison", relation.get("comparison"))
     saved = (check.get("public_outcome_facts") or {}).get("context_comparison")
     if not comparable or saved is None:
-        if row.get("observed") is not None:
-            raise ValueError("Unqualified changed-context comparison was given a public answer")
+        if row.get("observed") is not None or (required and comparable):
+            raise ValueError("Changed-context settlement disagrees with its observable receipt")
         return ("pending","needs_context_comparison")
     current_changed = not (all(prior[k] == response[k] for k in ("levels_completed","state","available_actions"))
                            and all(f == prior["frame"][-1] for f in response["frame"]))
     measured = {k: query[k] for k in fields if k != "prior_confirmed_tests"}
     measured.update(previous_comparison=latest,confirmed_tests=count+1,response_changed=current_changed)
-    if saved != measured or relation.get("comparison") != measured or row.get("observed") is not current_changed:
+    if (saved != measured or measured_relation != measured or row.get("observed") is not current_changed
+            or relation.get("comparison", measured) != measured):
         raise ValueError("Changed-context comparison contradicts the two original public receipts")
     if event["event_id"] not in previous:
         comparisons.setdefault(scope, []).append(event["event_id"])
@@ -1019,7 +1026,7 @@ def checked_changed_context_response(contract, row, event, prior, response, chec
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
-                              receipt=None, comparisons=None, first_binding=None):
+                              receipt=None, comparisons=None, first_binding=None, binding_visits=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1068,7 +1075,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "no_competing_outcome")
         elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
             if receipt is not None and comparisons is not None and first_binding is not None:
-                expected = checked_changed_context_response(c,row,event,prior,response,check,receipt,comparisons,first_binding)
+                required = "shared_context_questions" in decision.get("task_arbitration", {})
+                expected = checked_changed_context_response(c,row,event,prior,response,check,receipt,comparisons,first_binding,
+                                                            required=required,binding_visits=binding_visits)
         elif query:
             if (source != "relation" or row.get("public_query") != query or
                     query["window"] != "final" or query["expected"] is not True):
@@ -1132,6 +1141,15 @@ def check_ledger(decision, check, event, prior, response, preceding_pending):
             or len(outcomes)!=len(settled["questions"]) or len(frozen)!=len(decision["question_contracts"])
             or ready["choice"]["question"] not in frozen):
         raise ValueError("Public action domain or question settlement is inconsistent")
+    if "shared_context_questions" in ready:
+        shared = ready["shared_context_questions"]
+        offered = {c["question"] for c in ready["candidates"] if c["ready"] and c["source"] == "relation"
+                   and c["reason"] == "distinguish_changed_context" and c["action"] == event["action"]}
+        contracted = {c["question"] for c in frozen.values()
+                      if (c.get("public_query") or {}).get("kind") == "changed_context_response"}
+        if (len(shared) != len(set(shared)) or not set(shared) <= offered <= contracted
+                or ready["choice"]["question"] in shared or not offered <= set(ready["ready"])):
+            raise ValueError("Shared command lost a frozen changed-context question")
     frames = [{"ordinal":i,"blob":event["response_blob"],"shape":[len(f),len(f[0])]} for i,f in enumerate(response["frame"])]
     evidence = check["evidence"]
     if (data["ordered_frames"] != frames or data["unexplained_pixels"] != len(evidence["residual"])
@@ -1625,6 +1643,7 @@ def audit_game(public, game):
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
     context_comparisons = {}
+    binding_visits = {}
     previous = None
     session = None
     transitions = []
@@ -1803,7 +1822,7 @@ def audit_game(public, game):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
-                    receipt=receipt,comparisons=context_comparisons,first_binding=first_binding)
+                    receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -1811,6 +1830,7 @@ def audit_game(public, game):
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
+            binding_visits[(raw_context, action["id"], action.get("x"), action.get("y"))] = ref
             facts = facts + endpoints
             if closure_tracked:
                 marker=public/"learning/cognitive-journal"/(ref+"-adjudication.json")

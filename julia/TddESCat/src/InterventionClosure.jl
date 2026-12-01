@@ -290,8 +290,10 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
     endpoint_gains = !frozen && !isnothing(transitions) ?
         endpoint_scope_learning(transitions,endpoints,event["event_id"]) : NamedTuple[]
+    comparison = response_field(something(relation,(;)),:context_comparison,
+        response_field(something(feedback,(;)),:comparison))
     context_gain = compact && !frozen ?
-        changed_context_gain(check["question_settlement"],response_field(something(feedback,(;)),:comparison),event["event_id"]) : nothing
+        changed_context_gain(check["question_settlement"],comparison,event["event_id"]) : nothing
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain)
 end

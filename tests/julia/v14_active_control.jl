@@ -137,6 +137,39 @@ end
     @test T.public_relation_answer(merge(query,(;prior_confirmed_tests=1)),receipt,receipt.event).status==:pending
 end
 
+@testset "A waiting context query reads its matching command before the opportunity closes" begin
+    action=T.click_action((9,11))
+    base=(;action,reason="visit")
+    other=(;action=Dict("id"=>2),intent=:probe_observed_advancement,tests=[],reads=[])
+    obligation=(;prior="old",previous_context="old-scope",context="current-scope",appearance="role",
+        prior_confirmed_tests=0,reads=["old","before"])
+    context=(;action,intent=:distinguish_changed_context,tests=[],reads=obligation.reads,obligation)
+    state=T.ServiceRound()
+    choose(offers)=T.task_arbitration(base,nothing,nothing,offers,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service=state)
+    initial=choose([other,context])
+    key(source,reason)=only(p.question for p in initial.candidates if p.source==source && p.reason==reason)
+    baseline=key(:base,"visit")
+    advancement=key(:relation,"probe_observed_advancement")
+    changed=key(:relation,"distinguish_changed_context")
+    union!(state.remaining,(baseline,advancement))
+    ticket=choose([other,context])
+    @test ticket.choice==choose([other]).choice
+    @test ticket.shared_context_questions==(ticket.choice.action==action ? [changed] : String[])
+    delete!(state.remaining,advancement)
+    ticket=choose([other,context])
+    @test ticket.choice.question==baseline && ticket.shared_context_questions==[changed]
+    @test ticket.relation_offer===nothing
+    contracts=T.freeze_question_contracts(ticket,(;action),"before",(),nothing)
+    @test only(c.public_query.kind for c in contracts if c.question==changed)==:changed_context_response
+    review=T.settle_service!(state,merge(ticket,(;contracts)),
+        Dict("event_id"=>"observed","before_ref"=>"before","action"=>action,"completion"=>"confirmed");
+        observations=(;public=(;event="observed",window=:final,context_comparison=(;obligation.prior,
+            obligation.previous_context,obligation.context,obligation.appearance,confirmed_tests=1,response_changed=false))))
+    @test only(q.observed for q in review.questions if q.question==changed)===false
+    @test changed ∉ review.after && length(state.receipts)==1
+end
+
 @testset "A confirmed history continuation retains its legal public action" begin
     T=TddESCat
     base=(;action=Dict("id"=>1),reason="base",rank=1)

@@ -1816,8 +1816,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
             effects,groups=after_groups,boundary)
     relation_feedback = if relation_tasks
+        context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
+            arbitration.contracts)
+        context_obligation = isnothing(context_contract) ? nothing : last(arbitration.contracts[context_contract].subject)
         observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
-            relation_proposal;groups=decision.groups,after_groups,after_regions,
+            relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
         expanded = expand_transition_frontier!(relations.transitions,synthesis_work)
         historical=NamedTuple[]
@@ -2140,7 +2143,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         effect_comparisons.pending = nothing
     end
     transition_feedback = isnothing(relation_feedback) ? nothing : get(relation_feedback,:feedback,nothing)
-    context_comparison = get(something(transition_feedback,(;)),:comparison,nothing)
+    context_comparison = get(something(relation_feedback,(;)),:context_comparison,nothing)
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
@@ -2994,6 +2997,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
         isnothing(live_history) || append!(plan_reads,live_history.reads)
+        for p in arbitration.candidates
+            p.source==:relation && p.reason=="distinguish_changed_context" &&
+                p.action==item.action && p.question in arbitration.served || continue
+            union!(plan_reads,last(p.subject).reads)
+        end
         isnothing(task) || append!(plan_reads,task.reads)
         isnothing(policy_task) || append!(plan_reads,policy_task.reads)
         isnothing(intervention_goal) || append!(plan_reads,intervention_goal.reads)
@@ -3197,7 +3205,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,
-                arbitration.history_continuations,arbitration.service_index)
+                arbitration.history_continuations,arbitration.shared_context_questions,arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)

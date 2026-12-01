@@ -379,6 +379,7 @@ end
 
 function observe_relations!(agenda,before,after,effects,contact,site_changes,proposal;
                             groups=nothing,after_groups=nothing,after_regions=nothing,
+                            context_obligation=nothing,
                             confirmation_group::Union{Nothing,String}=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
@@ -416,6 +417,11 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     if sample.preceding != 0 && agenda.samples[sample.preceding].unchanged
         push!(agenda.pairs,(sample.context,previous,action))
     end
+    context_primary = !isnothing(proposal) && proposal.intent==:distinguish_changed_context
+    context_primary && (context_obligation=proposal.obligation)
+    comparison = if !isnothing(context_obligation) && !isnothing(binding)
+        confirm_changed_context!(agenda,sample,binding,context_obligation,index)
+    end
     feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups,boundary=receipt_query_boundary(prev,next))
     if !isnothing(proposal) && proposal.intent in
             (:recover_confirmed_progress,:restore_failure_experiment_context,:explore_observed_frontier_path)
@@ -450,8 +456,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
             hasproperty(proposal.obligation,:public_available)
         legal = all(in(observed_action_gain(sample)),proposal.obligation.public_available)
         feedback = merge(feedback,(result=next.state == "NOT_FINISHED" && legal ? :established : :refuted,))
-    elseif !isnothing(proposal) && proposal.intent == :distinguish_changed_context && !isnothing(binding)
-        comparison = confirm_changed_context!(agenda,sample,binding,proposal.obligation,index)
+    elseif context_primary
         isnothing(comparison) || (feedback=merge(feedback,(;result=:observed,comparison)))
     end
     if !isnothing(feedback)
@@ -536,12 +541,13 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     unresolved = copy(effects.alternatives)
     isempty(effects.residual) || push!(unresolved,"unexplained_pixel_changes")
     nothing_visible && push!(unresolved,"possible_delayed_effect")
-    return (;event=effects.event_id,before=effects.before_id,context=sample.context,after=sample.next_context,
+    observation = (;event=effects.event_id,before=effects.before_id,context=sample.context,after=sample.next_context,
         confirmation_group=agenda.confirmation_groups[index],
         attempt=sample.attempt,prior=sample.preceding == 0 ? nothing : relation_ref(agenda.samples[sample.preceding]),
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
         public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
+    return isnothing(comparison) ? observation : merge(observation,(;context_comparison=comparison))
 end
 
 function outcome_preparations(agenda,obs,decision,context)
@@ -1791,8 +1797,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
     end
     history_continuations=Set(p.question for p in available if continues_history(p))
-    ready = fresh ? questions : union(active,resumed,history_continuations)
-    selection = isempty(history_continuations) ? ready : history_continuations
+    round_ready = fresh ? questions : union(active,resumed,history_continuations)
+    selection = isempty(history_continuations) ? round_ready : history_continuations
     merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
     service_index = length(service.receipts)
     function select_group(offers,ready_questions)
@@ -1810,13 +1816,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         return group,argmax(merit,filter(eligible,group))
     end
     group,choice = select_group(available,selection)
+    # The selected binding will cease to be unmeasured after this receipt.
+    # A matching comparison can read it without competing for a command.
+    shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
+        p.reason=="distinguish_changed_context" && p.question ∉ round_ready])
+    unique!(shared_context_questions)
+    ready = union(round_ready,shared_context_questions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
     function without_source(source)
         any(p->p.source==source,available) || return choice
         remaining = filter(p->p.source!=source,available)
         questions = Set(p.question for p in remaining)
-        eligible = intersect(ready,questions)
+        eligible = intersect(round_ready,questions)
         continued = intersect(history_continuations,questions)
         # If the removed source owned every ready question, open the next round.
         isempty(eligible) && (eligible=questions)
@@ -1845,7 +1857,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     function same_action_ticket(table)
         key = ticket_key(choice)
         haskey(table,key) && return table[key]
-        entry = findfirst(p->p.question in served && haskey(table,ticket_key(p)),group)
+        entry = findfirst(p->p.question in round_ready && p.question in served && haskey(table,ticket_key(p)),group)
         return isnothing(entry) ? nothing : table[ticket_key(group[entry])]
     end
     intervention_offer = same_action_ticket(intervention_tickets)
@@ -1859,7 +1871,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     frontier_task = same_action_ticket(frontier_tickets)
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
-        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),blocked,endpoint_blocked,
+        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),shared_context_questions,
+        blocked,endpoint_blocked,
         served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
