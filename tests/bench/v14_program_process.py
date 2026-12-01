@@ -867,10 +867,6 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 state.record("I12","branch",point)
             elif branch["control"]=="repeat" and isinstance(branch.get("iteration"),int):
                 state.record("I12","loop",point)
-    for fact in facts:
-        if fact["adopted"] and fact["status"]=="refuted":
-            state.record("P24","frozen_old_use",dict(point,query=fact["ref"]))
-            state.record("P24","original_counterexample",dict(point,query=fact["ref"]))
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
 
 
@@ -1182,15 +1178,18 @@ def observe(public, *, audited=None):
         seq[ref]=event["sequence"]
         prior,prior_ref=raw,ref
     domains.finish(state)
-    for change in report.get("P45_confirmed_revisions",()):
-        orig=change["counterexample"]
-        if orig in seq and change.get("new_action"):
-            known=report["obligation_ledger"]
-            previous_event=next(r for r in known if r["event"]==orig)
-            after=next((r for r in known if r["event"]==change.get("confirmed_successor")),None)
-            if after and after["before"]==orig and after["action"]!=previous_event["action"]:
-                for dim in ("scope_withdrawal","revised_binding","changed_next","confirmed_next"):
-                    state.record("P24",dim,change)
+    for receipt in report["obligation_ledger"]:
+        for proof in receipt["verified_ports"]:
+            if proof["adopted"]:
+                point = dict(event=receipt["event"],query=proof["ref"],version=proof["version"],port=proof["port"])
+                state.record("P24","frozen_old_use",point)
+                if proof["status"]=="refuted":
+                    state.record("P24","original_counterexample",point)
+    for withdrawal in report.get("P24_scope_withdrawals", ()):
+        state.record("P24","scope_withdrawal",withdrawal)
+    for change in report.get("P24_confirmed_revisions", ()):
+        for dimension in ("revised_binding","changed_next","confirmed_next"):
+            state.record("P24",dimension,change)
     operation_evidence(public,state,seq)
     from tests.bench.v14_policy_evidence import inspect_programs,inspect_plans,inspect_macros
     inspect_programs(public,seq,state)

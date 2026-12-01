@@ -1,5 +1,6 @@
 """Independent replay of registered relation programs on source and held-out SDK inputs."""
 from collections import Counter, defaultdict
+from functools import cache
 from hashlib import sha256
 import json
 
@@ -522,7 +523,7 @@ def inspect_macros(public,sequence,state):
 
 def inspect_construction_triggers(public,sequence,uses,state):
     """Link each prospective definition use to the source port that its body reconstructs."""
-    from tests.bench.v14_program_process import read,verify
+    from tests.bench.v14_program_process import read
     from scripts.check_v13_process import public_response
     from tests.bench.v14_numeric_process import construction_sources,unpack_term,grounded_relation,joint_term
     if not uses:
@@ -530,52 +531,89 @@ def inspect_construction_triggers(public,sequence,uses,state):
     lib=public/"publication"
     defs,known=construction_sources(public)
     record=read(lib/("construction-"+read(lib/"current.json")["construction"]+".json"))
+    evidence=defaultdict(list)
+    for row in record["evidence"]:
+        evidence[row["stable_id"],tuple(row["events"])].append(row)
     bindings=defaultdict(list)
     for path in (public/"learning").glob("*/observations.json"):
         for binding in read(path).get("bindings",{}).values():
             if binding.get("role_slots"):
                 bindings[binding["event_ref"]].append(binding)
+
+    from tests.bench.v14_residual_process import verify_published_source
+
+    @cache
+    def source_receipt(source):
+        event=read(public/"events"/(source+".json"))
+        before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
+        after=public_response(public,event)["frame"][-1]
+        cmd=event["command_ref"]+".json"
+        check=read(public/"checks"/cmd)
+        observed=check.get("evidence") or {}
+        if not observed or len(before)!=len(after) or len(before[0])!=len(after[0]):
+            return None
+        changed={(x,y) for y,(left,right) in enumerate(zip(before,after)) for x,(a,b) in enumerate(zip(left,right)) if a!=b}
+        scopes=defaultdict(dict)
+        for binding in bindings[source]:
+            local=binding["effects"]
+            if not local or not all(e in observed["effects"] for e in local):
+                continue
+            terms=[grounded_relation(e,pair) for e,pair in zip(local,binding["role_slots"],strict=True)]
+            for port,term in enumerate([joint_term(terms),*terms]):
+                part=local if port==0 else local[port-1:port]
+                scopes[port,term][semantic_digest(part)]=part
+        distinguished={q for row in (check.get("question_settlement") or {}).get("questions",())
+                       if row.get("reason")=="distinguished_predictions" for q in row.get("queries",())}
+        relevant=[(r["query_ref"],r["status"]) for r in check.get("effect_query_checks",()) if r.get("observable")
+                  and (r.get("status")=="refuted" or r["query_ref"] in distinguished)]
+        del check
+        refuted_ports=defaultdict(list)
+        distinguished_ports=set()
+        if relevant:
+            decision=read(public/"decisions"/cmd)
+            families={e["family"] for e in observed["effects"] if "family" in e}
+            refs={ref for ref,_ in relevant}
+            declarations={q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("query_ref") in refs}
+            for ref,status in relevant:
+                q=declarations.get(ref)
+                if q is None:
+                    continue
+                for family in families:
+                    if q["channel"].startswith(family+"-"):
+                        key=(family,semantic_digest(q.get("operand")))
+                        if status=="refuted":
+                            refuted_ports[key].append(ref)
+                        if ref in distinguished:
+                            distinguished_ports.add(key)
+        return event,scopes,changed,refuted_ports,distinguished_ports
+
+    @cache
+    def expanded_term(term):
+        return unpack_term(term,defs)
+
+    residual_results={}
     for use in uses:
         definition=use["definition"]; sources=use["sources"]
         if sources not in known.get(definition,()) or any(sequence[s]>=sequence[use["event"]] for s in sources):
             continue
-        for row in record["evidence"]:
-            if row["stable_id"]!=definition or row["events"]!=sources:
-                continue
-            expanded=[unpack_term(term,defs) for term in row["inputs"]]
+        for row in evidence[definition,tuple(sources)]:
+            expanded=[expanded_term(term) for term in row["inputs"]]
             ops={t.split(" ",1)[0] for t in expanded}
             proof=dict(use,origin_ports=row["ports"])
             if len(expanded)>1 and len(ops)==1:
                 state.record("P25","repeated_expression",proof)
             for source,port,source_term in zip(sources,row["ports"],expanded,strict=True):
-                event=read(public/"events"/(source+".json"))
-                before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
-                after=public_response(public,event)["frame"][-1]
-                cmd=event["command_ref"]+".json"
-                check=read(public/"checks"/cmd); decision=read(public/"decisions"/cmd)
-                observed=check.get("evidence") or {}
-                if not observed or len(before)!=len(after) or len(before[0])!=len(after[0]):
+                receipt=source_receipt(source)
+                if receipt is None:
                     continue
+                event,scopes,changed_pixels,refuted_ports,distinguished_ports=receipt
                 # Port ordinals refer to a compiled local slice. An omitted
                 # raw effect may precede it in the full original intervention.
-                scopes={}
-                for binding in bindings[source]:
-                    local=binding["effects"]
-                    if not all(e in observed["effects"] for e in local) or port>len(local):
-                        continue
-                    terms=[grounded_relation(e,pair) for e,pair in zip(local,binding["role_slots"],strict=True)]
-                    if ([joint_term(terms),*terms])[port]!=source_term:
-                        continue
-                    part=local if port==0 else local[port-1:port]
-                    scopes[semantic_digest(part)]=part
-                if len(scopes)!=1:
+                parts=scopes.get((port,source_term),{})
+                if len(parts)!=1:
                     continue
-                effects=next(iter(scopes.values()))
-                footprints=[]
-                for effect in effects:
-                    loci={tuple(c[:2]) for c in effect["changed"]}
-                    footprints.append({(x,y) for x,y in loci if 0<=y<len(before) and 0<=x<len(before[0])
-                                       and before[y][x]!=after[y][x]})
+                effects=next(iter(parts.values()))
+                footprints=[{tuple(c[:2]) for c in effect["changed"]}&changed_pixels for effect in effects]
                 changed=set().union(*footprints)
                 if not changed:
                     continue
@@ -590,16 +628,10 @@ def inspect_construction_triggers(public,sequence,uses,state):
                         state.record("P25","new_set",dict(proof,source=source))
                 # A conflict or designed experiment must concern this port. An
                 # incidental remote residual in the same action is insufficient.
-                declarations={q["query_ref"]:q for q in decision.get("effect_declarations",()) if q.get("query_ref")}
-                answers=check.get("effect_query_checks",())
-                source_ports={r["query_ref"] for r in answers if r.get("query_ref") in declarations
-                    and declarations[r["query_ref"]]["channel"].startswith(effect["family"]+"-")
-                    and declarations[r["query_ref"]].get("operand")==effect["before"] and r.get("observable")}
-                for r in answers:
-                    if r.get("query_ref") in source_ports and r.get("status")=="refuted":
-                        state.record("P25","conflict",dict(proof,source=source,failed_source_query=r["query_ref"]))
-                settled=(check.get("question_settlement") or {}).get("questions",())
-                if any(r.get("reason")=="distinguished_predictions" and source_ports.intersection(r.get("queries",())) for r in settled):
+                port_key=(effect["family"],semantic_digest(effect["before"]))
+                for ref in refuted_ports.get(port_key,()):
+                    state.record("P25","conflict",dict(proof,source=source,failed_source_query=ref))
+                if port_key in distinguished_ports:
                     state.record("P25","distinction",dict(proof,source=source))
                 # A former unexplained region must specifically appear as a
                 # construction source, then become explained by the selected port.
@@ -615,9 +647,11 @@ def inspect_construction_triggers(public,sequence,uses,state):
                     if not any(a.get("source_proof")==proof_id and a["definition"]==definition
                                for b in bindings[use["event"]] for a in b.get("definition_applications",())):
                         continue
-                    from tests.bench.v14_residual_process import verify_published_source
                     witness={tuple(p) for p in gap["points"]}
-                    if verify_published_source(public,event,gap)=="supported" and witness<=changed:
+                    key=(source,semantic_digest(gap))
+                    if key not in residual_results:
+                        residual_results[key]=verify_published_source(public,event,gap)
+                    if residual_results[key]=="supported" and witness<=changed:
                         state.record("P25","residual",dict(proof,source=source,residual=evt,problem=gap["problem"],
                                                           frozen_queries=gap["queries"]))
 

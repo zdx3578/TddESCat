@@ -154,9 +154,11 @@ def observe(public, log=None, *, boundaries=None):
             if q["reason"]=="distinguished_predictions":
                 contrasts.append((event["event_id"],q["queries"]))
     unknown = [r for r in commands if r["completion"] in ("sent","outcome_unknown")]
-    reads = {r["event"]:r for r in report["obligation_ledger"]}
-    exact_revisions=[r for r in report["P45_confirmed_revisions"] if r["counterexample"] in dict(contrasts)
-                     and r["new_action"]!=reads[r["counterexample"]]["action"]]
+    contrast_queries = {}
+    for ref, queries in contrasts:
+        contrast_queries.setdefault(ref,set()).update(queries)
+    exact_revisions = [r for r in report["revision_followups"]
+                       if r["old_query"] in contrast_queries.get(r["counterexample"],())]
     results = {
         "P08":(bool(totals["frames"] and totals["single_pixels"] and not missing_regions),
                {"coverage":dict(totals),"shapes":sorted(sizes),"colors":sorted(palette),"missing":missing_regions}),

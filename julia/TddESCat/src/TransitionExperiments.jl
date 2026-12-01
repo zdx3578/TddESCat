@@ -50,7 +50,8 @@ function transition_candidate(memory,trial;confirmed=false)
         copy(transfer.source_reads),Dict(),Dict(),Dict(),Set(),false,Set(),false,transfer.guard)
     if confirmed
         memory.candidates[trial.key]=candidate
-        memory.derivations[trial.key]=transfer
+        memory.derivations[trial.key]=hasproperty(trial,:rebound) ?
+            merge(transfer,(source_reads=copy(transfer.source_reads),source_domain=trial.rebound)) : transfer
         push!(get!(Vector{String},memory.triggers,transfer.trigger),trial.key)
     end
     return candidate
@@ -446,6 +447,7 @@ function transition_trials(memory,obs,action,view,context)
         reads = copy(candidate.witnesses)
         seen = conflicted ? local_witness : get(candidate.observed,signature,nothing)
         isnothing(seen) || push!(reads,seen)
+        isnothing(local_witness) || push!(reads,local_witness)
         conflicted && push!(reads,candidate.blocked[signature])
         scope = inferred ? :inferred_context : conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
         inferred && append!(reads,guard.reads)
@@ -484,8 +486,15 @@ function transition_trials(memory,obs,action,view,context)
         # Variation in the proof or guard belongs to the frozen interpretation.
         version = candidate.restricted || !isempty(residual_origins) ?
             semantic_hash([candidate.version,string(scope),signature,clauses,sort(copy(reads)),residual_origins]) : candidate.version
-        supported_here=numeric_applicability==proven && (residual_covers_prediction ||
-            candidate.supported && (isnothing(transfer) || signature in candidate.checked && haskey(candidate.confirmed_contexts,location)))
+        endpoint=rule isa Union{EdgeTransform,SlotTransfer}
+        local_confirmation=endpoint && !isnothing(local_witness) &&
+            endpoint_context_signature(signature,context,candidate.version) in candidate.checked
+        general_support=if endpoint
+            candidate.supported && isnothing(transfer) && (!candidate.restricted || inferred)
+        else
+            candidate.supported && (isnothing(transfer) || signature in candidate.checked && !isnothing(local_witness))
+        end
+        supported_here=numeric_applicability==proven && (residual_covers_prediction || local_confirmation || general_support)
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
         if isempty(residual_origins)
@@ -579,20 +588,40 @@ function transition_experiment(agenda,obs,decision,context)
     return isempty(offers) ? nothing : offers[argmax([r.separation for r in offers])]
 end
 
+function endpoint_domain_definition(key,candidate)
+    return (;key,rule_type=string(nameof(typeof(candidate.rule))),rule=JSON.parse(JSON.json(candidate.rule)),
+        guard=JSON.parse(JSON.json(candidate.numeric_guard)),phase=candidate.phase,restricted=candidate.restricted,
+        excluded=sort!(collect(candidate.contradicted_contexts)))
+end
+
 function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     candidate=transition_candidate(memory,trial)
+    domain = if candidate.rule isa Union{EdgeTransform,SlotTransfer}
+        definition=endpoint_domain_definition(trial.key,candidate)
+        rebound=if !isnothing(trial.transfer)
+            source=trial.transfer.source
+            if haskey(memory.derivations,trial.key)
+                get(trial.transfer,:source_domain,nothing)
+            else
+                endpoint_rebound_source(memory,source,trial.transfer.source_level)
+            end
+        end
+        (;domain_ref=semantic_hash(definition),domain_definition=definition,rebound)
+    else
+        (;)
+    end
     phase=candidate.phase==0 ? -1 : candidate.phase-1
     window=candidate.phase==0 ? :final : :indexed
     function bind(p,w,i)
         obligation=(trial.key,p.operand,p.expected)
         binding=(trial.signature,p.operand)
         query_ref=frozen_query_ref(trial.version,obligation,binding,before_ref,action,context,w,i)
-        return (;p...,window=w,phase=i,query_ref,definition_version=trial.version,semantic_digest=trial.key,
-            context,before_ref)
+        row=(;p...,window=w,phase=i,query_ref,definition_version=trial.version,semantic_digest=trial.key,context,before_ref)
+        return isempty(domain) ? row : merge(row,(domain_ref=domain.domain_ref,))
     end
     declarations=[bind(p,window,phase) for p in endpoint_ports(candidate.rule,trial.expected)]
     recovery=[bind(p,:recovery,-1) for p in get(trial.expected,:recovery,())]
-    frozen=merge(trial,(;query_refs=[declarations;recovery]))
+    frozen=merge(trial,(;query_refs=[declarations;recovery]),domain)
     isempty(get(trial,:residual_origins,())) && return frozen
     contracts=NamedTuple[]
     for id in trial.residual_origins
@@ -605,6 +634,11 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
             candidate=trial.key,version=trial.version,definition=trial.residual_definition,before_ref,context,trial.signature))
     end
     return merge(frozen,(;residual_contracts=contracts))
+end
+
+function endpoint_rebound_source(memory,source,level)
+    definition=endpoint_domain_definition(source,memory.candidates[source])
+    return (;source,domain_ref=semantic_hash(definition),definition,level)
 end
 
 function settle_residual_ports!(memory,trial,queries,before_ref,event,context)
@@ -633,14 +667,15 @@ function settle_residual_ports!(memory,trial,queries,before_ref,event,context)
     return rows
 end
 
-function bind_transition_trials(agenda,proposal,obs,action,groups;context=relation_context(obs),before_ref=nothing)
-    !isnothing(proposal) && proposal.intent == :test_rebound_omission && !hasproperty(proposal,:transitions) && return proposal
-    if !isnothing(proposal) && hasproperty(proposal,:transitions)
+function bind_transition_trials(agenda,proposal,obs,action,groups;context=relation_context(obs),before_ref=nothing,required_endpoint=false)
+    !required_endpoint && !isnothing(proposal) && proposal.intent == :test_rebound_omission &&
+        !hasproperty(proposal,:transitions) && return proposal
+    if !required_endpoint && !isnothing(proposal) && hasproperty(proposal,:transitions)
         trials=proposal.transitions
     else
         actions = get(agenda.transitions.actions,obs.levels_completed,nothing)
         already_seen=!isnothing(actions) && any(k->first(k)==action["id"],actions)
-        already_seen || any(k->first(k)==action["id"],keys(agenda.transitions.portable)) || return proposal
+        required_endpoint || already_seen || any(k->first(k)==action["id"],keys(agenda.transitions.portable)) || return proposal
         trials = transition_trials(agenda.transitions,obs,action,EndpointView(last(obs.frames),groups),context)
     end
     isempty(trials) && return proposal
@@ -650,13 +685,22 @@ function bind_transition_trials(agenda,proposal,obs,action,groups;context=relati
     return merge(proposal,(;reads,transitions=bound))
 end
 
+endpoint_context_signature(signature,context,version) = semantic_hash(["verified-endpoint-context",signature,context,version])
+
 function restrict_transition!(candidate,event,signature,context)
     (signature,context) in candidate.contradicted_contexts && return
     candidate.supported = false
-    empty!(candidate.checked)
+    delete!(candidate.checked,signature)
+    if candidate.rule isa Union{EdgeTransform,SlotTransfer}
+        delete!(candidate.checked,endpoint_context_signature(signature,context,candidate.version))
+    else
+        empty!(candidate.checked)
+    end
     candidate.blocked[signature] = event
     push!(candidate.contradicted_contexts,(signature,context))
-    candidate.restricted || push!(candidate.witnesses,event)
+    if !candidate.restricted || candidate.rule isa Union{EdgeTransform,SlotTransfer} && event ∉ candidate.witnesses
+        push!(candidate.witnesses,event)
+    end
     candidate.restricted = true
 end
 
@@ -797,11 +841,34 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             end
         end
         status in (:established,:refuted) && push!(candidate.checked,trial.signature)
-        status == :established && (candidate.supported = true)
+        if status == :established
+            if candidate.rule isa Union{EdgeTransform,SlotTransfer}
+                if !candidate.supported && any(q->q.applicability==:applicable &&
+                        q.agreement==:established && q.independent && q.window!=:recovery,queries)
+                    union!(candidate.witnesses,[before_ref,event])
+                end
+                candidate.confirmed_contexts[(trial.signature,context)]=event
+                push!(candidate.checked,endpoint_context_signature(trial.signature,context,candidate.version))
+            end
+            candidate.supported=true
+        end
         status in (:established,:refuted) && label!(candidate,status == :established)
         push!(measured,trial.key)
-        push!(checks,(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? result.status : :unresolved,queries,
-            residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context)))
+        settled=(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? result.status : :unresolved,queries,
+            residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
+        if status==:refuted && hasproperty(trial,:domain_definition)
+            rejected=[q.query_ref for q in queries if q.applicability==:applicable && q.agreement==:refuted && q.independent && q.observable]
+            replacement=endpoint_domain_definition(trial.key,candidate)
+            replacement_ref=semantic_hash(replacement)
+            if !isempty(rejected) && replacement_ref!=trial.domain_ref && (trial.signature,context) in candidate.contradicted_contexts
+                revision=(;kind="endpoint_domain",event_ref=event,domain_continuous=true,parent_meaning=trial.domain_definition,
+                    parent_semantics=trial.domain_ref,withdrawn=trial.domain_ref,replacement_meaning=replacement,
+                    replacement_semantics=replacement_ref,replacement=replacement_ref,refuted_queries=rejected,
+                    signature=trial.signature,context,withdrawn_ticket=trial.version)
+                settled=merge(settled,(;revision))
+            end
+        end
+        push!(checks,settled)
     end
     for phase in 0:(length(next.frames)>1 ? length(next.frames) : 0)
         phase == 0 && !changed && continue

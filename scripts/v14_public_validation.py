@@ -144,8 +144,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
     frozen = prediction.get("predicted_values", {})
     queries = {q["query_ref"]: q for q in decision.get("effect_declarations", [])}
-    endpoint = {q["query_ref"]: q for t in (decision.get("public_relation_task") or {}).get("transitions", [])
-                for q in t.get("query_refs", [])}
+    trials = (decision.get("public_relation_task") or {}).get("transitions", [])
+    endpoint = {q["query_ref"]: q for t in trials for q in t.get("query_refs", [])}
     adopted = set()
     for proof in decision["adopted_proofs"]:
         ref = proof["query_ref"]
@@ -153,11 +153,24 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if (proof != frozen.get("control-proof-"+ref) or proof["before_ref"] != event["before_ref"] or
                 proof["action"] != event["action"] or proof["question"] != choice.get("question") or
                 proof["consumer"] != choice.get("source") or choice.get("control") is not True or
+                (proof["kind"]=="endpoint" and "domain_ref" in q and proof.get("domain_ref")!=q["domain_ref"]) or
                 (proof["kind"]=="effect" and "qualification" in q and
                  (proof.get("qualification")!=q["qualification"] or proof.get("definition")!=q["definition"])) or
-                any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window"))):
+                any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window","before_ref","context"))):
             raise ValueError("Control proof differs from the winning proposal or its frozen prediction")
         adopted.add(ref)
+    policy = decision.get("policy") or {}
+    if (choice.get("source")=="public_goal" and choice.get("control") is True and
+            policy.get("operation")=="regress_public_endpoint" and policy.get("status")=="ready"):
+        tickets=policy["endpoint_queries"]
+        if tickets and all("required_ports" in t for t in tickets):
+            required={(t["key"],t["version"],t["signature"],semantic_digest(op)) for t in tickets for op in t["required_ports"]}
+            actual={(t["key"],t["version"],t["signature"],semantic_digest(q["operand"]))
+                    for t in trials if t["supported_here"] for q in t.get("query_refs", ())
+                    if q["query_ref"] in adopted and q["independent"] and q["window"]=="final"}
+            if (any(not t["required_ports"] for t in tickets) or actual!=required or
+                    len(adopted)!=len(required) or adopted-set(endpoint)):
+                raise ValueError("Ready endpoint goal lacks its complete set of necessary frozen ports")
     if any(frozen.get("question-"+c["question"])!=c for c in decision.get("question_contracts",())):
         raise ValueError("Served question differs from its pre-command contract")
     for c in decision.get("question_contracts",()):
@@ -191,45 +204,356 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
         if role and q["reads"] and set(q["reads"]) <= earlier:
             facts.append(dict(role,ref=ref,version=q["definition_version"],semantics=q["semantic_digest"],
-                              port=q["port"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
+                              port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
     return facts, sorted(adopted)
 
 
-def revision_witnesses(events):
-    sources, revisions, witnesses = {}, {}, []
-    for event in events:
-        for row in event["verified_ports"]:
-            key = (row["version"], row["semantics"], row["port"])
-            if row["adopted"] and row["status"]=="supported":
-                for source, contradiction, change in revisions.get(key, []):
-                    witnesses.append({"prior":source["event"],"counterexample":contradiction,
-                        "old_definition":change["withdrawn"],"new_definition":row["version"],
-                        "adopted_query":row["ref"],"new_action":event["action"],"confirmed_successor":event["event"]})
-            if row["status"] == "supported":
-                if not row["adopted"]:
-                    continue
-                sources.setdefault(key, []).append({**row,"event":event["event"],"level":event["level"]})
+def revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier, previous_action, used_versions, watched=(), requested=()):
+    """Read the scoped numerical proofs used by control, or a later counterexample to such a proof."""
+    from tests.bench.v14_numeric_process import compare_numeric, components, scoped_read
+    existing = {r["ref"] for r in facts}
+    uses = set(uses)
+    rejected = {ref for change in check.get("revisions", ()) for ref in change.get("refuted_queries", ())}
+    declared = {q["query_ref"]:q for q in decision.get("effect_declarations", ())
+                if q.get("numeric_scope") and (q["query_ref"] in uses or q["query_ref"] in requested or
+                    (q["definition_version"],q["semantic_digest"],q["port"]) in watched or q["query_ref"] in rejected and (q["definition_version"],q["semantic_digest"],q["port"]) in used_versions)}
+    if not declared:
+        return facts
+    frames = {-1:prior["frame"][-1], len(response["frame"])-1:response["frame"][-1]}
+    by_frame, local, bindings = {}, {}, {}
+    def groups(index):
+        if index not in by_frame:
+            by_frame[index] = components(frames[index])
+        return by_frame[index]
+    result = list(facts)
+    for measured in check.get("effect_query_checks", ()):
+        ref = measured["query_ref"]
+        q = declared.get(ref)
+        if (not q or ref in existing or q["guard"] != "proven" or q["window"] != "final" or
+                measured.get("applicability") != "applicable" or measured.get("agreement") not in ("supported","refuted")
+                or measured["agreement"] != measured["status"] or not q["reads"]):
+            continue
+        compare_numeric(q,measured,prediction,earlier,prior,response,event["action"],previous_action,groups,local)
+        scope = prediction["predicted_values"]["numeric-scope-"+q["numeric_scope"]]
+        if q["numeric_scope"] not in bindings:
+            _, members = scoped_read(scope,frames[-1],groups(-1))
+            family = scope["family"]
+            support = sorted((x,y,frames[-1][y][x]) for cells in members for x,y in cells)
+            if family == "count":
+                template = [family,scope["unit"],scope["source"]["template"]]
+            else:
+                face = scope["source"]["binding"]["face"]
+                template = [family,scope["unit"],face["box"]["width"],face["box"]["height"],face["fill"],face["rim"]]
+            bindings[q["numeric_scope"]] = dict(kind=family, instance=scope["instance"], support=support, template=template)
+        result.append(dict(bindings[q["numeric_scope"]],ref=ref,version=q["definition_version"],
+                           semantics=q["semantic_digest"],port=q["port"],context=q["context"],status=measured["agreement"],
+                           adopted=ref in uses,reads=q["reads"]))
+    return result
+
+
+def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses):
+    """Verify goal-required endpoint ports and scoped domain withdrawals against the original rectangles."""
+    from tests.bench.v14_numeric_process import components, edge_value, integer_program
+    frozen = prediction["predicted_values"]
+    task = decision.get("public_relation_task") or {}
+    relation_feedback = check.get("public_relation_feedback") or {}
+    feedback_rows = (relation_feedback.get("feedback") or {}).get("transition_checks",[])
+    settlements = {(t["key"],t["version"]):t for t in feedback_rows}
+    goal = (decision.get("policy") or {}).get("goal") or {}
+    target = goal.get("preparation", {}) if isinstance(goal,dict) else {}
+    rows, changes = [], []
+    before, frames = prior["frame"][-1], response["frame"]
+    if (prior["levels_completed"]!=response["levels_completed"] or response.get("full_reset") or
+            prior["guid"]!=response["guid"] or prior["state"]!="NOT_FINISHED"):
+        return rows,changes
+    trials=[t for t in task.get("transitions",()) if t.get("domain_definition") and t["expected"]["known"]]
+    if not trials:
+        return rows,changes
+    height,width=len(before),len(before[0])
+    context=semantic_digest([prior["levels_completed"],[height,width],
+        hashlib.sha256(bytes(before[y][x] for x in range(width) for y in range(height))).hexdigest(),sorted(prior["available_actions"])])
+    cache = {}
+    def rectangles(index):
+        if index not in cache:
+            frame = before if index==-1 else frames[index]
+            colors = {}
+            groups = components(frame)
+            for color, cells in groups:
+                xs,ys=zip(*cells)
+                box=min(xs),min(ys),max(xs),max(ys)
+                if (box[2]-box[0]+1)*(box[3]-box[1]+1)==len(cells):
+                    colors[box]=color
+            cache[index] = groups,colors
+        return cache[index]
+    for t in trials:
+        key,version=t["key"],t["version"]
+        feedback=settlements.get((key,version))
+        if not feedback:
+            continue
+        rev=feedback.get("revision")
+        domain=t["domain_definition"]
+        if (domain["key"]!=key or semantic_digest(domain)!=t["domain_ref"] or frozen.get("endpoint-"+key)!=t["expected"] or
+                frozen.get("endpoint-domain-"+key)!={k:t[k] for k in ("domain_ref","domain_definition","rebound","version","signature","scope","clauses","reads") if k in t}):
+            raise ValueError("Endpoint control used a different frozen transfer or domain")
+        if (not t["reads"] or set(t["reads"])-earlier or not set(t["reads"])<=set(prediction["event_reads"]) or
+                relation_feedback["context"]!=context or [t["signature"],context] in domain["excluded"]):
+            raise ValueError("Endpoint ticket was outside its measured pre-action domain")
+        if rev:
+            old, new = rev["parent_meaning"], rev["replacement_meaning"]
+            if (rev["context"]!=context or old!=domain or rev.get("kind")!="endpoint_domain" or rev["withdrawn_ticket"]!=version or rev["event_ref"]!=event["event_id"]
+                    or rev["withdrawn"]!=rev["parent_semantics"] or rev["replacement"]!=rev["replacement_semantics"]
+                    or semantic_digest(old)!=rev["withdrawn"] or semantic_digest(new)!=rev["replacement"] or old["key"]!=new["key"] or
+                    not new["restricted"] or [rev["signature"],rev["context"]] in old["excluded"] or
+                    new["excluded"]!=sorted([*old["excluded"],[rev["signature"],rev["context"]]]) or
+                    any(old[k]!=new[k] for k in ("rule","rule_type","phase","guard")) or rev["signature"]!=t["signature"]):
+                raise ValueError("Endpoint restriction has no new excluded original intervention context")
+        rejected=set()
+        by_ref={q["query_ref"]:q for q in t.get("query_refs",())}
+        for r in feedback.get("queries",()):
+            ref=r["query_ref"]; q=by_ref[ref]; op=q["operand"]
+            if q["window"]=="recovery":
                 continue
-            for change in event["revisions"]:
-                if row["ref"] not in change.get("refuted_queries", ()) or not change.get("domain_continuous"):
+            if (q["domain_ref"]!=t["domain_ref"] or r["event"]!=event["event_id"] or q["before_ref"]!=event["before_ref"] or q["context"]!=context
+                    or q["definition_version"]!=version or q["semantic_digest"]!=key or any(r[k]!=q[k] for k in
+                        ("expected","domain_ref","window","phase","before_ref","definition_version","semantic_digest","context","operand"))
+                    or ref!=semantic_digest(dict(definition_version=version,obligation=[key,op,q["expected"]],binding=[t["signature"],op],
+                        before_ref=event["before_ref"],action=event["action"],context=q["context"],window=q["window"],phase=q["phase"]))):
+                raise ValueError("Original endpoint query identity changed between dispatch and feedback")
+            expected_window=("final",-1) if not domain["phase"] else ("indexed",domain["phase"]-1)
+            if (q["window"],q["phase"])!=expected_window:
+                raise ValueError("Endpoint receipt was compared outside the declared response phase")
+            if not r["observable"] or not r["independent"] or r["applicability"]!="applicable":
+                continue
+            i=len(frames)-1 if q["window"]=="final" else q["phase"]
+            if not 0<=i<len(frames) or q["expected"] is None or op[0] not in ("edge","slot"):
+                continue
+            old_colors,after=rectangles(-1)[1],rectangles(i)
+            if t.get("numeric_applicability")!="proven":
+                continue
+            action=event["action"]
+            dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
+            def absolute(box):
+                return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
+            clauses=t.get("clauses") or []
+            if t["scope"]=="inferred_context" and (not clauses or not all(
+                    (old_colors.get(absolute(box))==ink)==required for required,(box,ink) in clauses)):
+                raise ValueError("Rebound endpoint guard does not hold on the public predecessor")
+            rule=domain["rule"]
+            source_key=None
+            if op[0]=="edge":
+                box,goal_box,color=tuple(op[1]),op[2],op[3]
+                if old_colors.get(box)!=color:
                     continue
-                if (change["event_ref"] != event["event"] or change["withdrawn"] != row["version"] or
-                        change["parent_semantics"] != row["semantics"] or any(
-                            semantic_digest(change[meaning]) != change[digest] for meaning,digest in
-                            (("parent_meaning","parent_semantics"),("replacement_meaning","replacement_semantics")))):
-                    raise ValueError("Invalid definition revision lineage")
-                if change["parent_semantics"] == change["replacement_semantics"]:
+                axis=t["edge"]-1
+                if axis not in range(4):
+                    raise ValueError("Endpoint role has no such edge")
+                relative=[v-(dx if j%2==0 else dy) for j,v in enumerate(box)]
+                masked=relative.copy()
+                masked[axis]=0
+                if (semantic_digest(relative)!=t["signature"] or masked!=rule["fixed"] or rule["color"]!=color or
+                        rule["edge"]!=t["edge"]):
+                    raise ValueError("Endpoint edge role differs from original relative coordinates")
+                slots={"along-axis-span":relative[axis%2+2]-relative[axis%2]+1,
+                       "across-axis-span":relative[3-axis%2]-relative[1-axis%2]+1}
+                def predict(r,v):
+                    if "delta" in r:
+                        return v+r["delta"]
+                    expr=r["expression"]
+                    if "code" in expr:
+                        return integer_program(int(expr["code"]),iter(expr["ports"]),v,slots)
+                    return expr["coefficient"]*v+expr["offset"]
+                value=relative[axis]
+                features={"value":value,**slots,**{"rectangles/color/"+str(c):n for c,n in Counter(old_colors.values()).items()}}
+                if any(features.get(name)!=val for name,val in domain["guard"]):
+                    raise ValueError("Numerical endpoint guard differs from original pre-action rectangles")
+                actual_target=relative.copy(); actual_target[axis]=predict(rule,value)
+                if actual_target[axis] is None or list(absolute(actual_target))!=goal_box:
+                    raise ValueError("Endpoint target does not follow its frozen numerical expression")
+                rebound=t.get("rebound")
+                if rebound:
+                    origin=rebound["definition"]; src=origin["rule"]; opposite=(axis+2)%4
+                    cross=1-axis%2; shift=relative[opposite]-src["fixed"][opposite]
+                    derived=predict(src,value-shift)
+                    transfer=t["transfer"]
+                    if (semantic_digest(origin)!=rebound["domain_ref"] or rebound["source"]!=origin["key"] or
+                        rebound["source"]!=transfer["source"] or not set(transfer["source_reads"])<=set(t["reads"]) or
+                        not transfer["source_reads"] or transfer["source_level"]!=rebound["level"] or
+                        rebound["level"]==prior["levels_completed"] or origin["phase"]!=domain["phase"] or
+                        transfer["binding"]!=[color,t["edge"],masked] or
+                        key!=semantic_digest(["rebound-intension",rebound["source"],prior["levels_completed"],transfer["binding"]]) or
+                        src["color"]!=color or src["edge"]!=t["edge"] or
+                        src["fixed"][cross+2]-src["fixed"][cross]!=relative[cross+2]-relative[cross] or
+                        derived is None or derived+shift!=actual_target[axis] or
+                        [[k,v+shift if k=="value" else v] for k,v in origin["guard"]]!=domain["guard"]):
+                        raise ValueError("Source mechanism did not rebind to the actual role in the other level")
+                    source_key=rebound["domain_ref"]
+                raw=edge_value(t["expected"],before,frames[i],after[0])
+                port="edge-"+str(t["edge"])
+            else:
+                ix,box=op[1]-1,tuple(op[2]); ports=t["expected"]["ports"]
+                if ix<0 or ix>=len(ports) or list(box)!=ports[ix]["box"] or op[3]!=ports[ix]["sources"]:
+                    raise ValueError("Endpoint slot moved away from its pre-action binding")
+                if len(op[3])!=1:
                     continue
-                for source in sources.get(key, []):
-                    if source["template"] != row["template"] or source["event"] == event["event"]:
-                        continue
-                    cross_level = source["level"] < event["level"]
-                    co_visible = source["support"] != row["support"] and has_public_component(
-                        event["prefix_frame"], {tuple(p) for p in source["support"]})
-                    if cross_level or co_visible:
-                        new = (change["replacement"],change["replacement_semantics"],row["port"])
-                        revisions.setdefault(new, []).append((source,event["event"],change))
-    return witnesses
+                if any(not 1<=j<=len(ports) for j in op[3]):
+                    raise ValueError("Endpoint uses a non-existent pre-action slot")
+                inputs=[old_colors.get(tuple(p["box"])) for p in ports]
+                if (any(absolute(rel)!=tuple(p["box"]) for rel,p in zip(rule["boxes"],ports,strict=True)) or
+                    semantic_digest(inputs)!=t["signature"] or
+                    op[3]!=[j+1 for j,cls in enumerate(rule["source"]) if cls==rule["target"][ix]]):
+                    raise ValueError("Slot permutation does not bind to the original predecessor")
+                originals={inputs[j-1] for j in op[3]}
+                if len(originals)!=1 or None in originals or box not in old_colors:
+                    continue
+                if originals!={q["expected"]}:
+                    raise ValueError("Slot output was not supported by the bound input colors")
+                color,goal_box,raw=old_colors[box],list(box),after[1].get(box)
+                port="slot-"+str(op[1])
+            if raw is None:
+                continue
+            status="supported" if raw==q["expected"] else "refuted"
+            if r["raw_value"]!=raw or r["agreement"]!={"supported":"established","refuted":"refuted"}[status]:
+                raise ValueError("Endpoint agreement differs from the original scoped observation")
+            if status=="refuted":
+                rejected.add(ref)
+            if ref in uses and (not t["supported_here"] or target.get("kind")!="solid_rectangle"
+                    or target.get("box")!=goal_box or target.get("color")!=(op[3] if op[0]=="edge" else q["expected"]) or q["window"]!="final"):
+                raise ValueError("The selected endpoint port does not establish the actual public goal")
+            support=[(x,y,color) for x in range(box[0],box[2]+1) for y in range(box[1],box[3]+1)]
+            spans=[box[2]-box[0],box[3]-box[1]]
+            template=[op[0],spans[1-axis%2] if op[0]=="edge" else spans,color,port]
+            rows.append(dict(kind="endpoint_"+op[0],instance=key,ref=ref,version=t["domain_ref"],semantics=t["domain_ref"],
+                             bound_version=version,source_domain=source_key,signature=t["signature"],port=port,context=context,support=support,template=template,
+                             status=status,adopted=ref in uses,reads=t["reads"]))
+        if rev and set(rev["refuted_queries"])==rejected and rejected:
+            changes.append(rev)
+    return rows,changes
+
+
+def revision_witnesses(events):
+    sources, revisions, p24, p45, withdrawals, followups = {}, {}, [], [], [], []
+    destinations = {(p["version"],p["semantics"],p["port"]) for e in events for p in e["verified_ports"]
+                    if p["adopted"] and p["status"]=="supported"}
+    former = {(change["withdrawn"],change["parent_semantics"],port) for e in events for change in e["revisions"]
+              if change.get("domain_continuous") for v,m,port in destinations if (v,m)==(change["replacement"],change["replacement_semantics"])}
+    source_keys=former.copy()
+    for event in events:
+        source_keys.update((p["source_domain"],p["source_domain"],p["port"]) for p in event["verified_ports"]
+                           if p.get("source_domain") and (p["version"],p["semantics"],p["port"]) in former)
+    for index, event in enumerate(events):
+        by_ref = {}
+        for change in event["revisions"]:
+            if change.get("domain_continuous"):
+                for ref in change.get("refuted_queries", ()):
+                    if ref in by_ref and by_ref[ref]!=change:
+                        raise ValueError("A frozen query has conflicting revision parents")
+                    by_ref[ref]=change
+        following = events[index+1] if index+1<len(events) else None
+        next_proofs = {}
+        if following and following["before"]==event["event"] and following["action"]!=event["action"]:
+            requested=set(following["selected_experiment_queries"])
+            for proof in following["verified_ports"]:
+                if proof["status"]=="supported" and proof["adopted"] or not proof["adopted"] and proof["ref"] in requested:
+                    next_proofs.setdefault((proof["version"],proof["semantics"],proof["port"]),[]).append(proof)
+        for row in event["verified_ports"]:
+            key = (row["version"],row["semantics"],row["port"])
+            if row["status"] == "supported":
+                if row["adopted"]:
+                    for source, rejected, change in revisions.get(key, ()):
+                        if rejected["event"] not in row["reads"]:
+                            continue
+                        p45.append(dict(prior=source["event"], prior_query=source["ref"], counterexample=rejected["event"],
+                            refuted_query=rejected["ref"], source_binding=source["binding"], counterexample_binding=rejected["binding"],
+                            successor_binding=binding_record(row), outside=rejected["outside"],
+                            old_definition=change["withdrawn"], new_definition=row["version"], adopted_query=row["ref"],
+                            new_action=event["action"], confirmed_successor=event["event"]))
+                if key in source_keys:
+                    sources.setdefault(key,[]).append(dict(row,event=event["event"],level=event["level"],binding=binding_record(row)))
+                continue
+            change = by_ref.get(row["ref"])
+            if not change:
+                continue
+            if (change["event_ref"]!=event["event"] or change["withdrawn"]!=row["version"] or
+                    change["parent_semantics"]!=row["semantics"] or any(
+                        semantic_digest(change[k+"_meaning"])!=change[k+"_semantics"] for k in ("parent","replacement"))):
+                raise ValueError("Invalid definition revision lineage")
+            if change["parent_semantics"]==change["replacement_semantics"] or change["withdrawn"]==change["replacement"]:
+                continue
+            replacement = (change["replacement"],change["replacement_semantics"],row["port"])
+            old = dict(counterexample=event["event"],previous_action=event["action"],old_query=row["ref"],
+                       old_definition=row["version"],new_definition=change["replacement"],old_binding=binding_record(row))
+            if row["adopted"]:
+                withdrawals.append(old)
+            for proof in next_proofs.get(replacement, ()):
+                if event["event"] not in proof["reads"]:
+                    continue
+                successor_binding=binding_record(proof)
+                rebound=any(old["old_binding"][k]!=successor_binding[k] for k in ("instance","support_sha256","signature","context"))
+                if not rebound and old["old_binding"]["bound_version"]==successor_binding["bound_version"]:
+                    continue
+                changed = dict(old,adopted_query=proof["ref"],successor_binding=successor_binding,rebound=rebound,
+                               successor_use="control" if proof["adopted"] else "model_discrimination",
+                               successor_question=following["selected_question"],new_action=following["action"],confirmed_successor=following["event"])
+                followups.append(changed)
+                if row["adopted"]:
+                    p24.append(changed)
+            if key not in former:
+                continue
+            keys=[key]
+            if row.get("source_domain"):
+                keys.append((row["source_domain"],row["source_domain"],row["port"]))
+            for source in (src for identity in keys for src in sources.get(identity, ())):
+                if source["template"]!=row["template"] or source["event"] not in row["reads"]:
+                    continue
+                if source["level"]<event["level"] and source["support"] and row["support"]:
+                    outside = "subsequent_level"
+                elif (source.get("kind","component")==row.get("kind","component") and
+                        source.get("kind","component") in ("component","endpoint_edge","endpoint_slot") and
+                        source["support"]!=row["support"] and source["support"] and row["support"] and
+                        has_public_component(event["prefix_frame"],{tuple(p) for p in source["support"]})):
+                    outside = "distinct_co_visible_instances"
+                else:
+                    continue
+                rejected = dict(event=event["event"],ref=row["ref"],binding=binding_record(row),outside=outside)
+                revisions.setdefault(replacement,[]).append((source,rejected,change))
+    return p24,p45,withdrawals,followups
+
+
+def read_revision_sources(public, events, numeric_versions):
+    """Check original numerical source predictions for versions that reached a real later controller."""
+    actual = {(p["version"],p["semantics"],p["port"]) for event in events for p in event["verified_ports"]
+              if p["adopted"] and p["status"]=="supported" and p.get("kind") in ("count","measurement")}
+    if not actual:
+        return
+    parents = {(change["withdrawn"],change["parent_semantics"],port)
+               for event in events for change in event["revisions"] if change.get("domain_continuous")
+               for version,meaning,port in actual if (version,meaning)==(change["replacement"],change["replacement_semantics"])}
+    if not parents:
+        return
+    descriptors = {p.stem:p for p in (public/"events").glob("*.json")}
+    for item, versions in zip(events,numeric_versions,strict=True):
+        wanted=parents & versions
+        if not wanted:
+            continue
+        event=json.loads(descriptors[item["event"]].read_bytes())
+        prior_event=json.loads(descriptors[event["before_ref"]].read_bytes())
+        prior=public_response(public,prior_event)
+        output=public_response(public,event)
+        command=item["command"]+".json"
+        decision=json.loads((public/"decisions"/command).read_bytes())
+        check=json.loads((public/"checks"/command).read_bytes())
+        prediction=json.loads((public/"predictions"/command).read_bytes())
+        earlier={ref for ref in descriptors if int(ref.rsplit("-c",1)[1])<event["sequence"]}
+        item["verified_ports"]=revision_ports(item["verified_ports"],item["action_consumer"],decision,check,prediction,event,
+            prior,output,earlier,prior_event["action"]["id"],set(),watched=wanted)
+        if item["revisions"] and not item["prefix_frame"]:
+            item["prefix_frame"]=prior["frame"][-1]
+
+
+def binding_record(row):
+    return dict(kind=row.get("kind","component"),instance=row.get("instance"),support_sha256=semantic_digest(row["support"]),
+                support_size=len(row["support"]),bound_version=row.get("bound_version",row["version"]),signature=row.get("signature"),
+                template_sha256=semantic_digest(row["template"]),port=row["port"],context=row.get("context"))
 
 
 def check_ledger(decision, check, event, prior, response, preceding_pending):
@@ -378,6 +702,8 @@ def audit_game(public, game):
     startup = {}
     prior_published = None
     obligations = []
+    numeric_versions = []
+    used_versions = set()
     preceding_pending = None
     ledger_events = {}
     expected_sources = {}
@@ -456,16 +782,30 @@ def audit_game(public, game):
                 if read and read <= earlier and any(expected_sources[k] < prior["levels_completed"] for k in read):
                     new_uses.append({"definition": declaration["definition"], "reads": sorted(read),
                                      "settled": [r["status"] for r in future if r["definition"] == declaration["definition"]]})
-            declared_by_id = {q["definition"]: q for q in decision.get("effect_declarations", [])}
-            queries = [{"definition": q["definition"], "channel": q["channel"], "status": q["status"],
-                        "guard":declared_by_id[q["definition"]].get("guard"), "context":q["context"],
-                        "reads": declared_by_id[q["definition"]]["reads"]} for q in future]
+            numeric_versions.append({(q["definition_version"],q["semantic_digest"],q["port"])
+                                     for q in decision.get("effect_declarations", ()) if q.get("numeric_scope")})
+            declared_by_ref = {q["query_ref"]:q for q in decision.get("effect_declarations", ()) if q.get("query_ref")}
+            queries = [{"definition":q["definition"], "query":q.get("query_ref"), "channel":q["channel"], "status":q["status"],
+                        "guard":declared_by_ref.get(q.get("query_ref"),{}).get("guard"), "context":q["context"],
+                        "reads":declared_by_ref.get(q.get("query_ref"),{}).get("reads",[])} for q in future]
             arbitration = decision.get("task_arbitration") or {}
             control = (arbitration.get("choice") or {}).get("control") is True
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier)
+            choice=arbitration.get("choice") or {}
+            requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
+                       c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}
+            previous_revisions={(v["replacement"],v["replacement_semantics"]) for v in (obligations[-1]["revisions"] if obligations else ())
+                                if v.get("domain_continuous")}
+            selected_numeric={r for r in requested if r in declared_by_ref and
+                              (declared_by_ref[r]["definition_version"],declared_by_ref[r]["semantic_digest"]) in previous_revisions}
+            facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
+                                   previous[0]["action"]["id"], used_versions,requested=selected_numeric)
+            endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses)
+            facts = facts + endpoints
+            used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
@@ -473,7 +813,8 @@ def audit_game(public, game):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
-                "prefix_frame":prior["frame"][-1] if facts and check.get("revisions") else [],
+                "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),
+                "prefix_frame":prior["frame"][-1] if facts and (check.get("revisions") or endpoint_changes) else [],
                 "selected_support":support,"co_visible_earlier_supports":co_visible,
                 "command":command,"before_history_event": event["before_ref"], "confirmation_comparability": check.get("repeat_confirmation"),
                 "effect_families": dict(Counter(str(ef.get("family",ef.get("kind","unresolved"))) for ef in effects)),
@@ -482,7 +823,7 @@ def audit_game(public, game):
                 "level": prior["levels_completed"], "frames": event["frame_count"], "role_binding": relation.get("binding"),
                 "candidate_roles": evidence.get("candidate_roles"), "evidence_complete": evidence.get("complete"),
                 "unexplained_pixels": len(evidence.get("residual", ())), "declared_obligations": coverage.get("obligations"),
-                "group": relation.get("confirmation_group"), "revisions": check.get("revisions", []),
+                "group": relation.get("confirmation_group"), "revisions": [*check.get("revisions", []),*endpoint_changes],
                 "prior_level_reuse": new_uses, "causal_qualification": coverage.get("qualification", "unknown")})
             rows = check.get("effect_query_checks", [])
             if rows:
@@ -496,7 +837,8 @@ def audit_game(public, game):
     final = previous[1]
     win, scorecard_sha = public_scorecard_win(public, game, final)
     catalog_size = sum(sum(4096 if a == 6 else 1 for a in ctx[2]) for ctx in available)
-    p45 = revision_witnesses(obligations)
+    read_revision_sources(public,obligations,numeric_versions)
+    p24, p45, withdrawals, followups = revision_witnesses(obligations)
     for row in obligations:
         row.pop("prefix_frame")
     p46 = bool(obligations) and len(ledger_events) == len(obligations)
@@ -505,7 +847,7 @@ def audit_game(public, game):
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
-        "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
+        "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
         "coverage": "observed contexts and actual parameter visits; causal sufficiency requires separate experiments",

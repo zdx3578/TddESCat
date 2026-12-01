@@ -1793,21 +1793,32 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
     if !isnothing(role_proof) && get(role_proof,:reused,false)
         role_proof.proved_at in reads || push!(reads,role_proof.proved_at)
     end
+    values = Dict{String,Any}()
+    for trial in get(task,:transitions,())
+        claim = trial.expected
+        claim.known == 0 && continue
+        values["endpoint-" * trial.key] = claim
+        if hasproperty(trial,:domain_definition)
+            values["endpoint-domain-" * trial.key]=(;trial.domain_ref,trial.domain_definition,trial.rebound,trial.version,trial.signature,
+                trial.scope,trial.clauses,trial.reads)
+        end
+        contracts=get(trial,:residual_contracts,())
+        isempty(contracts) || (values["residual-" * trial.key]=contracts)
+    end
     if task.intent == :test_rebound_omission
         # The historical response and the new external differences define an
         # experiment. A spatial model's default prediction cannot certify it.
-        declarations = Dict{String,Any}()
         if !isnothing(prediction)
             for (name,value) in prediction.payload["predicted_values"]
                 if startswith(name,"claim-") || startswith(name,"numeric-scope-")
-                    declarations[name] = value
+                    values[name] = value
                 end
             end
             append!(reads,prediction.payload["event_reads"])
         end
         return (before_ref=rec.before_ref,payload=Dict{String,Any}(
             "model_version"=>nothing,"binding"=>[],"action"=>item.action,"guard_truth"=>"unknown",
-            "query_scope"=>sort!(collect(keys(declarations))),"predicted_values"=>declarations,
+            "query_scope"=>sort!(collect(keys(values))),"predicted_values"=>values,
             "event_reads"=>sort!(unique!(reads)),"enumeration_complete"=>false,"assumptions"=>[string(task.intent)]))
     end
     representative = agreed_role_contract(task.contracts)
@@ -1817,7 +1828,6 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
             get(role_proof.value,"entailed",false) === true
     end
     admitted &= isnothing(resource_proof) || resource_proof.status == :proven
-    values = Dict{String,Any}()
     if admitted
         for (channel,value) in representative.expected
             values["relation-" * channel] = value
@@ -1825,13 +1835,6 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
     end
     for m in get(task,:measurements,())
         values["meter-"*m.id] = m
-    end
-    for trial in get(task,:transitions,())
-        claim = trial.expected
-        claim.known == 0 && continue
-        values["endpoint-" * trial.key] = claim
-        contracts=get(trial,:residual_contracts,())
-        isempty(contracts) || (values["residual-" * trial.key]=contracts)
     end
     if task.intent == :execute_relation_policy &&
             get(task.obligation,:public_outcome,nothing) == "advancement" &&

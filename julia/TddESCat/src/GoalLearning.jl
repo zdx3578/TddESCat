@@ -240,22 +240,22 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
             p = t.expected
             hasproperty(p,:frame_index) && return false
             return hasproperty(p,:box) ? p.color == color && p.source != box :
-                box in get(p,:boxes,())
+                any(part->part.box==box,get(p,:ports,()))
         end
-        function establishes(t)
-            p = t.expected
-            hasproperty(p,:box) && return p.box == box && p.color == color
-            i = findfirst(==(box),p.boxes)
-            return !isnothing(i) && p.colors[i] == color
+        function goal_ports(t)
+            ports=endpoint_ports(transition_candidate(agenda.transitions,t).rule,t.expected)
+            return [p for p in ports if
+                first(p.operand)=="edge" && p.operand[3]==box && p.operand[4]==color && p.expected===true ||
+                first(p.operand)=="slot" && p.operand[3]==box && p.expected==color]
         end
-        any(establishes,relevant) || continue
-        # Distinguishing an unverified or disagreeing producer remains an
-        # experiment. A comparison can serve that same public action.
-        ready = all(t->establishes(t) && t.supported_here,relevant)
-        reads = unique([goal.reads;[ref for t in relevant for ref in t.reads]])
+        ports=goal_ports.(relevant)
+        tickets=[(;t.key,t.version,t.signature,t.expected,required_ports=[p.operand for p in required]) for (t,required) in zip(relevant,ports)]
+        any(t->!isempty(t.required_ports),tickets) || continue
+        ready=all(t.supported_here && !isempty(required) && all(p->p.independent,required) for (t,required) in zip(relevant,ports))
+        reads=unique([goal.reads;[ref for t in relevant for ref in t.reads]])
         note = Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
             "goal"=>goal_query_record(goal),"event_reads"=>reads,
-            "endpoint_queries"=>[(;t.key,t.version,t.signature,t.expected) for t in relevant])
+            "endpoint_queries"=>tickets)
         push!(offers,(;item=merge(item,(reason="regress_public_endpoint",)),note,cursor=nothing))
     end
     return offers

@@ -671,15 +671,26 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     result = NamedTuple[]
     operation = isnothing(goal_note) ? nothing : get(goal_note,"operation",nothing)
     if selected.source == :public_goal && operation == "regress_public_endpoint"
-        needed = Set((t.key,t.version,t.signature) for t in goal_note["endpoint_queries"])
+        needed = Dict((t.key,t.version,t.signature)=>Set(t.required_ports) for t in goal_note["endpoint_queries"])
+        !isempty(needed) && !any(isempty,values(needed)) || error("A ready endpoint goal has no required output proof")
         for t in get(something(relation_task,(;)),:transitions,())
-            (t.key,t.version,t.signature) in needed || continue
+            required=get(needed,(t.key,t.version,t.signature),nothing)
+            isnothing(required) && continue
+            t.supported_here || error("A required endpoint goal lost its local qualification")
+            found=Set{Tuple}()
             for q in get(t,:query_refs,())
+                q.window==:final && q.operand in required || continue
+                q.before_ref==before_ref && q.independent && q.domain_ref==t.domain_ref ||
+                    error("A required endpoint proof belongs to a different control domain")
+                push!(found,q.operand)
                 push!(result,(;kind=:endpoint,q.query_ref,q.definition_version,q.semantic_digest,
-                    q.operand,q.before_ref,q.context,q.phase,q.window,action=item.action,
+                    q.operand,q.before_ref,q.context,q.phase,q.window,q.domain_ref,action=item.action,
                     consumer=selected.source,question=selected.question))
             end
+            found==required || error("A selected endpoint goal lost a necessary query")
+            delete!(needed,(t.key,t.version,t.signature))
         end
+        isempty(needed) || error("A selected endpoint goal has an incomplete dispatch ticket")
         return result
     end
     selected.source in (:base,:program,:public_goal) || return result
@@ -2670,8 +2681,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 isempty(tests) ? nothing : (action=item.action,intent=:apply_relation,tests,reads=String[],obligation=nothing)
             end
         end
+        required_endpoint=selected.source==:public_goal && !isnothing(policy_note) &&
+            get(policy_note,"operation",nothing)=="regress_public_endpoint"
         if relation_tasks
-            relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;context,before_ref=rec.before_ref)
+            relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;
+                context,before_ref=rec.before_ref,required_endpoint)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
         checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
@@ -2771,7 +2785,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
         end
         id = command_id(rec.next_sequence)
-        plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || program_selected || isnothing(config.planning) || isnothing(item.follow) ? nothing :
+        plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected ||
+            isnothing(config.planning) || isnothing(item.follow) ? nothing :
             propose_condition_plan(item,id)
         if !isnothing(plan)
             policy_note = Dict("operation"=>"freeze_projected_policy","status"=>"ready",
