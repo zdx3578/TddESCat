@@ -598,6 +598,95 @@ def checked_postdictive_update(prediction, actual, member_logs, record):
     return True
 
 
+def checked_change_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, record):
+    hypothesis = prediction.get("change_hypothesis")
+    if hypothesis is None or not prediction["weight_events"]:
+        insist(record is None and (hypothesis is None or hypothesis == {"status": "no_prospective_weight_evidence"}),
+               "Change comparison used unavailable prospective weights")
+        return False
+    priors = {s["identity"]: s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]}
+    active = [m for m in prediction["members"] if m["id"] not in excluded_by_random]
+    blocked = next((m for m in active if m["id"] not in member_logs or m["weight_status"] != "supported"), None)
+    if blocked is not None:
+        insist(hypothesis == {"status": "reset_member_unresolved", "member": blocked["id"]} and record is None,
+               "The change prior omitted an unresolved member")
+        return False
+    prior = [priors[m["id"]] + (conditioning[m["id"]] if prediction["random"] else 0.0) for m in active]
+    normalizer = log_sum(prior)
+    alternative = [v - normalizer for v in prior]
+    reason = ("reset_condition_unresolved" if not active else
+              "reset_weight_numeric_unknown" if any(math.exp(v) == 0 for v in alternative) else None)
+    if reason is not None:
+        insist(hypothesis == {"status": reason} and record is None, "An undefined change prior supplied a score")
+        return False
+    insist(hypothesis["status"] == "declared" and hypothesis["kind"] == "reset_prospective_structure_scores",
+           "A qualified change hypothesis lost its frozen definition")
+    for m, v, h in zip(active, alternative, hypothesis["members"], strict=True):
+        insist((h["id"], h["posterior"]) == (m["id"], m["posterior_ref"]) and close(h["log_weight"], v),
+               "The frozen change prior differs from its original structure probabilities or parameter checkpoint")
+    targets = prediction["targets"]
+    positions = sorted((i for i, value in enumerate(actual) if value is not None),
+                       key=lambda i: (targets[i]["kind"] != "response", i))
+    missing = ("receipt_unresolved" if not positions else
+               "outside_frozen_output_domain" if any(actual[i] not in targets[i]["domain"] for i in positions)
+               else "bounds_on_frozen_member_estimates" if any(
+                   supported and lp is None for m in active for supported, lp in zip(
+                       m["forecast"]["structural_support"], m["forecast"]["log_probabilities"], strict=True))
+               else None)
+    if missing:
+        insist(record == {"status": missing}, "Unresolved receipts or weights acquired change scores")
+        return False
+    outputs = list(itertools.product(*(t["domain"] for t in targets)))
+    def mixed(weights):
+        return [log_sum(weight+member_logs[m["id"]][i] for weight, m in zip(weights, active, strict=True))
+                for i in range(len(outputs))]
+    old, reset = mixed([m["log_weight"] for m in active]), mixed(alternative)
+
+    def verify(got, child, parent):
+        a, b = (log_sum(logs[i] for i in child) for logs in (old, reset))
+        if a == b == -math.inf:
+            insist(got["status"] == "both_structural_zero" and all(got[k] is None for k in
+                   ("old", "changed", "log_bayes_factor", "increment")),
+                   "An observation with zero likelihood for both hypotheses acquired a Bayes factor")
+            return "both_structural_zero"
+        pa, pb = (log_sum(logs[i] for i in parent) for logs in (old, reset))
+        insist(got["status"] == "finite_estimate" and close(got["old"], a) and close(got["changed"], b)
+               and close(got["log_bayes_factor"], b-a) and close(got["increment"], (b-pb)-(a-pa)),
+               "The change Bayes factor used different inputs, support or conditioning")
+        return "finite_estimate"
+
+    whole = list(range(len(outputs)))
+    parent = whole
+    insist(record and len(record["layers"]) == len(positions), "Change comparison failed to cover the nested observation")
+    status = None
+    for at, layer in enumerate(record["layers"], 1):
+        prefix = positions[:at]
+        insist(layer["positions"] == [i+1 for i in prefix], "The change comparison altered the nested observation")
+        child = [j for j in parent if outputs[j][prefix[-1]] == actual[prefix[-1]]]
+        status = verify(layer, child, parent)
+        parent = child
+    insist(record["status"] == status and record["unit"] == "nats"
+           and record["change_probability"] is None and record["change_probability_status"] == "no_qualified_change_rate",
+           "Change comparison coverage or its prior-rate qualification differs")
+    response = next((i for i, t in enumerate(targets) if t["id"] == "public-action-response"
+                     and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3]), None)
+    coarse = record["coarse"]
+    if response not in positions:
+        insist(coarse is None, "Unobserved outcomes acquired a change score")
+    else:
+        terminal = actual[response] in (2,3)
+        group = [2,3] if terminal else [0,1]
+        insist(coarse["fiber"] == {"position": response+1, "values": group,
+                                 "meaning": "advancement_or_failure" if terminal else "local_response"},
+               "Change comparison used a different public outcome mapping")
+        public = [j for j in whole if outputs[j][response] in group]
+        joint = [j for j in public if all(outputs[j][i] == actual[i] for i in positions if i != response)]
+        verify(coarse["event"], public, whole)
+        verify(coarse["joint_given_public"], joint, public)
+        verify(coarse["exact_given_joint"], parent, joint)
+    return True
+
+
 def checked_parameter_update(member, outcome, matching, store_model, chain, evidence, targets, random, cache, key):
     record = outcome["parameter_update"]
     metrics = member["forecast"] if len(matching) == 1 else outcome.get("direct")
@@ -674,6 +763,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     weight_unknown=[]
     conditioning={}
     enumerated_members={}
+    excluded_by_random=set()
     parameter_info=[]
     projected=[]
     quotient_loss=p.get("public_outcome_loss")
@@ -740,6 +830,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             partial=True
         forecast = member["forecast"]
         if forecast["status"]!="supported":
+            if forecast["status"]=="excluded_by_evidence":
+                structure=stored["artifact"]["structure"]
+                fixed=[None if i in p["random"] else v for i,v in enumerate(evidence)]
+                insist(p["random"] and admitted(structure,fixed) and not admitted(structure,evidence),
+                       "A member with positive random-evidence support was excluded from conditioning")
+                excluded_by_random.add(member["id"])
             if forecast.get("reason")=="structurally_unsupported_input":
                 domain=itertools.product(*(range(n) if v is None else (v,) for n,v in zip(job["dimensions"],evidence,strict=True)))
                 insist(not any(admitted(stored["artifact"]["structure"],r) for r in domain),
@@ -879,10 +975,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5") and checked_postdictive_update(
         p, actual, enumerated_members, feedback["postdictive_update"])
     bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
+    change = checked_change_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,
+                                      feedback.get("change_comparison"))
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
-            "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
+            "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,"change_comparison_verified":change,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 

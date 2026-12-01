@@ -131,3 +131,43 @@ end
     unavailable=merge(m,(;weight_status="numeric_unknown",weight=nothing))
     @test isnothing(compare(merge(circuit,(;members=[unavailable])),3))
 end
+
+@testset "The reset hypothesis compares the same frozen nested receipt" begin
+    targets = [Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]),
+               Dict("kind"=>"effect","domain"=>[0,1])]
+    function member(id,weight,outcomes,evidence)
+        return Dict("id"=>id,"posterior_ref"=>id*"-checkpoint","weight"=>weight,"log_weight"=>log(weight),
+            "weight_status"=>"supported","forecast"=>Dict("status"=>"supported","log_evidence"=>log(evidence),
+                "structural_support"=>outcomes.>0,"log_probabilities"=>[v>0 ? log(v) : nothing for v in outcomes]))
+    end
+    a = member("a",0.8,[0.3,0.1,0.1,0.1,0.1,0.1,0.2,0.0],0.9)
+    b = member("b",0.2,[0.1,0.1,0.1,0.1,0.1,0.1,0.4,0.0],0.3)
+    job = Dict("structures"=>[Dict("identity"=>"a","prior"=>1.0),Dict("identity"=>"b","prior"=>1.0)])
+    members = [a,b]
+    freeze(evidence) = Layered.circuit_change_hypothesis(job,members,["earlier-receipt"],evidence)
+    fixed = freeze(Int[])
+    random = freeze([0])
+    @test exp.(getproperty.(fixed.members,:log_weight))≈[0.5,0.5]
+    @test exp.(getproperty.(random.members,:log_weight))≈[0.75,0.25]
+    @test getproperty.(random.members,:posterior)==["a-checkpoint","b-checkpoint"]
+    function score(hypothesis,actual)
+        frozen=Layered.parse_json(Layered.JSON.json(hypothesis))
+        prediction=Dict("members"=>members,"targets"=>targets,"change_hypothesis"=>frozen)
+        old=Layered.nested_circuit_mass(members,targets,actual)
+        return Layered.circuit_change_comparison(prediction,actual,old)
+    end
+    compared = score(fixed,[0,0])
+    @test compared.status=="finite_estimate"
+    @test last(compared.layers).log_bayes_factor≈log(0.20/0.26)
+    @test sum(l.increment for l in compared.layers)≈last(compared.layers).log_bayes_factor
+    @test compared.coarse.event.log_bayes_factor+compared.coarse.joint_given_public.increment+
+        compared.coarse.exact_given_joint.increment≈last(compared.layers).log_bayes_factor
+    @test isnothing(compared.change_probability)
+    @test last(score(random,[0,0]).layers).log_bayes_factor≈log(0.25/0.26)
+    impossible=score(fixed,[3,1])
+    @test impossible.status=="both_structural_zero"
+    @test isnothing(last(impossible.layers).log_bayes_factor)
+    @test Layered.circuit_change_hypothesis(job,members,[],[]).status=="no_prospective_weight_evidence"
+    b["forecast"] = Dict("status"=>"unknown")
+    @test freeze([])==(;status="reset_member_unresolved",member="b")
+end

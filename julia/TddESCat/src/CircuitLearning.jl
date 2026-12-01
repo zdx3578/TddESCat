@@ -1397,6 +1397,32 @@ function comparable_circuit_design_scores(designs,scores)
     return length(designs)==length(scores) && length(unique(v.comparison_domain for v in values(designs)))==1 ? scores : empty(scores)
 end
 
+"""Compare continued learning to resetting only the prospective structure scores."""
+function circuit_change_hypothesis(job,members,weight_events,random)
+    isempty(weight_events) && return (;status="no_prospective_weight_evidence")
+    priors = Dict(s["identity"]=>get(s,"log_prior",log(s["prior"])) for s in job["structures"])
+    terms = Dict{String,Float64}()
+    for member in members
+        id = response_field(member,:id)
+        weight = response_field(member,:weight_status)
+        forecast = response_field(member,:forecast)
+        if !isempty(random) && weight=="excluded" && forecast["status"]=="excluded_by_evidence"
+            continue
+        end
+        weight=="supported" && forecast["status"]=="supported" ||
+            return (;status="reset_member_unresolved",member=id)
+        evidence = isempty(random) ? 0.0 : forecast["log_evidence"]
+        terms[id] = priors[id]+evidence
+    end
+    isempty(terms) && return (;status="reset_condition_unresolved")
+    normalized = normalized_log_weights(terms)
+    all(w->isfinite(w) && exp(w)>0,values(normalized)) ||
+        return (;status="reset_weight_numeric_unknown")
+    reweighted = [(;id=response_field(m,:id),posterior=response_field(m,:posterior_ref),
+        log_weight=normalized[response_field(m,:id)]) for m in members if haskey(normalized,response_field(m,:id))]
+    return (;status="declared",kind="reset_prospective_structure_scores",members=reweighted)
+end
+
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;provenance="live_decision")
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
@@ -1409,7 +1435,8 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         design = rows[key]
     end
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown forecast provenance")
-    prediction = (;format="circuit-prediction/v3",command,provenance,design...)
+    change_hypothesis = circuit_change_hypothesis(memory.ensemble.job,design.members,design.weight_events,design.random)
+    prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -1425,6 +1452,38 @@ function frozen_outcome_mass(worker,store,job,p,member,encoded,event)
     result = compute_request!(worker,p["scope"],"query_circuit",payload;evidence_cutoff=event)
     return compute_has_value(result) ? only(result.value["rows"]) :
         Dict("status"=>"unknown","reason"=>result.execution_status)
+end
+
+function circuit_change_comparison(p,actual,previous)
+    hypothesis = get(p,"change_hypothesis",nothing)
+    isnothing(hypothesis) && return nothing
+    hypothesis["status"]=="declared" || return nothing
+    isnothing(previous) && return (;status="receipt_unresolved")
+    previous.status=="finite_posterior_estimate" || return (;status=previous.status)
+    weights = Dict(m["id"]=>m["log_weight"] for m in hypothesis["members"])
+    reset = [merge(m,Dict(string(k)=>v for (k,v) in pairs(circuit_weight(get(weights,m["id"],nothing)))))
+        for m in p["members"]]
+    alternative = nested_circuit_mass(reset,p["targets"],actual)
+    alternative.status=="finite_posterior_estimate" || return (;status=alternative.status)
+    function compare(a,b)
+        old_log,reset_log = a.known_log_mass,b.known_log_mass
+        isnothing(old_log)==isnothing(reset_log) || error("Resetting structure scores changed their common support")
+        if isnothing(old_log)
+            return (;status="both_structural_zero",old=nothing,changed=nothing,log_bayes_factor=nothing,increment=nothing)
+        end
+        bf=reset_log-old_log
+        increment=bf-(b.parent_log_mass-a.parent_log_mass)
+        return (;status="finite_estimate",old=old_log,changed=reset_log,log_bayes_factor=bf,increment)
+    end
+    layers = [merge((;old.positions),compare(old,changed)) for (old,changed) in zip(previous.layers,alternative.layers)]
+    coarse = if !isnothing(previous.refinement)
+        current_map,reset_map = previous.refinement,alternative.refinement
+        (;fiber=current_map.fiber,event=compare(current_map.public_event,reset_map.public_event),
+          exact_given_joint=compare(current_map.exact_given_joint,reset_map.exact_given_joint),
+          joint_given_public=compare(current_map.joint_given_public,reset_map.joint_given_public))
+    end
+    return (;status=last(layers).status,unit="nats",layers,coarse,
+        change_probability=nothing,change_probability_status="no_qualified_change_rate")
 end
 
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing)
@@ -1463,6 +1522,10 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         Set(p["construction_conflicts"])==conflicts &&
             Set(m["id"] for m in p["members"])==setdiff(identities,conflicts) ||
             error("Frozen forecast silently dropped a competing circuit member")
+    end
+    if haskey(p,"change_hypothesis")
+        expected = circuit_change_hypothesis(job,p["members"],p["weight_events"],p["random"])
+        p["change_hypothesis"]==parse_json(JSON.json(expected)) || error("Frozen change hypothesis changed its structure prior")
     end
     id ∉ job["construction_events"] && id ∉ p["weight_events"] || error("A construction event cannot validate its model")
     row = last(agenda.samples)
@@ -1552,6 +1615,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
         forecast_statistics=get(p,"statistics",nothing),
         postdictive_update,bayesian_update=circuit_bayesian_update(active,postdictive_update),
+        change_comparison=circuit_change_comparison(p,actual,layered_mass),
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
