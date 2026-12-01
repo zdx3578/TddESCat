@@ -1,9 +1,11 @@
 """Run P43 and P44 through the same public capture, replay and campaign gate."""
 
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import fcntl
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 import subprocess
@@ -64,7 +66,7 @@ def prefix_source(campaign, game, budget):
     return public, selected, active
 
 
-def grade_prefix(root, verifier_root, runtime, task, directory, game, original, selected, build, official, reused):
+def grade_prefix(root, verifier_root, runtime, task, directory, game, original, selected, build, official, reused, *, cpu=None):
     budget=task["actions_per_game"]
     agent=task["agent_config"]
     taking=json.loads((original/"supervision.json").read_bytes())
@@ -91,6 +93,8 @@ def grade_prefix(root, verifier_root, runtime, task, directory, game, original, 
     comparison=directory/"physical-replay"
     cmd=[runtime["python"]["executable"],"-m","scripts.v14_public_replay","--public",str(public),
          "--output",str(comparison),"--warm-repeats","1","--controller","--solver-root",str(root),"--native-source",str(original)]
+    if cpu is not None:
+        cmd.extend(("--cpu",str(cpu)))
     # Import the independent verifier from its own checkout; the Julia child
     # and the observed build are always sourced from the explicit solver root.
     subprocess.run(cmd,cwd=verifier_root,check=True)
@@ -135,10 +139,14 @@ def bounded_source(root,runtime,task,bundle,game,build,official):
         return original, selected
 
 
-def run_replay(root, task, run, bundle, *, campaign=None):
+def run_replay(root, task, run, bundle, *, campaign=None, workers=1):
     verifier_root=Path(__file__).resolve().parents[2]
     if campaign is not None:
         campaign=campaign.resolve()
+    cores=sorted(os.sched_getaffinity(0))
+    if not 1<=workers<=len(cores):
+        raise ValueError("P43 needs one available native CPU per concurrent replay")
+    free=cores[:workers]
     suite=read_task(root/"config/acceptance/arc_public25.toml")
     games=suite["game_ids"]
     assert len(games)==len(set(games))==25
@@ -156,40 +164,55 @@ def run_replay(root, task, run, bundle, *, campaign=None):
     completed={}
     failures={}
     files=[]
-    remaining=list(games)
+    waiting=list(games)
+    active={}
     write_json(run/"public/replay-campaign.json", {"controller":str(root),"fixed_build":build,"public_catalog":official,
         "verifier_sha256":judge,"action_budget_per_game":task["actions_per_game"],"games":games,
+        "worker_cpus":free.copy(),
         "existing_unbounded_campaign":str(campaign) if campaign else None})
-    while remaining:
-        source=matching_campaign(root,task["agent_config"],build,official,external=campaign)
-        available={}
-        for game in remaining:
-            available[game]=prefix_source(source,game,task["actions_per_game"])
-        ready=next((g for g,r in available.items() if r[1]),None)
-        # An already running formal campaign supplies the opening reference
-        # before an independent cold bounded session is needed.
-        awaiting_first = not completed and not failures and not ready and any(r[2] for r in available.values())
-        game=ready or next((g for g,r in available.items() if not r[2]),None)
-        if awaiting_first or game is None:
-            time.sleep(20)
-            continue
+
+    def grade(game,original,selected,cpu):
         directory=run/"grade/public-games"/game
-        directory.mkdir(parents=True)
-        try:
-            if ready:
-                original,selected,_=available[game]
-            else:
-                original,selected=bounded_source(root,runtime,task,bundle,game,build,official)
-            completed[game]=grade_prefix(root,verifier_root,runtime,task,directory,game,original,selected,build,official,bool(ready))
-            files.append((directory/"game.json").relative_to(run).as_posix())
-        except (AssertionError,OSError,KeyError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
-            failures[game]={"type":type(exc).__name__, "detail":str(exc),
-                            "status":"BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL"}
-            write_json(directory/"failed.json",failures[game])
-            files.append((directory/"failed.json").relative_to(run).as_posix())
-        remaining.remove(game)
-        write_json(run/"grade/P43.json",{"fixed_build":build,"games":{g:v["identity"] for g,v in completed.items()},
-                                         "failures":failures,"pending":remaining,"action_budget_per_game":task["actions_per_game"]})
+        reused=bool(selected)
+        if not reused:
+            original,selected=bounded_source(root,runtime,task,bundle,game,build,official)
+        return grade_prefix(root,verifier_root,runtime,task,directory,game,original,selected,build,official,reused,cpu=cpu)
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        while waiting or active:
+            if waiting and free:
+                source=matching_campaign(root,task["agent_config"],build,official,external=campaign)
+                available={g:prefix_source(source,g,task["actions_per_game"]) for g in waiting}
+                ready=[g for g,(_,selected,_) in available.items() if selected]
+                if completed or failures or all(not row[2] for row in available.values()):
+                    ready.extend(g for g,(_,selected,live) in available.items() if not selected and not live)
+                for game in ready[:len(free)]:
+                    original,selected,_=available[game]
+                    cpu=free.pop(0)
+                    (run/"grade/public-games"/game).mkdir(parents=True)
+                    future=executor.submit(grade,game,original,selected,cpu)
+                    active[future]=game,cpu
+                    waiting.remove(game)
+            if not active:
+                time.sleep(20)
+                continue
+            done,_=wait(active,timeout=20,return_when=FIRST_COMPLETED)
+            for future in done:
+                game,cpu=active.pop(future)
+                directory=run/"grade/public-games"/game
+                free.append(cpu)
+                try:
+                    completed[game]=future.result()
+                    files.append((directory/"game.json").relative_to(run).as_posix())
+                except (AssertionError,OSError,KeyError,RuntimeError,ValueError,subprocess.SubprocessError) as exc:
+                    failures[game]={"type":type(exc).__name__, "detail":str(exc),
+                                    "status":"BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL"}
+                    write_json(directory/"failed.json",failures[game])
+                    files.append((directory/"failed.json").relative_to(run).as_posix())
+            if done:
+                pending=[g for g in games if g not in completed and g not in failures]
+                write_json(run/"grade/P43.json",{"fixed_build":build,"games":{g:v["identity"] for g,v in completed.items()},
+                    "failures":failures,"pending":pending,"action_budget_per_game":task["actions_per_game"]})
     stable=learning_build_identity(root,runtime)==build and judge_digest()==judge
     covered=any(x["physical_replay"]["association_ablation"]=="exercised" for x in completed.values())
     if not stable:
@@ -203,7 +226,7 @@ def run_replay(root, task, run, bundle, *, campaign=None):
         status, reason = "UNCOVERED", "no_original_prefix_exercised_association_ablation"
     else:
         status, reason = "PASS", None
-    return status, reason, ["public/replay-campaign.json", "grade/P43.json", *files]
+    return status, reason, ["public/replay-campaign.json", "grade/P43.json", *sorted(files)]
 
 
 def observe_second_stage(public, audited):
@@ -269,7 +292,7 @@ def run_wins(root, task, run, bundle):
     return STATUS_EXIT[aggregate_status(statuses)]
 
 
-def main(config, run, *, solver_root=None, campaign=None):
+def main(config, run, *, solver_root=None, campaign=None, replay_workers=1):
     root = (solver_root or Path(__file__).resolve().parents[2]).resolve()
     task = read_task(config)
     if solver_root:
@@ -284,7 +307,7 @@ def main(config, run, *, solver_root=None, campaign=None):
         bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
         if win:
             return run_wins(root,task,run,bundle)
-        status, reason, evidence = run_replay(root, task, run, bundle, campaign=campaign)
+        status, reason, evidence = run_replay(root, task, run, bundle, campaign=campaign, workers=replay_workers)
         append_status(run, identifier, status, evidence, reason)
         return STATUS_EXIT[status]
     except (AssertionError, OSError, KeyError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
@@ -314,7 +337,9 @@ if __name__ == "__main__":
     parser.add_argument("run",type=Path)
     parser.add_argument("--solver-root",type=Path)
     parser.add_argument("--campaign",type=Path)
+    parser.add_argument("--replay-workers",type=int,default=1)
     args=parser.parse_args()
     out=args.run.resolve()
     (out/"grade").mkdir(parents=True,exist_ok=True)
-    raise SystemExit(main(args.config.resolve(),out,solver_root=args.solver_root,campaign=args.campaign))
+    raise SystemExit(main(args.config.resolve(),out,solver_root=args.solver_root,campaign=args.campaign,
+                          replay_workers=args.replay_workers))
