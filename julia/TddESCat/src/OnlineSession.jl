@@ -1829,8 +1829,10 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             policy=get(config.learning,"circuit_policy",nothing),store)
     end
     policy_experiment_after = nothing
+    confirmed_step = program_selected || !isnothing(relation_policy) ?
+        frozen_step_confirmation(before,resulting,ticket) : nothing
     relation_policy_feedback = if !isnothing(relation_policy)
-        feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting)
+        feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting;dispatch=confirmed_step)
         relation_policy_cursor = feedback.cursor
         policy_experiment_after = feedback.experiment_after
         (;event=sample.event_id,feedback.result,feedback.branches,feedback.experiment_after,
@@ -1838,6 +1840,11 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     end
     if !isnothing(relation_policy_cursor) && any(c->c.scope == relation_policy_cursor.policy.body["scope"],policy_conflicts)
         relation_policy_cursor = nothing
+    end
+    policy_recoveries = recover_relation_policy_steps!(relations,store,before,resulting)
+    if !isnothing(relation_policy_cursor) && !isnothing(relation_policy_cursor.blocked) &&
+            relation_policy_cursor.blocked.reason==:historical_policy_requires_replan
+        relation_policy_cursor=nothing
     end
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id)
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
@@ -1856,7 +1863,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     if program_selected
         use_scope = program_note["use_scope"]
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
-        settled = program_receipt!(program_cursor,item,program_assessment,effects)
+        settled = program_receipt!(program_cursor,item,program_assessment,effects;dispatch=confirmed_step,use_scope)
         program_note["query_judgments"] = settled.checks
         program_note["confirmed_bindings"] = (;settled.step,settled.before,settled.event,settled.interface,
             settled.verified_outputs,settled.substitution)
@@ -1870,6 +1877,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
                 # Only an independently confirmed execution of this frozen version
                 # can license a future call on the same interface valuation.
                 current.confirmed[sample.event_id]=(event=sample.event_id,before=effects.before_id,
+                    publication=program_cursor.program.publication,domain=program_interface_domain(obs),
+                    interface=item.program_application.interface,
                     facts=program_interface_snapshot(last(obs.frames);previous_action=obs.action["id"],state_history=get(item,:state_history,nothing)))
                 program_note["repaired_interface"]=(;current.interface,current.version,current.reads,
                     event=sample.event_id,read_interface.cell)
@@ -1947,6 +1956,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         end
     end
     program_interruptions = transport_program_frontier!(program_frontier,settled_cursor,effects,after_groups;frame=sample.after)
+    program_recoveries = recover_program_steps!(program_frontier,settled_cursor,store,before,resulting,effects,after_groups;
+        programs=knowledge.programs)
     if !isnothing(program_cursor) && any(r->r.origin == program_execution_ref(program_cursor),program_interruptions)
         program_cursor = nothing
     end
@@ -2091,6 +2102,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             "public_relation_feedback"=>relation_feedback,
             "observed_condition_revisions"=>observed_condition_revisions,
             "relation_policy_feedback"=>relation_policy_feedback,"relation_policy_invalidations"=>policy_conflicts,
+            "confirmed_step_recoveries"=>(;programs=program_recoveries,policies=policy_recoveries),
             "learned_policy_feedback"=>policy_result,"program_interruptions"=>program_interruptions,
             "spatial_feedback"=>spatial_feedback,
             "visual_feedback"=>visual_feedback,"contact_feedback"=>contact_feedback,
@@ -2135,6 +2147,8 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     policy_counterexample = nothing
     relation_policy_cursor = nothing
     policy_experiment_after = nothing
+    program_recoveries = recover_program_steps!(program_frontier,nothing,store,entry,reset_entry)
+    policy_recoveries = recover_relation_policy_steps!(relations,store,entry,reset_entry)
     close_program_context!(program_frontier,program_refutations,event["event_id"])
     fresh_binding = failed || reset_entry.observation.levels_completed != obs.levels_completed
     reset_context = relation_context(reset_entry.observation)
@@ -2158,6 +2172,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     atomic_json(store_path(store,"attempts",event["command_ref"] * ".json"),(;
         event=event["event_id"],prior=event["before_ref"],attempt=relations.attempt,revision=relations.restart,
         previous_level=obs.levels_completed,level=reset_entry.observation.levels_completed,
+        confirmed_step_recoveries=(;programs=program_recoveries,policies=policy_recoveries),
         full_reset=reset_entry.observation.full_reset,session=reset_entry.observation.guid,rebound=fresh_binding,
         spatial_role_rebound=fresh_binding && !isnothing(spatial) && !isempty(spatial.role),
         spatial_offset_hypotheses=fresh_binding && !isnothing(spatial) ? length(spatial.offsets) : 0))
@@ -2461,7 +2476,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 isnothing(applied) || (note["parameter_binding"]=applied)
                 if !isnothing(inherited)
                     note["interface_read"]=(;inherited.revision.interface,inherited.revision.version,
-                        inherited.cell,inherited.ready,inherited.qualified,reads=inherited.revision.reads)
+                        inherited.domain,inherited.cell,inherited.ready,inherited.qualified,reads=inherited.revision.reads,
+                        origin=get(inherited.revision,:origin,nothing))
                 end
                 if !isnothing(forecast)
                     note["goal"] = goal_program_record(forecast)
@@ -2486,7 +2502,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             for cursor in cursors
                 if !isnothing(cursor.binding_gap)
-                    append!(goal_offers,program_binding_offers(cursor,decision))
+                    get(cursor.binding_gap,:reason,nothing) in
+                        (:confirmed_waiting_observation,:historical_step_requires_replan) ||
+                        append!(goal_offers,program_binding_offers(cursor,decision))
                     continue
                 end
                 next=current_program_step(cursor,decision;inspect_interface=true)

@@ -1388,7 +1388,7 @@ function relation_policy_choice(policies,cursor,attempted,agenda,obs,decision;me
     # Resume only a still-published policy with the source instance's own ports.
     if isnothing(cursor) || !isnothing(cursor.blocked)
         for (_,obligation) in sort!(collect(agenda.policy_obligations);by=first)
-            obligation.reason==:next_action_unavailable || continue
+            obligation.reason in (:next_action_unavailable,:recovered_original_query) || continue
             pending=obligation.cursor
             any(p->p.publication==pending.policy.publication && p.definition==pending.policy.definition &&
                 p.body["scope"]==pending.policy.body["scope"],policies) || continue
@@ -1461,7 +1461,93 @@ function policy_claim_result(public_outcome,waited,advanced,unchanged,result)
     return result in (:established,:refuted) ? result : :unresolved
 end
 
-function confirm_relation_policy!(selection,agenda,feedback,after)
+function policy_step_outputs(task,tests,read_output)
+    outputs=Any[]
+    viable=[i for i in eachindex(tests) if tests[i].status!=:refuted]
+    width=maximum((length(task.tests[i].fragments) for i in viable);init=0)
+    for slot in 1:width
+        matches=map(viable) do i
+            parts=task.tests[i].fragments
+            slot<=length(parts) || return nothing
+            part=parts[slot]
+            !isnothing(part) && get(tests[i].judgments,scope_key(part),"unknown")=="supported" || return nothing
+            return read_output(part)
+        end
+        push!(outputs,!isempty(matches) && allequal(matches) ? first(matches) : nothing)
+    end
+    return outputs
+end
+
+function recover_relation_policy_steps!(agenda,store,before,after)
+    recovered=NamedTuple[]
+    for (key,obligation) in collect(agenda.policy_obligations)
+        obligation.reason==:unobserved_policy_query || continue
+        cursor=obligation.cursor
+        gap=cursor.blocked
+        gap.reason==:unobserved_policy_query && last(cursor.observed)==gap.event ||
+            error("Waiting policy cursor lost its confirmed step")
+        after.event["event_id"]==gap.event && continue
+        frozen=get(gap,:dispatch,nothing)
+        evidence=read_waiting_step(store,frozen,before,after)
+        status=:replan
+        reason=evidence.reason
+        ports=gap.ports
+        if reason==:original_response
+            task=gap.proposal
+            task.action==frozen.action==obligation.claim_scope.action &&
+                length(task.tests)==length(ports) || error("Waiting policy queries differ from the frozen receipt")
+            tests=map(task.tests,ports) do test,old
+                test.key==old.producer || error("Waiting policy producer changed")
+                judgments=copy(old.queries)
+                for part in test.fragments
+                    isnothing(part) && continue
+                    channel=scope_key(part)
+                    get(judgments,channel,"unknown")=="unknown" || continue
+                    answer=waiting_step_port(evidence,part)
+                    isnothing(answer) || isnothing(part.expected) ||
+                        (judgments[channel]=answer.value==part.expected ? "supported" : "refuted")
+                end
+                truth=joint_query_truth(judgments)
+                verdict=truth==proven ? :established : truth==disproven ? :refuted : :unresolved
+                return (;producer=old.producer,status=verdict,judgments)
+            end
+            ports=[(;t.producer,t.status,queries=t.judgments) for t in tests]
+            if any(t->t.status==:established,tests)
+                outputs=policy_step_outputs(task,tests,part->begin
+                    answer=waiting_step_port(evidence,part)
+                    isnothing(answer) || isempty(answer.support) ? nothing : answer.support
+                end)
+                for slot in eachindex(outputs)
+                    isnothing(outputs[slot]) && checkbounds(Bool,cursor.outputs,slot) &&
+                        (outputs[slot]=cursor.outputs[slot])
+                end
+                if !any(isnothing,outputs)
+                    cursor.outputs=outputs
+                    isempty(cursor.output_history) || (cursor.output_history[end]=copy(outputs))
+                    cursor.blocked=nothing
+                    status=:settled
+                    reason=:original_result_observed
+                else
+                    reason=:shared_output_unproved
+                end
+            else
+                reason=!isempty(tests) && all(t->t.status==:refuted,tests) ? :original_result_refuted :
+                    :original_queries_unobservable
+            end
+        end
+        observed_at=after.event["event_id"]
+        if status==:replan
+            cursor.blocked=merge(gap,(;reason=:historical_policy_requires_replan,recovery_reason=reason,observed_at))
+        end
+        kind=status==:settled ? :recovered_original_query : :historical_policy_requires_replan
+        outcome=(;definition=cursor.policy.definition,original=gap.event,observed_at,status,reason,ports)
+        agenda.policy_obligations[key]=merge(obligation,(;reason=kind,recovery=outcome))
+        push!(recovered,outcome)
+    end
+    return recovered
+end
+
+function confirm_relation_policy!(selection,agenda,feedback,after;dispatch=nothing)
     # Settlement may be replayed against the same frozen selection.
     cursor = copy_policy_cursor(selection.cursor)
     row = last(agenda.samples)
@@ -1474,7 +1560,7 @@ function confirm_relation_policy!(selection,agenda,feedback,after)
     if !isempty(cursor.observed)
         key=(cursor.policy.definition,last(cursor.observed))
         deferred=get(agenda.policy_obligations,key,nothing)
-        if !isnothing(deferred) && deferred.reason==:next_action_unavailable
+        if !isnothing(deferred) && deferred.reason in (:next_action_unavailable,:recovered_original_query)
             delete!(agenda.policy_obligations,key)
         end
     end
@@ -1483,24 +1569,8 @@ function confirm_relation_policy!(selection,agenda,feedback,after)
     tests = isnothing(result) ? NamedTuple[] : result.tests
     claim = policy_claim_result(get(task.obligation,:public_outcome,nothing),task.obligation.wait,
         row.advanced,row.unchanged,isnothing(result) ? nothing : result.result)
-    outputs = Any[]
-    if !isempty(tests)
-        # A competing producer's match does not establish another producer's
-        # role. Preserve only uniquely witnessed values shared by viable rows.
-        viable = [i for i in eachindex(tests) if tests[i].status != :refuted]
-        width = maximum((length(task.tests[i].fragments) for i in viable);init=0)
-        for slot in 1:width
-            matches = map(viable) do i
-                parts = task.tests[i].fragments
-                slot <= length(parts) || return nothing
-                part = parts[slot]
-                isnothing(part) && return nothing
-                get(tests[i].judgments,scope_key(part),"unknown") == "supported" || return nothing
-                return observed_policy_port(row.effects,part)
-            end
-            push!(outputs,!isempty(matches) && all(==(first(matches)),matches) ? first(matches) : nothing)
-        end
-    end
+    # A competing producer's match does not establish another producer's role.
+    outputs=policy_step_outputs(task,tests,part->observed_policy_port(row.effects,part))
     save_policy_outputs!(cursor,outputs)
     experiment_after = row.state=="NOT_FINISHED" && !row.advanced ? event : nothing
     ports = [(producer=t.producer,status=t.status,queries=t.judgments) for t in tests]
@@ -1518,7 +1588,8 @@ function confirm_relation_policy!(selection,agenda,feedback,after)
     row.advanced && return answer(nothing,:stopped_at_public_advance)
     row.state in ("WIN","GAME_OVER") && return answer(nothing,:stopped_at_terminal)
     if claim == :unresolved
-        cursor.blocked = (;reason=:unobserved_policy_query,event,ports)
+        cursor.blocked = (;reason=:unobserved_policy_query,event,ports,dispatch,
+            proposal=isnothing(dispatch) ? nothing : (;task.action,task.tests))
         agenda.policy_obligations[(cursor.policy.definition,event)]=(;reason=cursor.blocked.reason,cursor,claim_scope)
         return answer(cursor,:confirmed_waiting_observation;preparation=cursor.blocked)
     elseif check_precondition && cursor.purpose.action ∉ after.observation.available_actions
