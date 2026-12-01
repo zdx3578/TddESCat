@@ -919,7 +919,24 @@ def circuit_dispatch_changed(decision):
 class Fairness:
     def __init__(self):
         self.remaining={}
-        self.blocked={}
+        self.blocked=set()
+        self.endpoint_pending={}
+
+    def endpoint_blockers(self, candidates, current):
+        blockers = {q: "endpoint_binding_or_models_unavailable" for q in self.endpoint_pending.keys() - current}
+        for offer in candidates:
+            if offer["source"] != "endpoint":
+                continue
+            obligation = offer["subject"][4] or {}
+            if "endpoint_variable" not in obligation:
+                continue
+            question = offer["question"]
+            attempt = semantic_digest([obligation["context"], obligation["models"]])
+            waiting = self.endpoint_pending.get(question) == attempt
+            verify(offer["ready"] is (not waiting), "Endpoint readiness differs from its frozen pending observation")
+            if waiting:
+                blockers[question] = "unchanged_endpoint_evidence"
+        return blockers
 
     def consume(self,event,decision,check,state):
         arb=decision.get("task_arbitration") or {}
@@ -931,8 +948,12 @@ class Fairness:
         current={p["question"]:p for p in offers}
         frozen=set(arb["ready"]); parked=set(arb["blocked"])
         active=self.remaining.keys() & current.keys()
-        expected=(active | (self.blocked.keys() & current.keys())) if active else set(current)
-        verify(parked==self.remaining.keys()-current.keys() and expected==frozen,
+        endpoint = self.endpoint_blockers(candidates,current.keys()) if "endpoint_blocked" in arb else {}
+        verify(arb.get("endpoint_blocked",{}) == endpoint, "A parked endpoint question lost its original observation")
+        resumed = self.blocked | (self.endpoint_pending.keys() if "endpoint_blocked" in arb else set())
+        expected=(active | (resumed & current.keys())) if active else set(current)
+        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys()
+        verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
         choice = select_frozen_offer(offers,frozen,arb["service_index"])
         verify(choice==arb["choice"] and choice["action"]==event["action"],
@@ -940,18 +961,22 @@ class Fairness:
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}
         for q,row in self.remaining.items():
             if q in parked:
-                self.blocked[q]=row
                 if row["source"]=="frontier" and row["reason"]=="distinguish_public_frontier":
                     state.record("P22","blocked",dict(point,question=q))
             elif q in frozen and current[q]["subject"]==row["subject"] and current[q]["source"]==row["source"]:
                 state.record("P23","unchosen_retained",dict(point,unchosen=q))
-        for q in frozen:
-            self.blocked.pop(q,None)
+        self.blocked.update(parked)
+        self.blocked.difference_update(frozen)
         settled=check.get("question_settlement") or {}
         serve=set(arb["served"])
         if claims and {r["question"] for r in claims}==serve and {r["question"] for r in settled.get("questions",())}==serve:
             verify(all(r["action"]==event["action"] and r["before_ref"]==event["before_ref"] for r in claims),
                    "A served question substituted its public command or prefix")
+        for row in settled.get("questions",()):
+            if row["source"]=="endpoint" and row["status"]=="pending" and (observation:=row.get("observation")):
+                self.endpoint_pending[row["question"]]=observation["attempt"]
+            elif row["status"]=="resolved":
+                self.endpoint_pending.pop(row["question"],None)
         self.remaining={q:current[q] for q in frozen-serve}
 
 
