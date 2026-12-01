@@ -211,6 +211,29 @@ function required_endpoint_repairs(endpoints,proofs,choice,contracts)
     return sort!(result)
 end
 
+function history_input_gain(relation,event)
+    isnothing(relation) && return nothing
+    refinement = response_field(relation,:history_refinement)
+    isnothing(refinement) && return nothing
+    response_field(refinement,:status)=="refined" || return nothing
+    information = response_field(refinement,:input_information_loss)
+    isnothing(information) && return nothing
+    before,after = response_field(information,:before),response_field(information,:after)
+    ref = event["event_id"]
+    witnesses = response_field(refinement,:evidence)
+    reads = response_field(information,:reads)
+    matrix = response_field(refinement,:response_matrix)
+    rows = response_field(matrix,:rows)
+    length(witnesses)==2 && first(witnesses)!=ref && last(witnesses)==ref && all(in(reads),witnesses) &&
+        allunique(reads) && isfinite(before) && 0<=after<before &&
+        any(ref in response_field(cell,:reads) && string(response_field(cell,:status))=="observed"
+            for row in rows for cell in response_field(row,:cells)) ||
+        error("A history refinement has no current confirmed response query")
+    return (;context=response_field(refinement,:context),event=ref,consumer="frontier_response_matrix",
+        before_scope=response_field(information,:before_scope),after_scope=response_field(information,:after_scope),
+        original_interventions=length(reads),witnesses,matrix_sha256=semantic_hash(parse_json(JSON.json(matrix))))
+end
+
 function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact)
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
@@ -219,7 +242,8 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     feedback = isnothing(relation) ? nothing : response_field(relation,:feedback)
     endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
     required_endpoints = frozen ? String[] : required_endpoint_repairs(endpoints,proofs,choice,contracts)
-    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints))
+    history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
+    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),history_gain)
 end
 
 function archived_intervention_fit(store,event,work)
@@ -243,11 +267,12 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
     endpoints==work.required_endpoints && allunique(endpoints) ||
         error("The scope of required endpoint fitting differs from the receipt")
     repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
-    learned = work.source.learned || any(r->r.status=="finite_scope_evaluated",repairs)
+    history_gain = get(fit,:history_gain,nothing)
+    learned = work.source.learned || !isnothing(history_gain) || any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
-        control,roots,repairs,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+        control,roots,repairs,history_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

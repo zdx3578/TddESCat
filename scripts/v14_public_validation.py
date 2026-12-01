@@ -1327,7 +1327,8 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 raise ValueError("Endpoint closure omitted a currently executable minimal condition")
 
 
-def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal):
+def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
+                          *, history_input=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -1382,6 +1383,14 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if session["cognitive_closure_version"] >= 3:
         checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
         repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
+    history_learned=False
+    if session["cognitive_closure_version"] >= 5:
+        expected_history = None if not history_input or frozen else {
+            k: value for k, value in history_input.items() if k not in ("before", "after")
+        }
+        if proof["history_gain"] != expected_history:
+            raise ValueError("History learning certificate has no matching original response matrix")
+        history_learned = expected_history is not None
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -1395,7 +1404,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    verdict="R" if control else "L" if learned or repairs_learned else "F"
+    verdict="R" if control else "L" if learned or repairs_learned or history_learned else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
@@ -1406,7 +1415,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or (not progress["open"] and manifest["event"]==ref and dict(counts)!=reported)):
         raise ValueError("Cognitive verdict totals omit or repeat a confirmed intervention")
     independent={q["ref"] for q in verified_ports if q["adopted"] and q["status"]=="supported"}
-    return {"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending}
+    return {"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending,
+            "history_learning":history_learned}
 
 
 def audit_receipt_semantics(event, response, previous, source):
@@ -1662,10 +1672,12 @@ def audit_game(public, game):
             visits = frontier_visits[raw_context]
             visits.append(ref)
             refinement = relation.get("history_refinement")
+            history_input = None
             if refinement and refinement["status"] == "refined":
                 if refinement.get("input_information_loss") is not None:
                     scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
-                    history_partitions.append(frontier_information_observation(event,refinement,receipt,visits,scope))
+                    history_input = frontier_information_observation(event,refinement,receipt,visits,scope)
+                    history_partitions.append(history_input)
                 frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
             history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
             coverage = check.get("coverage") or {}
@@ -1727,7 +1739,7 @@ def audit_game(public, game):
                 proof_epoch=json.loads(marker.read_bytes()) if marker.is_file() else epoch
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
-                    decision,check,facts,closure_sources,closure_counts,ordinal))
+                    decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

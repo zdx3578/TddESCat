@@ -25,6 +25,22 @@ const V15Progress = TddESCat
     end
 end
 
+@testset "History learning has a current confirmed response consumer" begin
+    T=V15Progress
+    event=Dict("event_id"=>"right")
+    before_scope=(width=1,receipts=false)
+    after_scope=(width=4,receipts=false)
+    information=(;before=log(2),after=0.0,reads=["left","right"],before_scope,after_scope)
+    matrix=(rows=[(cells=[(reads=["right"],status=:observed)],)],)
+    refinement=(;context="same-before",status="refined",input_information_loss=information,
+        evidence=["left","right"],response_matrix=matrix)
+    gain=T.history_input_gain((;history_refinement=refinement),event)
+    @test gain.consumer=="frontier_response_matrix" && gain.witnesses==["left","right"]
+    @test gain.original_interventions==2 && gain.matrix_sha256==T.semantic_hash(T.parse_json(T.JSON.json(matrix)))
+    @test isnothing(T.history_input_gain((;history_refinement=merge(refinement,(status="unresolved",))),event))
+    @test_throws ErrorException T.history_input_gain((;history_refinement=merge(refinement,(response_matrix=(rows=[],),))),event)
+end
+
 @testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
     closure=V15Progress.InterventionClosure()
     state=(;intervention_closure=closure)

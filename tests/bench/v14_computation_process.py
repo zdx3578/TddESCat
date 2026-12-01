@@ -914,7 +914,8 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
            "The new public history states did not populate the original query matrix")
     return {"event": ref, "context": context, "before_scope": before, "after_scope": after,
             "before": old_loss, "after": new_loss, "original_interventions": len(visits),
-            "witnesses": [other, current], "consumer": "frontier_response_matrix"}
+            "witnesses": [other, current], "consumer": "frontier_response_matrix",
+            "matrix_sha256": canonical(expected)}
 
 
 def history_suffix(ledger,eid,scope):
