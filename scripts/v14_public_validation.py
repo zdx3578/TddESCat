@@ -1086,16 +1086,99 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
         original=[dict(sequence=e["sequence"],event=e["event_id"],command=e["command_ref"],response=e["response_blob"],
                        descriptor_sha256=source_descriptors[e["event_id"]]) for e,_ in before]
         reprocessed=[e["event_id"] for e,_ in before[prior_index+1:]]
+        continued = [watermark] if earlier.get("changes", {}).get("phase") == "source_semantics" else []
         if (not committed or original[:len(committed)]!=committed or len(original)-len(committed) not in (0,1)
                 or reprocessed!=receipt["reprocessed"] or len(reprocessed)>1 or
+                continued!=receipt.get("continued_interventions",[]) or
+                (continued and (reprocessed or earlier["event"]!=watermark)) or
                 not any(t["kind"] in ("action","reset") and t["completion"]=="confirmed" and
                         t["command_id"]==first["command"] for t in opens)):
             raise ValueError("Pre-interruption receipts or exactly-once tail settlement changed")
         result.append(dict(watermark=watermark,next_confirmed=first["event"],command=first["command"],
                            resume_id=token,pending=receipt["pending"],manifest=receipt["cognitive_manifest"],
                            original_manifest=native["cognitive_before"],reprocessed=reprocessed,
+                           continued_interventions=continued,
                            confirmed_before=len(committed),confirmed_restored=len(before)))
     return result
+
+
+def audit_receipt_semantics(event, response, previous, source):
+    """Reconstruct the finite screen relation from the immutable frame sequence."""
+    prior = previous[1] if previous else None
+    prior_frame = prior["frame"][-1] if prior else None
+    boundary = "continuous"
+    if prior and prior["game_id"] != response["game_id"]:
+        boundary = "different_game"
+    elif prior and prior["guid"] != response["guid"]:
+        boundary = "different_session"
+    elif not event["action"]["id"] or response.get("full_reset") is True:
+        boundary = "reset"
+    elif not prior:
+        boundary = "missing_predecessor"
+    elif prior["levels_completed"] != response["levels_completed"]:
+        boundary = "level_boundary"
+    elif prior["state"] != "NOT_FINISHED":
+        boundary = "inactive_predecessor"
+
+    def fields(raw):
+        if raw is None:
+            return None
+        return {k: raw.get(k) for k in ("state","levels_completed","win_levels","available_actions","full_reset")}
+
+    def extent(frame):
+        return [len(frame),len(frame[0])] if frame is not None else None
+
+    frames = response["frame"]
+    if (source["schema_version"] != 1 or source["event"] != event["event_id"]
+            or source["before"] != event["before_ref"] or source["boundary"] != boundary
+            or source["before_phase"] != (len(prior["frame"])-1 if prior else None)
+            or source["public_before"] != fields(prior) or source["public_after"] != fields(response)
+            or len(source["windows"]) != len(frames)):
+        raise ValueError("Source semantics lost a public fact or phase")
+    counts = Counter()
+    for i, (window, frame) in enumerate(zip(source["windows"], frames, strict=True)):
+        shape = extent(frame)
+        alignment = boundary if i==0 and boundary!="continuous" else (
+            "aligned" if extent(prior_frame)==shape else "changed_global_extent")
+        if (window["phase"]!=i or window["alignment"]!=alignment or window["before_size"]!=extent(prior_frame)
+                or window["after_size"]!=shape):
+            raise ValueError("Source semantics changed the public alignment boundary")
+        edits = bytes.fromhex(window["edits"])
+        expected = bytearray()
+        if alignment == "aligned":
+            height,width = shape
+            for x in range(width):
+                for y in range(height):
+                    old,new = prior_frame[y][x],frame[y][x]
+                    if old!=new:
+                        expected.extend((x,y,old,new))
+            changes = len(expected)//4
+            coverage = dict(changed=changes,held=height*width-changes)
+            counts["identity_windows"] += changes==0
+            counts["changed_pixels"] += changes
+            counts["zero_value_changes"] += sum(0 in expected[j+2:j+4] for j in range(0,len(expected),4))
+        else:
+            coverage = None
+            counts["unaligned_windows"] += 1
+        if edits!=expected or window["coverage"]!=coverage:
+            raise ValueError("Source pattern cannot reconstruct the public read domain")
+        x,y = expected[:2] if expected else (0,0)
+        point = [x,y,prior_frame[y][x],frame[y][x]] if alignment=="aligned" else [x,y,frame[y][x]]
+        query = window["query"]
+        read = query["read"]
+        scope = dict(episode=response["guid"],frame_ref=event["event_id"],interpretation=str(i),
+                     view="receipt-source",phase="transition" if alignment=="aligned" else "after")
+        reads = [event["event_id"]]
+        if i==0 and alignment=="aligned":
+            reads.append(event["before_ref"])
+        if (query["row"]!=point or read["scope"]!=scope or query["sources"]!=sorted(reads)
+                or not read["digest"] or not read["completion_ref"]):
+            raise ValueError("Source relation consumer did not read the observed point")
+        prior_frame = frame
+    counts["windows"] += len(frames)
+    counts["multi_frame_events"] += len(frames)>1
+    counts[boundary+"_events"] += 1
+    return counts
 
 
 def audit_game(public, game):
@@ -1126,6 +1209,7 @@ def audit_game(public, game):
     ledger_events = {}
     unverified_questions = []
     expected_sources = {}
+    source_semantics = Counter()
 
     @lru_cache(maxsize=32)
     def receipt(ref):
@@ -1156,6 +1240,14 @@ def audit_game(public, game):
         receipt_hashes.append(dict(event=ref, descriptor_sha256=hashlib.sha256(raw).hexdigest(),command=command,
                                    request_sha256=event["request_sha256"], response_sha256=event["response_blob"],frames=event["frame_count"]))
         assert event["before_ref"] == (previous[0]["event_id"] if previous else None)
+        grounding = public / "grounding" / (ref + ".json")
+        if grounding.is_file():
+            artifact = json.loads(grounding.read_bytes())
+            if artifact.get("source_semantics") is not None:
+                if artifact["event"]!=ref or artifact["response_blob"]!=event["response_blob"]:
+                    raise ValueError("Source semantics is detached from the original receipt")
+                source_semantics.update(audit_receipt_semantics(event,response,previous,artifact["source_semantics"]))
+                source_semantics["events"] += 1
         if session is None or (action["id"] == 0 and response.get("full_reset") is True):
             assert action["id"] == 0 and response["levels_completed"] == 0
             session = response["guid"]
@@ -1277,6 +1369,7 @@ def audit_game(public, game):
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
+        "source_semantics":dict(source_semantics),
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,

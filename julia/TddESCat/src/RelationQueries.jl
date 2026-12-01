@@ -208,7 +208,9 @@ end
 
 function observe_relation!(evaluation, name, columns, rows; event_reads, domain_complete, enumerated=true)
     header = relation_columns(columns)
-    all(column[2] in (evaluation.scope.phase,"timeless") for column in header) ||
+    phases = evaluation.scope.phase == "transition" && evaluation.scope.view == "receipt-source" ?
+        ("before","after","timeless") : (evaluation.scope.phase,"timeless")
+    all(column[2] in phases for column in header) ||
         reject_observed_relation(evaluation,name,header,nothing,event_reads,"invalid_column_phase")
     isempty(event_reads) && error("Observed relation requires public evidence")
     witnessed = Dict{Tuple,Vector{String}}()
@@ -241,7 +243,8 @@ end
 
 function relation_atom!(signature, name, columns; phase="before", slot=0)
     valid_id(name) || error("Invalid relation atom name")
-    context = phase == "before" ? "SceneBefore" : phase == "after" ? "SceneAfter" : error("Unknown relation phase")
+    context = phase == "before" ? "SceneBefore" : phase == "after" ? "SceneAfter" :
+        phase == "transition" ? "ReceiptTransition" : error("Unknown relation phase")
     any(sort->sort["id"] == context,signature["sorts"]) || push!(signature["sorts"],Dict("id"=>context))
     sort = query_sort!(signature,columns)
     head = relation_operator!(signature,"Atom",[context],sort;layout=Dict("name"=>name,"phase"=>phase))
@@ -580,6 +583,8 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             slot["kind"] == "Slot" && slot["index"] == evaluation.slot ||
                 error("Atom context must read from the declared scene binding")
             layout["phase"] == evaluation.scope.phase || error("Atom would read from another phase")
+            layout["phase"] == "transition" && evaluation.scope.view != "receipt-source" &&
+                error("A receipt transition requires a confirmed source binding")
             name = layout["name"]
             pattern = ntuple(_ -> nothing,length(header))
             table = if haskey(evaluation.atoms,name)
@@ -604,6 +609,105 @@ end
 function relation_member(table, values)
     haskey(table.rows,Tuple(values)) && return proven
     return table.enumerated && table.domain_complete ? disproven : unknown_truth
+end
+
+"""Compare a compact observed relation with the entire read domain.
+
+Each edit stores x, y, old, new in column-major coordinate order. The read
+rectangle outside the edits is an identity relation over the before frame.
+"""
+function verify_receipt_window(window::ReceiptWindow,before,after)
+    window.before_size == (isnothing(before) ? nothing : size(before)) &&
+        window.after_size == size(after) || error("Receipt window changed its read extent")
+    edits = window.edits
+    if window.alignment != :aligned
+        isempty(edits) || error("Unaligned receipt has a cross-phase edit")
+        return nothing
+    end
+    size(before) == size(after) && length(edits) % 4 == 0 || error("Malformed screen transition")
+    i = 1
+    for x in axes(after,2), y in axes(after,1)
+        old,new = before[y,x],after[y,x]
+        old == new && continue
+        i+3 <= length(edits) && (x-1,y-1,old,new) == (edits[i],edits[i+1],edits[i+2],edits[i+3]) ||
+            error("Receipt pattern does not reconstruct an observed edit")
+        i += 4
+    end
+    i == length(edits)+1 || error("Receipt pattern contains an unobserved edit")
+    return (changed=length(edits) ÷ 4,held=length(after)-length(edits) ÷ 4)
+end
+
+"""A typed point query of a confirmed source. The before binding and the
+sparse edits supply the result in an aligned window. An unaligned window
+retains separate phase observations without making a transition claim.
+"""
+function receipt_pixel_query(pattern::ReceiptPattern,index,prior,entry,x,y)
+    window = pattern.windows[index+1]
+    left = index>0 ? entry.observation.frames[index] :
+        isnothing(prior) ? nothing : prior.observation.frames[pattern.before_phase+1]
+    right = entry.observation.frames[index+1]
+    entry.event["event_id"]==pattern.event && entry.event["before_ref"]==pattern.before &&
+        (isnothing(prior) ? isnothing(pattern.before) : prior.event["event_id"]==pattern.before) ||
+        error("Receipt query requires its original sources")
+    checkbounds(right,y+1,x+1)
+    aligned = window.alignment == :aligned
+    name,columns,rows = if aligned
+        old = left[y+1,x+1]
+        new = old
+        for i in 1:4:length(window.edits)
+            (x,y) == (window.edits[i],window.edits[i+1]) || continue
+            new = window.edits[i+3]
+            break
+        end
+        ("screen_transition",[("Integer","timeless"),("Integer","timeless"),("Color","before"),("Color","after")],
+            [(x,y,Int(old),Int(new))])
+    else
+        ("screen_read",[("Integer","timeless"),("Integer","timeless"),("Color","after")],
+            [(x,y,Int(right[y+1,x+1]))])
+    end
+    phase = aligned ? "transition" : "after"
+    scope = RelationScope(entry.observation.guid,pattern.event,string(index),"receipt-source",phase)
+    sequence = Dict(pattern.event=>entry.event["sequence"])
+    if index==0 && !isnothing(prior) && aligned
+        sequence[pattern.before] = prior.event["sequence"]
+    end
+    evaluation = RelationEvaluation(scope,sequence,entry.event["sequence"]+1)
+    # This is a point observation, so other addresses are outside the finite
+    # extent of this particular atom. The pattern owns the complete rectangle.
+    name *= "-$x-$y"
+    observe_relation!(evaluation,name,columns,rows;event_reads=keys(sequence),domain_complete=true)
+    signature = Dict{String,Any}("schema_version"=>3,"sorts"=>Any[],"operators"=>Any[])
+    atom = relation_atom!(signature,name,columns;phase)
+    table = evaluate_relation(atom.term,evaluation,signature;
+        slots=[phase=="transition" ? "ReceiptTransition" : "SceneAfter"])
+    row = only(keys(table.rows))
+    return (;row,read=only(values(evaluation.reads)),sources=sort!(collect(keys(sequence))))
+end
+
+function consume_receipt_pattern(pattern::ReceiptPattern,prior,entry)
+    before = isnothing(prior) ? nothing : last(prior.observation.frames)
+    boundary = isnothing(prior) ? :reset : receipt_query_boundary(prior.observation,entry.observation).reason
+    before_phase = isnothing(prior) ? nothing : length(prior.observation.frames)-1
+    length(pattern.windows)==length(entry.observation.frames) &&
+        pattern.boundary==boundary && pattern.before_phase==before_phase &&
+        pattern.public_after==receipt_public_reads(entry.observation) &&
+        isequal(pattern.public_before,isnothing(prior) ? nothing : receipt_public_reads(prior.observation)) ||
+        error("Receipt pattern is missing real observations")
+    windows = map(enumerate(entry.observation.frames)) do (i,after)
+        window = pattern.windows[i]
+        alignment = i==1 && boundary!=:continuous ? boundary :
+            size(before)==size(after) ? :aligned : :changed_global_extent
+        window.alignment==alignment || error("Receipt pattern changed the public alignment boundary")
+        coverage = verify_receipt_window(window,before,after)
+        x,y = isempty(window.edits) ? (0,0) : (Int(window.edits[1]),Int(window.edits[2]))
+        query = receipt_pixel_query(pattern,i-1,prior,entry,x,y)
+        last(query.row) == after[y+1,x+1] || error("Source relation does not return the observed pixel")
+        before = after
+        (;phase=i-1,before_size=window.before_size,after_size=window.after_size,
+            window.alignment,edits=bytes2hex(window.edits),coverage,query)
+    end
+    return (;schema_version=1,pattern.event,pattern.before,pattern.before_phase,pattern.boundary,
+        pattern.public_before,pattern.public_after,windows)
 end
 
 function relation_member(tables::AbstractVector, values; interpretation_complete)

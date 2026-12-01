@@ -87,16 +87,36 @@ function frame_regions(frame)
     return FrameRegions(parts.groups,parts.owner,borders,exterior)
 end
 
+struct ReceiptWindow
+    before_size::Union{Nothing,Tuple{Int,Int}}
+    after_size::Tuple{Int,Int}
+    alignment::Symbol
+    edits::Vector{UInt8}
+end
+
+"""Adjacent public read windows. Alignment concerns screen coordinates only."""
+struct ReceiptPattern
+    event::String
+    before::Union{Nothing,String}
+    before_phase::Union{Nothing,Int}
+    boundary::Symbol
+    windows::Vector{ReceiptWindow}
+    public_before::Union{Nothing,NamedTuple}
+    public_after::NamedTuple
+end
+
 struct ReceiptRegions
     event::String
     frames::Vector{FrameRegions}
     differences::Vector{Union{Nothing,Int}}
     topology::Vector{Union{Nothing,NamedTuple}}
     transients::Union{Nothing,Set{UInt8}}
+    pattern::Union{Nothing,ReceiptPattern}
 end
 
 # Older callers provide complete regions but no transient observation witness.
-ReceiptRegions(event,frames,differences,topology) = ReceiptRegions(event,frames,differences,topology,nothing)
+ReceiptRegions(event,frames,differences,topology) =
+    ReceiptRegions(event,frames,differences,topology,nothing,nothing)
 
 function region_partition_change(before,after,left::FrameRegions,right::FrameRegions)
     size(before) == size(after) || return (;status="incompatible_frame_domains",splits=[],merges=[])
@@ -165,6 +185,46 @@ function query_window(boundary,window,phase;public_result=false,global_extent=fa
     return (;readable=true,reason=:observed,index)
 end
 
+function receipt_window(before,after,alignment)
+    before_size = isnothing(before) ? nothing : size(before)
+    after_size = size(after)
+    if alignment == :aligned && before_size != after_size
+        alignment = :changed_global_extent
+    end
+    edits = UInt8[]
+    if alignment == :aligned
+        for x in axes(after,2), y in axes(after,1)
+            old,new = before[y,x],after[y,x]
+            old == new && continue
+            push!(edits,UInt8(x-1),UInt8(y-1),old,new)
+        end
+    end
+    return ReceiptWindow(before_size,after_size,alignment,edits)
+end
+
+receipt_public_reads(obs) = (;obs.state,obs.levels_completed,obs.win_levels,
+    available_actions=Tuple(obs.available_actions),obs.full_reset)
+
+function receipt_pattern(previous,entry)
+    current = entry.observation
+    prior = isnothing(previous) ? nothing : previous.observation
+    earlier = isnothing(prior) ? nothing : last(prior.frames)
+    boundary = if isnothing(prior)
+        current.action["id"] == 0 ? :reset : :missing_predecessor
+    else
+        receipt_query_boundary(prior,current).reason
+    end
+    alignment = boundary == :continuous ? :aligned : boundary
+    windows = ReceiptWindow[]
+    for frame in current.frames
+        push!(windows,receipt_window(earlier,frame,alignment))
+        earlier,alignment = frame,:aligned
+    end
+    return ReceiptPattern(entry.event["event_id"],entry.event["before_ref"],
+        isnothing(prior) ? nothing : length(prior.frames)-1,boundary,windows,
+        isnothing(prior) ? nothing : receipt_public_reads(prior),receipt_public_reads(current))
+end
+
 function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     entry.event["completion"] == "confirmed" || error("Only confirmed receipts can publish regions")
     frames = entry.observation.frames
@@ -178,6 +238,7 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     if !isnothing(previous)
         entry.event["before_ref"] == previous.event["event_id"] || error("Region receipt predecessor mismatch")
     end
+    pattern = entry.observation isa PublicObservation ? receipt_pattern(previous,entry) : nothing
     transients = receipt_transient_colors(frames;baseline=earlier)
     prior = if !isnothing(previous_regions)
         isnothing(previous) && error("Region predecessor requires a confirmed receipt")
@@ -186,9 +247,13 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
     elseif !isnothing(earlier)
         frame_regions(earlier)
     end
-    for frame in frames
-        change = isnothing(earlier) || size(earlier) != size(frame) ? nothing :
+    for (i,frame) in enumerate(frames)
+        change = if !isnothing(pattern)
+            window = pattern.windows[i]
+            window.alignment == :aligned ? length(window.edits) ÷ 4 : nothing
+        elseif !isnothing(earlier) && size(earlier) == size(frame)
             count(pair -> first(pair) != last(pair),zip(earlier,frame))
+        end
         push!(differences,change)
         region = change == 0 ? prior : frame_regions(frame)
         transition = isnothing(earlier) || change == 0 ? nothing :
@@ -198,7 +263,7 @@ function receipt_regions(entry; previous=nothing,previous_regions=nothing)
         earlier = frame
         prior = region
     end
-    return ReceiptRegions(entry.event["event_id"],regions,differences,topology,transients)
+    return ReceiptRegions(entry.event["event_id"],regions,differences,topology,transients,pattern)
 end
 
 function support_candidates(frame; max_support_pixels=nothing)

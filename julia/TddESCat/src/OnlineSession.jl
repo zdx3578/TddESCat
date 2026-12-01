@@ -67,7 +67,7 @@ function activate_trial_domain!(knowledge,obs,limits)
     knowledge.trial_scope = domain
 end
 
-function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry))
+function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry);previous=nothing)
     event = entry.event
     view.event == event["event_id"] || error("Grounding belongs to a different public receipt")
     frames = [(frame=index-1,shared_frame=shared_public_frame!(store,entry.observation.frames[index]),
@@ -76,10 +76,11 @@ function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(ent
         members_sha256=region_membership_digest(regions),changed_pixels=view.differences[index],
         topology=view.topology[index])
         for (index,regions) in enumerate(view.frames)]
+    source_semantics = isnothing(view.pattern) ? nothing : consume_receipt_pattern(view.pattern,previous,entry)
     atomic_json(store_path(store,"grounding",view.event * ".json"),
         (;schema_version=1,event=view.event,before=event["before_ref"],frames,
             transient_colors=isnothing(view.transients) ? nothing : sort!(collect(view.transients)),
-            response_blob=event["response_blob"]))
+            response_blob=event["response_blob"],source_semantics))
     knowledge.receipt = view
     return view
 end
@@ -1668,8 +1669,8 @@ function receipt_action_item(item)
     return (;item.action,item.chosen,item.reason,kept...,forecasts)
 end
 
-"""Apply one frozen decision to its confirmed public receipt, including offline replay."""
-Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
+"""Record the confirmed intervention and score the original frozen decision once."""
+Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,resulting,
                                         @nospecialize(state),@nospecialize(ticket),config,responses,backends;
                                         frozen,remaining,elapsed)
     (;knowledge,relations,attempts,history,pairs,experiments,service,intervention_memory,
@@ -1689,6 +1690,9 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     decision_record["command_id"] == id && decision_record["action"] == event["action"] &&
         before.event["event_id"] == decision_record["before_ref"] == event["before_ref"] ||
         error("Frozen decision and confirmed intervention differ")
+    knowledge.receipt.event == event["before_ref"] &&
+        !haskey(knowledge.observations,event["event_id"]) ||
+        error("The confirmed intervention was already ingested or has a different predecessor")
     boundary = receipt_query_boundary(obs,resulting.observation)
     public_results = (;event=event["event_id"],window=:final,levels_completed=boundary.levels_after,
         advanced=boundary.advanced,state=boundary.state,terminal=boundary.terminal,
@@ -2137,7 +2141,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision))
-    publish_receipt_regions!(knowledge,store,resulting,after_regions)
+    knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
     push!(history,item.action["id"])
     frozen || push!(pairs,(entry,resulting))
@@ -2147,6 +2151,37 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     return (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth)
+end
+
+function resume_intervention_semantics!(store,before,resulting,state,work)
+    event = resulting.event
+    work.stage == :source_semantics &&
+        work.event == event["event_id"] == state.knowledge.receipt.event &&
+        work.before == before.event["event_id"] == event["before_ref"] &&
+        work.response == event["response_blob"] ||
+        error("Unfinished intervention does not match its confirmed receipt")
+    verify_cognitive_decision(store,work.ticket)
+    pattern = state.knowledge.observations[work.event].pattern
+    !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
+        error("The ingested observation and relation source differ")
+    publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
+    return nothing
+end
+
+"""Commit ingestion and the original ticket before evaluating source semantics."""
+Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
+        @nospecialize(state),@nospecialize(ticket),config,responses,backends;frozen,remaining,elapsed,commit)
+    verify_cognitive_decision(store,ticket)
+    settled = ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
+        frozen,remaining,elapsed)
+    current = merge(state,Base.structdiff(settled,(;entry=nothing)))
+    event = resulting.event
+    work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
+        response=event["response_blob"],ticket)
+    commit(resulting,current,work)
+    resume_intervention_semantics!(store,before,resulting,current,work)
+    commit(resulting,current,nothing)
+    return settled
 end
 
 Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry,
@@ -2165,6 +2200,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
     isnothing(effect_comparisons) || (effect_comparisons = EffectComparisons())
     register_evidence_obligation!(store,reset_entry;frozen)
     reset_regions = receipt_regions(reset_entry;previous=entry,previous_regions=knowledge.receipt)
+    previous_entry = entry
     frozen || activate_trial_domain!(knowledge,reset_entry.observation,limits)
     entry = reset_entry
     sequence_enabled && push!(sequence_events,entry)
@@ -2205,7 +2241,7 @@ Base.@nospecializeinfer function settle_cognitive_reset!(store,entry,reset_entry
         full_reset=reset_entry.observation.full_reset,session=reset_entry.observation.guid,rebound=fresh_binding,
         spatial_role_rebound=fresh_binding && !isnothing(spatial) && !isempty(spatial.role),
         spatial_offset_hypotheses=fresh_binding && !isnothing(spatial) ? length(spatial.offsets) : 0))
-    publish_receipt_regions!(knowledge,store,reset_entry,reset_regions)
+    publish_receipt_regions!(knowledge,store,reset_entry,reset_regions;previous=previous_entry)
     history = [0]
 
     return (;entry,history,effect_comparisons,continuation,goal_pending,program_cursor,contact_pending,pending_policy,
@@ -2328,10 +2364,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         inflight=isnothing(inflight) ? nothing : basename(inflight.job),
         synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
     epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
-    function checkpoint(entry,ticket=nothing)
-        checkpoint_cognition!(rec.store,entry.event,(;run=(;state=current_state(),jobs=current_jobs(),ticket)),
+    function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing)
+        checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
+    commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
     if isnothing(restored) || !isnothing(restored.ticket)
         checkpoint(entry)
     end
@@ -3054,12 +3091,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         event = read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
         resulting = (;event,observation=rec.observation)
         settled = settle_confirmed_intervention!(rec.store,previous,resulting,state,ticket,config,responses,backends;
-            frozen,remaining=remaining_public_actions(rec),elapsed)
+            frozen,remaining=remaining_public_actions(rec),elapsed,commit=commit_intervention)
         (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
         spatial_origin,consumed_depth) = settled
         ready_at = time_ns()
-        checkpoint(entry)
         if !frozen && isnothing(inflight)
             count_for_batch = config.learning["batch_confirmed_events"]
             prepared = nothing

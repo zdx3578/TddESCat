@@ -61,7 +61,8 @@ function resume_session(config,public_dir)
         journal = TddESCat.read_json(TddESCat.store_path(store,"learning","cognitive-current.json"))["manifest"]
         marker = (;schema_version=1,resume_id=launch["resume_id"],watermark=rec.before_ref,pending=restored.report.pending_questions,
             command=id,cognitive_manifest=journal,transport=current.proof,supervision=launch["interrupted_supervision"],
-            supervisor=launch["supervisor_pid"],reprocessed=restored.report.reprocessed)
+            supervisor=launch["supervisor_pid"],reprocessed=restored.report.reprocessed,
+            continued_interventions=restored.report.continued_interventions)
         TddESCat.atomic_json(TddESCat.store_path(store,"learning","online-resumes",id*".json"),marker)
         learned = TddESCat.with_compute(config) do backends
             Base.invokelatest(TddESCat.run_online!,rec,entry,config,ROOT;frozen,backends,restored)

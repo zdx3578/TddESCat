@@ -21,7 +21,14 @@ struct PublicEffects
     candidate_roles::Int
     live_meters::Vector{MeterBinding}
     uncertain_meters::Vector{String}
+    pattern::Union{Nothing,ReceiptPattern}
 end
+
+# Projected effects describe hypothetical outputs without a confirmed source pattern.
+PublicEffects(event_id,before_id,action,frame_before,frame_after,effects,residual,alternatives,
+    public_delta,complete,candidate_roles,live_meters,uncertain_meters) =
+    PublicEffects(event_id,before_id,action,frame_before,frame_after,effects,residual,alternatives,
+        public_delta,complete,candidate_roles,live_meters,uncertain_meters,nothing)
 
 effect_points(shape) = Set((x, y) for (x,y,_) in shape)
 """The same public measurement interpretation delimits discrete members in every phase."""
@@ -201,13 +208,18 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
     effects = LocalEffect[]
     alternatives = String[]
     public_delta = observed_public_delta(previous,current;regions=after_regions)
+    pattern = if !isnothing(after_regions) && !isnothing(after_regions.pattern)
+        after_regions.pattern
+    elseif current.observation isa PublicObservation
+        receipt_pattern(previous,current)
+    end
     if haskey(public_delta,"object_boundary")
         return PublicEffects(sample.event_id,sample.before_id,action,frame_before,frame_after,effects,Pixel[],
-            ["unresolved_old_scene_roles"],public_delta,false,0,MeterBinding[],String[])
+            ["unresolved_old_scene_roles"],public_delta,false,0,MeterBinding[],String[],pattern)
     end
     if size(before) != size(after)
         return PublicEffects(sample.event_id, sample.before_id, action, frame_before, frame_after,
-            effects, Pixel[], ["different_frame_domains"], public_delta, false, 0,MeterBinding[],String[])
+            effects, Pixel[], ["different_frame_domains"], public_delta, false, 0,MeterBinding[],String[],pattern)
     end
     changed = Set((pixel.x, pixel.y) for pixel in frame_difference(before, after))
     before_groups = isnothing(before_regions) ? color_components(before).groups : copy(last(before_regions.frames).groups)
@@ -337,7 +349,7 @@ function observed_effects(previous, current; meters=MeterContext(), before_regio
     covered = Set(pixel for effect in effects for pixel in effect.changed)
     return PublicEffects(sample.event_id, sample.before_id, action, frame_before, frame_after,
         effects, sort!(collect(setdiff(changed, covered))), unique(alternatives), public_delta,
-        isempty(alternatives), candidate_roles,live_meters,uncertain_meters)
+        isempty(alternatives), candidate_roles,live_meters,uncertain_meters,pattern)
 end
 
 function endpoint_effects_observed(output::PublicEffects)
@@ -447,7 +459,7 @@ function local_effect_slice(output)
     end
     return PublicEffects(output.event_id,output.before_id,output.action,output.frame_before,
         output.frame_after,accepted,sort!(collect(pending)),output.alternatives,output.public_delta,
-        false,output.candidate_roles,output.live_meters,output.uncertain_meters)
+        false,output.candidate_roles,output.live_meters,output.uncertain_meters,output.pattern)
 end
 
 function local_query_observation(output,effect,phase=output.frame_after)

@@ -135,16 +135,22 @@ def solver_pid(proc,case,julia):
     raise RuntimeError("The live launcher has no Julia solver for this public directory")
 
 
-def interrupt_after_receipt(case,proc,julia,ordinary,deadline):
+def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
     public=case/"public"
     last=None
+    head=public/"learning/cognitive-current.json"
     while monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Fresh solver ended before the interruption (exit {proc.returncode})")
         events=sorted((public/"events").glob("*.json"))
-        if not events or events[-1]==last or not (public/"learning/cognitive-current.json").is_file():
+        if not events or not head.is_file() or (phase!="source_semantics" and events[-1]==last):
             sleep(.01)
             continue
+        if phase=="source_semantics":
+            point=stored(public,load(head)["manifest"])
+            if point["changes"]["phase"]!=phase or events[-1].stem!=point["event"]:
+                sleep(.002)
+                continue
         rows=[load(p) for p in events]
         if sum(e["action"]["id"]!=0 for e in rows)<ordinary:
             last=events[-1]
@@ -161,11 +167,13 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline):
             else:
                 raise TimeoutError("Julia did not stop")
             commands=[load(p) for p in sorted((public/"commands").glob("*.json"))]
-            watermark=load(public/"learning/cognitive-current.json")["manifest"]
+            watermark=load(head)["manifest"]
             frozen=stored(public,watermark)
             confirmed=sorted((load(p) for p in (public/"events").glob("*.json")),key=lambda e:e["sequence"])
             completed=[c for c in commands if c["kind"] in ("action","reset") and c["completion"]=="confirmed"]
             if (commands[-1]["completion"]!="confirmed" or len(completed)!=len(confirmed)
+                    or (phase=="source_semantics" and (frozen["changes"]["phase"]!=phase or
+                        frozen["event"]!=confirmed[-1]["event_id"]))
                     or len(confirmed)<2 or frozen["event"] not in {e["event_id"] for e in confirmed[-2:]}):
                 process_signal(fd,signal.SIGCONT)
                 # A response can become visible just before its command descriptor
@@ -177,6 +185,7 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline):
             before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (public/"commands").glob("*.json")}
             interrupted={"supervisor":proc.pid,"solver":pid,"watermark":confirmed[-1]["event_id"],
                          "cognitive_manifest":watermark,"cognitive_event":frozen["event"],"commands":before,
+                         "cognitive_phase":frozen["changes"]["phase"],
                          "solver_start_ticks":int((Path("/proc")/str(pid)/"stat").read_text().rsplit(")",1)[1].split()[19]),
                          "signal":"SIGKILL"}
             write_json(case/"grade/interruption.json",interrupted)
@@ -202,6 +211,11 @@ def verify(case,actions):
     restored,=audit["resumed_ledgers"]
     require(restored["watermark"]==cut["watermark"] and restored["original_manifest"]==cut["cognitive_manifest"],
             "The new solver did not recover the interrupted source")
+    if cut.get("cognitive_phase")=="source_semantics":
+        require(restored["continued_interventions"]==[cut["watermark"]] and not restored["reprocessed"],
+                "The original ingested event did not continue without reprocessing")
+        require(audit["source_semantics"]["events"]==len(audit["event_ids"]),
+                "A confirmed event did not finish its source semantics")
     supervisor=load(public/"supervision.json")
     native=load(case/"private/online-resumes"/(restored["resume_id"]+".json"))
     require(native["interrupted"]["supervisor_pid"]==cut["supervisor"]!=native["supervisor"]
@@ -262,7 +276,7 @@ def run(args):
         validate_public_access(access,root=ROOT,runtime=runtime,public=public)
         deadline=monotonic()+args.timeout
         with supervisor(case,pid) as fresh:
-            interrupt_after_receipt(case,fresh,Path(runtime["julia"]["executable"]),args.interrupt_after,deadline)
+            interrupt_after_receipt(case,fresh,Path(runtime["julia"]["executable"]),args.interrupt_after,deadline,args.phase)
             require(fresh.wait(timeout=60) in (137,-signal.SIGKILL),"Fresh solver did not report the requested interrupt")
         score(public,url,grade/"scorecard-at-interruption.json")
         with supervisor(case,pid,resume=True) as successor:
@@ -278,6 +292,7 @@ if __name__=="__main__":
     parser.add_argument("--game",default="wa30-ee6fef47")
     parser.add_argument("--actions",type=int,default=6)
     parser.add_argument("--interrupt-after",type=int,default=2)
+    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics"),default="confirmed_tail")
     parser.add_argument("--audit-existing",action="store_true",help="read an actual prior live case without dispatching commands")
     parser.add_argument("--timeout",type=int,default=1800)
     run(parser.parse_args())

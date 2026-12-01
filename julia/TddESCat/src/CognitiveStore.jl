@@ -8,7 +8,7 @@ const COGNITIVE_TYPES = let
         table[string(nameof(type))] = type
     end
     for name in split("""
-        PublicObservation Window PixelSource FrameRegions ReceiptRegions MotionExample MotionBinding
+        PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
         MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
@@ -466,7 +466,12 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             graph = (;page_size=COGNITIVE_PAGE_NODES,nodes=length(epoch.nodes),root=packed.root,
                 types=type_ref,pages=[pages[i] for i in 1:count])
             pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
-            phase = pending ? "dispatch" : "settled"
+            work = haskey(owners,:run) ? get(owners.run,:intervention,nothing) : nothing
+            if !isnothing(work)
+                !pending && work.event==event["event_id"] && work.before==event["before_ref"] ||
+                    error("An ingested intervention must own the current confirmed receipt")
+            end
+            phase = !isnothing(work) ? "source_semantics" : pending ? "dispatch" : "settled"
             manifest = (;schema_version=3,parent,migrated_from=migrated,event=event["event_id"],
                 sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
                 changes=(;phase,examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
@@ -540,7 +545,7 @@ function verify_cognitive_decision(store,ticket)
     return nothing
 end
 
-"""Settle the confirmed tail against its original dispatch ticket without transport."""
+"""Continue ingested work and settle a confirmed tail against its original dispatch ticket."""
 function recover_cognitive_watermarks!(store,sources,config;frozen)
     path = store_path(store,"learning","cognitive-current.json")
     isfile(path) || return nothing
@@ -548,15 +553,29 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     saved = recover_cognition(store,sources;build,reuse_epoch=true)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
+    work = get(run,:intervention,nothing)
     verify_cognitive_decision(store,ticket)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
     responses = ResponseLearning()
     commands = records(store,"commands")
     reprocessed = String[]
+    continued_interventions = String[]
+    function commit(entry,state,intervention)
+        checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=nothing,intervention)),build;
+            response_refs=response_artifact_refs(responses),epoch=saved.epoch)
+    end
     model_status = with_compute(config) do backends
         worker = get(backends,"circuit_python",nothing)
         status = restore_response_artifacts!(responses,store,state.relations,worker;refs=saved.manifest["response_refs"])
+        if !isnothing(work)
+            isnothing(ticket) && isempty(saved.remaining) && saved.manifest["changes"]["phase"]=="source_semantics" ||
+                error("Unfinished intervention precedes an unexpected dispatch")
+            before = only(s for s in sources if s.event["event_id"]==work.before)
+            resume_intervention_semantics!(store,before,entry,state,work)
+            commit(entry,state,nothing)
+            push!(continued_interventions,work.event)
+        end
         for resulting in saved.remaining
             event = resulting.event
             !isnothing(ticket) && event["before_ref"] == entry.event["event_id"] ||
@@ -574,7 +593,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
                 check_path = store_path(store,"checks",event["command_ref"]*".json")
                 elapsed = isfile(check_path) ? read_json(check_path)["round_trip_seconds"] : nothing
                 settled = settle_confirmed_intervention!(store,entry,resulting,state,ticket,config,responses,backends;
-                    frozen,remaining,elapsed)
+                    frozen,remaining,elapsed,commit)
             end
             # Replace only scalar/rebound owners. In-place mutations already
             # belong to the same restored graph, including shared program cursors.
@@ -590,7 +609,8 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     end
     response_refs = response_artifact_refs(responses)
     unresolved_ticket = isempty(reprocessed) ? ticket : nothing
-    report = (;watermark=entry.event["event_id"],reprocessed,model_status,awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
+    report = (;watermark=entry.event["event_id"],reprocessed,continued_interventions,model_status,
+        awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
         outstanding=sort!(collect(state.service.remaining)),blocked=sort!(collect(keys(state.service.blocked))),
         pending_questions=sort!(collect(keys(state.service.pending))),
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
