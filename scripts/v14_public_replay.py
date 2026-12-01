@@ -94,7 +94,7 @@ def main():
     script = verifier / "tests/julia/v14_public_replay.jl"
     _, digest, unchanged = frozen_replay_tree(root, out, verifier=script)
     manifest = {"source": str(public), "controller_root":str(root), "verifier_sha256":hashlib.sha256(script.read_bytes()).hexdigest(), "actual_replay_source_sha256": digest, "cpu": cpu, "system": platform.platform(), "build": build,
-                "threads": 1, "warm_repeats": args.warm_repeats,
+                "threads": 1, "warm_repeats": args.warm_repeats, "writable_depot": "one native replay process",
                 "scope": "verified-public-receipts-and-six-axis-association-queries"}
     write_json(out / "manifest.json", manifest)
     samples = receipts(public)

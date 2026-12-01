@@ -85,8 +85,9 @@ def grade_prefix(root, verifier_root, runtime, task, directory, game, original, 
     identity=freeze_prefix(original, public, selected)
     identity["capture_kind"]="shared_unbounded_campaign" if reused else "independent_bounded_session"
     verification = julia_command(root,runtime,root/"scripts/run.jl","--replay",str(public))
+    replay_env = julia_environment(runtime, writable_depot=directory/"receipt-replay-depot")
     with (directory/"offline-replay.log").open("wb") as stream:
-        subprocess.run(verification,env=julia_environment(runtime),cwd=root,stdout=stream,stderr=subprocess.STDOUT,check=True)
+        subprocess.run(verification,env=replay_env,cwd=root,stdout=stream,stderr=subprocess.STDOUT,check=True)
     ledger=audit_case(public,game,{})
     assert ledger["replay_verified"] and ledger["states"].get("decisions_checked",0)==identity["ordinary_actions"]>0
     raw=audit_game(public,game)
