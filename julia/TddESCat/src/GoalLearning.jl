@@ -242,8 +242,10 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
     offers = NamedTuple[]
     context = relation_context(obs)
     box,color = goal.condition.box,goal.condition.color
+    prior=endpoint_history(agenda,context)
+    condition_views=Dict{Pixel,NamedTuple}()
     for item in decision.ranked
-        trials = transition_trials(agenda.transitions,obs,item.action,view,context)
+        trials = transition_trials(agenda.transitions,obs,item.action,view,context;history=prior,condition_views)
         sources=Set(t.expected.source for t in trials if t.expected.kind==:edge_displacement &&
             !hasproperty(t.expected,:frame_index) && t.expected.color==color &&
             t.expected.box==box && t.expected.source!=box)

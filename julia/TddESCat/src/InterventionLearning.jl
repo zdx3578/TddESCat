@@ -180,7 +180,9 @@ function intervention_offers(memory,scene,obs,ranked,attempts;
     end
     !isnothing(coordinate) && mod(confirmed_count,7)==6 && push!(offers,coordinate)
     if !isnothing(agenda)
-        for task in object_effect_followups(agenda,obs,context,roles;groups,meters,condition_view)
+        # Coverage tracks representative visits. Comparisons below track the
+        # currently bound effect's model and conditions at the same object.
+        for task in object_effect_followups(agenda,obs,context,scene;groups,meters,condition_view)
             push!(offers,(action=click_action(task.candidate.point),probe=:representative,candidate=task.candidate,
                 task.tests,goal=nothing,fallback=nothing,effect_experiment=task.purpose,reason="extend_observed_object_effect"))
         end

@@ -1,0 +1,155 @@
+using Test, TddESCat
+const T=TddESCat
+const COMMAND=Dict("id"=>3)
+
+function board(a,b;extra=0,width=16)
+    frame=zeros(UInt8,12,width)
+    frame[3:4,3:6].=3
+    a && (frame[8,3]=4)
+    b && (frame[8,8]=5)
+    extra>0 && (frame[10,10]=extra)
+    return frame
+end
+
+function screen(frame,action=COMMAND)
+    T.PublicObservation("public","session",[frame],"NOT_FINISHED",0,3,action,[3],nothing)
+end
+
+view(frame)=T.EndpointView(frame,T.public_components(frame))
+snapshot(frame,history=T.EMPTY_ENDPOINT_HISTORY)=T.transition_condition_observation(view(frame),(0,0),history)
+function result(outcome)
+    state=Dict(:supported=>:established,:refuted=>:refuted,:unknown=>:unresolved)[outcome]
+    q=(observable=outcome!=:unknown,raw_effect=outcome==:unknown ? nothing : outcome==:supported)
+    return T.condition_outcome(state,(q,))
+end
+function finish!(condition,work=512)
+    for _ in 1:10000
+        step=T.advance_transition_condition!(condition,work)
+        step.complete && return
+    end
+    error("The finite condition proof did not finish")
+end
+
+@testset "Scoped conjunctions keep all confirmed rows and resume the same frontier" begin
+    c=T.TransitionCondition()
+    function record(frame,event,outcome)
+        T.observe_condition!(c,snapshot(frame),result(outcome),event,("before-"*event,event),"definition","version",0)
+    end
+    record(board(true,true),"p1",:supported)
+    record(board(true,true;extra=7),"p2",:supported)
+    record(board(false,false;extra=8),"other-positive",:supported)
+    record(board(true,false),"n1",:refuted)
+    record(board(false,true),"n2",:refuted)
+    @test !record(board(false,true),"n2",:refuted)
+    @test_throws ErrorException record(board(false,true),"n2",:supported)
+    step=T.advance_transition_condition!(c,1)
+    @test step.visited==1 && !step.complete
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(c))))
+    @test T.advance_transition_condition!(restored,2)==T.advance_transition_condition!(c,2)
+    finish!(c)
+    finish!(restored)
+    @test restored.construction.solutions==c.construction.solutions
+    a=("rectangle",(2,7,2,7),0x04)
+    b=("rectangle",(7,7,7,7),0x05)
+    solution=only(g for g in values(c.construction.solutions) if
+        Set((p.atom,p.required) for p in g.terms)==Set([(a,true),(b,true)]))
+    @test solution.support==["p1","p2"] && solution.excluded==["n1","n2"]
+    @test solution.qualified
+    covered=T.applicable_condition(c,snapshot(board(true,true;extra=9)))
+    @test covered.truth==T.proven && covered.qualified && "p1" in covered.reads
+    @test !T.applicable_condition(c,snapshot(board(true,false))).qualified
+    record(board(true,true;extra=9),"unknown",:unknown)
+    @test c.rows["unknown"].outcome.truth==:unknown && !c.rows["unknown"].outcome.observable
+    heldout=T.applicable_condition(c,snapshot(board(true,true;extra=9)))
+    @test heldout.truth==T.proven && !heldout.qualified && heldout.guard.unresolved==["unknown"]
+    record(board(true,true),"n3",:refuted)
+    @test T.applicable_condition(c,snapshot(board(true,true)))===nothing ||
+        T.applicable_condition(c,snapshot(board(true,true))).truth!=T.proven
+end
+
+@testset "Public typed inputs keep absent roles and unavailable history unknown" begin
+    f=board(true,true)
+    f[5:6,12].=8
+    f[6,13]=8
+    h=(actions=(4,3),reads=("older","former"))
+    s=snapshot(f,h)
+    at,template,box=only(k for k in keys(s.objects) if first(k)==(11,4))
+    member=("component_member",s.extent,template)
+    appearance=("object",at,template,box)
+    adjacency=("adjacent_color",at,template,box,0x00)
+    zero=("color_count",s.extent,0x09,0)
+    history=("public_action_suffix",(4,3))
+    @test all(p->T.condition_value(p,s)==T.proven,[member,appearance,adjacency,zero,history])
+    absent=snapshot(board(true,true))
+    @test T.condition_value(adjacency,absent)==T.unknown_truth
+    @test T.condition_term((atom=adjacency,required=false),absent)==T.unknown_truth
+    @test T.condition_value(member,absent)==T.disproven
+    @test T.condition_value(history,absent)==T.unknown_truth
+    @test T.condition_value(zero,snapshot(board(true,true;width=15)))==T.unknown_truth
+end
+
+@testset "Observed endpoint outcomes drive the continued queue and a frozen guard" begin
+    a=T.RelationAgenda()
+    memory=a.transitions
+    rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)
+    candidate=T.TransitionCandidate(rule,T.TransitionCondition(),0,"version",["source"],
+        Dict(),Dict(),Dict(),Set(),false,Set(),false)
+    memory.candidates["rule"]=candidate
+    T.index_transition!(memory,(0,3,"3"),"rule")
+    push!(get!(Set{T.PublicActionKey},memory.actions,0),T.action_key(COMMAND))
+    function measure(frame,event,increases;prior_action=increases ? 4 : 5)
+        after=copy(frame)
+        increases && (after[3:4,7].=3)
+        source=screen(frame,Dict("id"=>0))
+        sequel=screen(after)
+        context=T.relation_context(source)
+        input=T.endpoint_input(rule,view(frame),(0,0))
+        expected=T.endpoint_expectation(rule,input,view(frame),(0,0))
+        before_ref="before-"*event
+        trial=(;key="rule",version="version",signature=T.semantic_hash(input),
+            expected,contrast=true,scope=:hypothesis,reads=["source"],clauses=nothing,
+            transfer=nothing,supported_here=false,numeric_applicability=T.proven,edge=3)
+        trial=T.freeze_endpoint_trial(memory,trial,context,before_ref,COMMAND)
+        proof=(;transitions=[trial])
+        history=(actions=(prior_action,),reads=("prior-"*event,))
+        return T.observe_transitions!(memory,source,sequel,event,before_ref,proof,view(frame).groups,view(after).groups;context,history)
+    end
+    @test only(measure(board(true,true),"live-p1",true).checks).status==:established
+    @test only(measure(board(true,true;extra=7),"live-p2",true).checks).status==:established
+    @test only(measure(board(true,false),"live-n1",false).checks).status==:refuted
+    @test only(measure(board(false,true),"live-n2",false).checks).status==:refuted
+    @test "rule" in memory.condition_queue
+    @test all(r->!isempty(r.queries),values(candidate.condition.rows))
+    resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(memory))))
+    @test resumed.condition_queue==memory.condition_queue &&
+        resumed.condition_cursor==memory.condition_cursor
+    @test T.expand_condition_frontier!(resumed,12)==T.expand_condition_frontier!(memory,12)
+    for n in 1:2400
+        T.expand_condition_frontier!(memory,12)
+        isnothing(candidate.condition.construction) && continue
+        any(g->g.qualified,values(candidate.condition.construction.solutions)) && break
+    end
+    current=screen(board(true,true;extra=6))
+    proposal=T.bind_transition_trials(a,nothing,current,COMMAND,view(last(current.frames)).groups;
+        before_ref="held-out",required_endpoint=true)
+    t=only(r for r in proposal.transitions if r.key=="rule")
+    @test t.supported_here && t.scope==:inferred_context && t.condition_proof.qualified
+    @test Set(t.condition_proof.support)==Set(["live-p1","live-p2"])
+    @test Set(t.condition_proof.excluded)==Set(["live-n1","live-n2"])
+    task=T.relation_task_record(proposal)
+    predicted=T.relation_prediction((before_ref="held-out",),proposal,nothing,task)
+    @test predicted.payload["predicted_values"]["transition-condition-rule"]==t.condition_proof
+
+    same=board(true,true)
+    @test only(measure(same,"live-n3",false).checks).status==:refuted
+    finish!(candidate.condition)
+    current=screen(same)
+    context=T.relation_context(current)
+    attempts(history)=T.transition_trials(memory,current,COMMAND,view(same),context;history)
+    known=only(r for r in attempts((actions=(4,),reads=("real-predecessor",))) if r.key=="rule")
+    @test known.supported_here && known.scope==:inferred_context
+    @test any(t->first(t.atom)=="public_action_suffix",known.condition_proof.terms)
+    @test "live-n3" in known.condition_proof.excluded
+    @test !any(r->r.key=="rule",attempts((actions=(5,),reads=("real-predecessor",))))
+    @test !any(r->r.key=="rule",attempts(T.EMPTY_ENDPOINT_HISTORY))
+end

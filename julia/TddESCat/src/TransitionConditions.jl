@@ -1,20 +1,20 @@
-# Each member is an observable proposition about a colored component relative
-# to the action origin. Keep sufficient statistics for all one-literal guards.
 const RectangleFact = Tuple{EndpointBox,UInt8}
+
+# Older cognitive graphs still describe this type in their type table. The
+# recorded-graph diagnostic can discard the aggregates when importing them.
 mutable struct OutcomeIncidence
     common::Set{RectangleFact}
     seen::Set{RectangleFact}
     examples::Dict{String,String}
     reads::Vector{String}
 end
-OutcomeIncidence() = OutcomeIncidence(Set(),Set(),Dict(),String[])
 
 mutable struct TransitionCondition
-    positive::OutcomeIncidence
-    negative::OutcomeIncidence
-    domain::Union{Nothing,EndpointBox}
+    rows::Union{Nothing,Dict{String,NamedTuple}}
+    construction::Union{Nothing,NamedTuple}
+    queued::Bool
 end
-TransitionCondition() = TransitionCondition(OutcomeIncidence(),OutcomeIncidence(),nothing)
+TransitionCondition() = TransitionCondition(nothing,nothing,false)
 
 function rectangle_observation(view,origin)
     bounds = (0,0,size(view.frame,2)-1,size(view.frame,1)-1)
@@ -22,49 +22,267 @@ function rectangle_observation(view,origin)
     return (;facts,domain=offset_box(bounds,.-origin))
 end
 
-function observe_condition!(condition,observation,positive,context,refs)
-    row = positive ? condition.positive : condition.negative
-    facts = observation.facts
-    old = condition.domain
-    d = observation.domain
-    condition.domain = isnothing(old) ? d :
-        (max(old[1],d[1]),max(old[2],d[2]),min(old[3],d[3]),min(old[4],d[4]))
-    fresh = isempty(row.examples)
-    changed = fresh || !issubset(row.common,facts) || !issubset(facts,row.seen) || old != condition.domain
-    if fresh
-        union!(row.common,facts)
-    else
-        intersect!(row.common,facts)
-    end
-    union!(row.seen,facts)
-    if length(row.examples)<2 && !haskey(row.examples,context)
-        row.examples[context] = last(refs)
-        changed = true
-    end
-    changed && union!(row.reads,refs)
-    return nothing
+const EMPTY_ENDPOINT_HISTORY = (actions=(),reads=())
+
+function endpoint_history(agenda,context;before_ref=nothing)
+    !hasproperty(agenda,:previous) && return EMPTY_ENDPOINT_HISTORY
+    previous=agenda.previous
+    previous==0 && return EMPTY_ENDPOINT_HISTORY
+    row=agenda.samples[previous]
+    row.next_context==context && (isnothing(before_ref) || relation_ref(row)==before_ref) ||
+        return EMPTY_ENDPOINT_HISTORY
+    width=maximum((scope.width for scope in values(agenda.history_scopes));init=1)
+    indices=frontier_prior(agenda,previous,width)
+    return (actions=Tuple(agenda.samples[i].effects.action["id"] for i in indices),
+        reads=Tuple(relation_ref(agenda.samples[i]) for i in indices))
 end
 
-function applicable_condition(condition,view,origin)
-    yes,no = condition.positive,condition.negative
-    (length(yes.examples)<2 || isempty(no.examples)) && return nothing
-    votes = Set{Bool}()
-    clauses = Tuple{Bool,RectangleFact}[]
-    for (required,own,other) in ((true,yes,no),(false,no,yes)), fact in own.common
-        fact in other.seen && continue
-        box,color = fact
-        d = condition.domain
-        inside_box(d,box[1],box[2]) && inside_box(d,box[3],box[4]) || continue
-        absolute = offset_box(box,origin)
-        box_in_frame(absolute,view.frame) || return nothing
-        push!(votes,(get(view.rectangles,absolute,nothing)==color)==required)
-        push!(clauses,(required,fact))
+function transition_condition_observation(view,origin,history=EMPTY_ENDPOINT_HISTORY)
+    objects=Dict{Tuple{Pixel,String,EndpointBox},Set{UInt8}}()
+    colors=Dict{UInt8,Int}()
+    members=Dict{String,Int}()
+    for group in view.groups
+        color=first(group)[3]
+        at=anchor(group) .- origin
+        template=semantic_hash(shape_template(group))
+        x,u=extrema(first,group)
+        y,v=extrema(c->c[2],group)
+        box=offset_box((x,y,u,v),.-origin)
+        neighbors=Set{UInt8}()
+        for (xx,yy,_) in group, (dx,dy) in FOUR_NEIGHBORS
+            a,b=xx+dx+1,yy+dy+1
+            checkbounds(Bool,view.frame,b,a) || continue
+            ink=view.frame[b,a]
+            ink==color || push!(neighbors,ink)
+        end
+        objects[(at,template,box)]=neighbors
+        colors[color]=get(colors,color,0)+1
+        members[template]=get(members,template,0)+1
     end
-    # Absence of a feature unique to a single failed trial only excludes that
-    # instance. Transfer requires a repeated positive discriminator or a
-    # negative discriminator reproduced in different observed contexts.
-    any(first,clauses) || length(no.examples) >= 2 || return nothing
-    length(votes)==1 || return nothing
-    sort!(clauses)
-    return (;holds=only(votes),clauses,reads=unique([yes.reads;no.reads]))
+    return merge(rectangle_observation(view,origin),(;objects,colors,members,history,extent=size(view.frame)))
+end
+
+# A signed literal is used by the common minimum-conjunction frontier. Its
+# descriptor is plain data so it can be replayed by a receipt verifier.
+struct TransitionConditionLiteral <: MotionPredicate
+    atom::Tuple
+    required::Bool
+end
+predicate_record(p::TransitionConditionLiteral) = (;p.atom,p.required)
+
+function condition_value(atom,observation)
+    kind=first(atom)
+    domain=observation.domain
+    if kind=="rectangle"
+        _,box,ink=atom
+        inside_box(domain,box[1],box[2]) && inside_box(domain,box[3],box[4]) || return unknown_truth
+        return (box,ink) in observation.facts ? proven : disproven
+    elseif kind in ("object","adjacent_color")
+        _,at,form,box=atom
+        inside_box(domain,box[1],box[2]) && inside_box(domain,box[3],box[4]) || return unknown_truth
+        neighbors=get(observation.objects,(at,form,box),nothing)
+        kind=="object" && return isnothing(neighbors) ? disproven : proven
+        isnothing(neighbors) && return unknown_truth
+        return last(atom) in neighbors ? proven : disproven
+    elseif kind in ("component_member","color_count","member_count")
+        _,extent,key=atom
+        observation.extent==extent || return unknown_truth
+        counts=kind=="color_count" ? observation.colors : observation.members
+        count=get(counts,key,0)
+        valid=kind=="component_member" ? count>0 : count==last(atom)
+        return valid ? proven : disproven
+    elseif kind=="public_action_suffix"
+        prior=observation.history.actions
+        suffix=last(atom)
+        length(prior)>=length(suffix) || return unknown_truth
+        return prior[end-length(suffix)+1:end]==suffix ? proven : disproven
+    end
+    error("Unknown transition condition fact $kind")
+end
+
+function condition_term(term,observation)
+    value=condition_value(term.atom,observation)
+    value==unknown_truth && return value
+    return (value==proven)==term.required ? proven : disproven
+end
+
+function condition_conjunction(terms,observation)
+    uncertain=false
+    for term in terms
+        truth=condition_term(term,observation)
+        truth==disproven && return disproven
+        uncertain |= truth==unknown_truth
+    end
+    return uncertain ? unknown_truth : proven
+end
+
+function transition_condition_pool(rows)
+    atoms=Set{Tuple}()
+    colors=Dict{Tuple,Set{UInt8}}()
+    members=Dict{Tuple,Set{String}}()
+    observations=[r.observation for r in rows]
+    for o in observations
+        union!(atoms,(("rectangle",box,color) for (box,color) in o.facts))
+        rectangles=Set(box for (box,_) in o.facts)
+        for ((at,form,box),neighbors) in o.objects
+            # Solid components already have a corresponding rectangle fact.
+            box in rectangles || push!(atoms,("object",at,form,box))
+            union!(atoms,(("adjacent_color",at,form,box,ink) for ink in neighbors))
+        end
+        extent=o.extent
+        union!(get!(Set{UInt8},colors,extent),keys(o.colors))
+        union!(get!(Set{String},members,extent),keys(o.members))
+        union!(atoms,(("component_member",extent,key) for key in keys(o.members)))
+        actions=o.history.actions
+        union!(atoms,(("public_action_suffix",actions[i:end]) for i in eachindex(actions)))
+    end
+    for o in observations
+        extent=o.extent
+        union!(atoms,(("color_count",extent,key,get(o.colors,key,0)) for key in colors[extent]))
+        union!(atoms,(("member_count",extent,key,get(o.members,key,0)) for key in members[extent]))
+    end
+    return MotionPredicate[TransitionConditionLiteral(atom,required) for atom in atoms for required in (true,false)]
+end
+
+function condition_outcome(status,queries;applicability=:applicable,reason=:observed)
+    observable=0
+    observed=0
+    reversed=0
+    output_value=nothing
+    for q in queries
+        get(q,:observable,false) || continue
+        observable+=1
+        hasproperty(q,:observed_value) && (output_value=q.observed_value)
+        get(q,:raw_effect,nothing) isa Bool || continue
+        observed+=1
+        reversed+=!q.raw_effect
+    end
+    truth=if applicability==:applicable
+        status==:established && observed>0 && reversed==0 ? :supported :
+            status==:refuted && reversed>0 ? :refuted : :unknown
+    else
+        :unknown
+    end
+    return (;truth,applicability,observable=observable>0,observed,reversed,output_value,reason)
+end
+
+function observe_condition!(condition,observation,outcome,context,refs,definition,version,phase;ticket=version,queries=())
+    isnothing(condition.rows) && (condition.rows=Dict{String,NamedTuple}())
+    source,event=refs
+    row=(;observation,outcome,context,source,event,definition,version,ticket,
+        window=iszero(phase) ? :final : :indexed,phase=phase-1,queries=Tuple(queries))
+    if haskey(condition.rows,event)
+        old=condition.rows[event]
+        (old.source,old.context,old.definition,old.outcome.truth)==(source,context,definition,outcome.truth) ||
+            error("A transition condition receipt changed its evidenced outcome")
+        return false
+    end
+    condition.rows[event]=row
+    return true
+end
+
+function mixed_condition_evidence(condition)
+    isnothing(condition.rows) && return false
+    rows=values(condition.rows)
+    return any(r->r.outcome.truth==:supported,rows) && any(r->r.outcome.truth==:refuted,rows)
+end
+
+function grade_transition_guard(terms,rows)
+    support,excluded,unresolved=String[],String[],String[]
+    contexts=Set{String}()
+    for row in rows
+        truth=condition_conjunction(terms,row.observation)
+        if row.outcome.truth==:refuted
+            truth==disproven || return nothing
+            push!(excluded,row.event)
+        elseif row.outcome.truth==:supported && truth==proven
+            push!(support,row.event)
+            push!(contexts,row.context)
+        elseif row.outcome.truth==:unknown && row.outcome.applicability!=:inapplicable && truth!=disproven
+            push!(unresolved,row.event)
+        end
+    end
+    isempty(support) && return nothing
+    foreach(sort!, (support,excluded,unresolved))
+    return (;terms,support,excluded,unresolved,qualified=length(contexts)>=2 && isempty(unresolved))
+end
+
+function advance_transition_condition!(condition,work;effect=nothing)
+    mixed_condition_evidence(condition) || return (;complete=true,visited=0)
+    rows=sort!(collect(values(condition.rows));by=r->r.event)
+    ids=[r.event for r in rows]
+    graded_rows=filter(r->r.outcome.truth!=:unknown,rows)
+    known=[r.event for r in graded_rows]
+    negative=filter(r->r.outcome.truth==:refuted,graded_rows)
+    previous=condition.construction
+    seeds=[r.event for r in graded_rows if r.outcome.truth==:supported]
+    if isnothing(previous) || previous.events!=ids
+        frontier=isnothing(previous) ? Dict{String,GuardFrontier}() : previous.frontiers
+        solutions=isnothing(previous) ? Dict{String,NamedTuple}() : previous.solutions
+        for (id,guard) in solutions
+            current=grade_transition_guard(guard.terms,rows)
+            isnothing(current) ? delete!(solutions,id) : (solutions[id]=current)
+        end
+        finished=isnothing(previous) || known!=previous.known ? Set{String}() : previous.finished
+        next_seed=isnothing(previous) ? 1 : mod1(previous.next[1],length(seeds))
+        previous=(events=ids,known,frontiers=frontier,solutions,finished,next=Int[next_seed])
+        condition.construction=previous
+    end
+    if length(previous.finished)==length(seeds)
+        return (;complete=true,visited=0)
+    end
+    while seeds[previous.next[1]] in previous.finished
+        previous.next[1]=mod1(previous.next[1]+1,length(seeds))
+    end
+    seed=seeds[previous.next[1]]
+    previous.next[1]=mod1(previous.next[1]+1,length(seeds))
+    pool=transition_condition_pool(graded_rows)
+    anchor=rows[searchsortedfirst(ids,seed)]
+    selection=[anchor;negative]
+    evaluate=(p,i)->condition_term(p,selection[i].observation)
+    scope=(kind="transition_support_domain",anchor.definition,anchor.version,window=string(anchor.window),anchor.phase,anchor=seed,effect)
+    groundings=()->[(before=r.source,history_reads=r.observation.history.reads) for r in selection]
+    result=search_guards([r.event for r in selection],[1],2:length(selection),pool,evaluate;max_work=work,
+        local_scopes=false,keep_frontier=true,frontier=get(previous.frontiers,seed,nothing),query_scope=scope,groundings)
+    previous.frontiers[seed]=result.frontier
+    result.complete && push!(previous.finished,seed)
+    if result.feasible
+        for terms in guard_alternatives(result.atoms)
+            descriptors=Tuple(predicate_record(p) for p in terms)
+            graded=grade_transition_guard(descriptors,rows)
+            isnothing(graded) && continue
+            previous.solutions[guard_identity(terms)]=graded
+        end
+    end
+    return (;complete=length(previous.finished)==length(seeds),result.visited)
+end
+
+function applicable_condition(condition,observation)
+    state=condition.construction
+    isnothing(state) && return nothing
+    isempty(state.solutions) && return nothing
+    rows=sort!(collect(values(condition.rows));by=r->r.event)
+    changed=length(state.events)!=length(rows)
+    answers=NamedTuple[]
+    for (id,saved) in state.solutions
+        guard=changed ? grade_transition_guard(saved.terms,rows) : saved
+        isnothing(guard) && continue
+        truth=condition_conjunction(guard.terms,observation)
+        push!(answers,(;id,guard,truth))
+    end
+    isempty(answers) && return nothing
+    sort!(answers;by=r->(!r.guard.qualified,length(r.guard.terms),r.id))
+    selected=findfirst(a->a.truth==proven,answers)
+    truth=isnothing(selected) ? guard_consensus(a.truth for a in answers) : proven
+    isnothing(selected) && return (;truth,qualified=false,clauses=nothing,reads=String[],guard=nothing)
+    (;id,guard)=answers[selected]
+    events=Set([guard.support;guard.excluded;guard.unresolved])
+    width=maximum((length(t.atom[2]) for t in guard.terms if first(t.atom)=="public_action_suffix");init=0)
+    history_reads(h)=h.reads[max(1,length(h.reads)-width+1):end]
+    reads=sort!(unique!([ref for row in rows if row.event in events
+        for ref in (row.source,row.event,history_reads(row.observation.history)...)]))
+    union!(reads,history_reads(observation.history))
+    clauses=all(t->first(t.atom)=="rectangle",guard.terms) ?
+        [(t.required,(t.atom[2],t.atom[3])) for t in guard.terms] : nothing
+    return (;truth,qualified=guard.qualified,clauses,reads,guard=merge(guard,(;id)))
 end

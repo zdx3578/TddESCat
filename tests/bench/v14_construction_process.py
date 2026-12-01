@@ -228,6 +228,9 @@ def valid_groups(rows,n):
 
 
 def guard_evidence(public,events,*,source=None):
+    from scripts.v14_public_validation import (transition_condition_effect, transition_condition_history,
+        transition_condition_scene, transition_condition_truth)
+
     source=source or public
     @lru_cache(maxsize=160)
     def raw(eid):
@@ -235,10 +238,21 @@ def guard_evidence(public,events,*,source=None):
     @lru_cache(maxsize=64)
     def actual_parts(eid):
         return components(raw(eid)["frame"][-1],False)
+    @lru_cache(maxsize=64)
+    def endpoint_scene(eid):
+        return transition_condition_scene(raw(events[eid]["before_ref"])["frame"][-1],events[eid]["action"])
+
     def ground(atom,eid,operand=None,port=None):
         before=events[eid]["before_ref"]
         if before not in events:
             return None
+        if isinstance(operand,dict) and "history_reads" in operand:
+            if operand["before"]!=before or "atom" not in atom or "required" not in atom:
+                raise ValueError("Support condition literal lost its original predecessor")
+            syntax=atom["atom"]
+            history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
+                set(operand["history_reads"])) if syntax[0]=="public_action_suffix" else []
+            return transition_condition_truth([atom],raw(before)["frame"][-1],endpoint_scene(eid),history)
         if atom["kind"]=="effect_port":
             return ground(atom["predicate"],eid,operand,atom["port"])
         if atom["kind"] in ("relative_component_color","destination_entry_color"):
@@ -302,9 +316,24 @@ def guard_evidence(public,events,*,source=None):
         roles=inputs.get("operands") or [None]*len(ids)
         raw_outputs={}
         query=inputs.get("query_scope")
+        endpoint_condition=isinstance(query,dict) and query.get("kind")=="transition_support_domain"
+        if endpoint_condition:
+            phase=query["effect"]["phase"]
+            window="final" if not phase else "indexed"
+            if (query["phase"]!=phase-1 or query["window"]!=window or inputs["positive"]!=[1] or query["anchor"]!=ids[0]
+                    or query["effect"]["key"]!=query["definition"]):
+                raise ValueError("Support condition frontier changed its frozen effect scope")
         for i,eid in enumerate(ids):
             role=roles[i]
-            if isinstance(query,dict) and query.get("kind")=="public_pixel_changed":
+            if endpoint_condition:
+                row=events[eid]
+                before=row["before_ref"]
+                if before not in events or role["before"]!=before:
+                    raise ValueError("Support condition frontier changed its public receipt")
+                measured=transition_condition_effect(query["effect"],row,raw(before),raw(eid),endpoint_scene(eid))
+                if measured is not None:
+                    raw_outputs[i+1]=measured
+            elif isinstance(query,dict) and query.get("kind")=="public_pixel_changed":
                 x,y=query["x"],query["y"]
                 if events[eid]["action"]!=query["action"]:
                     raise ValueError("Declared counterexample belongs to a different action")
@@ -365,7 +394,7 @@ def guard_evidence(public,events,*,source=None):
         for i,clause in zip(inputs["negative"],rows,strict=True):
             for j,atom in enumerate(atoms,1):
                 truth=ground(atom,ids[i-1],roles[i-1])
-                if truth is None or truth is NotImplemented:
+                if truth is NotImplemented or (truth is None and not endpoint_condition):
                     independent=False
                 elif (truth is False)!=(j in clause):
                     raise ValueError("Independent public predicate differs from the exclusion certificate")

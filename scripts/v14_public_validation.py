@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -323,7 +324,240 @@ def checked_slot_rebound(ticket, domain, level, colors, absolute):
     return rebound["domain_ref"]
 
 
-def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None):
+def transition_condition_scene(frame, action):
+    from tests.bench.v14_numeric_process import components, rectangles, shape
+    groups = components(frame)
+    origin = (action["x"], action["y"]) if action["id"] == 6 else (0, 0)
+    forms = []
+    for color, cells in groups:
+        xs, ys = zip(*cells)
+        box = min(xs), min(ys), max(xs), max(ys)
+        forms.append((color, cells, box, shape(color, cells)))
+    return origin, forms, rectangles(groups)
+
+
+def transition_condition_value(atom, frame, scene, history):
+    origin, forms, boxes = scene
+    height, width = len(frame), len(frame[0])
+    kind = atom[0]
+
+    def absolute(box):
+        return tuple(value + origin[i % 2] for i, value in enumerate(box))
+
+    def visible(box):
+        return 0 <= box[0] <= box[2] < width and 0 <= box[1] <= box[3] < height
+
+    if kind == "rectangle":
+        _, box, color = atom
+        box = absolute(box)
+        return boxes.get(box) == color if visible(box) else None
+    if kind in ("object", "adjacent_color"):
+        _, at, form, box, *args = atom
+        box = absolute(box)
+        if not visible(box):
+            return None
+        at = tuple(value + origin[i] for i, value in enumerate(at))
+        matches = [cells for _, cells, bounds, template in forms
+                   if bounds == box and bounds[:2] == at and semantic_digest(template) == form]
+        if kind == "object":
+            return len(matches) == 1
+        if len(matches) != 1:
+            return None
+        ink, = args
+        return any(frame[yy][xx] == ink and (xx, yy) not in matches[0]
+                   for x, y in matches[0] for xx, yy in ((x-1,y), (x+1,y), (x,y-1), (x,y+1))
+                   if 0 <= yy < height and 0 <= xx < width)
+    if kind in ("component_member", "color_count", "member_count"):
+        _, extent, feature, *value = atom
+        if extent != [height, width]:
+            return None
+        if kind == "color_count":
+            count = sum(color == feature for color, *_ in forms)
+        else:
+            count = sum(semantic_digest(template) == feature for _, _, _, template in forms)
+        return count > 0 if kind == "component_member" else count == value[0]
+    if kind == "public_action_suffix":
+        sequence = atom[1]
+        return history[-len(sequence):] == sequence if len(history) >= len(sequence) else None
+    raise ValueError(f"Unknown transition condition fact {kind}")
+
+
+def transition_condition_truth(terms, frame, scene, history):
+    uncertain = False
+    for term in terms:
+        value = transition_condition_value(term["atom"], frame, scene, history)
+        if value is not None and value != term["required"]:
+            return False
+        uncertain |= value is None
+    return None if uncertain else True
+
+
+def transition_condition_history(before_ref, width, receipt, allowed):
+    actions = []
+    while before_ref in allowed and len(actions) < width:
+        row, actual = receipt(before_ref)
+        if row["action"]["id"] == 0 or not row["before_ref"]:
+            break
+        _, prior = receipt(row["before_ref"])
+        if not transition_condition_continuous(row, prior, actual):
+            break
+        actions.append(row["action"]["id"])
+        before_ref = row["before_ref"]
+    return list(reversed(actions))
+
+
+def transition_condition_continuous(event, prior, actual):
+    return (event["action"]["id"] != 0 and actual.get("full_reset") is not True and
+            prior["state"] == "NOT_FINISHED" and
+            all(prior[k] == actual[k] for k in ("game_id", "guid", "levels_completed")))
+
+
+def support_condition_ports(rule, frame, scene):
+    origin, forms, _ = scene
+    selected = set()
+    groups = [(cells, bounds, template) for color, cells, bounds, template in forms if color == rule["input_color"]]
+    for term in rule["selectors"]:
+        kind = term["kind"]
+        dx, dy = term["dx"], term["dy"]
+        if kind == "coordinate":
+            point = (origin[0] + dx, origin[1] + dy)
+            if any(point in cells for cells, _, _ in groups):
+                selected.add(point)
+        elif kind == "part":
+            for cells, (x, y, *_), _ in groups:
+                point = (x + dx, y + dy)
+                if point in cells:
+                    selected.add(point)
+        elif kind in ("color", "clicked", "shape", "definition"):
+            template_expected = json.loads(term["shape"]) if kind in ("shape", "definition") else None
+            for cells, _, template in groups:
+                if (kind == "color" or kind == "clicked" and origin in cells or
+                        template_expected is not None and [list(cell) for cell in template] == template_expected):
+                    selected.update(cells)
+        else:
+            raise ValueError("Unknown support condition role")
+    cohort = set().union(*(cells for cells, _, _ in groups)) if rule["total"] else selected
+    operation, dx, dy = rule["operation"]
+    for x, y in sorted(cohort):
+        included = (x, y) in selected
+        ink = rule["query_color"]
+        if included and operation == "copy":
+            ink = frame[y+dy][x+dx] if 0 <= y+dy < len(frame) and 0 <= x+dx < len(frame[y+dy]) else None
+        yield (x, y), included, ink
+
+
+def transition_condition_effect(definition, event, prior, actual, scene):
+    from tests.bench.v14_numeric_process import components, integer_program, read_endpoint_port, rectangles
+    phase = definition["phase"]
+    frames = actual["frame"]
+    stage = phase-1 if phase else len(frames)-1
+    if not transition_condition_continuous(event, prior, actual) or not 0 <= stage < len(frames):
+        return None
+    old, new = prior["frame"][-1], frames[stage]
+    origin, _, old_rectangles = scene
+    rule, kind = definition["rule"], definition["rule_type"]
+    if kind in ("EdgeExpression", "EdgeDisplacement"):
+        axis = rule["edge"]-1
+        def relative(box):
+            return tuple(value-origin[i % 2] for i,value in enumerate(box))
+        sources = [box for box, color in old_rectangles.items() if color == rule["color"] and all(
+            value == rule["fixed"][i] for i, value in enumerate(relative(box)) if i != axis)]
+        if len(sources) != 1:
+            return None
+        source = sources[0]
+        offsets = relative(source)
+        value = offsets[axis]
+        slots = {"along-axis-span": offsets[axis%2+2]-offsets[axis%2]+1,
+                 "across-axis-span": offsets[3-axis%2]-offsets[1-axis%2]+1}
+        counts = Counter(old_rectangles.values())
+        features = dict(value=value, **slots, **{f"rectangles/color/{c}": counts[c] for c in range(16)})
+        if any(features.get(name)!=expected for name,expected in definition["guard"]):
+            return None
+        if kind == "EdgeDisplacement":
+            expected = value+rule["delta"]
+        else:
+            exp = rule["expression"]
+            expected = (integer_program(int(exp["code"]),iter(exp["ports"]),value,slots) if "code" in exp
+                        else exp["coefficient"]*value+exp["offset"])
+        if expected is None:
+            return None
+        target = list(source)
+        target[axis] = expected + origin[axis%2]
+        if not (0 <= target[0] <= target[2] < len(old[0]) and 0 <= target[1] <= target[3] < len(old)):
+            return None
+        query = dict(operand=["edge",source,target,rule["color"]],
+                     variable=["edge",source,rule["color"],axis+1], predicted_value=target[axis])
+        return read_endpoint_port(query,old,new,old_rectangles,rectangles(components(new)))[0]
+    if kind in ("SupportTransform", "JointSupportTransform"):
+        rules = [rule] if kind == "SupportTransform" else rule["parts"]
+        masks = {}
+        unknown = False
+        broken = False
+        for part in rules:
+            ports = list(support_condition_ports(part, old, scene))
+            unknown |= not ports
+            for (x, y), included, ink in ports:
+                if ink is None:
+                    unknown = True
+                    continue
+                mask = 1 << ink
+                masks[x,y] = masks.get((x,y),65535) & (mask if included else 65535 ^ mask)
+                if not 0 <= y < len(new) or not 0 <= x < len(new[y]):
+                    unknown = True
+                else:
+                    broken |= (new[y][x] == ink) != included
+        if any(mask == 0 for mask in masks.values()):
+            return None
+        return False if broken else None if unknown else True
+    raise ValueError(f"Unknown support condition effect {kind}")
+
+
+def check_transition_condition(trial, frozen, event, prior, earlier, receipt):
+    proof = trial.get("condition_proof")
+    if proof is None:
+        if trial["scope"] == "inferred_context" and not trial.get("clauses"):
+            raise ValueError("An inferred endpoint scope omitted its condition")
+        return
+    terms, definition = proof["terms"], proof["definition"]
+    encoded = sorted(json.dumps(t, ensure_ascii=False, separators=(",", ":"), sort_keys=True) for t in terms)
+    support, excluded = proof["support"], proof["excluded"]
+    evidence = support + excluded
+    reads = set(trial["reads"])
+    if (trial["scope"] != "inferred_context" or not terms or not proof["qualified"] or proof["unresolved"] or
+            not excluded or len(support) < 2 or len(set(evidence)) != len(evidence) or
+            not set(evidence) <= reads <= earlier or receipt is None or proof["id"] != semantic_digest(encoded) or
+            trial["key"] != definition["key"] or trial.get("domain_definition",definition) != definition or
+            proof != frozen.get("transition-condition-"+trial["key"])):
+        raise ValueError("Transition condition has no frozen original support domain")
+    width=max((len(t["atom"][1]) for t in terms if t["atom"][0] == "public_action_suffix"),default=0)
+
+    def read_guard(ref, source, action):
+        frame = source["frame"][-1]
+        history = transition_condition_history(ref,width,receipt,reads)
+        scene = transition_condition_scene(frame,action)
+        return transition_condition_truth(terms,frame,scene,history), scene
+
+    if read_guard(event["before_ref"],prior,event["action"])[0] is not True:
+        raise ValueError("Transition condition does not hold on the actual predecessor")
+    contexts = set()
+    for observed in evidence:
+        row, result = receipt(observed)
+        ref = row["before_ref"]
+        if ref not in reads or row["action"]["id"] != event["action"]["id"]:
+            raise ValueError("Transition condition changed its original intervention")
+        _, source = receipt(ref)
+        guard, scene = read_guard(ref,source,row["action"])
+        accepted = observed in support
+        measured = transition_condition_effect(definition,row,source,result,scene)
+        if guard is not accepted or measured is not accepted:
+            raise ValueError("Transition condition disagrees with an original support row")
+        if accepted:
+            contexts.add(semantic_digest([source["levels_completed"],source["frame"][-1],sorted(source["available_actions"])]))
+    if len(contexts) < 2:
+        raise ValueError("Transition condition transfer has no independent contexts")
+
+
+def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None, receipt=None):
     """Verify goal-required endpoint ports and scoped domain withdrawals against the original rectangles."""
     from tests.bench.v14_numeric_process import components, edge_value, integer_program
     frozen = prediction["predicted_values"]
@@ -335,6 +569,8 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     target = goal.get("preparation", {}) if isinstance(goal,dict) else {}
     rows, changes = [], []
     before, frames = prior["frame"][-1], response["frame"]
+    for t in task.get("transitions",()):
+        check_transition_condition(t,frozen,event,prior,earlier,receipt)
     if (prior["levels_completed"]!=response["levels_completed"] or response.get("full_reset") or
             prior["guid"]!=response["guid"] or prior["state"]!="NOT_FINISHED"):
         return rows,changes
@@ -371,7 +607,7 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             raise ValueError("Endpoint control used a different frozen transfer or domain")
         if (not t["reads"] or set(t["reads"])-earlier or not set(t["reads"])<=set(prediction["event_reads"]) or
                 relation_feedback["context"]!=context or
-                ([t["signature"],context] in domain["excluded"] and not detached) or
+                ([t["signature"],context] in domain["excluded"] and not detached and not t.get("condition_proof")) or
                 (detached and (domain["rule_type"]!="SlotTransfer" or t["scope"]!="independent_slots" or
                     t["supported_here"] or feedback["query_status"]!="inapplicable" or rev))):
             raise ValueError("Endpoint ticket was outside its measured pre-action domain")
@@ -423,7 +659,7 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             if t.get("numeric_applicability")!="proven":
                 continue
             clauses=t.get("clauses") or []
-            if t["scope"]=="inferred_context" and (not clauses or not all(
+            if t["scope"]=="inferred_context" and not t.get("condition_proof") and (not clauses or not all(
                     (old_colors.get(absolute(box))==ink)==required for required,(box,ink) in clauses)):
                 raise ValueError("Rebound endpoint guard does not hold on the public predecessor")
             rule=domain["rule"]
@@ -890,6 +1126,11 @@ def audit_game(public, game):
     ledger_events = {}
     unverified_questions = []
     expected_sources = {}
+
+    @lru_cache(maxsize=32)
+    def receipt(ref):
+        source=json.loads((public/"events"/(ref+".json")).read_bytes())
+        return source, public_response(public,source)
     for path in paths:
         raw = path.read_bytes()
         event = json.loads(raw)
@@ -987,7 +1228,7 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
-                                                                  slot_history=slot_history)
+                                                                  slot_history=slot_history,receipt=receipt)
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)

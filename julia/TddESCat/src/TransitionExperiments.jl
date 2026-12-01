@@ -45,8 +45,11 @@ mutable struct TransitionMemory
     residual_problems::Dict{String,NamedTuple}
     residual_claims::Dict{String,Set{String}}
     residual_results::Dict{NTuple{4,String},Dict{String,Symbol}}
+    condition_queue::Vector{String}
+    condition_cursor::Int
+    condition_turn::Bool
 end
-TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict())
+TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),String[],1,false)
 
 function transition_candidate(memory,trial;confirmed=false)
     stored=get(memory.candidates,trial.key,nothing)
@@ -76,22 +79,43 @@ function remember_endpoint!(memory,rule,trigger,phase,input,output,context,refs,
     return rows
 end
 
-function replay_endpoint!(candidate,rows,current)
+function record_transition_condition!(memory,key,candidate,observation,outcome,context,refs;kwargs...)
+    added=observe_condition!(candidate.condition,observation,outcome,context,refs,key,candidate.version,candidate.phase;kwargs...)
+    if added && !candidate.condition.queued && mixed_condition_evidence(candidate.condition)
+        candidate.condition.queued=true
+        push!(memory.condition_queue,key)
+    end
+end
+
+function replay_endpoint!(memory,key,candidate,rows,current)
     isnothing(rows) && return
     for (event,row) in rows
         current == event && continue
         (isnothing(row.input) || isnothing(row.output)) && continue
         state=edge_numeric_state(row.input,candidate.rule.edge,row.observation)
-        scalar_guard(candidate.numeric_guard,state)==proven || continue
+        scope=scalar_guard(candidate.numeric_guard,state)
+        extent=get(something(row.observation,(;)),:domain,nothing)
+        value=edge_value(candidate.rule,row.input)
+        prediction=isnothing(value) ? nothing : Base.setindex(row.input,value,candidate.rule.edge)
+        if isnothing(prediction) || !all(>(0),box_size(prediction)) ||
+                !isnothing(extent) && !(inside_box(extent,prediction[1],prediction[2]) &&
+                    inside_box(extent,prediction[3],prediction[4]))
+            scope=disproven
+        end
         signature = semantic_hash(row.input)
-        fits = !isnothing(refine_endpoint(candidate.rule,row.input,row.output))
-        if fits
+        fits = prediction==row.output
+        if scope==proven && fits
             get!(candidate.observed,signature,event)
             get!(candidate.confirmed_contexts,(signature,row.context),event)
-        else
+        elseif scope==proven
             restrict_transition!(candidate,event,signature,row.context)
         end
-        observe_condition!(candidate.condition,row.observation,fits,row.context,row.refs)
+        if hasproperty(row.observation,:objects)
+            query=(observable=true,raw_effect=fits,observed_value=row.output[candidate.rule.edge])
+            applicability=scope==proven ? :applicable : scope==disproven ? :inapplicable : :unknown
+            outcome=condition_outcome(fits ? :established : :refuted,(query,);applicability)
+            record_transition_condition!(memory,key,candidate,row.observation,outcome,row.context,row.refs)
+        end
     end
 end
 
@@ -119,7 +143,7 @@ function expand_scalar_transitions!(memory,work)
         haskey(memory.candidates,key) && continue
         reads = unique([ref for e in frontier.order if claim.answers[e] in (:positive,:outside) for ref in rows[e].refs])
         candidate = TransitionCandidate(rule,TransitionCondition(),phase,key,reads,Dict(),Dict(),Dict(),Set(),false,Set(),false,guard)
-        replay_endpoint!(candidate,rows,nothing)
+        replay_endpoint!(memory,key,candidate,rows,nothing)
         memory.candidates[key] = candidate
         index_transition!(memory,trigger,key)
         push!(added,key)
@@ -143,13 +167,13 @@ function sync_support_language!(memory,language)
     end
 end
 
-function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context;residuals=())
+function queue_supports!(memory,before,after,trigger,phase,origin,event,previous,context;residuals=(),condition_before=nothing)
     archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,phase))
     haskey(archive,event) && return
     for problem in residuals
         memory.residual_problems[problem.id]=problem
     end
-    archive[event] = (;previous,context,origin,before=before.frame,after=after.frame,residuals=[p.id for p in residuals])
+    archive[event] = (;previous,context,origin,before=before.frame,after=after.frame,residuals=[p.id for p in residuals],condition_before)
     batch = support_frontiers(before,after,trigger,phase,origin,event,previous,context;language=memory.role_language,residuals)
     append!(memory.support_queue,batch)
     if trigger[2]==6
@@ -279,15 +303,22 @@ function expand_support_transitions!(memory,work)
         for (event,row) in bank
             b,a = ground(row.before),ground(row.after)
             x = endpoint_input(rule,b,row.origin)
-            isnothing(x) && continue
-            claim = endpoint_expectation(rule,x,b,row.origin)
-            isnothing(claim) && continue
+            claim = isnothing(x) ? nothing : endpoint_expectation(rule,x,b,row.origin)
+            snapshot=get(row,:condition_before,nothing)
+            # A legacy graph carries no complete before-condition read.
+            if isnothing(claim)
+                if !isnothing(snapshot)
+                    outcome=condition_outcome(:unresolved,();applicability=:unknown,reason=:unbound_role)
+                    record_transition_condition!(memory,key,candidate,snapshot,outcome,row.context,(row.previous,event))
+                end
+                continue
+            end
             result=endpoint_agreement(rule,claim,b,a)
             v=result.status
             record_joint_assignment!(memory,key,phase,row.previous,event,claim)
-            if v in (:refuted,:established)
-                observe_condition!(candidate.condition,rectangle_observation(b,row.origin),v==:established,
-                    row.context,(row.previous,event))
+            if !isnothing(snapshot)
+                outcome=condition_outcome(v,result.queries)
+                record_transition_condition!(memory,key,candidate,snapshot,outcome,row.context,(row.previous,event))
             end
             signature = semantic_hash(x)
             if v==:refuted
@@ -305,16 +336,44 @@ function expand_support_transitions!(memory,work)
     return added
 end
 
+function expand_condition_frontier!(memory,work)
+    cursor=memory.condition_cursor
+    key=memory.condition_queue[cursor]
+    candidate=memory.candidates[key]
+    condition=candidate.condition
+    definition=endpoint_domain_definition(key,candidate)
+    effect=(;definition.key,definition.rule_type,definition.rule,definition.guard,definition.phase)
+    result=advance_transition_condition!(condition,work;effect)
+    if result.complete
+        condition.queued=false
+        memory.condition_queue[cursor]=last(memory.condition_queue)
+        pop!(memory.condition_queue)
+        memory.condition_cursor=cursor>length(memory.condition_queue) ? 1 : cursor
+    else
+        memory.condition_cursor=mod1(cursor+1,length(memory.condition_queue))
+    end
+    return (;definition=key,result...)
+end
+
 function expand_transition_frontier!(memory,work)
     positive_integer(work) || throw(ArgumentError("Invalid synthesis work"))
+    condition=nothing
+    if !isempty(memory.condition_queue)
+        other=!isempty(memory.frontiers) || !isempty(memory.support_queue) ||
+            !isempty(memory.joint_frontier) || !isempty(memory.role_reopen)
+        units=other ? div(work,2)+Int(isodd(work) && memory.condition_turn) : work
+        memory.condition_turn=!memory.condition_turn
+        units>0 && (condition=expand_condition_frontier!(memory,units))
+        work-=units
+    end
     support_work = isempty(memory.support_queue) && isempty(memory.joint_frontier) && isempty(memory.role_reopen) ? 0 : isempty(memory.frontiers) ? work :
         div(work,2)+Int(isodd(work) && memory.support_turn)
-    memory.support_turn = !memory.support_turn
+    work>0 && (memory.support_turn = !memory.support_turn)
     scalar = work>support_work ? expand_scalar_transitions!(memory,work-support_work) : nothing
     support = expand_support_transitions!(memory,support_work)
-    isnothing(scalar) && isempty(support) && return nothing
-    isnothing(scalar) && return (;scope="support",frontier=nothing,added=support)
-    return merge(scalar,(added=[scalar.added;support],))
+    isnothing(scalar) && isempty(support) && isnothing(condition) && return nothing
+    isnothing(scalar) && return (;scope="support",frontier=nothing,added=support,condition)
+    return merge(scalar,(added=[scalar.added;support],condition))
 end
 
 function transition_binding(action,groups)
@@ -418,7 +477,7 @@ function transition_options(memory,level,action,binding,view)
     return options
 end
 
-function transition_trials(memory,obs,action,view,context)
+function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}())
     binding = transition_binding(action,view.groups)
     isnothing(binding) && return NamedTuple[]
     trigger = (obs.levels_completed,action["id"],binding.profile)
@@ -437,15 +496,21 @@ function transition_trials(memory,obs,action,view,context)
         signature = semantic_hash(input)
         location = (signature,context)
         joint_excluded=location in candidate.contradicted_contexts
-        joint_excluded && !(rule isa SlotTransfer) && continue
         conflicted = haskey(candidate.blocked,signature)
         local_witness = get(candidate.confirmed_contexts,location,nothing)
-        guard = candidate.restricted && isnothing(local_witness) ?
-            applicable_condition(candidate.condition,view,binding.origin) : nothing
-        inferred = !isnothing(guard)
-        joint_applicable = !joint_excluded &&
-            (!inferred || guard.holds) && (!conflicted || !isnothing(local_witness) || inferred) &&
-            (!candidate.restricted || haskey(candidate.observed,signature) || inferred)
+        guard = if candidate.restricted && (joint_excluded || isnothing(local_witness)) &&
+                !isnothing(candidate.condition.construction)
+            observation=get!(() -> transition_condition_observation(view,binding.origin,history),condition_views,binding.origin)
+            applicable_condition(candidate.condition,observation)
+        end
+        inferred=!isnothing(guard) && guard.truth==proven && guard.qualified
+        guard_question=!isnothing(guard) && guard.truth!=disproven && !inferred
+        outside=!isnothing(guard) && guard.truth==disproven
+        tested=guard_question && any(r->r.context==context &&
+            r.observation.history.actions==history.actions,values(candidate.condition.rows))
+        joint_applicable = (!joint_excluded || inferred) && !outside &&
+            (!conflicted || !isnothing(local_witness) || inferred || guard_question) &&
+            (!candidate.restricted || haskey(candidate.observed,signature) || inferred || guard_question)
         if !joint_applicable && !(rule isa SlotTransfer)
             continue
         end
@@ -479,18 +544,22 @@ function transition_trials(memory,obs,action,view,context)
         end
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial) ||
-            !joint_applicable && any(s->!isnothing(s) && isnothing(s.evidence),slots)
+            !joint_applicable && any(s->!isnothing(s) && isnothing(s.evidence),slots) ||
+            guard_question && !tested
         reads = copy(candidate.witnesses)
         seen = conflicted ? local_witness : get(candidate.observed,signature,nothing)
         isnothing(seen) || push!(reads,seen)
         isnothing(local_witness) || push!(reads,local_witness)
         conflicted && push!(reads,candidate.blocked[signature])
         scope = !joint_applicable ? :independent_slots : inferred ? :inferred_context :
-            conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
-        joint_applicable && inferred && append!(reads,guard.reads)
+            guard_question ? :condition_experiment : conflicted ? :observed_context :
+            candidate.restricted ? :observed_input : :hypothesis
+        joint_applicable && (inferred || guard_question) && append!(reads,guard.reads)
         rule isa SlotTransfer && append!(reads,slot_reads)
         unique!(reads)
         clauses = joint_applicable && inferred ? guard.clauses : nothing
+        condition_proof = joint_applicable && inferred ?
+            merge(guard.guard,(definition=endpoint_domain_definition(key,candidate),)) : nothing
         residual_origins=String[]
         residual_qualified=String[]
         residual_covers_prediction=false
@@ -522,20 +591,25 @@ function transition_trials(memory,obs,action,view,context)
             residual_covers_prediction=!isempty(qualified) && !partial && length(qualified)==length(expected.cells)
         end
         # Variation in the proof or guard belongs to the frozen interpretation.
+        material=isnothing(condition_proof) ? clauses : (clauses,condition_proof.id)
         version = candidate.restricted || !isempty(residual_origins) ?
-            semantic_hash([candidate.version,string(scope),signature,clauses,sort(copy(reads)),residual_origins]) : candidate.version
+            semantic_hash([candidate.version,string(scope),signature,material,sort(copy(reads)),residual_origins]) : candidate.version
         endpoint=rule isa Union{EdgeTransform,SlotTransfer}
         local_confirmation=endpoint && !isnothing(local_witness) &&
             endpoint_context_signature(signature,context,candidate.version) in candidate.checked
-        general_support=if endpoint
-            candidate.supported && isnothing(transfer) && (!candidate.restricted || inferred)
+        general_support=if inferred
+            isnothing(transfer)
+        elseif endpoint
+            candidate.supported && isnothing(transfer) && !candidate.restricted
         else
-            candidate.supported && (isnothing(transfer) || signature in candidate.checked && !isnothing(local_witness))
+            candidate.supported && (!candidate.restricted && isnothing(transfer) ||
+                signature in candidate.checked && !isnothing(local_witness))
         end
         supported_here=joint_applicable && numeric_applicability==proven &&
             (residual_covers_prediction || local_confirmation || general_support)
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
+        isnothing(condition_proof) || (trial=merge(trial,(;condition_proof)))
         rule isa SlotTransfer && (trial=merge(trial,(;slots,joint_applicable)))
         if isempty(residual_origins)
             push!(trials,trial)
@@ -614,11 +688,13 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
         end
     end
     offers=NamedTuple[]
+    history=endpoint_history(agenda,context)
+    condition_views=Dict{Pixel,NamedTuple}()
     for key in candidates
         first(key) in obs.available_actions || continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         action=concrete_action(key)
-        trials=transition_trials(memory,obs,action,view,context)
+        trials=transition_trials(memory,obs,action,view,context;history,condition_views)
         item=get(ranked,key,nothing)
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)
@@ -823,7 +899,8 @@ function bind_transition_trials(agenda,proposal,obs,action,groups;context=relati
         actions = get(agenda.transitions.actions,obs.levels_completed,nothing)
         already_seen=!isnothing(actions) && any(k->first(k)==action["id"],actions)
         required_endpoint || already_seen || any(k->first(k)==action["id"],keys(agenda.transitions.portable)) || return proposal
-        trials = transition_trials(agenda.transitions,obs,action,EndpointView(last(obs.frames),groups),context)
+        trials = transition_trials(agenda.transitions,obs,action,EndpointView(last(obs.frames),groups),context;
+            history=endpoint_history(agenda,context;before_ref))
     end
     isempty(trials) && return proposal
     isnothing(proposal) && (proposal=(;action,intent=:apply_endpoint_transform,tests=NamedTuple[],reads=String[],obligation=nothing))
@@ -873,7 +950,8 @@ function register_transition!(candidate,key,trigger,origin,input,output,context,
     return :compatible
 end
 
-function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;context=relation_context(prev),after_regions=nothing,residuals=())
+function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,after_groups;
+        context=relation_context(prev),after_regions=nothing,residuals=(),history=EMPTY_ENDPOINT_HISTORY)
     trials = isnothing(proposal) ? () : get(proposal,:transitions,())
     checks,learned,witnessed = NamedTuple[],NamedTuple[],String[]
     left,right = last(prev.frames),last(next.frames)
@@ -881,6 +959,21 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     changed = left != right
     before = EndpointView(left,isnothing(groups) ? public_components(left) : groups)
     binding = transition_binding(next.action,before.groups)
+    _,x,y=action_key(next.action)
+    origin=isnothing(binding) ? (x,y) : binding.origin
+    scene = Ref{Any}(nothing)
+    function condition_before()
+        isnothing(scene[]) && (scene[]=transition_condition_observation(before,origin,history))
+        return scene[]
+    end
+    function label!(candidate,trial,status,queries;applicability=:applicable,reason=:observed)
+        candidate.rule isa Union{EdgeTransform,SupportTransform,JointSupportTransform} || return
+        ports=filter(q->get(q,:window,nothing)!=:recovery,queries)
+        outcome=condition_outcome(status,ports;applicability,reason)
+        refs=(q.query_ref for q in ports if hasproperty(q,:query_ref))
+        record_transition_condition!(memory,trial.key,candidate,condition_before(),outcome,context,(before_ref,event);
+            ticket=trial.version,queries=refs)
+    end
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
     stages = Dict{Int,EndpointView}(0=>after)
     observed_variables=Dict{Tuple,Union{Nothing,Int}}()
@@ -906,8 +999,13 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     if boundary.reason!=:continuous || isnothing(binding)
         for trial in trials
             candidate=transition_candidate(memory,trial)
+            if candidate.rule isa Union{EdgeTransform,SupportTransform,JointSupportTransform}
+                candidate=transition_candidate(memory,trial;confirmed=true)
+            end
             queries=[missing_query(q,isnothing(binding) ? :unbound_action_role : query_window(boundary,q.window,q.phase).reason)
                 for q in declared_rows(trial,candidate)]
+            label!(candidate,trial,:unresolved,queries;applicability=:unknown,
+                reason=isnothing(binding) ? :unbound_action_role : boundary.reason)
             settled=(;trial.key,trial.version,candidate.phase,status=:unresolved,query_status=:unresolved,actual=nothing,queries,
                 residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
             if candidate.rule isa SlotTransfer
@@ -920,7 +1018,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
     if !changed
         archive = get!(Dict{String,NamedTuple},memory.support_observations,(trigger,0))
-        row = get!(archive,event,(previous=before_ref,context,origin=binding.origin,before=left,after=right))
+        row = get!(archive,event) do
+            (previous=before_ref,context,origin=binding.origin,before=left,after=right,condition_before=condition_before())
+        end
         if trigger[2]==6
             general = (trigger[1],trigger[2],"public-role-intervention")
             get!(Dict{String,NamedTuple},memory.support_observations,(general,0))[event]=row
@@ -928,12 +1028,6 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         isempty(trials) && all(==(left),next.frames) && return (;checks,learned,witnessed)
     end
     measured = Set{String}()
-    scene = Ref{Any}(nothing)
-    function label!(candidate,positive)
-        candidate.rule isa Union{EdgeTransform,SupportTransform,JointSupportTransform} || return
-        isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
-        observe_condition!(candidate.condition,scene[],positive,context,(before_ref,event))
-    end
     for trial in trials
         candidate = transition_candidate(memory,trial;confirmed=true)
         phase = candidate.phase
@@ -942,6 +1036,8 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         candidate.rule isa JointSupportTransform &&
             record_joint_assignment!(memory,trial.key,phase,before_ref,event,trial.expected)
         if isempty(frozen_queries)
+            label!(candidate,trial,:unresolved,();applicability=:unknown,reason=:missing_frozen_queries)
+            push!(measured,trial.key)
             push!(checks,(;trial.key,trial.version,phase,status=:unresolved,query_status=:unresolved,
                 actual=nothing,queries=NamedTuple[],reason=:missing_frozen_queries,
                 residual_checks=settle_residual_ports!(memory,trial,(),before_ref,event,context)))
@@ -982,10 +1078,13 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         slot_checks=settle_endpoint_slots!(candidate,trial,queries,before_ref,event,context,next.action)
         status=scoped && joint_applicable ? result.status : :unresolved
+        edge_output=nothing
         if candidate.rule isa EdgeTransform && status in (:established,:refuted)
-            isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
-            remember_endpoint!(memory,candidate.rule,trigger,phase,endpoint_input(candidate.rule,before,binding.origin),
-                endpoint_input(candidate.rule,response,binding.origin),context,[before_ref,event],scene[])
+            input=offset_box(trial.expected.source,.-binding.origin)
+            coordinate=only(result.queries).observed_value
+            axis=isodd(candidate.rule.edge) ? 1 : 2
+            edge_output=Base.setindex(input,coordinate-binding.origin[axis],candidate.rule.edge)
+            remember_endpoint!(memory,candidate.rule,trigger,phase,input,edge_output,context,[before_ref,event],condition_before())
         end
         if status == :refuted
             restrict_transition!(candidate,event,trial.signature,context)
@@ -996,7 +1095,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             # Unchanged displays also constrain a permutation. Check even the
             # slots whose individual colors could not be forecast at dispatch.
             input = endpoint_input(candidate.rule,before,binding.origin)
-            output = endpoint_input(candidate.rule,response,binding.origin)
+            output = candidate.rule isa EdgeTransform ? edge_output : endpoint_input(candidate.rule,response,binding.origin)
             if isnothing(output) || candidate.rule isa SlotTransfer && (any(isnothing,input) || any(isnothing,output))
                 status = :unresolved
             else
@@ -1017,7 +1116,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             end
             candidate.supported=true
         end
-        status in (:established,:refuted) && label!(candidate,status == :established)
+        observed_reason=isnothing(response) ? access.reason : :observed
+        label!(candidate,trial,status,queries;applicability=scoped && joint_applicable ? :applicable : :unknown,
+            reason=observed_reason)
         push!(measured,trial.key)
         settled=(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? joint_status : :unresolved,queries,
             residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
@@ -1044,7 +1145,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         target = stage_view(phase)
         queue_supports!(memory,before,target,trigger,phase,binding.origin,event,before_ref,context;
-            residuals=iszero(phase) ? residuals : ())
+            residuals=iszero(phase) ? residuals : (),condition_before=condition_before())
         push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
         for example in endpoint_examples(before,target,binding.origin)
             key = example.rule isa EdgeExpression ? numeric_endpoint_key(trigger,phase,example.rule,()) :
@@ -1054,22 +1155,26 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                 memory.candidates[key].supported && push!(witnessed,key)
                 continue
             end
-            if example.rule isa EdgeTransform
-                isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
-            end
+            snapshot=example.rule isa EdgeTransform ? condition_before() : nothing
             rows = remember_endpoint!(memory,example.rule,trigger,phase,example.input,example.output,
-                context,[before_ref,event],scene[])
+                context,[before_ref,event],snapshot)
             created = !haskey(memory.candidates,key)
             candidate = get!(memory.candidates,key) do
                 index_transition!(memory,trigger,key)
                 push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
                 TransitionCandidate(example.rule,TransitionCondition(),phase,key,[before_ref,event],Dict(),Dict(),Dict(),Set(),false,Set(),false)
             end
-            created && replay_endpoint!(candidate,rows,event)
+            created && replay_endpoint!(memory,key,candidate,rows,event)
             fit = register_transition!(candidate,key,trigger,binding.origin,example.input,example.output,
                 context,[before_ref,event],learned;created)
             fit == :compatible && push!(witnessed,key)
-            label!(candidate,fit == :compatible)
+            if example.rule isa EdgeTransform
+                output=endpoint_expectation(candidate.rule,example.input,before,binding.origin)
+                if !isnothing(output)
+                    outcome=endpoint_agreement(candidate.rule,output,before,target;phase=phase-1)
+                    label!(candidate,(;key,candidate.version),outcome.status,outcome.queries)
+                end
+            end
         end
     end
     return (;checks,learned,witnessed)

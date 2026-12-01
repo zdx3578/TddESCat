@@ -98,7 +98,8 @@ primitive_profile(id) = string(id)
 
 function effect_experiment_scope(level,action,history,test)
     conditions = Tuple(sort!(unique([model.version for model in get(test,:conditions,NamedTuple[])])))
-    return (level,action,history,test.key,conditions,String(canonical_bytes(test.expected)))
+    inputs=[(port=program_input(part),layout=get(part,:rival_layout,())) for part in test.fragments]
+    return (level,action,history,test.key,conditions,semantic_hash(inputs),String(canonical_bytes(test.expected)))
 end
 
 function observed_failure(agenda,context,action,previous)
@@ -450,7 +451,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         feedback = merge(feedback,(;comparison))
     end
     if !isnothing(feedback)
-        history = !isempty(proposal.tests) && (action[1] == 6 || proposal.intent == :execute_relation_policy) ?
+        history = !isempty(proposal.tests) && (action[1] == 6 ||
+            proposal.intent in (:test_concrete_effect,:execute_relation_policy)) ?
             relation_history_key(agenda,sample.context,sample.preceding) : nothing
         for (row,test) in zip(feedback.tests,proposal.tests)
             producer = agenda.producers[row.producer]
@@ -471,7 +473,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     residual_questions=sequence_residual_queries(before,after,effects)
     transitions = observe_transitions!(agenda.transitions,prev,next,effects.event_id,effects.before_id,
         proposal,groups,after_groups;context=sample.context,after_regions,
-        residuals=residual_questions)
+        residuals=residual_questions,history=endpoint_history(agenda,sample.context;before_ref=effects.before_id))
     if !isempty(transitions.checks)
         feedback = merge(feedback,(transition_checks=transitions.checks,))
         if proposal.intent in (:test_endpoint_transform,:apply_endpoint_transform)
@@ -1197,8 +1199,8 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
         contrast = frontier_history_probe(frontier,agenda,obs,context)
         isnothing(contrast) || push!(offers,contrast)
     end
-    # A new competition can be tested before any level advance or click.
-    # Confirmed observations of this action in the same history already served it.
+    # A visited action can acquire a new question. Its earlier visit only
+    # settles the same public binding, model and condition after a real read.
     current_history = relation_history_key(agenda,context,agenda.previous)
     index = EffectRoleIndex(isnothing(condition_view) ? nothing : get(condition_view,:competition,nothing))
     for item in decision.ranked
@@ -1206,11 +1208,10 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
         action["id"] == 6 && continue
         haskey(agenda.by_action,primitive_profile(action["id"])) || continue
         key = action_key(action)
-        any(i->relation_history_key(agenda,context,agenda.samples[i].preceding) == current_history,
-            get(agenda.visits,(context,key),Int[])) && continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         tests = prepare_relation_tests(agenda,context,obs,decision.groups,action;meters,condition_view,role_index=index,competing_only=true)
-        competing = filter(unverified_competing_role,tests)
+        competing = filter(t->unverified_competing_role(t) &&
+            effect_experiment_scope(obs.levels_completed,key,current_history,t) ∉ agenda.checked_effects,tests)
         if !isempty(competing)
             obligation = (comparison=:distinguish_moving_roles,producers=[test.key for test in competing])
             push!(offers,(;action,intent=:test_concrete_effect,tests,reads=String[],obligation))
@@ -1882,6 +1883,7 @@ function object_effect_followups(agenda::RelationAgenda,obs,context,candidates;
         candidate.point in examined && continue
         push!(examined,candidate.point)
         action = click_action(candidate.point)
+        observed_failure(agenda,context,action_key(action),agenda.previous) && continue
         tests = prepare_relation_tests(agenda,context,obs,groups,action;
             meters,condition_view,enclosure,role_index)
         isempty(tests) && continue
@@ -1941,6 +1943,8 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
     values = Dict{String,Any}()
     for trial in get(task,:transitions,())
         claim = trial.expected
+        hasproperty(trial,:condition_proof) &&
+            (values["transition-condition-" * trial.key]=trial.condition_proof)
         claim.known == 0 && continue
         values["endpoint-" * trial.key] = claim
         if hasproperty(trial,:domain_definition)
