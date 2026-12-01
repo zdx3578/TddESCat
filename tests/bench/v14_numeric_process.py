@@ -278,6 +278,163 @@ def edge_value(claim, before, after, groups):
     return all(smaller[y][x] != color for x,y in exclusion)
 
 
+def rectangles(groups):
+    found = {}
+    for color, cells in groups:
+        left, right = min(x for x, _ in cells), max(x for x, _ in cells)
+        top, bottom = min(y for _, y in cells), max(y for _, y in cells)
+        if len(cells) == (right - left + 1) * (bottom - top + 1):
+            found[left, top, right, bottom] = color
+    return found
+
+
+def endpoint_port_matches(claim, q, edge):
+    operand, expected, variable = q["operand"], q["expected"], q.get("variable")
+    window, phase = q["window"], q["phase"]
+    if window == "recovery":
+        return phase == -1 and any(r["operand"] == operand and r["expected"] == expected
+                                   for r in claim.get("recovery", ()))
+    if operand[0] == "part":
+        claim, operand = claim["claims"][operand[1] - 1], operand[2]
+    kind = operand[0]
+    if kind == "edge":
+        source, target, color = operand[1:]
+        return (claim["kind"] == "edge_displacement" and expected is True and
+                (source, target, color) == (claim["source"], claim["box"], claim["color"]) and
+                (variable is None or (1 <= edge <= 4 and variable == [kind, source, color, edge, window, phase]
+                                      and q["predicted_value"] == target[edge - 1])))
+    if kind == "slot":
+        index, target, sources = operand[1:]
+        port = claim["ports"][index - 1]
+        return (target == port["box"] and sources == port["sources"] and expected == port["expected"] and
+                (variable is None or (len(sources) == 1 and q["predicted_value"] == expected and
+                 variable == [kind, claim["ports"][sources[0] - 1]["box"], target, window, phase])))
+    if kind == "pixel":
+        x, y, sign, color = operand[1:]
+        return claim["query_color"] == color and ([x, y, sign, expected] in claim["cells"] or
+                                                   expected is None and [x, y] in claim["missing"])
+    return kind == "role" and claim.get("unbound") is True and operand[1] == claim["source_color"] and expected is None
+
+
+def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
+    operand = query["operand"]
+    if operand[0] == "part":
+        operand = operand[2]
+    kind = operand[0]
+    measured = None
+    if kind in ("pixel", "color"):
+        x, y = operand[1:3]
+        raw = frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
+    elif kind in ("slot", "rectangle"):
+        raw = after_boxes.get(tuple(operand[2] if kind == "slot" else operand[1]))
+        if variable := query.get("variable"):
+            source = tuple(variable[1])
+            raw = raw if source in before_boxes else None
+            measured = raw
+    elif kind == "edge":
+        source, target, color = operand[1:]
+        groups = [(ink, frozenset((x, y) for x in range(l, r + 1) for y in range(t, b + 1)))
+                  for (l, t, r, b), ink in after_boxes.items() if ink == color]
+        if variable := query.get("variable"):
+            edge = variable[3] - 1
+            candidates = [box for box, ink in after_boxes.items() if ink == color and
+                          all(v == source[i] for i, v in enumerate(box) if i != edge)]
+            if (before_boxes.get(tuple(source)) == color and len(candidates) == 1 and
+                    edge_value({"source": source, "box": candidates[0], "color": color}, before, frame, groups) is True):
+                measured = candidates[0][edge]
+            raw = None if measured is None else measured == query["predicted_value"]
+        else:
+            raw = edge_value({"source": source, "box": target, "color": color}, before, frame, groups)
+    else:
+        raw = None
+    return raw, measured
+
+
+def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier):
+    """Bind endpoint ports to dispatch and independently read the original ordered frames."""
+    task = decision.get("public_relation_task") or {}
+    feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
+    trials = task.get("transitions", ())
+    if not trials:
+        return []
+    action, previous = event["action"], event["before_ref"]
+    if (decision.get("action") != action or decision.get("before_ref") != previous or
+            check.get("event_ref") != event["event_id"]):
+        raise ValueError("Endpoint trial is unrelated to the confirmed command")
+    before, frames = prior["frame"][-1], response["frame"]
+    height, width = len(before), len(before[0])
+    frame_hash = sha256(bytes(before[y][x] for x in range(width) for y in range(height))).hexdigest()
+    context = digest([prior["levels_completed"], [height, width], frame_hash, sorted(prior["available_actions"])])
+    continuous = (action["id"] != 0 and response.get("full_reset") is not True and
+                  prior["state"] == "NOT_FINISHED" and all(prior[k] == response[k] for k in
+                  ("game_id", "guid", "levels_completed")))
+    frozen = prediction.get("predicted_values", {})
+    responses = {(r["key"], r["version"]): r for r in feedback.get("transition_checks", ())}
+    boxes = {}
+
+    def at(index):
+        if index not in boxes:
+            boxes[index] = rectangles(components(before if index < 0 else frames[index]))
+        return boxes[index]
+
+    checked = []
+    for trial in trials:
+        identity = (trial["key"], trial["version"])
+        claim = trial["expected"]
+        if not trial.get("query_refs") or not trial["reads"] or set(trial["reads"]) - earlier or not claim.get("known"):
+            continue
+        if frozen.get("endpoint-" + trial["key"]) != claim:
+            raise ValueError("Endpoint expectation differs from the frozen prediction")
+        results = {r["query_ref"]: r for r in responses.get(identity, {}).get("queries", ())}
+        for q in trial.get("query_refs", ()):
+            ref, operand, expected = q["query_ref"], q["operand"], q["expected"]
+            window, phase = q["window"], q["phase"]
+            if window not in ("indexed", "final", "recovery"):
+                raise ValueError("Invalid endpoint observation window")
+            computed_ref = digest(dict(definition_version=trial["version"],
+                obligation=[trial["key"], operand, expected], binding=[trial["signature"], operand],
+                before_ref=previous, action=action, context=context, window=window, phase=phase))
+            if (ref != computed_ref or q["definition_version"] != trial["version"] or
+                    q["semantic_digest"] != trial["key"] or q["before_ref"] != previous or q["context"] != context or
+                    not endpoint_port_matches(claim, q, trial.get("edge", 0))):
+                raise ValueError("Endpoint query has no matching frozen predecessor")
+            stage = phase if window == "indexed" else len(frames) - 1
+            if window != "recovery" and (claim.get("frame_index", -1) != phase or (phase >= 0) != (window == "indexed")):
+                raise ValueError("Endpoint query changed the declared frame ordinal")
+            r = results.get(ref)
+            if not r:
+                continue
+            if (any(r.get(k) != q.get(k) for k in ("operand", "expected", "window", "phase", "definition_version",
+                    "semantic_digest", "before_ref", "context", "variable", "predicted_value")) or
+                    r.get("event") != event["event_id"]):
+                raise ValueError("Endpoint feedback differs from the dispatched query")
+            applicable = r.get("applicability") == "applicable"
+            if continuous and 0 <= stage < len(frames):
+                raw, measured = read_endpoint_port(q, before, frames[stage], at(-1), at(stage))
+            else:
+                raw, measured = None, None
+            if r.get("observable") is True or applicable:
+                if (r.get("raw_value") != raw or r.get("observable") != (raw is not None) or
+                        q.get("variable") and r.get("observed_value") != measured):
+                    raise ValueError("Endpoint result differs from the original frame window")
+            op = operand[2] if operand[0] == "part" else operand
+            effect = None if raw is None or expected is None else raw == expected
+            if effect is not None and op[0] == "pixel" and op[3] == 0:
+                effect = not effect
+            if r.get("observable") is True and r.get("raw_effect") is not effect:
+                raise ValueError("Endpoint truth differs from the original frame window")
+            agreement = r.get("agreement")
+            if agreement in ("established", "refuted") and (not applicable or effect is not (agreement == "established")):
+                raise ValueError("Endpoint agreement has no observable support")
+            checked.append(dict(query=ref,key=trial["key"],version=trial["version"],window=window,phase=phase,stage=stage,
+                kind=op[0],variable=q.get("variable"),measured=measured,predicted=q.get("predicted_value"),
+                context=q["context"],source=trial["reads"],outcome=agreement,observable=r.get("observable") is True,
+                applicable=applicable,independent=r.get("independent") is True,
+                first_frame_unchanged=continuous and bool(frames) and frames[0] == before,
+                later_effect=window == "indexed" and continuous and stage > 0 and stage < len(frames) and frames[stage] != before))
+    return checked
+
+
 def joint_writes(claim, before, after):
     parts = []
     masks = defaultdict(lambda: 65535)
@@ -349,6 +506,10 @@ def observe(public: Path):
                             if source:
                                 reused.append({"definition":name,"sources":source,"query":q["query_ref"],"event":ref})
             meter_competition.update(k[0] for k,v in values.items() if len(v)>1)
+            for q in checked_endpoint_windows(decision, checks, pred, event, prior, response, earlier):
+                if (q["kind"] == "edge" and q["later_effect"] and q["first_frame_unchanged"] and
+                        q["outcome"] == "established" and q["independent"]):
+                    endpoint_checked.append({**q, "event": ref})
             trials = (decision.get("public_relation_task") or {}).get("transitions",[])
             feedback = (checks.get("public_relation_feedback") or {}).get("feedback") or {}
             responses = {(r["key"],r["version"]):r for r in feedback.get("transition_checks",())}
@@ -365,11 +526,6 @@ def observe(public: Path):
                     frame = response["frame"][stage]
                     if c["kind"] == "joint_support" and r["query_status"]=="established" and joint_writes(c,before,frame):
                         combined.append({"key":t["key"],"event":ref,"source":t["reads"],"stage":stage})
-                    if (c["kind"] == "edge_displacement" and "frame_index" in c and stage>0 and
-                            r["query_status"]=="established" and t["reads"] and set(t["reads"])<=earlier and
-                            edge_value(c,before,frame,groups(stage)) and
-                            edge_value(c,before,response["frame"][0],groups(0)) is False):
-                        endpoint_checked.append({"key":t["key"],"event":ref,"source":t["reads"],"stage":stage})
         earlier.add(ref)
         latest_action = action["id"]
         previous = event,response

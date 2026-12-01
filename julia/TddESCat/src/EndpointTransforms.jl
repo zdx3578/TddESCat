@@ -101,13 +101,47 @@ function endpoint_status(rows)
     return !isempty(rows) && all(r->r.status==:established,rows) ? :established : :unresolved
 end
 
-function endpoint_agreement(rule::EdgeTransform,claim,before,after)
-    covered = all(b->box_in_frame(b,before.frame) && box_in_frame(b,after.frame),(claim.source,claim.box))
-    color = covered ? get(after.rectangles,claim.box,nothing) : nothing
-    matches = covered && color==claim.color && single_boundary_change(before,after,claim.source,claim.box,claim.color)
-    row=endpoint_read(("edge",claim.source,claim.box,claim.color),true,covered ? matches : nothing;
+function edge_variable(source,color,edge,phase)
+    return ("edge",source,color,edge,phase<0 ? "final" : "indexed",phase)
+end
+
+function slot_variable(ports,destination,phase)
+    p=ports[destination]
+    length(p.sources)==1 || return nothing
+    return ("slot",ports[only(p.sources)].box,p.box,phase<0 ? "final" : "indexed",phase)
+end
+
+function read_endpoint_variable(variable,before,after)
+    if first(variable)=="slot"
+        _,source,target=variable
+        haskey(before.rectangles,source) || return nothing
+        color=get(after.rectangles,target,nothing)
+        return isnothing(color) ? nothing : Int(color)
+    end
+    _,source,color,edge=variable
+    get(before.rectangles,source,nothing)==color && box_in_frame(source,after.frame) || return nothing
+    fixed=mask_edge(source,edge)
+    found=nothing
+    for (box,ink) in after.rectangles
+        ink==color && mask_edge(box,edge)==fixed || continue
+        isnothing(found) || return nothing
+        found=box
+    end
+    isnothing(found) && return nothing
+    single_boundary_change(before,after,source,found,color) || return nothing
+    return found[edge]
+end
+
+function endpoint_agreement(rule::EdgeTransform,claim,before,after;phase=-1,
+                            observe=variable->read_endpoint_variable(variable,before,after))
+    variable=edge_variable(claim.source,claim.color,rule.edge,phase)
+    observed_value=observe(variable)
+    matches=isnothing(observed_value) ? nothing : observed_value==claim.box[rule.edge]
+    row=endpoint_read(("edge",claim.source,claim.box,claim.color),true,matches;
         reason=:incomplete_rectangle)
-    return (;status=row.status,actual=(;color,single_boundary=matches),queries=[row])
+    color=get(after.rectangles,claim.box,nothing)
+    return (;status=row.status,actual=(;color,single_boundary=matches===true),
+        queries=[merge(row,(;variable,observed_value))])
 end
 
 # A nested rectangle might have swallowed another component of the same color, or
@@ -190,11 +224,14 @@ function slot_expectation(ports)
         colors=[p.expected for p in ready],ports,total=length(ports))
 end
 
-function endpoint_agreement(::SlotTransfer,claim,before,after)
+function endpoint_agreement(::SlotTransfer,claim,before,after;phase=-1,
+                            observe=variable->read_endpoint_variable(variable,before,after))
     rows = map(enumerate(claim.ports)) do (i,p)
-        present = get(after.rectangles,p.box,nothing)
-        endpoint_read(("slot",i,p.box,Tuple(p.sources)),p.expected,isnothing(present) ? nothing : Int(present);
+        variable=slot_variable(claim.ports,i,phase)
+        observed_value=isnothing(variable) ? get(after.rectangles,p.box,nothing) : observe(variable)
+        row=endpoint_read(("slot",i,p.box,Tuple(p.sources)),p.expected,isnothing(observed_value) ? nothing : Int(observed_value);
             independent=length(p.sources)==1,reason=:slot_not_identified)
+        return isnothing(variable) ? row : merge(row,(;variable,observed_value))
     end
     return (;status=endpoint_status(rows),actual=[r.raw_value for r in rows],queries=rows)
 end

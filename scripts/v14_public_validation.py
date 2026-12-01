@@ -1,7 +1,7 @@
 """Capture bounded public-game comparisons and grade the full P44 receipt chain."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 import hashlib
 import json
 from pathlib import Path
@@ -154,6 +154,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 proof["action"] != event["action"] or proof["question"] != choice.get("question") or
                 proof["consumer"] != choice.get("source") or choice.get("control") is not True or
                 (proof["kind"]=="endpoint" and "domain_ref" in q and proof.get("domain_ref")!=q["domain_ref"]) or
+                (proof["kind"]=="endpoint" and "variable" in q and
+                 any(proof.get(k)!=q[k] for k in ("variable","predicted_value"))) or
                 (proof["kind"]=="endpoint" and q.get("slot") is not None and
                  (proof.get("slot")!=q["slot"] or not q["slot"]["qualified"])) or
                 (proof["kind"]=="effect" and "qualification" in q and
@@ -614,6 +616,78 @@ def binding_record(row):
                 template_sha256=semantic_digest(row["template"]),port=row["port"],context=row.get("context"))
 
 
+def checked_question_outcomes(decision, check, event, prior, endpoint_windows, effect_facts):
+    """Only return question results that can be recomputed from the public evidence."""
+    contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
+    settled = check.get("question_settlement") or {}
+    endpoints = {q["query"]: q for q in endpoint_windows}
+    facts = {q["ref"]: q for q in effect_facts}
+    declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    action = event["action"]
+    public_key = [action["id"], action.get("x", -1), action.get("y", -1)]
+    legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
+            0 <= action["x"] < 64 and 0 <= action["y"] < 64)
+    verified = {}
+    for row in settled.get("questions", ()):
+        c = contracts[row["question"]]
+        if (row.get("attempted") is not True or row["event"] != event["event_id"] or
+                any(c[k] != row[k] for k in ("source", "before_ref", "action", "queries")) or
+                c["action"] != action or c["before_ref"] != event["before_ref"]):
+            raise ValueError("Scientific answer was supplied by a different intervention")
+        source, subject = c["source"], c["subject"]
+        expected = None
+        if observation := c.get("observation"):
+            predictions = observation["predictions"]
+            refs = {p["query_ref"] for p in predictions}
+            if (observation != row.get("observation") or source != "endpoint" or refs != set(c["queries"]) or
+                    len(refs) != len(predictions) or observation["predicate"] not in ("check_prediction", "distinguish")):
+                raise ValueError("Endpoint answer differs from its frozen scientific question")
+            if not refs or not refs <= endpoints.keys():
+                continue
+            values, votes = set(), set()
+            for p in predictions:
+                q = endpoints[p["query_ref"]]
+                if (q["variable"] != observation["variable"] or q["predicted"] != p["value"] or
+                        q["context"] != observation["context"] or q["key"] != p["definition"] or q["version"] != p["version"]):
+                    raise ValueError("Scientific question compared different endpoint variables")
+                if q["applicable"] and q["independent"] and q["observable"] and q["measured"] is not None:
+                    values.add(q["measured"])
+                    votes.add(q["measured"] == p["value"])
+            if len(values) > 1 or row.get("observed_value") != next(iter(values), None):
+                raise ValueError("Scientific answer disagrees with the raw endpoint measurement")
+            if not values:
+                expected = ("pending", "endpoint_unobserved")
+            elif observation["predicate"] == "check_prediction":
+                expected = ("resolved", "checked_endpoint_prediction")
+            elif votes == {True, False}:
+                expected = ("resolved", "distinguished_predictions")
+            else:
+                expected = ("pending", "no_competing_outcome")
+        elif source == "effect_discrimination":
+            by_channel = defaultdict(set)
+            for ref in set(c["queries"]) & facts.keys():
+                by_channel[declarations[ref]["channel"]].add(facts[ref]["status"])
+            if any({"supported", "refuted"} <= v for v in by_channel.values()):
+                expected = ("resolved", "distinguished_predictions")
+            elif c["queries"] and set(c["queries"]) <= facts.keys():
+                expected = ("pending", "requires_further_evidence")
+        elif source == "base" and c["queries"] and set(c["queries"]) <= facts.keys():
+            expected = ("resolved", "declared_action_outputs_checked")
+        elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
+            if source == "frontier" and c["reason"] == subject[0] == "distinguish_public_frontier":
+                expected = ("resolved", "visited_public_action")
+            elif source == "experiment" and subject[0][0] == "public_parameters":
+                expected = ("resolved", "visited_scheduled_public_binding")
+            elif source == "intervention" and c["reason"] == subject[0] and c["reason"] in (
+                    "sample_action_alternative", "probe_visible_object", "distinguish_uncovered_coordinate"):
+                expected = ("resolved", "visited_declared_public_binding")
+        if expected is not None:
+            if (row["status"], row["reason"]) != expected:
+                raise ValueError("Scientific question status contradicts its own public observations")
+            verified[c["question"]] = expected
+    return verified
+
+
 def check_ledger(decision, check, event, prior, response, preceding_pending):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
@@ -765,6 +839,7 @@ def audit_game(public, game):
     slot_history = {}
     preceding_pending = None
     ledger_events = {}
+    unverified_questions = []
     expected_sources = {}
     for path in paths:
         raw = path.read_bytes()
@@ -864,6 +939,13 @@ def audit_game(public, game):
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history)
+            if check.get("question_settlement"):
+                from tests.bench.v14_numeric_process import checked_endpoint_windows
+                windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
+                verified = checked_question_outcomes(decision,check,event,prior,windows,facts)
+                for question in check["question_settlement"]["questions"]:
+                    if question["question"] not in verified:
+                        unverified_questions.append(dict(event=ref,question=question["question"],source=question["source"]))
             facts = facts + endpoints
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
@@ -901,13 +983,13 @@ def audit_game(public, game):
     p24, p45, withdrawals, followups = revision_witnesses(obligations)
     for row in obligations:
         row.pop("prefix_frame")
-    p46 = bool(obligations) and len(ledger_events) == len(obligations)
+    p46 = bool(obligations) and len(ledger_events) == len(obligations) and not unverified_questions
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
-        "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
+        "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
         "coverage": "observed contexts and actual parameter visits; causal sufficiency requires separate experiments",

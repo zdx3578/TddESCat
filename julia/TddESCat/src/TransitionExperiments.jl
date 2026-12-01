@@ -562,8 +562,8 @@ function endpoint_comparisons(trials,measurements=())
         edge=get(trial,:edge,0)
         conflict=get(p,:conflict,false) || get(trial,:numeric_applicability,proven)!=proven
         if hasproperty(p,:box)
-            scope=("edge",p.source,p.color,edge,phase)
-            claim!(scope,trial.key,trial.version,conflict ? nothing : p.box)
+            scope=edge_variable(p.source,p.color,edge,phase)
+            claim!(scope,trial.key,trial.version,conflict ? nothing : p.box[edge])
         elseif get(p,:kind,nothing) in (:support_transform,:joint_support)
             for part in (hasproperty(p,:claims) ? p.claims : (p,))
                 for (x,y,positive,value) in part.cells
@@ -575,8 +575,9 @@ function endpoint_comparisons(trials,measurements=())
                 end
             end
         elseif hasproperty(p,:ports)
-            for port in p.ports
-                claim!(("slot",port.box,Tuple(port.sources),phase),trial.key,trial.version,port.expected)
+            for (index,port) in pairs(p.ports)
+                scope=slot_variable(p.ports,index,phase)
+                isnothing(scope) || claim!(scope,trial.key,trial.version,port.expected)
             end
         end
     end
@@ -596,12 +597,20 @@ end
 
 transition_separation(trials) = maximum((r.separation for r in endpoint_comparisons(trials));init=0)
 
-function transition_experiments(agenda,obs,decision,context)
+function transition_experiments(agenda,obs,decision,context;service=nothing)
     memory=agenda.transitions
     actions=get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
     view=EndpointView(last(obs.frames),decision.groups)
     ranked=Dict(action_key(row.action)=>row for row in decision.ranked)
     candidates=unique([sort!(collect(actions));[action_key(row.action) for row in decision.ranked]])
+    pending=Dict{Tuple,Vector{NamedTuple}}()
+    if !isnothing(service)
+        for row in values(service.pending)
+            row.source==:endpoint && hasproperty(row,:observation) || continue
+            key=(action_key(row.action),row.observation.variable)
+            push!(get!(Vector{NamedTuple},pending,key),row.observation)
+        end
+    end
     offers=NamedTuple[]
     for key in candidates
         first(key) in obs.available_actions || continue
@@ -611,11 +620,50 @@ function transition_experiments(agenda,obs,decision,context)
         item=get(ranked,key,nothing)
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)
-        separation=maximum((r.separation for r in comparisons);init=0)
         unresolved=any(m->hasproperty(m,:obligations) && !isempty(m.obligations.indistinguishable),measurements)
-        separation>0 || any(row->row.contrast,trials) || unresolved || continue
+        contrasting=Set(t.key for t in trials if t.contrast)
+        offered=false
+        other=NamedTuple[]
+        for comparison in comparisons
+            if first(comparison.scope) ∉ ("edge","slot")
+                push!(other,comparison)
+                continue
+            end
+            known=[p for p in comparison.options if !isnothing(p.value)]
+            isempty(known) && continue
+            identities=Set{Tuple}()
+            function offer_observation(models,predicate,separation,declared)
+                selected=Tuple(p.definition for p in models)
+                identity=(predicate,selected)
+                identity in identities && return
+                push!(identities,identity)
+                obligation=(;endpoint_variable=comparison.scope,predicate,models,context)
+                reads=unique([ref for t in trials if t.key in selected for ref in t.reads])
+                push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
+                    comparisons=[declared],reads,obligation,transitions=trials,measurements))
+                offered=true
+            end
+            if comparison.separation>0 || any(p->p.definition in contrasting,known)
+                predicate=comparison.separation>0 ? :distinguish : :check_prediction
+                offer_observation(known,predicate,comparison.separation,comparison)
+            end
+            for previous in get(pending,(key,comparison.scope),())
+                ids=Set(p.definition for p in previous.predictions)
+                models=[p for p in known if p.definition in ids]
+                length(models)==length(ids) || continue
+                values=[p.value for p in models]
+                separation=length(values)-maximum((count(==(v),values) for v in unique(values));init=0)
+                previous.predicate==:distinguish && separation==0 && continue
+                declared=(;comparison.scope,options=models,separation,unknown=0)
+                offer_observation(models,previous.predicate,separation,declared)
+            end
+        end
+        separation=maximum((r.separation for r in other);init=0)
+        other_contrast=any(t->t.contrast && t.expected.kind ∉ (:edge_displacement,:slot_transfer),trials)
+        separation>0 || other_contrast || unresolved || (!offered && !isempty(contrasting)) || continue
+        offered || (other=comparisons; separation=maximum((r.separation for r in other);init=0))
         reads=unique([ref for t in (trials...,measurements...) for ref in t.reads])
-        push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,comparisons,
+        push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,comparisons=other,
             reads,obligation=nothing,transitions=trials,measurements))
     end
     return offers
@@ -667,6 +715,13 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
         binding=(trial.signature,p.operand)
         query_ref=frozen_query_ref(trial.version,obligation,binding,before_ref,action,context,w,i)
         row=(;p...,window=w,phase=i,query_ref,definition_version=trial.version,semantic_digest=trial.key,context,before_ref)
+        if first(p.operand)=="edge"
+            variable=edge_variable(p.operand[2],p.operand[4],trial.edge,i)
+            row=merge(row,(;variable,predicted_value=p.operand[3][trial.edge]))
+        elseif first(p.operand)=="slot"
+            variable=slot_variable(trial.expected.ports,p.operand[2],i)
+            isnothing(variable) || (row=merge(row,(;variable,predicted_value=p.expected)))
+        end
         slot=endpoint_slot(trial,p)
         if !isnothing(slot)
             scope_ref=semantic_hash([trial.key,trial.signature,context,action,p.operand,slot.box,slot.expected,string(w),i])
@@ -826,6 +881,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     binding = transition_binding(next.action,before.groups)
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
     stages = Dict{Int,EndpointView}(0=>after)
+    observed_variables=Dict{Tuple,Union{Nothing,Int}}()
     function stage_view(i)
         return get!(stages,i) do
             frame = next.frames[i]
@@ -841,8 +897,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         return queries
     end
     function missing_query(q,why)
-        return merge(q,(raw_value=nothing,raw_effect=nothing,observable=false,observation_reason=why,
+        row=merge(q,(raw_value=nothing,raw_effect=nothing,observable=false,observation_reason=why,
             applicability=:unknown,agreement=:unresolved,status=:unresolved,event,independent=false,joint_status=:unresolved))
+        return hasproperty(q,:variable) ? merge(row,(observed_value=nothing,)) : row
     end
     if boundary.reason!=:continuous || isnothing(binding)
         for trial in trials
@@ -891,8 +948,14 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         window=phase==0 ? :final : :indexed
         access=query_window(boundary,window,phase-1)
         response=access.readable ? stage_view(phase) : nothing
-        result=isnothing(response) ? (;status=:unresolved,actual=nothing,queries=()) :
+        result=if isnothing(response)
+            (;status=:unresolved,actual=nothing,queries=())
+        elseif candidate.rule isa Union{EdgeTransform,SlotTransfer}
+            observe(variable)=get!(() -> read_endpoint_variable(variable,before,response),observed_variables,variable)
+            endpoint_agreement(candidate.rule,trial.expected,before,response;phase=phase-1,observe)
+        else
             endpoint_agreement(candidate.rule,trial.expected,before,response)
+        end
         joint_applicable=get(trial,:joint_applicable,true)
         joint_status=joint_applicable ? result.status : :inapplicable
         results=Dict(r.operand=>r for r in result.queries)
@@ -907,6 +970,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             if isnothing(r)
                 push!(queries,missing_query(q,:unobserved_port))
             else
+                if hasproperty(q,:variable) && get(r,:variable,nothing)!=q.variable
+                    error("Endpoint receipt changed the variable declared before dispatch")
+                end
                 qualified=scoped && (r.independent || joint_status==:established && q.window!=:recovery)
                 push!(queries,merge(q,r,(;event,applicability=!scoped || isnothing(q.expected) ? :unknown : :applicable,
                     joint_status,independent=r.independent,agreement=qualified ? r.status : :unresolved)))

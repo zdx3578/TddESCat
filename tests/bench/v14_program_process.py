@@ -8,7 +8,8 @@ import struct
 from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
-from scripts.v14_public_validation import checked_query_contracts, semantic_digest
+from scripts.v14_public_validation import checked_query_contracts, checked_question_outcomes, semantic_digest
+from tests.bench.v14_numeric_process import checked_endpoint_windows
 
 
 M1_IDS = tuple(f"P{i:02}" for i in range(9, 25)) + tuple(f"I{i:02}" for i in range(1, 8)) + ("I15",)
@@ -773,22 +774,25 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
         state.record("P20","rival_roles",point)
     if facts and any(f["status"]=="refuted" for f in facts):
         state.record("P20","scoped_feedback",point)
-    if not prior["levels_completed"] and facts:
-        state.record("P21","first_level",point); state.record("P21","relation",point)
+    endpoint_windows=checked_endpoint_windows(dec,check,pred,event,prior,response,set(seen))
+    if not prior["levels_completed"]:
+        for window in endpoint_windows:
+            if window["window"]!="indexed" or not window["first_frame_unchanged"]:
+                continue
+            at_window=dict(point,query=window["query"],phase=window["phase"])
+            if window["outcome"]=="unresolved" and not window["observable"]:
+                state.record("P21","no_change_pending",at_window)
+            if window["outcome"]!="established" or not window["independent"] or not window["later_effect"]:
+                continue
+            for dimension in ("first_level","relation","delayed_observed"):
+                state.record("P21",dimension,at_window)
+            if any(other["window"] in ("final","recovery") and other["observable"] and other["independent"]
+                   for other in endpoint_windows) or facts:
+                state.record("P21","separate_windows",at_window)
     if len(frames)>1 and all(len(f)==len(first) and all(len(a)==len(b) for a,b in zip(f,first)) for f in frames):
         changed=[{(x,y) for y,row in enumerate(f) for x,c in enumerate(row) if c!=first[y][x]} for f in frames]
         if any(changed) and current and (current.get("ordered_frames") or current.get("frame_trace")):
             state.record("P19","ordered_motion",point)
-        if not changed[0] and any(changed[1:]):
-            winrows=[r for r in check.get("effect_query_checks",()) if r.get("observable") and
-                     r.get("query_ref") in declarations]
-            if any(r.get("window")=="indexed" and r.get("status") in ("supported","refuted") and
-                   0<r.get("phase",-1)<len(frames) for r in winrows):
-                state.record("P21","delayed_observed",point)
-                if any(r.get("window")=="final" for r in winrows):
-                    state.record("P21","separate_windows",point)
-            if any(r.get("status")=="unresolved" for r in check.get("effect_query_checks",())):
-                state.record("P21","no_change_pending",point)
         cells=set.union(*changed)
         if cells and len({first[y][x] for x,y in cells})>1 and facts:
             state.record("P19","multicolor",point)
@@ -821,7 +825,8 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 and len({p["source"] for p in ready})>=3 and contracts[choice["question"]].get("action")==action):
             state.record("P23","competing_ready",point)
         answers=settled.get("questions",[])
-        if len(contracts)>1 and set(contracts)=={q["question"] for q in answers}:
+        verified=checked_question_outcomes(dec,check,event,prior,endpoint_windows,facts)
+        if len(contracts)>1 and set(contracts)==set(verified):
             state.record("P23","shared_settlement",point)
         if any(q.get("reason")=="distinguished_predictions" and len(q.get("queries",[]))>=2 for q in answers):
             for gate,tag in (("P18","distinction"),("P19","distinction"),("P20","selected_distinction")):

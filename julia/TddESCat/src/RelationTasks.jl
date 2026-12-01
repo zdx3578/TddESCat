@@ -1317,8 +1317,28 @@ end
 ServiceRound(n,remaining,blocked,receipts) = ServiceRound(n,remaining,blocked,receipts,Dict{String,NamedTuple}())
 ServiceRound() = ServiceRound(0,Set{String}(),Dict{String,NamedTuple}(),Set{String}())
 
+function endpoint_question_observation(obligation,claims)
+    variable=obligation.endpoint_variable
+    predictions=NamedTuple[]
+    reads=String[]
+    for model in obligation.models
+        found=get(claims,(variable,model.definition,model.version),nothing)
+        isnothing(found) && return nothing
+        q,t=found
+        q.predicted_value==model.value || return nothing
+        push!(predictions,(;q.query_ref,model.definition,model.version,model.value))
+        union!(reads,t.reads)
+    end
+    return (;variable,obligation.predicate,obligation.context,predictions,reads,
+        attempt=endpoint_question_attempt(obligation))
+end
+
+endpoint_question_attempt(obligation)=semantic_hash([obligation.context,obligation.models])
+
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
+    claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
+        if hasproperty(q,:variable) && q.before_ref==before_ref)
     result = NamedTuple[]
     for id in arbitration.served
         p = arbitration.choice.question==id ? arbitration.choice : first(p for p in arbitration.candidates
@@ -1336,25 +1356,70 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 (;kind=:history,digest=history.digest,model_ref=history.model_ref)
             end
         end
-        references = if p.source == :effect_discrimination
+        obligation=p.source==:endpoint ? p.subject[5] : nothing
+        observation=if !isnothing(obligation) && hasproperty(obligation,:endpoint_variable)
+            endpoint_question_observation(obligation,claims)
+        end
+        !isnothing(obligation) && hasproperty(obligation,:endpoint_variable) && isnothing(observation) && continue
+        references = if !isnothing(observation)
+            [q.query_ref for q in observation.predictions]
+        elseif p.source == :effect_discrimination
             definitions = Set(p.subject)
             [q.query_ref for f in get(item,:forecasts,()) for q in f.claims
                 if !isnothing(q.holds) && q.definition in definitions]
         elseif p.source == :endpoint
             ids = Set(p.subject[3])
-            [q.query_ref for t in endpoints if t.key in ids for q in get(t,:query_refs,())]
+            [q.query_ref for t in endpoints if t.key in ids for q in get(t,:query_refs,()) if !hasproperty(q,:variable)]
         elseif p.source==:relation && !isnothing(relation_task) && relation_task.intent==Symbol(p.reason)
             [q.query_ref for t in endpoints for q in get(t,:query_refs,())]
         else
             [q.query_ref for q in proofs if q.question==id]
         end
-        push!(result,(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model))
+        record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        push!(result,isnothing(observation) ? record : merge(record,(;observation)))
     end
     return result
 end
 
+function endpoint_question_feedback(observation,checks,event)
+    actual=nothing
+    supported=false
+    refuted=false
+    for prediction in observation.predictions
+        row=get(checks,prediction.query_ref,nothing)
+        isnothing(row) && continue
+        row.variable==observation.variable && row.predicted_value==prediction.value && row.definition_version==prediction.version &&
+            row.semantic_digest==prediction.definition && (isnothing(event) || row.event==event) ||
+            error("Endpoint question settled with a different frozen answer")
+        row.applicability==:applicable && row.independent && row.observable && !isnothing(row.observed_value) || continue
+        if !isnothing(actual) && actual!=row.observed_value
+            error("One endpoint variable produced inconsistent readings from one receipt")
+        end
+        actual=row.observed_value
+        agrees=prediction.value==actual
+        row.agreement==(agrees ? :established : :refuted) ||
+            error("Endpoint verdict disagrees with its measured value")
+        supported|=agrees
+        refuted|=!agrees
+    end
+    status,reason=if isnothing(actual)
+        (:pending,:endpoint_unobserved)
+    elseif observation.predicate==:check_prediction
+        (:resolved,:checked_endpoint_prediction)
+    elseif supported && refuted
+        (:resolved,:distinguished_predictions)
+    else
+        (:pending,:no_competing_outcome)
+    end
+    return (;status,reason,observed_value=actual)
+end
+
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
+    if hasproperty(contract,:observation)
+        measured=endpoint_question_feedback(contract.observation,checks,event)
+        return measured.status,measured.reason
+    end
     rows = [checks[k] for k in contract.queries if haskey(checks,k)]
     verdict(r) = let v = get(r,:agreement,r.status); v==:established ? :supported : v end
     verdicts = Set(verdict(r) for r in rows)
@@ -1447,8 +1512,12 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     event["event_id"] in state.receipts && return (;event=event["event_id"],before,after=before,questions=NamedTuple[])
     state.number <= ticket.round <= state.number + 1 || error("Stale service round")
     for question in ticket.blocked
-        get!(state.blocked,question,(;event=event["event_id"],reason=:preconditions_unavailable,
-            resume=:producer_ready))
+        blockers=get(ticket,:endpoint_blocked,nothing)
+        reason=isnothing(blockers) ? :preconditions_unavailable : get(blockers,question,:preconditions_unavailable)
+        previous=get(state.blocked,question,nothing)
+        if isnothing(previous) || previous.reason!=reason
+            state.blocked[question]=(;event=event["event_id"],reason,resume=:producer_ready)
+        end
     end
     for question in ticket.ready
         delete!(state.blocked,question)
@@ -1460,9 +1529,13 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     for c in get(ticket,:contracts,())
         c.before_ref==event["before_ref"] && c.action==event["action"] && c.question in ticket.served ||
             error("Question was not frozen for this command")
-        status,reason = question_result(c,by_ref,observations;event=event["event_id"])
+        observation=get(c,:observation,nothing)
+        measured=isnothing(observation) ? nothing : endpoint_question_feedback(observation,by_ref,event["event_id"])
+        status,reason = isnothing(measured) ? question_result(c,by_ref,observations;event=event["event_id"]) :
+            (measured.status,measured.reason)
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
+        isnothing(measured) || (last_result=merge(last_result,(;observation,measured.observed_value)))
         push!(results,last_result)
         if status==:resolved
             delete!(state.pending,c.question)
@@ -1484,15 +1557,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           program_offers=(),goal_offers=(),
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,service=ServiceRound(),qualify=_->true)
     proposals = NamedTuple[]
+    question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
-                 measure=nothing,identity=question)
-        q = content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
+                 measure=nothing,identity=question,available=true)
+        q = question_key(source,identity)
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
         comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
         push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
-            information,unit,comparison_domain,comparison_scope,ready=source!=:circuit || information>0))
+            information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0)))
     end
     for c in as_offers(circuit)
         isfinite(c.information) && c.information>=0 || continue
@@ -1554,6 +1628,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         intervention_tickets[ticket_key(last(proposals))] = option
     end
     relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    endpoint_blocked=Dict{String,Symbol}()
     for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
         qualified = qualify(task)
         ids = sort!(unique(t.key for t in get(task,:transitions,())))
@@ -1571,7 +1646,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 isnothing(observed_history) ? nothing : (observed_history.scope,observed_history.state),
                 task.intent in (:probe_partition_binding,:test_delayed_effect) ? get(obligation,:source,get(obligation,:prefix,nothing)) : nothing)
         end
-        add(source,task.action,string(task.intent),subject;identity=domain,measure=isempty(ids) ? domain : ids,
+        ready=true
+        measure=isempty(ids) ? domain : ids
+        if source==:endpoint && hasproperty(obligation,:endpoint_variable)
+            models=[m.definition for m in obligation.models]
+            domain=(task.intent,action_key(task.action),obligation.endpoint_variable,obligation.predicate,models)
+            measure=(obligation.endpoint_variable,models)
+            id=question_key(source,domain)
+            previous=get(service.pending,id,nothing)
+            if !isnothing(previous) && get(previous,:observation,nothing)!==nothing &&
+                    previous.observation.attempt==endpoint_question_attempt(obligation)
+                ready=false
+                endpoint_blocked[id]=:unchanged_endpoint_evidence
+            end
+        end
+        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,
             control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=get(task,:information,0.0)>0 ||
@@ -1607,11 +1696,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     available = filter(p->p.ready,proposals)
     questions = Set(p.question for p in available)
     active = intersect(questions,service.remaining)
-    blocked = sort!(collect(setdiff(service.remaining,questions)))
+    endpoint_pending=Set(id for (id,row) in service.pending if row.source==:endpoint && hasproperty(row,:observation))
+    for id in setdiff(endpoint_pending,questions)
+        get!(endpoint_blocked,id,:endpoint_binding_or_models_unavailable)
+    end
+    blocked = sort!(collect(union(setdiff(service.remaining,questions),keys(endpoint_blocked))))
     fresh = isempty(active)
     # Previously blocked questions rejoin a finite round when their producer
     # can supply a public command again. New questions wait for its boundary.
-    resumed = intersect(questions,keys(service.blocked))
+    resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
     ready = fresh ? questions : union(active,resumed)
     merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
     service_index = length(service.receipts)
@@ -1677,7 +1770,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     frontier_task = same_action_ticket(frontier_tickets)
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
-        ready=sort!(collect(ready)),blocked,served,without_comparison=without_source(:effect_comparison),
+        ready=sort!(collect(ready)),blocked,endpoint_blocked,served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 

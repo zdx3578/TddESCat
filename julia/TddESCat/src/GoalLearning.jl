@@ -241,23 +241,51 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
     box,color = goal.condition.box,goal.condition.color
     for item in decision.ranked
         trials = transition_trials(agenda.transitions,obs,item.action,view,context)
-        relevant = filter(trials) do t
-            p = t.expected
-            hasproperty(p,:frame_index) && return false
-            return hasproperty(p,:box) ? p.color == color && p.source != box :
-                any(part->part.box==box,get(p,:ports,()))
+        sources=Set(t.expected.source for t in trials if t.expected.kind==:edge_displacement &&
+            !hasproperty(t.expected,:frame_index) && t.expected.color==color &&
+            t.expected.box==box && t.expected.source!=box)
+        worlds=Dict{Tuple,Vector{NamedTuple}}()
+        for t in trials
+            claim=t.expected
+            hasproperty(claim,:frame_index) && continue
+            if claim.kind==:edge_displacement
+                claim.color==color && claim.source in sources || continue
+            elseif claim.kind==:slot_transfer
+                any(p->p.box==box,claim.ports) || continue
+            else
+                continue
+            end
+            rule=transition_candidate(agenda.transitions,t).rule
+            for port in endpoint_ports(rule,claim)
+                operand=port.operand
+                edge=first(operand)=="edge"
+                edge || operand[3]==box || continue
+                slot=endpoint_slot(t,port)
+                if !isnothing(slot) && !isnothing(slot.evidence) && slot.evidence.status==:withdrawn
+                    continue
+                end
+                role=edge ? (:edge,claim.source,claim.color) : (:slot,box)
+                establishes=edge ? claim.box==box : port.expected==color
+                push!(get!(Vector{NamedTuple},worlds,role),(;trial=t,port,establishes))
+            end
         end
-        function goal_ports(t)
-            ports=endpoint_ports(transition_candidate(agenda.transitions,t).rule,t.expected)
-            return [p for p in ports if
-                first(p.operand)=="edge" && p.operand[3]==box && p.operand[4]==color && p.expected===true ||
-                first(p.operand)=="slot" && p.operand[3]==box && p.expected==color]
+        alternatives=NamedTuple[]
+        relevant=NamedTuple[]
+        for role in sort!(collect(keys(worlds));by=repr)
+            hypotheses=worlds[role]
+            any(p->p.establishes,hypotheses) || continue
+            append!(relevant,hypotheses)
+            all(p->p.establishes,hypotheses) || continue
+            append!(alternatives,filter(p->endpoint_port_qualified(p.trial,p.port),hypotheses))
         end
-        ports=goal_ports.(relevant)
-        tickets=[(;t.key,t.version,t.signature,t.expected,required_ports=[p.operand for p in required]) for (t,required) in zip(relevant,ports)]
-        any(t->!isempty(t.required_ports),tickets) || continue
-        ready=all(!isempty(required) && all(p->endpoint_port_qualified(t,p),required) for (t,required) in zip(relevant,ports))
-        reads=unique([goal.reads;[ref for t in relevant for ref in t.reads]])
+        isempty(relevant) && continue
+        ready=!isempty(alternatives)
+        chosen=ready ? [first(sort!(alternatives;by=p->(p.trial.key,p.trial.version)))] : filter(p->p.establishes,relevant)
+        tickets=map(chosen) do answer
+            t=answer.trial
+            (;t.key,t.version,t.signature,t.expected,required_ports=[answer.port.operand])
+        end
+        reads=unique([goal.reads;[ref for p in (ready ? chosen : relevant) for ref in p.trial.reads]])
         note = Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
             "goal"=>goal_query_record(goal),"event_reads"=>reads,
             "endpoint_queries"=>tickets)

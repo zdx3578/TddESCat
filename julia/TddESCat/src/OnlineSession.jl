@@ -694,7 +694,9 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
                 proof=(;kind=:endpoint,q.query_ref,q.definition_version,q.semantic_digest,
                     q.operand,q.before_ref,q.context,q.phase,q.window,q.domain_ref,action=item.action,
                     consumer=selected.source,question=selected.question)
-                push!(result,hasproperty(q,:slot) ? merge(proof,(slot=q.slot,)) : proof)
+                hasproperty(q,:variable) && (proof=merge(proof,(;q.variable,q.predicted_value)))
+                hasproperty(q,:slot) && (proof=merge(proof,(;q.slot)))
+                push!(result,proof)
             end
             found==required || error("A selected endpoint goal lost a necessary query")
             delete!(needed,(t.key,t.version,t.signature))
@@ -2607,7 +2609,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
-        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context) : NamedTuple[]
+        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service) : NamedTuple[]
         proofs = IdDict{Any,Any}()
         function declared_proofs(proposal)
             get!(proofs,proposal) do
@@ -2696,7 +2698,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             get(policy_note,"operation",nothing)=="regress_public_endpoint"
         if relation_tasks
             relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;
-                context,before_ref=rec.before_ref,required_endpoint)
+                context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
         checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
@@ -2860,6 +2862,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing))
+        if length(contracts)!=length(arbitration.served)
+            served=sort!([c.question for c in contracts])
+            selected.question in served || error("The selected endpoint question lost its required frozen observations")
+            arbitration=merge(arbitration,(;served))
+        end
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -2898,7 +2905,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     without_circuit=arbitration.without_circuit.action)
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
-                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.service_index)
+                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
@@ -2960,7 +2967,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_bytes,rec.before_ref,prediction,arbitration.choice)
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
-        service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,contracts)
+        service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
+            arbitration.endpoint_blocked,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
