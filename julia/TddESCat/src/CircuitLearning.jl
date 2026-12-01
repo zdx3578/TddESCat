@@ -1235,6 +1235,34 @@ function circuit_postdictive_update(active,targets,log_mass)
         structure=compared_log_distributions(prior,after),prediction,projection,unit="nats")
 end
 
+function observed_parameter_update(forecast,direct,matches,log_probability,posterior)
+    isnothing(log_probability) && return nothing
+    source,index = length(matches)==1 ? (forecast,only(matches)) : (direct,1)
+    isnothing(source) && return nothing
+    estimates = get(source,"conditional_parameter_updates",nothing)
+    isnothing(estimates) && return nothing
+    value = estimates[index]
+    isnothing(value) && return nothing
+    estimate = value["kl"]
+    expected = value["expected_log_probability"]
+    isapprox(estimate,max(0.0,log_probability-expected);atol=2e-5,rtol=1e-6) ||
+        error("Parameter update changed the original conditioned likelihood")
+    return (;posterior,expected_log_probability=expected,kl=estimate,draws=value["draws"],mcse_nats=value["mcse_nats"],
+        diagnostic_status=value["diagnostic_status"])
+end
+
+function circuit_bayesian_update(active,predictive)
+    isnothing(predictive) && return nothing
+    structure = predictive.structure.kl
+    scope = "structure_and_parameters_before_to_after_conditioning"
+    isnothing(structure) && return (;scope,status="support_excluded",kl=nothing,structure,parameter=nothing,unit="nats")
+    any(isnothing(o.parameter_update) for (_,o) in active) && return nothing
+    parameter = sum(m["weight"]*o.parameter_update.kl for (m,o) in active)
+    status = any(o.parameter_update.diagnostic_status=="unqualified" for (_,o) in active) ?
+        "finite_draw_comparison" : "finite_posterior_estimate"
+    return (;scope,status,kl=structure+parameter,structure,parameter,unit="nats")
+end
+
 function circuit_weight(log_weight)
     isnothing(log_weight) && return (;log_weight,weight=0.0,weight_status="excluded")
     probability=exp(log_weight)
@@ -1493,7 +1521,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
                 end
             end
         end
-        push!(outcomes,(id=m["id"],status,log_probability=logp,reason=get(f,"reason",nothing),direct))
+        parameter_update = observed_parameter_update(f,direct,matches,logp,get(m,"posterior_ref",nothing))
+        push!(outcomes,(id=m["id"],status,log_probability=logp,reason=get(f,"reason",nothing),direct,parameter_update))
     end
     active=[(m,o) for (m,o) in zip(p["members"],outcomes) if isnothing(m["weight"]) || m["weight"]>0]
     closed=!isempty(active) && all(pair->!isnothing(first(pair)["weight"]) && last(pair).status in ("scored","structural_conflict"),active)
@@ -1517,11 +1546,12 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             error("Finer event mass changed the original frozen event score")
         end
     end
-    row=(;format="circuit-feedback/v4",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
+    postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing
+    row=(;format="circuit-feedback/v5",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
         forecast_statistics=get(p,"statistics",nothing),
-        postdictive_update=closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing,
+        postdictive_update,bayesian_update=circuit_bayesian_update(active,postdictive_update),
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
@@ -2232,7 +2262,8 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         for (id,saved) in memory.history.protocols) || error("Saved history protocol lost its remaining actions")
     for (event,ref) in pairs(response_field(refs,:evaluation_refs,Dict()))
         recovered = circuit_blob(store,ref)
-        recovered["format"] in ("circuit-feedback/v3","circuit-feedback/v4") && recovered["event"]==event && event in observed ||
+        recovered["format"] in ("circuit-feedback/v3","circuit-feedback/v4","circuit-feedback/v5") &&
+            recovered["event"]==event && event in observed ||
             error("Circuit evaluation lost its confirmed intervention")
         decision = read_json(store_path(store,"decisions",recovered["command"]*".json"))
         frozen = get(decision,"circuit_prediction",nothing)

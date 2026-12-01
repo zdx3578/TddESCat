@@ -30,6 +30,24 @@ class JointReceiptPosterior(unittest.TestCase):
                         "schema_sha256":"a"*64,"threads":1,"policy":self.policy}
         torch.set_num_threads(1)
 
+    def test_parameter_update_reuses_the_same_weighted_log_likelihood(self):
+        likelihood=np.tile(np.array([[-1000.0,-math.inf],[-1001.0,-math.inf]]),(16,1))
+        weights=np.tile([0.25,0.75],16)/16
+        weight_logs=np.log(weights)
+        mass=np.logaddexp.reduce(likelihood+weight_logs[:,None],axis=0)
+        update,impossible=posterior.conditional_parameter_updates(likelihood,mass,weight_logs,(4,8,2),self.policy)
+        self.assertIsNotNone(update)
+        self.assertAlmostEqual(update["expected_log_probability"],-1000.75)
+        self.assertAlmostEqual(update["kl"],math.log(0.25+0.75*math.exp(-1))+0.75)
+        self.assertEqual(update["draws"],32)
+        self.assertGreaterEqual(update["mcse_nats"],0)
+        self.assertEqual(update["diagnostic_status"],"qualified")
+        self.assertIsNone(impossible)
+        low_ess=posterior.conditional_parameter_updates(
+            likelihood,mass,weight_logs,(4,8,2),{**self.policy,"min_ess":33})[0]
+        self.assertEqual(low_ess["diagnostic_status"],"unqualified")
+        self.assertEqual(low_ess["kl"],update["kl"])
+
     def test_training_masks_and_subset_share_one_target(self):
         target = posterior.CircuitTarget(self.artifact,self.samples,self.contract,self.policy["prior_scale"])
         self.assertEqual(target.sample_events,[r["event"] for r in self.samples])

@@ -7,6 +7,7 @@ import json
 import math
 from pathlib import Path
 import re
+import statistics
 import struct
 import subprocess
 import tempfile
@@ -277,7 +278,38 @@ def admitted(node, assignment):
     raise ValueError("Unrecognized circuit expression")
 
 
-def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None):
+def scalar_chain_error(samples, policy):
+    size=len(samples[0])//2
+    if size<2:
+        return None,"unqualified"
+    halves=[half for row in samples for half in (row[:size],row[-size:])]
+    means=[statistics.mean(row) for row in halves]
+    residuals=[[x-m for x in row] for row,m in zip(halves,means,strict=True)]
+    within=statistics.mean(statistics.variance(row) for row in halves)
+    between=size*statistics.variance(means)
+    if not within and between:
+        return None,"unqualified"
+    pooled=((size-1)*within+between)/size
+    ratio=max(1.,math.sqrt(pooled/within)) if within else 1.
+    autocorrelation=[1.]
+    for lag in range(1,size):
+        lag_covariance=math.fsum(a*b for row in residuals for a,b in zip(row,row[lag:]))/(size*len(halves))
+        autocorrelation.append(1-(within-lag_covariance)/pooled if pooled else 0.)
+    positive=0.
+    last=math.inf
+    for a,b in zip(autocorrelation[::2],autocorrelation[1::2]):
+        last=min(last,a+b)
+        if last<=0:
+            break
+        positive+=last
+    ess=len(halves)*size/max(1.,2*positive-1)
+    error=math.sqrt(pooled/ess)
+    status="qualified" if ratio<=policy["max_rhat"] and ess>=policy["min_ess"] else "unqualified"
+    return error,status
+
+
+def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
+               event_cells=None):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -343,8 +375,27 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
                    if classes[outcome[position]] == k] for k in range(max(classes) + 1)]
         projected = ([math.exp(log_sum(logs[i] for i in f)) for f in fibres],
             information(weights, [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]))
-    return ([math.exp(v) for v in logs],information(weights,[[math.exp(v) for v in row] for row in log_means]),
+    result=([math.exp(v) for v in logs],information(weights,[[math.exp(v) for v in row] for row in log_means]),
             norm-math.log(len(weights)),logs,supported,projected)
+    if event_cells is None:
+        return result
+    event_logs=[log_sum(draw[i] for i in event_cells) for draw in log_means]
+    if not all(math.isfinite(v) for v in event_logs):
+        return (*result,None)
+    expected=math.fsum(w*l for w,l in zip(weights,event_logs,strict=True))
+    integrated=log_sum(logs[i] for i in event_cells)
+    if draws[0] is None:
+        return (*result,(expected,0.,0,0.,"exact"))
+    influence=[len(draws)*(math.exp(l+z-norm-integrated)-w*(1+l-expected))
+               for w,l,z in zip(weights,event_logs,log_weights,strict=True)]
+    samples=[]
+    offset=0
+    for c in chain["chains"]:
+        length=len(c["draws"])
+        samples.append(influence[offset:offset+length])
+        offset+=length
+    error,status=scalar_chain_error(samples,chain["policy"])
+    return (*result,(expected,max(0.0,integrated-expected),len(draws),error,status))
 
 
 def checked_quotient_information(prediction, loss, weights, projections):
@@ -547,6 +598,54 @@ def checked_postdictive_update(prediction, actual, member_logs, record):
     return True
 
 
+def checked_parameter_update(member, outcome, matching, store_model, chain, evidence, targets, random, cache, key):
+    record = outcome["parameter_update"]
+    metrics = member["forecast"] if len(matching) == 1 else outcome.get("direct")
+    source = (metrics or {}).get("conditional_parameter_updates")
+    index = matching[0] if len(matching) == 1 else 0
+    expected = None if source is None or source[index] is None else {**source[index], "posterior": member["posterior_ref"]}
+    insist(expected == record, "Conditional parameter update changed its original posterior or observed event")
+    if record is None:
+        return
+    identifier=("parameter_update",key,tuple(matching))
+    if identifier not in cache:
+        cache[identifier]=enumerated(store_model["artifact"],chain,evidence,targets,random,event_cells=matching)[6]
+    measured=cache[identifier]
+    insist(measured is not None,"An impossible event received a finite parameter update")
+    mean, kl, draws, error, diagnostic=measured
+    checked_error = record["mcse_nats"] is None if error is None else close(error,record["mcse_nats"])
+    insist(close(mean,record["expected_log_probability"]) and close(kl,record["kl"])
+           and draws==record["draws"] and diagnostic==record["diagnostic_status"] and checked_error,
+           "Parameter update differs from log expectations on the original draws")
+
+
+def checked_mixed_bayesian_update(prediction, feedback):
+    predictive=feedback["postdictive_update"]
+    reported=feedback["bayesian_update"]
+    if predictive is None:
+        insist(reported is None, "An unqualified design received a Bayesian comparison")
+        return False
+    structure=predictive["structure"]
+    scope="structure_and_parameters_before_to_after_conditioning"
+    if structure["status"]=="support_excluded":
+        insist(reported==dict(scope=scope,status="support_excluded",kl=None,structure=None,parameter=None,unit="nats"),
+               "A structurally impossible update was reported as finite")
+        return True
+    measures=[(m["weight"],o["parameter_update"]) for m,o in zip(prediction["members"],feedback["members"],strict=True)
+              if m["weight_status"]=="supported" and m["weight"]>0]
+    if any(value is None for _,value in measures):
+        insist(reported is None, "A joint Bayesian comparison discarded unknown parameter mass")
+        return False
+    parameter=math.fsum(w*value["kl"] for w,value in measures)
+    status=("finite_draw_comparison" if any(v["diagnostic_status"]=="unqualified" for _,v in measures)
+            else "finite_posterior_estimate")
+    insist(reported and reported["scope"]==scope and reported["unit"]=="nats"
+           and reported["status"]==status and close(reported["structure"],structure["kl"])
+           and close(reported["parameter"],parameter) and close(reported["kl"],structure["kl"]+parameter),
+           "Joint Bayesian divergence does not follow the original structure and parameter weights")
+    return True
+
+
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     event, _ = ledger[eid]
     insist(p["digest"] == digest({k:v for k,v in p.items() if k!="digest"}) and
@@ -586,6 +685,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                "Forecast quotient does not represent the original public outcome classes")
         quotient=(response,(0,0,1,1))
     structures={s["identity"]:s["tree"] for s in job["structures"]}
+    parameter_update = feedback["format"] == "circuit-feedback/v5"
     if "construction_conflicts" in p:
         removed=set(p["construction_conflicts"])
         remaining=[m["id"] for m in p["members"]]
@@ -599,6 +699,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                    and proof.get("reason")=="outside_declared_structural_support",
                    "Declared construction conflict lacks matching observed impossibilities")
     for member, outcome in zip(p["members"],feedback["members"],strict=True):
+        if parameter_update and outcome["status"] != "scored":
+            insist(outcome["parameter_update"] is None, "An unresolved member received a conditional parameter update")
         m = report["members"].get(member["id"],{})
         if m.get("status","unfinished")=="unfinished":
             insist(member["id"]==outcome["id"] and member["id"] in structures
@@ -679,6 +781,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         probability = log_sum(base[3][i] for i in matching)
         if outcome["status"]=="scored":
             insist(math.isfinite(probability) and close(probability,outcome["log_probability"]), "Public held-out likelihood differs")
+            if parameter_update:
+                checked_parameter_update(member,outcome,matching,stored,post,evidence,targets,p["random"],cache,key)
         elif outcome["status"]=="structural_conflict":
             insist(not any(base[4][i] for i in matching) and probability==-math.inf,
                    "Numerical zero was promoted to a structural conflict")
@@ -772,12 +876,13 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
         p["targets"], actual, p["members"], enumerated_members, refinement)
-    updated = feedback["format"] == "circuit-feedback/v4" and checked_postdictive_update(
+    updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5") and checked_postdictive_update(
         p, actual, enumerated_members, feedback["postdictive_update"])
+    bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
-            "postdictive_update_verified":updated,
+            "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 

@@ -438,6 +438,27 @@ def projected_parameter_information(array, dimensions, projections, axes, weight
     return records
 
 
+def conditional_parameter_updates(logs, mass, log_weights, shape, policy):
+    """Compute the one-receipt parameter KL on the same finite draw measure."""
+    rows = np.asarray(logs)
+    weights = np.exp(log_weights)
+    estimates = [None] * rows.shape[1]
+    for i in np.flatnonzero(np.isfinite(rows).all(axis=0)):
+        likelihood = rows[:, i]
+        expected = float(weights @ likelihood)
+        change = float(mass[i] - expected)
+        if not math.isfinite(change) or change < -1e-8:
+            continue
+        # Both expectations use the same draw and covariate weight.
+        updated = np.exp(log_weights + likelihood - mass[i])
+        influence = len(weights)*(updated-weights-weights*(likelihood-expected))
+        diagnostic = chain_diagnostics(influence.reshape((*shape[:2],1)))
+        estimates[i] = {"expected_log_probability":expected, "kl":max(0.0,change), "draws":len(weights),
+                        "mcse_nats":None if diagnostic is None else diagnostic["max_mcse"],
+                        "diagnostic_status":"qualified" if qualified(diagnostic, policy, probabilities=False) else "unqualified"}
+    return estimates
+
+
 def query(payload):
     posterior = payload["posterior"]
     contract = payload["contract"]
@@ -484,6 +505,9 @@ def query(payload):
                     forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
                 else:
                     forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=log_evidence)
+                    forecast["conditional_parameter_updates"] = [
+                        {"expected_log_probability":value,"kl":0.0,"draws":0,"mcse_nats":0.0,"diagnostic_status":"exact"}
+                        if value is not None else None for value in forecast["log_probabilities"]]
                     if projections:
                         array=np.asarray(forecast["probabilities"]).reshape(1,1,-1)
                         forecast["projections"]=projected_parameter_information(
@@ -519,7 +543,8 @@ def query(payload):
         # parameter weights. Fixed design inputs already present in the
         # conditional training likelihood are not counted a second time.
         lognormal=float(np.logaddexp.reduce(evidence_mass))
-        weights=np.exp(np.asarray(evidence_mass)-lognormal)
+        log_weights=np.asarray(evidence_mass)-lognormal
+        weights=np.exp(log_weights)
         a=np.asarray(chains)
         array=a.reshape(-1,len(logrows[0]))
         logs=np.logaddexp.reduce(np.asarray(logrows)+np.asarray(evidence_mass)[:,None],axis=0)-lognormal
@@ -535,6 +560,8 @@ def query(payload):
                   "log_probabilities":[v if math.isfinite(v) else None for v in logs],
                   "structural_support":forecast["structural_support"],"log_evidence":lognormal-math.log(len(weights)),
                   "posterior":posterior["target"],"diagnostics":diagnostics}
+        result["conditional_parameter_updates"] = conditional_parameter_updates(
+            logrows, logs, log_weights, a.shape, posterior["policy"])
         if observed is None:
             safe=np.where(array>0,array,1)
             information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))

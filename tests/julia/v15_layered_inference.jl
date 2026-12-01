@@ -98,6 +98,23 @@ end
     @test isnothing(Layered.circuit_postdictive_update(missing,targets,log(0.3)))
 end
 
+@testset "Receipt parameter divergence retains member qualification" begin
+    expected=-1.0
+    update=Dict("expected_log_probability"=>expected,"kl"=>0.3,"draws"=>64,"mcse_nats"=>0.02,"diagnostic_status"=>"qualified")
+    forecast=Dict("conditional_parameter_updates"=>[nothing,update])
+    parameter=Layered.observed_parameter_update(forecast,nothing,[2],-0.7,"posterior")
+    @test parameter.kl≈0.3 && parameter.posterior=="posterior" && parameter.draws==64
+    @test isnothing(Layered.observed_parameter_update(forecast,nothing,[1,2],-0.7,"posterior"))
+    @test_throws ErrorException Layered.observed_parameter_update(forecast,nothing,[2],-0.9,"posterior")
+    active=[(Dict("weight"=>0.5),(;parameter_update=parameter)),
+        (Dict("weight"=>0.5),(;parameter_update=merge(parameter,(kl=0.1,))))]
+    @test Layered.circuit_bayesian_update(active,(structure=(kl=0.2,),)).kl≈0.4
+    empirical=[(Dict("weight"=>1.0),(parameter_update=merge(parameter,(diagnostic_status="unqualified",)),))]
+    @test Layered.circuit_bayesian_update(empirical,(structure=(kl=0.2,),)).status=="finite_draw_comparison"
+    @test isnothing(Layered.circuit_bayesian_update([(Dict("weight"=>1.0),(parameter_update=nothing,))],(structure=(kl=0.2,),)))
+    @test Layered.circuit_bayesian_update(active,(structure=(kl=nothing,),)).status=="support_excluded"
+end
+
 @testset "Independent response disagreements retain the actual falsified models" begin
     event=Dict("event_id"=>"result","before_ref"=>"prefix","action"=>Dict("id"=>1),"command_ref"=>"command")
     design=(;before_ref="prefix",action=event["action"],command="command")
