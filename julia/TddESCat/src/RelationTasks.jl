@@ -1875,31 +1875,52 @@ end
 
 function changed_context_probes(agenda,obs,scene)
     offers = NamedTuple[]
-    agenda.previous == 0 && return offers
+    (agenda.previous == 0 || 6 ∉ obs.available_actions) && return offers
     latest = agenda.samples[agenda.previous]
-    latest.context == latest.next_context && return offers
+    context,level = latest.next_context,obs.levels_completed
+    candidates = NamedTuple[]
     for candidate in scene
         action = click_action(candidate.point)
         key = action_key(action)
-        haskey(agenda.visits,(latest.next_context,key)) && continue
-        original = get(agenda.visits,(latest.context,key),Int[])
-        isempty(original) && continue
-        earlier = agenda.samples[last(original)]
-        earlier.unchanged || continue
-        isnothing(earlier.binding) && continue
-        appearance = click_profile(candidate.support,candidate.point)
-        earlier.binding.appearance == appearance || continue
-        comparisons = get(agenda.context_comparisons,(obs.levels_completed,key,appearance),nothing)
+        haskey(agenda.visits,(context,key)) && continue
+        push!(candidates,(;action,key,candidate))
+    end
+    isempty(candidates) && return offers
+    waiting = Dict(c.key=>c.candidate for c in candidates)
+    appearances = Dict{PublicActionKey,String}()
+    references = Dict{PublicActionKey,Int}()
+    # A confirmed read remains available when later actions keep the current
+    # context. Use the most recent comparable visit for each unmeasured binding.
+    for index in reverse(eachindex(agenda.samples))
+        row = agenda.samples[index]
+        row.level==level && row.context!=context && row.unchanged && !isnothing(row.binding) || continue
+        key = action_key(row.effects.action)
+        candidate = get(waiting,key,nothing)
+        isnothing(candidate) && continue
+        last(agenda.visits[(row.context,key)])==index || continue
+        appearance = get!(()->click_profile(candidate.support,candidate.point),appearances,key)
+        appearance==row.binding.appearance || continue
+        references[key] = index
+        delete!(waiting,key)
+        isempty(waiting) && break
+    end
+    for c in candidates
+        index = get(references,c.key,0)
+        index==0 && continue
+        sample = agenda.samples[index]
+        appearance = appearances[c.key]
+        comparisons = get(agenda.context_comparisons,(level,c.key,appearance),nothing)
         count = isnothing(comparisons) ? 0 : length(comparisons)
-        reads = unique([relation_refs(earlier);relation_refs(latest)])
+        reads = unique([relation_refs(sample);relation_refs(latest)])
         count > 0 && union!(reads,(relation_ref(agenda.samples[last(comparisons)]),))
-        obligation = (;reads,prior=relation_ref(earlier),previous_context=latest.context,context=latest.next_context,
+        obligation = (;reads,prior=relation_ref(sample),previous_context=sample.context,context,
             appearance,prior_confirmed_tests=count)
-        push!(offers,(;action,probe=:representative,candidate,goal=nothing,fallback=nothing,
+        push!(offers,(;c.action,probe=:representative,c.candidate,goal=nothing,fallback=nothing,
             changed_context=obligation,reason="distinguish_changed_object_context"))
     end
     return sort!(offers;by=p->p.changed_context.prior_confirmed_tests,alg=Base.Sort.MergeSort)
 end
+
 changed_context_probe(args...) = first_offer(changed_context_probes(args...))
 
 """Offer an experiment for a concrete effect whose current scope still needs a comparison."""
