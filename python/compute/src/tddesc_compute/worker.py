@@ -73,7 +73,7 @@ PAYLOAD_FIELDS = {
     "solve": ({"variables", "assertions"}, set()),
     "synthesize_guard": ({"features", "samples"}, set()),
     "learn_history": ({"episodes"}, {"counterexamples", "prospective_tests"}),
-    "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence","contract","schema_sha256","outcome_evidence"}),
+    "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence","contract","schema_sha256","outcome_evidence","projections"}),
     "sample_circuit": ({"artifact", "samples", "contract", "schema_sha256", "policy", "threads"}, {"resume"}),
     "train_circuit": ({"dimensions", "units", "steps", "samples"}, {"seed", "resume", "structure", "policy", "schema_sha256"}),
 }
@@ -124,7 +124,7 @@ def dispatch(operation, payload):
     if operation == "sample_circuit" or (operation == "query_circuit" and "posterior" in payload):
         from . import posterior
         return posterior.sample(payload) if operation == "sample_circuit" else posterior.query(payload)
-    if operation == "query_circuit" and any(k in payload for k in ("contract","schema_sha256")):
+    if operation == "query_circuit" and any(k in payload for k in ("contract","schema_sha256","projections")):
         raise ValueError("A joint receipt phase contract requires an identified posterior")
     if operation in ("train_circuit", "query_circuit"):
         from . import circuit_adapter

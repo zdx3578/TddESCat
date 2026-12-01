@@ -852,6 +852,126 @@ function model_information(prior,predictions)
         for j in eachindex(p) if w>0 && p[j]>0;init=0.0))
 end
 
+function project_output(probabilities,sizes,positions)
+    projected = zeros(Float64,prod(sizes[positions];init=1))
+    for (i,mass) in enumerate(probabilities)
+        offset = 0
+        stride = 1
+        at = i-1
+        for j in reverse(eachindex(sizes))
+            at,index = divrem(at,sizes[j])
+            j in positions || continue
+            offset += stride*index
+            stride *= sizes[j]
+        end
+        projected[offset+1] += mass
+    end
+    return projected
+end
+
+function output_information_loss(weights,forecasts,targets,projection;structure,parameter)
+    isnothing(structure) && return nothing
+    sizes = [length(t["domain"]) for t in targets]
+    coarse = [project_output(f["probabilities"],sizes,projection) for f in forecasts]
+    kept = model_information(weights,coarse)
+    dropped = structure-kept
+    dropped >= -1e-8 || error("Projection increased frozen structural information")
+    rows = [findfirst(r->r["positions"]==projection.-1,get(f,"projections",())) for f in forecasts]
+    kept_parameter = if all(!isnothing,rows)
+        qualified = [f["projections"][i] for (f,i) in zip(forecasts,rows)]
+        if all(r->r["status"]=="supported",qualified)
+            sum(w*r["parameter_information"] for (w,r) in zip(weights,qualified))
+        end
+    end
+    lost_parameter = isnothing(kept_parameter) ? nothing : parameter-kept_parameter
+    isnothing(lost_parameter) || lost_parameter >= -1e-8 || error("Projection increased frozen parameter information")
+    structure_lost=max(0.0,dropped)
+    parameter_lost=isnothing(lost_parameter) ? nothing : max(0.0,lost_parameter)
+    joint_lost=isnothing(parameter_lost) ? nothing : structure_lost+parameter_lost
+    return (;positions=projection,domain=sizes,structure_retained=kept,structure_lost,parameter_retained=kept_parameter,
+        parameter_lost,joint_lost,unit="nats",
+        target="structure_and_finite_posterior_draws")
+end
+
+function frozen_forecast_statistics(weights,forecasts,reference)
+    width=length(reference)
+    isnothing(normalized_probability_total(reference)) && return (;status="reference_unqualified")
+    if any(w>0 && any(f["structural_support"][j] && isnothing(f["log_probabilities"][j])
+            for j in 1:width) for (w,f) in zip(weights,forecasts))
+        return (;status="model_support_unresolved")
+    end
+    logs=map(1:width) do j
+        terms=Float64[log(w)+f["log_probabilities"][j] for (w,f) in zip(weights,forecasts)
+            if w>0 && f["structural_support"][j] && !isnothing(f["log_probabilities"][j])]
+        circuit_logsumexp(terms)
+    end
+    observed=findall(!isnothing,logs)
+    entropy=-sum(exp(logs[j])*logs[j] for j in observed;init=0.0)
+    outside=filter(j->iszero(reference[j]),observed)
+    isempty(outside) || return (;status="reference_support_excluded",entropy,cross_entropy=nothing,
+        kl=nothing,infinite=true,outside,unit="nats")
+    cross=-sum(exp(logs[j])*log(reference[j]) for j in observed;init=0.0)
+    cross-entropy>=-1e-8 || error("Frozen forecast and reference use different outcome carriers")
+    return (;status="comparable_finite_estimates",entropy,cross_entropy=cross,kl=max(0.0,cross-entropy),unit="nats")
+end
+
+"""Use one common refinement of the frozen outcome space for every observed layer."""
+function nested_circuit_mass(members,targets,actual)
+    logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
+    sizes = [length(t["domain"]) for t in targets]
+    positions = sort!([i for i in eachindex(actual) if !isnothing(actual[i])];
+        by=i->(targets[i]["kind"]!="response",i))
+    isempty(positions) && return nothing
+    observed = Dict(i=>findfirst(==(actual[i]),targets[i]["domain"]) for i in positions)
+    any(isnothing,values(observed)) && return (;status="outside_frozen_output_domain",layers=[])
+    cells = [collect(1:prod(sizes))]
+    for i in positions
+        stride = prod(sizes[i+1:end];init=1)
+        push!(cells,filter(k->mod(div(k-1,stride),sizes[i])+1==observed[i],last(cells)))
+    end
+    active = [m for m in members if m["weight_status"]!="excluded"]
+    weights = [m["weight"] for m in active]
+    identities = [m["id"] for m in active]
+    if any(isnothing,weights) || isempty(weights) || isnothing(normalized_probability_total(weights))
+        return (;status="unresolved_design_weights",positions,unresolved_members=identities,layers=[])
+    end
+    known = Vector{Vector{Float64}}()
+    unresolved = NamedTuple[]
+    for (m,w) in zip(active,weights)
+        w>0 || continue
+        f = m["forecast"]
+        if f["status"]!="supported" || any(i->f["structural_support"][i] &&
+                isnothing(f["log_probabilities"][i]),first(cells))
+            push!(unresolved,(;id=m["id"],weight=w))
+            continue
+        end
+        weight = get(m,"log_weight",log(w))
+        push!(known,[weight+logsum([Float64(f["log_probabilities"][i]) for i in group
+            if f["structural_support"][i]]) for group in cells])
+    end
+    logs = [logsum([row[i] for row in known]) for i in eachindex(cells)]
+    log_debt = logsum([log(m.weight) for m in unresolved])
+    layers = NamedTuple[]
+    for (i,position) in enumerate(positions)
+        parent,child = logs[i],logs[i+1]
+        # Missing members contribute the same nonnegative variables to both
+        # bounds, with each child contribution bounded by its own parent.
+        parent_upper = logsum([parent,log_debt])
+        child_upper = logsum([child,log_debt])
+        interval = isfinite(parent_upper) ?
+            (min(1.0,exp(child-parent_upper)),min(1.0,exp(child_upper-parent_upper))) : nothing
+        loss = isempty(unresolved) && isfinite(parent) && isfinite(child) ? max(0.0,parent-child) : nothing
+        status = !isempty(unresolved) ? "bounded_member_mass" : !isfinite(parent) ? "zero_parent" :
+            !isfinite(child) ? "structural_zero" : iszero(exp(child)) ? "numeric_underflow" : "estimate"
+        push!(layers,(;positions=positions[1:i],position,cardinality=length(cells[i+1]),status,
+            mass=(min(1.0,exp(child)),min(1.0,exp(child_upper))),conditional=interval,
+            parent_log_mass=isfinite(parent) ? parent : nothing,known_log_mass=isfinite(child) ? child : nothing,
+            conditional_surprise=loss))
+    end
+    return (;status=isempty(unresolved) ? "finite_posterior_estimate" : "bounds_on_frozen_member_estimates",
+        unresolved_members=unresolved,layers)
+end
+
 function circuit_design_input(memory,agenda,context,item,groups,declarations)
     action = item.action
     id,x,y = action_key(action)
@@ -944,6 +1064,9 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     job = ensemble.job
     worker.pin==job["worker_pin"] && worker.config_digest==job["config_digest"] || error("Inference worker identity changed")
     targets = Int.(job["targets"])
+    target_definitions = job["schema"][targets]
+    projection = findall(v->v["kind"]=="response",target_definitions)
+    projections = length(projection)<length(targets) ? [projection.-1] : Vector{Int}[]
     inputs = [circuit_design_input(memory,agenda,context,item,decision.groups,declarations) for item in decision.ranked]
     rows = unique([(Tuple(inpt.conditions),Tuple(inpt.random)) for inpt in inputs if isempty(inpt.outside)])
     # Cache only the mathematical conditional. Weights, provenance, and the live
@@ -953,7 +1076,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         fresh = [r for r in rows if !haskey(memory.design_cache,(ensemble.read_scope,m.id,r))]
         isempty(fresh) && continue
         evidence = [Any[r...;fill(nothing,length(job["schema"])-length(r))] for (r,_) in fresh]
-        payload = (;artifact=m.model["artifact"],evidence,target=targets.-1,random_evidence=[collect(last(r)) for r in fresh],
+        payload = (;artifact=m.model["artifact"],evidence,target=targets.-1,random_evidence=[collect(last(r)) for r in fresh],projections,
             m.posterior,contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
         answer = compute_request!(worker,ensemble.read_scope,"query_circuit",payload;evidence_cutoff=before_ref)
         values = compute_has_value(answer) ? answer.value["rows"] :
@@ -1014,6 +1137,11 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             sum(w*m.forecast["parameter_information"] for (w,m) in zip(relative,available))
         subtotal=isnothing(parameter_information) ? nothing : info+parameter_information
         total=isempty(unresolved) ? subtotal : nothing
+        output_loss=isnothing(total) || isempty(projections) ? nothing :
+            output_information_loss(relative,[m.forecast for m in available],target_definitions,projection;
+                structure=info,parameter=parameter_information)
+        statistics=isnothing(total) ? nothing :
+            frozen_forecast_statistics(relative,[m.forecast for m in available],job["baseline"])
         metric="structure_and_parameter_information"
         qualification=isnothing(info) ? "unresolved" : isempty(unresolved) ? "model_domain_estimate" : "supported_subset_with_unresolved_members"
         weight_version=response_digest((;generation=ensemble.read_scope,weights=[(m.id,m.log_weight,m.weight_status) for m in members],basis.prior_events))
@@ -1030,10 +1158,10 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             input_definitions=[(v.kind,v.id) for v in memory.schema if v.phase=="before"]))
         results[key] = (;inpt...,question_scope,calibration,before_ref,scope=ensemble.read_scope,stratum,weight_version,comparison_domain,weight_events=basis.prior_events,
             model_ref=memory.circuit_ref,construction_cutoff=job["snapshot"],schema_digest=job["schema_digest"],
-            posterior_contract=job["posterior_contract"],targets=job["schema"][targets],baseline=job["baseline"],
+            posterior_contract=job["posterior_contract"],targets=target_definitions,baseline=job["baseline"],
             members,construction_conflicts=ensemble.conflicts,structure_information=info,parameter_information,
             subset_model_information=subtotal,declared_model_information=total,covered_members,covered_weight,uncovered_weight,
-            unresolved,value=total,metric,qualification,unit="nats",
+            unresolved,value=total,metric,qualification,unit="nats",output_loss,statistics,
             target="declared-structure-ensemble",parameter="qualified-joint-receipt-HMC",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
@@ -1190,9 +1318,18 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             baseline_brier=sum((v-(k==correct))^2 for (k,v) in enumerate(p["baseline"])),
             confidence=maximum(full),correct=argmax(full)==correct)
     end
+    layered_mass = nested_circuit_mass(p["members"],p["targets"],actual)
+    if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"
+        checked = last(layered_mass.layers).known_log_mass
+        if !((isnothing(checked) && isnothing(mixture)) ||
+                (!isnothing(checked) && !isnothing(mixture) && isapprox(checked,mixture;atol=2e-5,rtol=1e-6)))
+            error("Finer event mass changed the original frozen event score")
+        end
+    end
     row=(;format="circuit-feedback/v3",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
-        actual,members=outcomes,log_probability=mixture,mass_status,accuracy,
+        actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
+        forecast_statistics=get(p,"statistics",nothing),
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
@@ -1200,8 +1337,11 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     memory.evaluations[id] = parse_json(JSON.json(row))
     memory.evaluation_refs[id] = ref
     if row.structure_growth
+        first_conflict=isnothing(layered_mass) ? nothing :
+            findfirst(layer->layer.status=="structural_zero",layered_mass.layers)
+        scope=isnothing(first_conflict) ? p["targets"] : p["targets"][layered_mass.layers[first_conflict].positions]
         atomic_json(store_path(store,"learning","circuit-obligations",id*".json"),(;event=id,source=ref,
-            scope=p["scope"],stratum=p["stratum"],action=p["action"],targets=p["targets"],
+            scope=p["scope"],stratum=p["stratum"],action=p["action"],targets=p["targets"],conflict_projection=scope,
             reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate"))
     end
     return memory.evaluations[id]
@@ -1221,6 +1361,7 @@ function circuit_information_proposals(decision,scores,scope;designs=Dict())
             design.schema_digest,design.targets,design.parameter,design.metric,design.parameter_information,design.structure_information,
             design.declared_model_information,design.unresolved,design.covered_members,design.covered_weight,
             design.uncovered_weight,design.intervention_control,design.comparison_domain,
+            output_loss=get(design,:output_loss,nothing),
             design.question_scope,comparison_scope=design.comparison_domain)
         reads=isnothing(design) ? String[] : unique([design.before_ref;design.reads;design.weight_events])
         push!(offers,(;row.action,intent=:test_circuit_structure,tests=NamedTuple[],reads,information=info,

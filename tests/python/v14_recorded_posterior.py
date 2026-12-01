@@ -137,7 +137,8 @@ def audit(archive, destination, slices):
         for random in ([],[0]):
             query={"artifact":model["artifact"],"target":targets,"evidence":[evidence],"random_evidence":[random],
                    "posterior":saved,"contract":contract,"schema_sha256":job["schema_digest"]}
-            reply,_=native_request("query_circuit",query,job["snapshot"],config)
+            projections=[[],[0]]
+            reply,_=native_request("query_circuit",{**query,"projections":projections},job["snapshot"],config)
             assert reply["execution_status"]=="completed"
             q=reply["value"]["rows"][0]
             if q["status"]!="supported":
@@ -162,6 +163,22 @@ def audit(archive, destination, slices):
             info=sum(w*sum(v*math.log(v/m) for v,m in zip(p,mean,strict=True) if v>0) for w,p in stats)/denom
             assert max(abs(x-y) for x,y in zip(mean,q["probabilities"],strict=True))<1e-10
             assert abs(info-q["parameter_information"])<1e-10
+            cells=list(itertools.product(*(range(target.model.dimensions[i]) for i in targets)))
+            for projection,row in zip(projections,q["projections"],strict=True):
+                assert row["positions"]==projection
+                if row["status"]!="supported":
+                    continue
+                fibres={}
+                for index,cell in enumerate(cells):
+                    fibres.setdefault(tuple(cell[i] for i in projection),[]).append(index)
+                expected=0.0
+                for indices in fibres.values():
+                    m=sum(mean[i] for i in indices)
+                    for weight,values in stats:
+                        conditional=sum(values[i] for i in indices)
+                        if conditional>0:
+                            expected+=weight*conditional*math.log(conditional/m)/denom
+                assert abs(expected-row["parameter_information"])<1e-10
             observed = [samples[0]["values"][i] for i in targets]
             if len(observed)>1:
                 observed[-1] = None
@@ -175,7 +192,8 @@ def audit(archive, destination, slices):
                 assert abs(value["event_probability"]-expected)<1e-10
                 assert abs(value["log_evidence"]-q["log_evidence"])<1e-10
             validations.append({"status":q["status"],"random_inputs":random,"information":info,
-                                "diagnostics":q["diagnostics"],"event_mass":value,"observed":observed})
+                                "diagnostics":q["diagnostics"],"event_mass":value,"observed":observed,
+                                "projections":q["projections"]})
     result={"source":readback["source"],"job":readback["job"],"target":saved["target"],"parameters":len(z),
             "max_derivative_error":max(errors),"events":len(samples),"chains":len(saved["chains"]),"completed":[c["completed"] for c in saved["chains"]],
             "status":saved["status"],"diagnostics":saved["parameter_diagnostics"],"validated_queries":validations,

@@ -227,6 +227,34 @@ function frontier_history_probe(search,agenda,obs,context)
     return nothing
 end
 
+function history_conditional_entropy(rows,keys)
+    groups = Dict{Tuple,Int}()
+    outcomes = Dict{Tuple,Int}()
+    for (row,history) in zip(rows,keys)
+        input = (history,action_key(row.effects.action))
+        groups[input] = get(groups,input,0)+1
+        joint = (input,frontier_outcome(row))
+        outcomes[joint] = get(outcomes,joint,0)+1
+    end
+    return sum(n*log(groups[first(joint)]/n) for (joint,n) in outcomes)/length(rows)
+end
+
+function frontier_input_information(agenda,visits,context,old,candidate)
+    rows = agenda.samples[visits]
+    # Read each older observation again on the same empirical intervention
+    # domain. The fine cell contains both the old and the proposed vocabulary.
+    fine = RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)
+    histories(scope) = [relation_history_key(agenda,context,row.preceding;scope) for row in rows]
+    base = history_conditional_entropy(rows,histories(fine))
+    before = history_conditional_entropy(rows,histories(old))-base
+    after = history_conditional_entropy(rows,histories(candidate))-base
+    before>=-1e-10 && after>=-1e-10 || error("History vocabulary changed the input information carrier")
+    return (;context,reads=relation_ref.(rows),actions=unique(action_key(row.effects.action) for row in rows),
+        fine,before_scope=old,after_scope=candidate,before=max(0.0,before),after=max(0.0,after),
+        target="public_successor_context_and_outcome",measure="uniform_over_confirmed_observed_interventions",
+        unit="nats")
+end
+
 function frontier_observe!(search,agenda)
     index = length(agenda.samples)
     row = agenda.samples[index]
@@ -245,6 +273,9 @@ function frontier_observe!(search,agenda)
     usable = findfirst(scope->compatible_frontier_history(search,agenda,context,scope),candidates)
     refined = isnothing(usable) ? extended_frontier_history(search,agenda,context,old) : candidates[usable]
     scope = something(refined,old)
+    information = isnothing(refined) ? nothing : frontier_input_information(agenda,all_visits,context,old,refined)
+    isnothing(information) || information.before>information.after ||
+        error("A witnessed history distinction did not refine the frozen observed outcomes")
     if isnothing(refined)
         push!(search.unresolved,context)
     else
@@ -259,7 +290,7 @@ function frontier_observe!(search,agenda)
         for i in (contrasted,index)]
     matrix = frontier_response_matrix(search,agenda,context)
     return (;context,before_width=old.width,before_receipts=old.receipts,scope.width,scope.receipts,
-        history_reads=histories,response_matrix=matrix,
+        history_reads=histories,response_matrix=matrix,input_information_loss=information,
         evidence=relation_ref.(agenda.samples[[contrasted,index]]),
         status=isnothing(refined) ? "unresolved" : "refined")
 end

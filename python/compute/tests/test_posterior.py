@@ -7,6 +7,7 @@ from pathlib import Path
 import tomllib
 import unittest
 
+import numpy as np
 import torch
 
 from tddesc_compute import posterior, worker
@@ -72,12 +73,31 @@ class JointReceiptPosterior(unittest.TestCase):
             worker.dispatch("query_circuit",{**query,"outcome_evidence":[[0]]})
         subset = worker.dispatch("query_circuit",{**query,"target":[2]})["rows"][0]
         self.assertEqual((subset["posterior"],subset["probabilities"]),(saved["target"],[0,1]))
+        projected = worker.dispatch("query_circuit",{**query,"projections":[[0],[]]})["rows"][0]
+        self.assertEqual(projected["projections"],[
+            {"positions":[0],"parameter_information":0,"status":"supported"},
+            {"positions":[],"parameter_information":0,"status":"supported"}])
+        with self.assertRaisesRegex(ValueError,"positions in the frozen output"):
+            worker.dispatch("query_circuit",{**query,"projections":[[1,0]]})
+        with self.assertRaisesRegex(ValueError,"complete output distribution"):
+            worker.dispatch("query_circuit",{**events,"projections":[[0]]})
         with self.assertRaisesRegex(ValueError,"Receipt variables"):
             worker.dispatch("query_circuit",{**query,"target":[1],"evidence":[[0,None,1]]})
         with self.assertRaisesRegex(ValueError,"receipt variables"):
             worker.dispatch("query_circuit",{**query,"target":[0],"evidence":[]})
         with self.assertRaisesRegex(ValueError,"phase contract"):
             worker.dispatch("query_circuit",{**query,"schema_sha256":"b"*64})
+
+    def test_projection_loses_only_parameter_difference_inside_its_fibres(self):
+        draws=np.asarray([[[0.5,0,0.5,0],[0,0.5,0,0.5]]*32]*2)
+        weights=np.full(128,1/128)
+        projections=[[],[0],[1],[0,1]]
+        axes=posterior.projection_axes(projections,2)
+        policy={**self.policy,"max_rhat":2,"min_ess":1,"max_probability_mcse":1}
+        result=posterior.projected_parameter_information(draws,[2,2],projections,axes,weights,policy)
+        for row,expected in zip(result,[0,0,math.log(2),math.log(2)],strict=True):
+            self.assertEqual(row["status"],"supported")
+            self.assertAlmostEqual(row["parameter_information"],expected)
 
     def test_same_generation_resume_and_target_change(self):
         policy = {**self.policy,"chains":2,"warmup":3,"min_draws":8,"transitions_per_slice":3}

@@ -381,6 +381,42 @@ def sample(payload):
             "parameter_diagnostics":pdiag,"predictive_diagnostics":fdiag}
 
 
+def projection_axes(projections, width):
+    if not isinstance(projections,list):
+        raise ValueError("Output projections must be an ordered list")
+    seen=set()
+    for columns in projections:
+        if (not isinstance(columns,list) or any(type(i) is not int or not 0<=i<width for i in columns)
+                or columns!=sorted(set(columns)) or tuple(columns) in seen):
+            raise ValueError("Projection must identify distinct positions in the frozen output")
+        seen.add(tuple(columns))
+    return [tuple(i for i in range(width) if i not in columns) for columns in projections]
+
+
+def projected_parameter_information(array, dimensions, projections, axes, weights, policy):
+    records=[]
+    shaped=array.reshape(*array.shape[:2],*dimensions)
+    for columns, dropped in zip(projections,axes,strict=True):
+        marginal=shaped.sum(axis=tuple(i+2 for i in dropped)).reshape(*array.shape[:2],-1)
+        row={"positions":columns}
+        if weights is None:
+            records.append({**row,"parameter_information":0.0,"status":"supported"})
+            continue
+        draws=marginal.reshape(len(weights),-1)
+        mean=weights@draws
+        centered=weights[:,None]*len(weights)*(draws-mean)
+        diagnostics=chain_diagnostics(centered.reshape(marginal.shape))
+        if not qualified(diagnostics,policy,probabilities=True):
+            records.append({**row,"parameter_information":None,"status":"unknown",
+                            "reason":"projected_parameter_integral_unqualified"})
+            continue
+        safe=np.where(draws>0,draws,1.0)
+        log_mean=np.log(np.where(mean>0,mean,1.0))
+        information=float(weights@np.sum(draws*(np.log(safe)-log_mean),axis=1))
+        records.append({**row,"parameter_information":max(0.0,information),"status":"supported"})
+    return records
+
+
 def query(payload):
     posterior = payload["posterior"]
     contract = payload["contract"]
@@ -394,9 +430,14 @@ def query(payload):
         raise ValueError("Posterior parameter map changed")
     targets = [payload["target"]] if type(payload["target"]) is int else payload["target"]
     target.check_targets(targets)
+    projections=payload.get("projections",[])
+    axes=projection_axes(projections,len(targets))
+    dimensions=[target.model.dimensions[i] for i in targets]
     rows = payload["evidence"]
     random = payload.get("random_evidence",[[] for _ in rows])
     events = payload.get("outcome_evidence",[None for _ in rows])
+    if projections and any(e is not None for e in events):
+        raise ValueError("Projection information needs a complete output distribution")
     for row, columns in zip(rows,random,strict=True):
         target.check_query(row,columns)
     if posterior["status"] != "qualified":
@@ -422,6 +463,10 @@ def query(payload):
                     forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
                 else:
                     forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=log_evidence)
+                    if projections:
+                        array=np.asarray(forecast["probabilities"]).reshape(1,1,-1)
+                        forecast["projections"]=projected_parameter_information(
+                            array,dimensions,projections,axes,None,posterior["policy"])
             output.append(forecast if observed is None else event_probability(forecast))
             continue
         chains=[]
@@ -473,5 +518,8 @@ def query(payload):
             safe=np.where(array>0,array,1)
             information=float(np.sum(weights*np.sum(np.where(array>0,array*(np.log(safe)-np.where(np.isfinite(logs),logs,0)),0),axis=1)))
             result["parameter_information"] = max(0.0,information)
+            if projections:
+                result["projections"]=projected_parameter_information(
+                    a,dimensions,projections,axes,weights,posterior["policy"])
         output.append(result if observed is None else event_probability(result))
     return {"status":"supported","rows":output}
