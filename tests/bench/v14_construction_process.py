@@ -529,15 +529,21 @@ def compressions(public):
             op=row.get("operands")
             if not op or "total" not in row:
                 continue
-            artifacts=[]
-            for name in ("direct","alternative"):
+            artifacts={}
+            for name in ("alternative","direct"):
                 obj=op[name]
-                directory=public/"blobs" if obj.get("storage")=="blobs" else base/"compression-operands"
-                raw=(directory/obj["sha256"]).read_bytes()
+                if obj.get("storage")=="zlib-decoded":
+                    if (name!="direct" or row["kind"]!="raw" or row["consumer"]!="cognitive-owner-reader"
+                            or op["alternative"].get("storage")!="blobs" or obj.get("created_bytes")!=0):
+                        raise ValueError("Invalid reversible compression operand")
+                    raw=zlib.decompress(artifacts["alternative"])
+                else:
+                    directory=public/"blobs" if obj.get("storage")=="blobs" else base/"compression-operands"
+                    raw=(directory/obj["sha256"]).read_bytes()
                 if len(raw)!=obj["bytes"] or sha256(raw).hexdigest()!=obj["sha256"]:
                     raise ValueError("Compression operands differ from the measured artifacts")
-                artifacts.append(raw)
-            a,b=artifacts
+                artifacts[name]=raw
+            a,b=artifacts["direct"],artifacts["alternative"]
             kind=row["kind"]
             if kind=="raw":
                 equal=zlib.decompress(b)==a

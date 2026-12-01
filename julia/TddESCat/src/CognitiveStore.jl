@@ -347,11 +347,13 @@ function write_cognitive_owner(store,bytes;metrics=nothing)
                 after = (;codec="gear-v2",raw_chunks=[raw_chunks;length(chunks)+1])
                 metadata = ncodeunits(JSON.json(after))-ncodeunits(JSON.json(before))
                 reads = [digest,string(raw_live,"/",coded_live,"/",metadata)]
-                compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
-                    (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
-                    consumer="cognitive-owner-reader",objective=:stored_bytes,
-                    size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
-                    setup_ns=compression_ns(built),setup_allocated=built.bytes)
+                cognitive_duration(metrics,"compression_verification_and_receipts_ns") do
+                    compression_choice(:raw,"cognitive-chunk-"*digest,reads,()->source,()->built.value,
+                        (plain,coded)->transcode(CodecZlib.ZlibDecompressor,coded)==plain;
+                        consumer="cognitive-owner-reader",objective=:stored_bytes,
+                        size_cost=(plain,coded)->((raw_live ? 0 : length(plain))+metadata,coded_live ? 0 : length(coded)),
+                        setup_ns=compression_ns(built),setup_allocated=built.bytes)
+                end
             end
             push!(chunks,cognitive_duration(()->write_blob(store,decision.value),metrics,"content_write_and_verify_ns"))
             decision.alternate || push!(raw_chunks,length(chunks))
@@ -381,6 +383,7 @@ end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
         response_refs=nothing,epoch=CognitiveEpoch())
+    started=time_ns()
     lock(epoch.lock) do
         base = store_path(store,"learning")
         mkpath(base)
@@ -434,8 +437,9 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
             ref=(;manifest=digest)
+            timing=(;total_before_publication_ns=Int(time_ns()-started),stages_ns=copy(metrics))
             cognitive_duration(metrics,"publish_and_sync_ns") do
-                atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),ref)
+                atomic_json(joinpath(base,"cognitive-journal",event["event_id"] * "-" * phase * ".json"),(;ref...,timing))
                 atomic_json(current,ref)
             end
             epoch.parent=digest

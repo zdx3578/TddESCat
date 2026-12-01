@@ -1,5 +1,6 @@
 # Check native persistence against the original receipt bytes and their inferred role bindings.
 using TddESCat
+import CodecZlib
 const T = TddESCat
 
 function recorded_owners(public)
@@ -48,6 +49,11 @@ function recorded_owners(public)
         @assert !isempty(raw)
         for r in raw
             @assert r["status"] == (r["alternative"]<r["baseline"] ? "materialized" : "retained_source")
+            plain,encoded = (r["operands"][name] for name in ("direct","alternative"))
+            @assert plain["storage"]=="zlib-decoded" && plain["created_bytes"]==0
+            @assert encoded["storage"]=="blobs"
+            restored = transcode(CodecZlib.ZlibDecompressor,T.read_blob(destination,encoded["sha256"]))
+            @assert length(restored)==plain["bytes"] && T.content_hash(restored)==plain["sha256"]
         end
         return (;game=source["game_id"],receipts=length(receipts),role_bindings=length(examples),raw_choices=length(raw))
     end

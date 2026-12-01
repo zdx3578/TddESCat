@@ -117,7 +117,7 @@ function compression_wire(value)
     return Dict(string(k)=>compression_wire(getfield(value,k)) for k in fieldnames(typeof(value)))
 end
 
-function compression_operand(store,kind,value)
+function compression_operand(store,kind,value;shared=false)
     result=if kind==:raw
         value
     elseif kind==:relation
@@ -137,6 +137,10 @@ function compression_operand(store,kind,value)
     if isfile(raw_path)
         read(raw_path)==data || error("Source compression operand no longer matches its content")
         return (;sha256=key,bytes=length(data),storage="blobs",created_bytes=0)
+    end
+    if shared
+        atomic_write(raw_path,data)
+        return (;sha256=key,bytes=length(data),storage="blobs",created_bytes=length(data))
     end
     path=store_path(store,"learning","compression-operands",key)
     created_bytes=if isfile(path)
@@ -220,9 +224,17 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
     decision = isnothing(check.value) || !current() ? "pending" : !check.value ? "refuted" :
         opt_cost < base_cost ? "materialized" : "retained_source"
     chosen = decision == "materialized"
-    record=@timed (direct=compression_operand(ledger.store,kind,base.value),
-        alternative=compression_operand(ledger.store,kind,opt.value),
-        context=isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context()))
+    record=@timed begin
+        reversible = kind==:raw && consumer=="cognitive-owner-reader" && check.value===true
+        alternative = compression_operand(ledger.store,kind,opt.value;shared=reversible)
+        direct = if reversible
+            (;sha256=content_hash(base.value),bytes=length(base.value),storage="zlib-decoded",created_bytes=0)
+        else
+            compression_operand(ledger.store,kind,base.value)
+        end
+        context = isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context())
+        (;direct,alternative,context)
+    end
     total=charge_costs(prior;direct_ns=bs,direct_allocated=base.bytes,alternative_ns=compression_ns(opt),
         alternative_allocated=opt.bytes,verification_ns=verification,verification_allocated=check.bytes+measured_cost.bytes,
         setup_ns,setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes,
