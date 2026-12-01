@@ -1609,6 +1609,11 @@ end
 first_offer(offers) = isempty(offers) ? nothing : first(offers)
 as_offers(x) = isnothing(x) ? () : x isa AbstractVector ? x : (x,)
 
+function prospective_history_ticket(history)
+    history isa AbstractDict && return get(history,"ticket",nothing)
+    return hasproperty(history,:ticket) ? history.ticket : nothing
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -1699,14 +1704,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             get(task,:obligation,nothing))
         obligation=something(get(task,:obligation,nothing),(;))
         observed_history=get(obligation,:history,nothing)
-        continuation=isnothing(observed_history) ? nothing : get(observed_history,:ticket,nothing)
+        continuation=prospective_history_ticket(observed_history)
+        history_identity=hasproperty(observed_history,:scope) && hasproperty(observed_history,:state) ?
+            (observed_history.scope,observed_history.state) : observed_history
         domain=if !isnothing(continuation)
             (:future_sequence,continuation)
         else
             (task.intent,action_key(task.action),ids,subject[4],
                 [(k,get(obligation,k,nothing)) for k in (:context,:previous_context,:target,:producer,:producers,
                     :scope,:sought,:relation,:expected,:binding,:region,:step,:first,:next,:action,:failure) if haskey(obligation,k)],
-                isnothing(observed_history) ? nothing : (observed_history.scope,observed_history.state),
+                history_identity,
                 task.intent in (:probe_partition_binding,:test_delayed_effect) ? get(obligation,:source,get(obligation,:prefix,nothing)) : nothing)
         end
         ready=true

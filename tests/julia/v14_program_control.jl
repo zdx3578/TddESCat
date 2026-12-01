@@ -1,6 +1,23 @@
 using Test, TddESCat
 const V14Control = TddESCat
 
+@testset "Ordinary public history and prospective tickets keep distinct arbitration identities" begin
+    T=V14Control
+    action=Dict("id"=>1)
+    item=(;action,reason="base",chosen=nothing)
+    offer(history)=(;action,intent=:test_preparation_omission,tests=NamedTuple[],reads=String[],
+        obligation=(;context="published",history))
+    inputs=[offer(()),offer(((1,-1,-1),))]
+    chosen=T.task_arbitration(item,nothing,nothing,inputs,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=())
+    relation=filter(x->x.source==:relation,chosen.candidates)
+    @test length(relation)==2
+    @test allunique(p.question for p in relation)
+    @test Set(p.subject[5].history for p in relation)==Set(x.obligation.history for x in inputs)
+    @test isnothing(T.prospective_history_ticket(first(inputs).obligation.history))
+    @test T.prospective_history_ticket((;ticket="prospective",scope="scope",state="state"))=="prospective"
+end
+
 @testset "Local program interfaces learn and settle only their required public outputs" begin
     T = V14Control
     action = Dict("id"=>1)

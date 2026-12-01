@@ -1681,7 +1681,7 @@ function history_dispatch_ticket(arbitration)
     length(subject)>=5 || return nothing
     obligation=something(subject[5],(;))
     target=response_field(obligation,:history,nothing)
-    t=isnothing(target) ? nothing : response_field(target,:ticket,nothing)
+    t=prospective_history_ticket(target)
     return isnothing(t) ? nothing : (;ticket=t,question)
 end
 
