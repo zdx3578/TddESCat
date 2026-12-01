@@ -1839,7 +1839,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     end
     settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id)
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
-        settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks)
+        settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
     end
     abstraction_feedback = observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
         sample.event_id,obs,resulting.observation,history)
@@ -2358,7 +2358,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
-        decision = merge(decision,(;condition_view))
+        program_binding_history=(store=rec.store,cutoff=rec.next_sequence)
+        decision = merge(decision,(;condition_view,program_binding_history))
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
         spatial_started = time_ns()

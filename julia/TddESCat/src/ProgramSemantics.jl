@@ -597,29 +597,77 @@ function program_click_bindings(step,groups;cursor=nothing,source=recorded_progr
     return hits
 end
 
+program_command_scene(obs::PublicObservation) = semantic_hash([obs.game_id,obs.guid,obs.levels_completed,
+    obs.state,sort(obs.available_actions),frame_key(last(obs.frames))])
+
+program_role_scope(binding) = semantic_hash([response_field(binding,k) for k in
+    (:publication,:definition,:step,:parameter,:scene,:contract,:point,:support)])
+
+function program_role_receipt_path(store,scope)
+    occursin(r"^[0-9a-f]{64}\z",scope) || error("Invalid program role scope")
+    return store_path(store,"learning","program-command-observations",scope * ".json")
+end
+
+function program_role_receipt(store,scope;cutoff=typemax(Int))
+    path=program_role_receipt_path(store,scope)
+    isfile(path) || return nothing
+    proof=read_json(path)
+    binding=get(proof,"binding",nothing)
+    !isnothing(binding) && proof["scope"]==scope && program_role_scope(binding)==scope || return nothing
+    ref=proof["event"]
+    basename(ref)==ref || error("Invalid program role event reference")
+    event=read_json(store_path(store,"events",ref * ".json"))
+    event["completion"]=="confirmed" && event["event_id"]==ref &&
+        (event["before_ref"],event["action"],event["sequence"],event["response_blob"])==
+        (proof["before"],proof["action"],proof["sequence"],proof["response"]) ||
+        error("Program role observation does not match its confirmed event")
+    event["sequence"]<cutoff || return nothing
+    previous=proof["before"]
+    basename(previous)==previous || error("Invalid program role predecessor")
+    prior=read_json(store_path(store,"events",previous * ".json"))
+    id=prior["command_ref"]
+    id==command_id(prior["sequence"]) || error("Invalid program role predecessor command")
+    command=read_json(store_path(store,"commands",id * ".json"))
+    command["completion"]=="confirmed" && command["request_sha256"]==content_hash(command["request_body"]) ||
+        return nothing
+    before=checked_receipt(store,command)
+    before isa PublicObservation && prior==event_record(command,before) && prior["event_id"]==previous &&
+        before.guid==event["intervention_group"] && prior["sequence"]<event["sequence"] || return nothing
+    isnothing(program_command_role(binding,before,event["action"])) && return nothing
+    return proof
+end
+
+function program_command_role(query,before,action)
+    action["id"] == 6 || return nothing
+    scene=response_field(query,:scene)
+    if !isnothing(scene) && (!(before isa PublicObservation) || program_command_scene(before) != scene)
+        return nothing
+    end
+    point = (action["x"],action["y"])
+    point == Tuple(response_field(query,:point)) || return nothing
+    frame = last(before.frames)
+    checkbounds(Bool,frame,point[2]+1,point[1]+1) || return nothing
+    regions = color_components(frame)
+    shape = regions.groups[regions.owner[point[2]+1,point[1]+1]]
+    identity = semantic_hash(shape)
+    return identity==response_field(query,:support) && point==program_click_point(response_field(query,:contract),shape) ?
+        identity : nothing
+end
+
 function program_command_observation(query,before,observed)
     action = observed.action
     receipt = (before=observed.before_id,event=observed.event_id,action)
-    action["id"] == 6 || return merge(receipt,(status=:unknown,))
-    field(name) = query isa AbstractDict ? query[string(name)] : getproperty(query,name)
-    point = (action["x"],action["y"])
-    point == Tuple(field(:point)) || return merge(receipt,(status=:unknown,))
-    frame = last(before.frames)
-    regions = color_components(frame)
-    checkbounds(Bool,frame,point[2]+1,point[1]+1) || return merge(receipt,(status=:unknown,))
-    shape = regions.groups[regions.owner[point[2]+1,point[1]+1]]
-    identity = semantic_hash(shape)
-    identity == field(:support) && point == program_click_point(field(:contract),shape) ||
-        return merge(receipt,(status=:unknown,))
+    identity=program_command_role(query,before,action)
+    isnothing(identity) && return merge(receipt,(status=:unknown,))
     outputs = [(query=local_effect_key(e),value=local_query_observation(observed,e)) for e in observed.effects
         if local_output_observed(observed,e)]
-    parameter = query isa AbstractDict ? get(query,"parameter",nothing) : get(query,:parameter,nothing)
+    parameter=response_field(query,:parameter)
     bindings = isnothing(parameter) ? Dict{String,String}() : Dict(string(parameter)=>identity)
     return merge(receipt,(status=:command_role_observed,support=identity,parameter,bindings,
-        outputs,unexplained=observed.residual,alternatives=field(:alternatives)))
+        outputs,unexplained=observed.residual,alternatives=response_field(query,:alternatives)))
 end
 
-function settle_program_binding_observation!(note,frontier,before,observed,action,checks)
+function settle_program_binding_observation!(note,frontier,before,observed,action,checks;store=nothing)
     action == observed.action || error("Program binding receipt differs from its dispatched command")
     event = observed.event_id
     open = get(frontier,note["origin"],nothing)
@@ -630,7 +678,27 @@ function settle_program_binding_observation!(note,frontier,before,observed,actio
     note["observation_receipt"] = (;event,action,judgments=filter(q->q.definition in definitions,checks),
         selections=[effect_record(e) for e in observed.effects if e.family==:selection && local_output_observed(observed,e)])
     if haskey(note,"command_role_query")
-        note["command_role_receipt"] = program_command_observation(note["command_role_query"],before,observed)
+        query=note["command_role_query"]
+        receipt=program_command_observation(query,before,observed)
+        note["command_role_receipt"] = receipt
+        note["public_goal_feedback"] = (;scope=note["goal"]["definition"],receipt.before,receipt.event,
+            receipt.action,query_status=receipt.status,window=:before_dispatch)
+        scope=response_field(query,:scope)
+        if receipt.status==:command_role_observed && !isnothing(store) && !isnothing(scope)
+            binding=(;publication=note["publication"],definition=note["program"],step=note["step"],
+                receipt.parameter,scene=response_field(query,:scene),contract=response_field(query,:contract),
+                point=response_field(query,:point),receipt.support)
+            program_role_scope(binding)==scope || error("Frozen program role scope changed")
+            confirmed=read_json(store_path(store,"events",receipt.event * ".json"))
+            confirmed["completion"]=="confirmed" && confirmed["event_id"]==receipt.event &&
+                (confirmed["before_ref"],confirmed["action"])==(receipt.before,receipt.action) ||
+                error("Program role observation requires its confirmed command")
+            prior=program_role_receipt(store,scope)
+            if isnothing(prior) || confirmed["sequence"]<prior["sequence"]
+                atomic_json(program_role_receipt_path(store,scope),(;scope,binding,receipt.before,receipt.event,receipt.action,
+                    sequence=confirmed["sequence"],response=confirmed["response_blob"]))
+            end
+        end
     end
     return note
 end
@@ -997,17 +1065,17 @@ function program_interface_probe(cursor,decision,knowledge)
     return selected
 end
 
-"""Offer a discriminating observation for an unbound continuation. Only
-predictions on potentially shared ports, or a real public selection of one
-of several matching roles, can service the observation."""
+"""Ask for public evidence about a required program input, including a
+newly bound command role whose effect interface has no local proof."""
 function program_binding_offers(cursor,decision)
     cursor.next_step <= length(cursor.program.steps) || return NamedTuple[]
     step = cursor.program.steps[cursor.next_step]
     shared = cursor.next_step > 1 ? cursor.program.shared[cursor.next_step-1] : ()
     ports = [cursor.outputs[i+1] for i in unique(first.(shared)) if checkbounds(Bool,cursor.outputs,i+1)]
     hits = program_click_bindings(step,get(decision,:groups,());cursor)
-    competing = Dict((h.action["x"],h.action["y"])=>h for h in hits if length(hits)>1)
-    isempty(ports) && isempty(competing) && return NamedTuple[]
+    command_roles = Dict((h.action["x"],h.action["y"])=>h for h in hits if length(hits)>1 ||
+        !isnothing(h.parameter) && !haskey(cursor.substitution,h.parameter))
+    isempty(ports) && isempty(command_roles) && return NamedTuple[]
     templates = Set(shape_template(s) for s in ports if s isa MotionShape)
     instances = Set(s.instance for s in ports if hasproperty(s,:instance))
     observed = Set{Pixel}()
@@ -1019,6 +1087,9 @@ function program_binding_offers(cursor,decision)
         end
     end
     goal = semantic_hash([cursor.program.definition,program_execution_ref(cursor),cursor.next_step,"required_port_binding"])
+    observation = get(decision,:public_observation,nothing)
+    scene = observation isa PublicObservation ? program_command_scene(observation) : nothing
+    binding_history = get(decision,:program_binding_history,nothing)
     offers = NamedTuple[]
     for row in decision.ranked
         claims = NamedTuple[]
@@ -1030,20 +1101,31 @@ function program_binding_offers(cursor,decision)
         end
         point = row.action["id"] == 6 ? (row.action["x"],row.action["y"]) : nothing
         selection = point in observed
-        hit = get(competing,point,nothing)
+        hit = get(command_roles,point,nothing)
+        if !isnothing(hit)
+            support=semantic_hash(hit.support)
+            binding=(;publication=cursor.program.publication,definition=cursor.program.definition,
+                step=cursor.next_step,hit.parameter,scene,hit.contract,point,support)
+            scope=isnothing(scene) ? nothing : program_role_scope(binding)
+            if !isnothing(binding_history) && !isnothing(scope)
+                prior=program_role_receipt(binding_history.store,scope;cutoff=binding_history.cutoff)
+                isnothing(prior) || (hit=nothing)
+            end
+        end
         !selection && isnothing(hit) && query_disagreement(claims)==0 && continue
         observations = isnothing(cursor.binding_gap) ? String[] : [cursor.binding_gap.event;cursor.binding_gap.observations]
         reads = unique([cursor.program.sources;collect(keys(cursor.receipts));observations;
             String[ref for q in claims for ref in q.reads]])
         note = Dict("operation"=>"observe_program_binding","status"=>"experimental",
             "goal"=>Dict("definition"=>goal,"relation"=>"required_program_binding"),
-            "program"=>cursor.program.definition,"origin"=>program_execution_ref(cursor),
+            "program"=>cursor.program.definition,"publication"=>cursor.program.publication,
+            "origin"=>program_execution_ref(cursor),
             "step"=>cursor.next_step,"event_reads"=>reads,
             "definitions"=>sort!(unique(q.definition for q in claims)),"observes_selection"=>selection)
         if !isnothing(hit)
             note["command_role_query"] = (contract=hit.contract,point,source_before=hit.source_before,
-                parameter=get(hit,:parameter,nothing),support=semantic_hash(hit.support),
-                alternatives=sort!(collect(keys(competing))))
+                parameter=hit.parameter,support,scene,scope,
+                alternatives=sort!(collect(keys(command_roles))))
             isnothing(hit.source_before) || push!(note["event_reads"],hit.source_before)
             unique!(note["event_reads"])
         end

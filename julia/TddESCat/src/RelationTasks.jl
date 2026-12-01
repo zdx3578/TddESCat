@@ -1353,7 +1353,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
     return result
 end
 
-function question_result(contract,checks,observations)
+function question_result(contract,checks,observations;event=nothing)
     source = contract.source
     rows = [checks[k] for k in contract.queries if haskey(checks,k)]
     verdict(r) = let v = get(r,:agreement,r.status); v==:established ? :supported : v end
@@ -1418,13 +1418,17 @@ function question_result(contract,checks,observations)
         end
     elseif source == :public_goal
         g = observations.goal
-        if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject) &&
-                g.query_status in (:public_goal_observed,:preparation_observed)
-            if contract.reason=="regress_public_endpoint" && !isempty(contract.queries) &&
-                    (length(rows)!=length(contract.queries) || verdicts!=Set([:supported]))
-                return (:pending,:awaiting_required_endpoint_outputs)
+        if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject)
+            if contract.reason=="observe_program_binding"
+                g.query_status==:command_role_observed && g.before==contract.before_ref &&
+                    g.action==contract.action && g.event==event && return (:resolved,:command_role_observed)
+            elseif g.query_status in (:public_goal_observed,:preparation_observed)
+                if contract.reason=="regress_public_endpoint" && !isempty(contract.queries) &&
+                        (length(rows)!=length(contract.queries) || verdicts!=Set([:supported]))
+                    return (:pending,:awaiting_required_endpoint_outputs)
+                end
+                return (:resolved,g.query_status)
             end
-            return (:resolved,g.query_status)
         end
     elseif source == :program && observations.program in ("completed","advance") &&
             !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
@@ -1456,7 +1460,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     for c in get(ticket,:contracts,())
         c.before_ref==event["before_ref"] && c.action==event["action"] && c.question in ticket.served ||
             error("Question was not frozen for this command")
-        status,reason = question_result(c,by_ref,observations)
+        status,reason = question_result(c,by_ref,observations;event=event["event_id"])
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
         push!(results,last_result)
