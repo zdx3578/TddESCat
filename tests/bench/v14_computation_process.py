@@ -96,11 +96,11 @@ def raw_class(ledger, eid):
     return int(not (stable and all(frame == before["frame"][-1] for frame in after["frame"])))
 
 
-def clicked_role(frame,a):
+def clicked_component(frame,a):
     if a["id"]!=6:
         return None
     x,y=a["x"],a["y"]
-    if y>=len(frame) or x>=len(frame[0]):
+    if not (0<=y<len(frame) and 0<=x<len(frame[0])):
         return None
     pigment=frame[y][x]
     filled={(x,y)}
@@ -123,8 +123,17 @@ def clicked_role(frame,a):
             unit=math.gcd(unit,n)
     if len({((i-left)//unit,(j-top)//unit) for i,j in filled})*unit**2!=len(filled):
         unit=1
+    return [(i,j,pigment) for i,j in sorted(filled)],(left,top),unit
+
+
+def clicked_role(frame,a):
+    component=clicked_component(frame,a)
+    if component is None:
+        return None
+    cells,(left,top),unit=component
+    x,y=a["x"],a["y"]
     divisor=math.gcd(unit,x-left,y-top)
-    return canonical([6,[[i-left,j-top,pigment] for i,j in sorted(filled)], [[(x-left)//divisor,(y-top)//divisor],unit//divisor]])
+    return canonical([6,[[i-left,j-top,pigment] for i,j,pigment in cells], [[(x-left)//divisor,(y-top)//divisor],unit//divisor]])
 
 
 def frozen_claims(decision):

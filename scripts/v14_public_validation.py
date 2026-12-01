@@ -1073,6 +1073,59 @@ def checked_sequential_repeat(contract, decision, check, event, receipt):
     return ("resolved","repeat_question_answered") if status == "completed" else ("pending","needs_observation")
 
 
+def checked_program_binding(contract, observed, event, prior, receipt):
+    from tests.bench.v14_computation_process import clicked_component, frame_identity
+
+    binding=contract["program_binding"]
+    query=binding["query"]
+    action=event["action"]
+    source=query["source_before"]
+    if (contract["source"] != "public_goal" or contract["reason"] != "observe_program_binding"
+            or action["id"] != 6 or 6 not in prior["available_actions"] or source not in binding["reads"]
+            or receipt(source)[0]["sequence"] >= event["sequence"]
+            or any(receipt(ref)[0]["sequence"] >= event["sequence"] for ref in binding["reads"])):
+        raise ValueError("Program role does not use its original public read scope")
+    point=[action["x"],action["y"]]
+    window=query["contract"]
+    wanted=semantic_digest([binding["publication"],binding["definition"],binding["step"],query["parameter"],
+                            query["scene"],window,query["point"],query["support"]])
+    scene=semantic_digest([prior["game_id"],prior["guid"],prior["levels_completed"],prior["state"],
+                           sorted(prior["available_actions"]),frame_identity(prior["frame"][-1])[1]])
+    if query["scope"] != wanted or query["point"] != point or query["scene"] != scene:
+        raise ValueError("Program role was not declared for this exact command and public predecessor")
+    def role(frame, clicked):
+        component=clicked_component(frame,clicked)
+        if component is None:
+            return None
+        cells,(left,top),unit=component
+        normalized=sorted({((x-left)//unit,(y-top)//unit,color) for x,y,color in cells})
+        expected=[(clicked["x"]-left)*window["denominator"],(clicked["y"]-top)*window["denominator"]]
+        if (window["geometry"]==semantic_digest([(x,y) for x,y,_ in normalized]) and
+                (window["appearance"] is None or window["appearance"]==semantic_digest(normalized)) and
+                expected==[v*unit for v in window["offset"]]):
+            return semantic_digest(cells)
+        return None
+
+    _, source_frame=receipt(source)
+    training=[receipt(ref)[0] for ref in binding["reads"] if receipt(ref)[0]["before_ref"]==source]
+    if not any(role(source_frame["frame"][-1], past["action"]) is not None for past in training):
+        raise ValueError("Program role does not reconstruct an original training binding")
+    proved=role(prior["frame"][-1],action)==query["support"]
+    raw=observed["receipt"]
+    feedback=observed["result"]
+    expected_status="command_role_observed" if proved else "unknown"
+    if (observed["question"] != contract["question"] or
+            (raw["before"],raw["event"],raw["action"],raw["status"])
+            != (event["before_ref"],event["event_id"],action,expected_status)
+            or feedback != dict(scope=contract["subject"][0],before=event["before_ref"],event=event["event_id"],
+                                action=action,query_status=expected_status,window="before_dispatch")):
+        raise ValueError("Program role observation differs from its confirmed binding")
+    if proved and (raw["support"] != query["support"] or raw["parameter"] != query["parameter"]
+                   or raw["bindings"] != ({} if query["parameter"] is None else {query["parameter"]: query["support"]})):
+        raise ValueError("Program binding substituted a different component")
+    return ("resolved","command_role_observed") if proved else ("pending","needs_observation")
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None):
     """Only return question results that can be recomputed from the public evidence."""
@@ -1081,6 +1134,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     endpoints = {q["query"]: q for q in endpoint_windows}
     facts = {q["ref"]: q for q in effect_facts}
     declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    program_bindings = {q["question"]:q for q in check.get("program_binding_observations", ())}
     action = event["action"]
     public_key = [action["id"], action.get("x", -1), action.get("y", -1)]
     legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
@@ -1121,6 +1175,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("resolved", "distinguished_predictions")
             else:
                 expected = ("pending", "no_competing_outcome")
+        elif c.get("program_binding") and receipt is not None:
+            expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
         elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
             if receipt is not None and comparisons is not None and first_binding is not None:
                 required = "shared_context_questions" in decision.get("task_arbitration", {})
@@ -1207,6 +1263,15 @@ def check_ledger(decision, check, event, prior, response, preceding_pending):
         if (len(shared) != len(set(shared)) or not set(shared) <= offered <= contracted
                 or ready["choice"]["question"] in shared or not offered <= set(ready["ready"])):
             raise ValueError("Shared command lost a frozen changed-context question")
+    if "program_binding_questions" in ready:
+        scopes = {c["question"]:c["program_binding_scope"] for c in ready["candidates"]
+                  if c["ready"] and c.get("program_binding_scope") and c["action"] == event["action"]}
+        bound = {c["question"]:c["program_binding"]["query"]["scope"] for c in frozen.values()
+                 if "program_binding" in c}
+        advertised = ready["program_binding_questions"]
+        observed = [row["question"] for row in check.get("program_binding_observations", ())]
+        if (scopes != bound or advertised != sorted(bound) or sorted(observed) != advertised):
+            raise ValueError("Shared command lost a frozen program binding question")
     frames = [{"ordinal":i,"blob":event["response_blob"],"shape":[len(f),len(f[0])]} for i,f in enumerate(response["frame"])]
     evidence = check["evidence"]
     if (data["ordered_frames"] != frames or data["unexplained_pixels"] != len(evidence["residual"])

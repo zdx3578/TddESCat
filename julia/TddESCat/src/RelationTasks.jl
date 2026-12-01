@@ -1376,6 +1376,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
         if hasproperty(q,:variable) && q.before_ref==before_ref)
+    bindings=Dict(b.question=>b.note for b in get(arbitration,:program_binding_offers,()))
     result = NamedTuple[]
     for id in arbitration.served
         p = arbitration.choice.question==id ? arbitration.choice : first(p for p in arbitration.candidates
@@ -1414,6 +1415,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         end
         public_query=public_relation_question(p)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        if haskey(bindings,id)
+            note=bindings[id]
+            binding=(;definition=note["program"],publication=note["publication"],step=note["step"],
+                query=note["command_role_query"],reads=note["event_reads"])
+            record=merge(record,(;program_binding=binding))
+        end
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
         push!(result,record)
@@ -1550,7 +1557,9 @@ function question_result(contract,checks,observations;event=nothing)
             return (:resolved,:repeat_question_answered)
         end
     elseif source == :public_goal
-        g = observations.goal
+        readings=get(observations,:program_bindings,nothing)
+        g = hasproperty(contract,:program_binding) && !isnothing(readings) ?
+            get(readings,contract.question,nothing) : observations.goal
         if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject)
             if contract.reason=="observe_program_binding"
                 g.query_status==:command_role_observed && g.before==contract.before_ref &&
@@ -1693,12 +1702,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for g in goal_offers
         purpose = g.note["goal"]["definition"]
         use = (purpose,g.note["operation"],action_key(g.item.action))
-        if !qualified_use(g.item)
+        binding=get(g.note,"command_role_query",nothing)
+        scope=isnothing(binding) ? nothing : get(binding,:scope,nothing)
+        if isnothing(scope) && !qualified_use(g.item)
             add(:goal_observation,g.item.action,"observe_required_goal_proof",use)
             continue
         end
-        add(:public_goal,g.item.action,g.item.reason,use;
+        identity=isnothing(scope) ? use : (use,scope)
+        add(:public_goal,g.item.action,g.item.reason,use;identity,
             control=g.note["status"] == "ready",contrast=g.note["status"] == "experimental")
+        isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
         tickets[ticket_key(last(proposals))] = g
     end
     if !isnothing(spatial)
@@ -1826,7 +1839,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
         p.reason=="distinguish_changed_context" && p.question ∉ round_ready])
     unique!(shared_context_questions)
-    ready = union(round_ready,shared_context_questions)
+    program_bindings=Dict{String,Dict}()
+    for p in group
+        p.source==:public_goal && p.reason=="observe_program_binding" && haskey(tickets,ticket_key(p)) || continue
+        note=tickets[ticket_key(p)].note
+        binding=get(note,"command_role_query",nothing)
+        !isnothing(binding) && !isnothing(get(binding,:scope,nothing)) || continue
+        program_bindings[p.question]=note
+    end
+    ready = union(round_ready,shared_context_questions,keys(program_bindings))
     # These references describe every proposal served by the one public command.
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
     function without_source(source)
@@ -1840,9 +1861,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         return last(select_group(remaining,isempty(continued) ? eligible : continued))
     end
     function ticket_for(source)
-        options = filter(p->p.source == source && p.question in ready && haskey(tickets,ticket_key(p)),group)
-        isempty(options) && return nothing
         choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
+        options = filter(p->p.source == source && p.question in round_ready &&
+            !haskey(program_bindings,p.question) && haskey(tickets,ticket_key(p)),group)
+        isempty(options) && return nothing
         # A cursor only commits the selected prefix. Other programs sharing
         # the command remain ready until their own interface is served.
         return argmax(options) do p
@@ -1853,7 +1875,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
-    selected_tickets = Set(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
+    selected_tickets = Set{String}(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
+    union!(selected_tickets,keys(program_bindings))
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
     sources = unique(p.source for p in group if p.question in served)
     function lookup(p)
@@ -1874,10 +1897,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         experiment_offer=merge(experiment_offer,(;duties))
     end
     frontier_task = same_action_ticket(frontier_tickets)
+    program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),shared_context_questions,
-        blocked,endpoint_blocked,
+        blocked,endpoint_blocked,program_binding_offers,
         served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end

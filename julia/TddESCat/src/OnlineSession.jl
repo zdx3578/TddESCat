@@ -1909,6 +1909,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
         settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
     end
+    program_binding_observations = NamedTuple[]
+    for binding in get(arbitration,:program_binding_offers,())
+        note=binding.note
+        settled=note === policy_note && haskey(note,"command_role_receipt") ? note :
+            settle_program_binding_observation!(copy(note),program_frontier,obs,effects,item.action,query_checks;store)
+        push!(program_binding_observations,(;binding.question,receipt=settled["command_role_receipt"],
+            result=settled["public_goal_feedback"]))
+    end
     abstraction_feedback = observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
         sample.event_id,obs,resulting.observation,history)
     projection_feedback = if !isnothing(projected)
@@ -2149,7 +2157,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
-        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
+        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,
+            program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
+            goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing)))
     check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
@@ -2182,6 +2192,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
@@ -3021,6 +3032,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 isnothing(purpose) || push!(plan_reads,purpose.baseline_event)
             end
         end
+        for binding in arbitration.program_binding_offers
+            union!(plan_reads,binding.note["event_reads"])
+        end
         isnothing(policy_counterexample) || push!(plan_reads,policy_counterexample.event)
         isnothing(policy_note) || append!(plan_reads,get(policy_note,"event_reads",String[]))
         policy_yield && push!(plan_reads,policy_experiment_after)
@@ -3215,7 +3229,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,
-                arbitration.history_continuations,arbitration.shared_context_questions,arbitration.service_index)
+                arbitration.history_continuations,arbitration.shared_context_questions,
+                program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
@@ -3280,7 +3295,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
-            arbitration.endpoint_blocked,contracts)
+            arbitration.endpoint_blocked,arbitration.program_binding_offers,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,

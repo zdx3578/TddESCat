@@ -216,3 +216,32 @@ end
     unavailable=choose(offers([1]))
     @test unavailable.choice==baseline && isempty(unavailable.history_continuations)
 end
+
+@testset "A legal command serves a scoped program role without replacing its selected purpose" begin
+    action=T.click_action((19,14))
+    base=(;action,reason="visit")
+    binding(scope) = (;item=merge(base,(reason="observe_program_binding",)),cursor=nothing,
+        note=Dict("operation"=>"observe_program_binding","status"=>"experimental","goal"=>Dict("definition"=>"goal"),
+            "publication"=>"publication","program"=>"definition","step"=>1,"event_reads"=>["source"],
+            "command_role_query"=>(;scope)))
+    offers=[binding("scene:first-role"),binding("scene:second-role")]
+    service=T.ServiceRound()
+    choose(offers)=T.task_arbitration(base,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service,goal_offers=offers)
+    old=choose([])
+    push!(service.remaining,old.choice.question)
+    ticket=choose(offers)
+    @test ticket.choice==old.choice && ticket.goal_offer===nothing
+    @test length(ticket.program_binding_offers)==2 && length(ticket.served)==3
+    contracts=T.freeze_question_contracts(ticket,base,"before",(),nothing)
+    scoped=[c for c in contracts if hasproperty(c,:program_binding)]
+    @test Set(c.program_binding.query.scope for c in scoped)==Set(["scene:first-role","scene:second-role"])
+    first,second=scoped
+    observed=(;scope="goal",before="before",event="new",action,query_status=:command_role_observed)
+    review=T.settle_service!(service,merge(ticket,(;contracts)),
+        Dict("event_id"=>"new","before_ref"=>"before","action"=>action,"completion"=>"confirmed");
+        observations=(;goal=nothing,program_bindings=Dict(first.question=>observed,second.question=>merge(observed,(event="old",)))))
+    answers=Dict(q.question=>q for q in review.questions)
+    @test answers[first.question].status==:resolved && answers[first.question].reason==:command_role_observed
+    @test answers[second.question].status==:pending && length(service.receipts)==1
+end
