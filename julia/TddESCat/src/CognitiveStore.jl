@@ -109,7 +109,7 @@ mutable struct CognitiveEpoch
 end
 CognitiveEpoch() = CognitiveEpoch(nothing,IdDict(),Any[],Vector{Int}[],Int[],Any[],IdDict(),-1,nothing,Dict(),BitSet(),Dict(),ReentrantLock())
 
-Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing)
+Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothing,epoch=nothing,stable_owners=nothing)
     nodes,types = isnothing(epoch) ? (Any[],Any[]) : (epoch.nodes,epoch.types)
     objects = isnothing(epoch) ? IdDict{Any,Int}() : epoch.objects
     type_ids = isnothing(epoch) ? IdDict{Any,Int}() : epoch.type_ids
@@ -152,7 +152,8 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             slot in seen && return ["ref",slot]
             # Observations and historical samples are append-only. Scalar
             # records cannot reach mutable owners, even if they carry strings.
-            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,CognitiveScalarRecord}) &&
+            if (isbits(x) || x isa Union{PublicObservation,PublicEffects,RelationSample,CognitiveScalarRecord} ||
+                    !isnothing(stable_owners) && x in stable_owners) &&
                     !isnothing(nodes[slot])
                 push!(reused,slot)
                 sealed[] += 1
@@ -505,6 +506,29 @@ function cognitive_progress(event,phase,previous,parent,run,work)
         independent=phase=="dispatch" ? get(run.ticket,:cognitive_independence,nothing) : nothing)
 end
 
+function stable_intervention_owners(owners,phase,previous,event)
+    isnothing(previous) && return nothing
+    previous["event"]==event["event_id"] || return nothing
+    haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) || return nothing
+    earlier=previous["changes"]["phase"]
+    # The source consumer reads the view installed by ingestion. It updates
+    # the closure while its receipt data and producers retain their owners.
+    if earlier=="event_fit" && phase in ("settled","cognitive_timeout")
+        old=get(previous["cognitive_progress"]["open"],event["event_id"],nothing)
+        isnothing(old) && return nothing
+        # Revision work may update the relation owner. A pure verdict updates
+        # only the closure and may drop the original (already frozen) ticket.
+        isempty(get(old,"required_endpoints",())) || return nothing
+    elseif earlier!="source_semantics" || phase!="event_fit"
+        return nothing
+    end
+    stable=Base.IdSet()
+    for (name,owner) in pairs(owners.run.state)
+        name==:intervention_closure || push!(stable,owner)
+    end
+    return stable
+end
+
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
         response_refs=nothing,epoch=CognitiveEpoch())
     started=time_ns()
@@ -553,7 +577,8 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             progress = haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) ?
                 cognitive_progress(event,phase,previous,parent,owners.run,work) : nothing
             metrics=Dict{String,Int}()
-            packed = cognitive_duration(()->pack_cognition(owners;store,epoch),metrics,"walk_and_evidence_refs_ns")
+            stable=stable_intervention_owners(owners,phase,previous,event)
+            packed = cognitive_duration(()->pack_cognition(owners;store,epoch,stable_owners=stable),metrics,"walk_and_evidence_refs_ns")
             changed = copy(epoch.dirty)
             pages = copy(epoch.pages)
             for page in changed
