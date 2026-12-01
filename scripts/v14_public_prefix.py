@@ -79,8 +79,12 @@ def live_cognitive_progress(public):
         if event["sequence"]<=sequence:
             break
         command=Path("commands")/(event["command_ref"]+".json")
-        if (public/command).is_file() and json.loads(read_public_file(public,command)[0])["completion"]=="confirmed":
-            tail.append(event)
+        if (public/command).is_file():
+            sent=json.loads(read_public_file(public,command)[0])
+            if sent["completion"]=="confirmed":
+                if any(sent[k]!=event[k] for k in ("event_id","response_blob","sequence","before_ref")):
+                    raise ValueError("Unregistered receipt differs from its original confirmation")
+                tail.append(event)
     # Read the pointer again before reporting a cross-file view. A newer
     # epoch means the tail can already have moved into the committed owner.
     if pointer!=json.loads(read_public_file(public,marker)[0]):
@@ -89,12 +93,28 @@ def live_cognitive_progress(public):
         raise ValueError("Confirmed transport tail escaped its original cognitive predecessor")
     if not tail:
         return progress
-    ref=tail[0]["event_id"]
-    ordinary=bool(tail[0]["action"]["id"])
-    return {**progress,"confirmed":ref,
-            "counts":{**progress["counts"],"N":progress["counts"]["N"]+ordinary,
-                      "O":progress["counts"]["O"]+ordinary},
-            "unregistered_receipt":ref}
+    event,=tail
+    ref=event["event_id"]
+    counts=dict(progress["counts"])
+    marker=Path("learning/cognitive-journal")/(ref+"-ingestion-failure.json")
+    failure=None
+    if event["action"]["id"]:
+        counts["N"]+=1
+        if (public/marker).is_file():
+            failure=json.loads(read_public_file(public,marker)[0])
+            decision=Path("decisions")/(event["command_ref"]+".json")
+            raw=read_public_file(public,decision)[0]
+            if (failure["event"]!=ref or failure["before"]!=event["before_ref"]
+                    or failure["response"]!=event["response_blob"] or failure["dispatch"]!=pointer["manifest"]
+                    or manifest["changes"]["phase"]!="dispatch"
+                    or failure["decision"]!=hashlib.sha256(raw).hexdigest() or failure["owner"]!="ingestion"
+                    or not failure["error"]):
+                raise ValueError("Ingestion failure does not identify the original frozen intervention")
+        counts["F" if failure else "O"]+=1
+    if pointer!=json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0]):
+        return None
+    return {**progress,"confirmed":ref,"counts":counts,
+            "unregistered_receipt":ref,"ingestion_failure":failure}
 
 
 def checked_source_epoch(public,event,raw):

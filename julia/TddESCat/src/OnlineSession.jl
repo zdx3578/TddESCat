@@ -2227,11 +2227,16 @@ end
 """Commit ingestion and the original ticket before evaluating source semantics."""
 Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
         @nospecialize(state),@nospecialize(ticket),config,responses,backends;frozen,remaining,elapsed,commit)
-    verify_cognitive_decision(store,ticket)
-    settled = ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
-        frozen,remaining,elapsed)
-    current = merge(state,Base.structdiff(settled,(;entry=nothing)))
     event = resulting.event
+    settled = try
+        verify_cognitive_decision(store,ticket)
+        ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
+            frozen,remaining,elapsed)
+    catch ex
+        ex isa InterruptException || record_ingestion_failure!(store,event,ticket,ex)
+        rethrow()
+    end
+    current = merge(state,Base.structdiff(settled,(;entry=nothing)))
     work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
         response=event["response_blob"],ticket,frozen,failure=nothing)
     save_intervention_work!(resulting,current,work,commit)

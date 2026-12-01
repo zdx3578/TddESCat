@@ -122,6 +122,22 @@ function check_receipt_contracts(check,decision,event)
         pending=sort!([q["question"] for q in questions if q["status"]=="pending"]))
 end
 
+function record_ingestion_failure!(store,event,ticket,ex)
+    current=store_path(store,"learning","cognitive-current.json")
+    isfile(current) || return
+    dispatch=read_json(current)["manifest"]
+    manifest=parse_json(String(read_blob(store,dispatch)))
+    manifest["event"]==event["before_ref"] && manifest["changes"]["phase"]=="dispatch" ||
+        error("An ingestion failure must preserve the original dispatch")
+    failure=(;event=event["event_id"],before=event["before_ref"],response=event["response_blob"],
+        dispatch,decision=ticket.decision_sha256,owner="ingestion",error=sprint(showerror,ex))
+    target=store_path(store,"learning","cognitive-journal",event["event_id"]*"-ingestion-failure.json")
+    if !isfile(target)
+        atomic_json(target,failure)
+    end
+    return nothing
+end
+
 function confirmed_control_outputs(check,decision)
     proofs = get(decision,"adopted_proofs",())
     isempty(proofs) && return String[]
