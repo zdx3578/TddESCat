@@ -154,6 +154,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 proof["action"] != event["action"] or proof["question"] != choice.get("question") or
                 proof["consumer"] != choice.get("source") or choice.get("control") is not True or
                 (proof["kind"]=="endpoint" and "domain_ref" in q and proof.get("domain_ref")!=q["domain_ref"]) or
+                (proof["kind"]=="endpoint" and q.get("slot") is not None and
+                 (proof.get("slot")!=q["slot"] or not q["slot"]["qualified"])) or
                 (proof["kind"]=="effect" and "qualification" in q and
                  (proof.get("qualification")!=q["qualification"] or proof.get("definition")!=q["definition"])) or
                 any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window","before_ref","context"))):
@@ -166,8 +168,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if tickets and all("required_ports" in t for t in tickets):
             required={(t["key"],t["version"],t["signature"],semantic_digest(op)) for t in tickets for op in t["required_ports"]}
             actual={(t["key"],t["version"],t["signature"],semantic_digest(q["operand"]))
-                    for t in trials if t["supported_here"] for q in t.get("query_refs", ())
-                    if q["query_ref"] in adopted and q["independent"] and q["window"]=="final"}
+                    for t in trials for q in t.get("query_refs", ())
+                    if q["query_ref"] in adopted and q["independent"] and q["window"]=="final"
+                    and (q["slot"]["qualified"] if q.get("slot") else t["supported_here"])}
             if (any(not t["required_ports"] for t in tickets) or actual!=required or
                     len(adopted)!=len(required) or adopted-set(endpoint)):
                 raise ValueError("Ready endpoint goal lacks its complete set of necessary frozen ports")
@@ -251,7 +254,42 @@ def revision_ports(facts, uses, decision, check, prediction, event, prior, respo
     return result
 
 
-def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses):
+def check_slot_receipt(t, q, r, settlement, event, frozen, old_colors, raw, absolute, slot_history):
+    """Independently verify the exact local source, target and earlier confirmed use."""
+    slot, op = q["slot"], q["operand"]
+    index, target, sources = op[1]-1, tuple(op[2]), op[3]
+    inputs = t["expected"]["ports"]
+    rule = t["domain_definition"]["rule"]
+    if not (op[0]=="slot" and q["independent"] and 0<=index<len(inputs) and
+            len(sources)==1 and 1<=sources[0]<=len(inputs) and list(target)==inputs[index]["box"] and
+            sources==inputs[index]["sources"]==[j+1 for j,cls in enumerate(rule["source"]) if cls==rule["target"][index]] and
+            all(absolute(box)==tuple(p["box"]) for box,p in zip(rule["boxes"],inputs,strict=True))):
+        raise ValueError("Independent slot does not refer to a unique original input role")
+    colors=[old_colors.get(tuple(p["box"])) for p in inputs]
+    source_box=inputs[sources[0]-1]["box"]
+    expected=colors[sources[0]-1]
+    scope=semantic_digest([t["key"],t["signature"],q["context"],event["action"],op,source_box,expected,q["window"],q["phase"]])
+    earlier=slot_history.get(scope)
+    withdrawn=earlier is not None and earlier["status"]=="withdrawn"
+    qualified=(not withdrawn and (t["supported_here"] or earlier is not None))
+    if (expected is None or semantic_digest(colors)!=t["signature"] or slot["source"]!=sources[0] or slot["box"]!=source_box or
+            slot["expected"]!=expected or slot["scope_ref"]!=scope or slot["evidence"]!=earlier or
+            slot["qualified"]!=qualified or q["expected"]!=(None if withdrawn else expected) or
+            frozen.get("endpoint-slot-"+q["query_ref"])!=slot or r.get("slot")!=slot or
+            (earlier is not None and not {earlier["before_ref"],earlier["event"]}<=set(t["reads"]))):
+        raise ValueError("Slot qualification differs from its original bound source or earlier observation")
+    outcome="unknown" if withdrawn or raw is None else "supported" if raw==expected else "refuted"
+    agreement={"unknown":"unresolved","supported":"established","refuted":"refuted"}[outcome]
+    state=earlier["status"] if earlier is not None else "unknown"
+    next_state="withdrawn" if outcome=="refuted" else "supported" if outcome=="supported" else state
+    if (r["raw_value"]!=raw or r["observable"]!=(raw is not None) or r["agreement"]!=agreement or
+            settlement!=dict(query_ref=q["query_ref"],scope_ref=scope,outcome=outcome,previous=state,current=next_state)):
+        raise ValueError("Slot evidence lifecycle differs from its original scoped receipt")
+    if next_state!=state:
+        slot_history[scope]=dict(status=next_state,before_ref=event["before_ref"],event=event["event_id"],query_ref=q["query_ref"])
+
+
+def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None):
     """Verify goal-required endpoint ports and scoped domain withdrawals against the original rectangles."""
     from tests.bench.v14_numeric_process import components, edge_value, integer_program
     frozen = prediction["predicted_values"]
@@ -269,6 +307,7 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
     trials=[t for t in task.get("transitions",()) if t.get("domain_definition") and t["expected"]["known"]]
     if not trials:
         return rows,changes
+    slot_history={} if slot_history is None else slot_history
     height,width=len(before),len(before[0])
     context=semantic_digest([prior["levels_completed"],[height,width],
         hashlib.sha256(bytes(before[y][x] for x in range(width) for y in range(height))).hexdigest(),sorted(prior["available_actions"])])
@@ -292,11 +331,15 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             continue
         rev=feedback.get("revision")
         domain=t["domain_definition"]
+        detached=t.get("joint_applicable") is False
         if (domain["key"]!=key or semantic_digest(domain)!=t["domain_ref"] or frozen.get("endpoint-"+key)!=t["expected"] or
                 frozen.get("endpoint-domain-"+key)!={k:t[k] for k in ("domain_ref","domain_definition","rebound","version","signature","scope","clauses","reads") if k in t}):
             raise ValueError("Endpoint control used a different frozen transfer or domain")
         if (not t["reads"] or set(t["reads"])-earlier or not set(t["reads"])<=set(prediction["event_reads"]) or
-                relation_feedback["context"]!=context or [t["signature"],context] in domain["excluded"]):
+                relation_feedback["context"]!=context or
+                ([t["signature"],context] in domain["excluded"] and not detached) or
+                (detached and (domain["rule_type"]!="SlotTransfer" or t["scope"]!="independent_slots" or
+                    t["supported_here"] or feedback["query_status"]!="inapplicable" or rev))):
             raise ValueError("Endpoint ticket was outside its measured pre-action domain")
         if rev:
             old, new = rev["parent_meaning"], rev["replacement_meaning"]
@@ -309,6 +352,10 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                 raise ValueError("Endpoint restriction has no new excluded original intervention context")
         rejected=set()
         by_ref={q["query_ref"]:q for q in t.get("query_refs",())}
+        slot_checks={r["query_ref"]:r for r in feedback.get("slot_checks",())}
+        if ({ref for ref,q in by_ref.items() if q.get("slot")}!=set(slot_checks) or
+                detached and not any(q.get("slot",{}).get("evidence") for q in by_ref.values())):
+            raise ValueError("Endpoint receipt omitted an independent slot")
         for r in feedback.get("queries",()):
             ref=r["query_ref"]; q=by_ref[ref]; op=q["operand"]
             if q["window"]=="recovery":
@@ -322,18 +369,23 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
             expected_window=("final",-1) if not domain["phase"] else ("indexed",domain["phase"]-1)
             if (q["window"],q["phase"])!=expected_window:
                 raise ValueError("Endpoint receipt was compared outside the declared response phase")
+            i=len(frames)-1 if q["window"]=="final" else q["phase"]
+            action=event["action"]
+            dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
+            def absolute(box):
+                return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
+            if q.get("slot"):
+                raw=rectangles(i)[1].get(tuple(op[2])) if 0<=i<len(frames) else None
+                check_slot_receipt(t,q,r,slot_checks[ref],event,frozen,rectangles(-1)[1],raw,absolute,slot_history)
+            elif detached and q["expected"] is not None:
+                raise ValueError("A withdrawn joint slot contract still declares an unsupported output")
             if not r["observable"] or not r["independent"] or r["applicability"]!="applicable":
                 continue
-            i=len(frames)-1 if q["window"]=="final" else q["phase"]
             if not 0<=i<len(frames) or q["expected"] is None or op[0] not in ("edge","slot"):
                 continue
             old_colors,after=rectangles(-1)[1],rectangles(i)
             if t.get("numeric_applicability")!="proven":
                 continue
-            action=event["action"]
-            dx,dy=(action["x"],action["y"]) if action["id"]==6 else (0,0)
-            def absolute(box):
-                return tuple(v+(dx if j%2==0 else dy) for j,v in enumerate(box))
             clauses=t.get("clauses") or []
             if t["scope"]=="inferred_context" and (not clauses or not all(
                     (old_colors.get(absolute(box))==ink)==required for required,(box,ink) in clauses)):
@@ -389,6 +441,10 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                     source_key=rebound["domain_ref"]
                 raw=edge_value(t["expected"],before,frames[i],after[0])
                 port="edge-"+str(t["edge"])
+            elif q.get("slot"):
+                box=tuple(q["slot"]["box"])
+                color,goal_box,raw=old_colors[box],op[2],after[1].get(tuple(op[2]))
+                port="slot-"+str(op[1])
             else:
                 ix,box=op[1]-1,tuple(op[2]); ports=t["expected"]["ports"]
                 if ix<0 or ix>=len(ports) or list(box)!=ports[ix]["box"] or op[3]!=ports[ix]["sources"]:
@@ -416,13 +472,15 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                 raise ValueError("Endpoint agreement differs from the original scoped observation")
             if status=="refuted":
                 rejected.add(ref)
-            if ref in uses and (not t["supported_here"] or target.get("kind")!="solid_rectangle"
+            qualified=q["slot"]["qualified"] if q.get("slot") else t["supported_here"]
+            if ref in uses and (not qualified or target.get("kind")!="solid_rectangle"
                     or target.get("box")!=goal_box or target.get("color")!=(op[3] if op[0]=="edge" else q["expected"]) or q["window"]!="final"):
                 raise ValueError("The selected endpoint port does not establish the actual public goal")
             support=[(x,y,color) for x in range(box[0],box[2]+1) for y in range(box[1],box[3]+1)]
             spans=[box[2]-box[0],box[3]-box[1]]
             template=[op[0],spans[1-axis%2] if op[0]=="edge" else spans,color,port]
-            rows.append(dict(kind="endpoint_"+op[0],instance=key,ref=ref,version=t["domain_ref"],semantics=t["domain_ref"],
+            meaning=q["slot"]["scope_ref"] if detached else t["domain_ref"]
+            rows.append(dict(kind="endpoint_"+op[0],instance=key,ref=ref,version=meaning,semantics=meaning,
                              bound_version=version,source_domain=source_key,signature=t["signature"],port=port,context=context,support=support,template=template,
                              status=status,adopted=ref in uses,reads=t["reads"]))
         if rev and set(rev["refuted_queries"])==rejected and rejected:
@@ -704,6 +762,7 @@ def audit_game(public, game):
     obligations = []
     numeric_versions = []
     used_versions = set()
+    slot_history = {}
     preceding_pending = None
     ledger_events = {}
     expected_sources = {}
@@ -803,7 +862,8 @@ def audit_game(public, game):
                               (declared_by_ref[r]["definition_version"],declared_by_ref[r]["semantic_digest"]) in previous_revisions}
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
-            endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses)
+            endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
+                                                                  slot_history=slot_history)
             facts = facts + endpoints
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)

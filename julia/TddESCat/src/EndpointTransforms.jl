@@ -181,6 +181,10 @@ function endpoint_expectation(rule::SlotTransfer,input,view,origin)
         value = length(choices)==1 ? only(choices) : nothing
         (;box=offset_box(rule.boxes[i],origin),sources,expected=isnothing(value) ? nothing : Int(value))
     end
+    return slot_expectation(ports)
+end
+
+function slot_expectation(ports)
     ready = filter(p->!isnothing(p.expected),ports)
     return (;kind=:slot_transfer,known=length(ready),boxes=[p.box for p in ready],
         colors=[p.expected for p in ready],ports,total=length(ports))

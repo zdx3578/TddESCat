@@ -1,5 +1,6 @@
 # Profile both dispatch encodings using the same recorded, content-verified public world.
 include("v14_recorded_click_programs.jl")
+include("recorded_cognitive_graph.jl")
 
 const PHASE_CLOCKS = Ref{Union{Nothing,Dict{String,Vector{Int}}}}(nothing)
 
@@ -160,16 +161,9 @@ function recorded_c11_run(origin,archived,reader_sources)
     @assert original_sources=="45186aa0302ce6ecc6bc1c0dd9f72c12d8dfd5ea9d00da5c8a9afada75478ecd"
     fields=(:residual_problems,:residual_claims,:residual_results)
     @assert fieldcount(T.TransitionMemory)==22 && fieldnames(T.TransitionMemory)[20:end]==fields
-    types=T.parse_json(String(T.read_blob(origin,graph["types"])))
+    wire=read_recorded_graph(origin,graph)
+    types,nodes=wire["types"],wire["nodes"]
     memory=only(findall(==(["type","TransitionMemory"]),types))
-    nodes=Any[]
-    width=graph["page_size"]
-    @assert width==T.COGNITIVE_PAGE_NODES && length(graph["pages"])==cld(graph["nodes"],width)
-    for page in graph["pages"]
-        rows=T.parse_json(String(T.read_cognitive_owner(origin,page)))
-        @assert length(rows)==min(width,graph["nodes"]-length(nodes))
-        append!(nodes,rows)
-    end
     memories=[row for row in nodes if row isa AbstractVector && row[1]=="struct" && row[2]==memory]
     prototype=T.TransitionMemory()
     for row in memories
@@ -183,9 +177,9 @@ function recorded_c11_run(origin,archived,reader_sources)
         end
     end
     @assert !isempty(memories)
-    wire=Dict("schema_version"=>1,"types"=>types,"nodes"=>nodes,"root"=>graph["root"])
+    slot_migration=append_empty_slot_evidence!(wire)
     run=T.unpack_cognition(wire;store=origin).run
-    return run,(;type="TransitionMemory",appended_empty_indexes=fields,objects=length(memories))
+    return run,(;type="TransitionMemory",appended_empty_indexes=fields,objects=length(memories),slot_migration)
 end
 
 function run_benchmark(source,output,watermark,helpers)

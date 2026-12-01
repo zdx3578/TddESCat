@@ -2,6 +2,16 @@
 using TddESCat
 import TOML
 const T = TddESCat
+include("recorded_cognitive_graph.jl")
+
+function publication_state(store,entries,manifest)
+    build=manifest["build"]
+    if :slot_evidence in fieldnames(T.TransitionCandidate) &&
+            build["julia_sources"]=="ca33701ea0b69bc5cc05e74856b120c5f9a350baa6b124bd67dc59483f340702"
+        return import_recorded_slot_graph(store,entries;build)
+    end
+    return T.recover_cognition(store,entries;build)
+end
 
 function run_recorded_effect_tail(store,entries,cfg,run,effect)
     pointer = T.store_path(store,"learning","cognitive-current.json")
@@ -47,7 +57,7 @@ function check_recorded_publication(source, output;tail=false)
     ref = T.read_json(joinpath(output,"learning","cognitive-current.json"))["manifest"]
     manifest = T.parse_json(String(T.read_blob(store,ref)))
     @assert manifest["build"]["build"] == supervision["learning_build"]
-    restored = T.recover_cognition(store,entries;build=manifest["build"])
+    restored = publication_state(store,entries,manifest)
     @assert isempty(restored.remaining) && restored.manifest["event"]==last(entries).event["event_id"]
     run = restored.owners["run"]
     jobs = [T.restore_online_job(store,basename(path)) for path in T.learning_jobs(store)
@@ -77,7 +87,7 @@ function check_recorded_publication(source, output;tail=false)
     @assert key.(rules)==key.(run.state.knowledge.rules)
     report = (;game,receipts=length(entries),watermark=manifest["event"],worker=status["frozen_search"]["manifest"],
         publication,prior_reference_lengths=original_lengths,reference_lengths=resulting_lengths,
-        confirmed_rules=length(rules),idempotent=true,finishing)
+        confirmed_rules=length(rules),idempotent=true,finishing,migration=get(restored,:migration,nothing))
     T.atomic_json(joinpath(output,"recorded-publication-verification.json"),report)
     println(T.JSON.json(report))
 end
@@ -87,7 +97,7 @@ function check_recorded_offers(source, output)
     entries = T.recover_run(store;read_only=true)
     ref = T.read_json(T.store_path(store,"learning","cognitive-current.json"))["manifest"]
     manifest = T.parse_json(String(T.read_blob(store,ref)))
-    restored = T.recover_cognition(store,entries;build=manifest["build"])
+    restored = publication_state(store,entries,manifest)
     @assert isempty(restored.remaining) && restored.manifest["event"]==last(entries).event["event_id"]
     state = restored.owners["run"].state
     obs = last(entries).observation
@@ -103,7 +113,8 @@ function check_recorded_offers(source, output)
     mixed_count = length(offers)
     append!(offers,scheduled)
     @assert length(offers)==mixed_count+length(scheduled)
-    out = (;game=obs.game_id,watermark=manifest["event"],mixed_count,scheduled=length(scheduled),offers=length(offers))
+    out = (;game=obs.game_id,watermark=manifest["event"],mixed_count,scheduled=length(scheduled),offers=length(offers),
+        migration=get(restored,:migration,nothing))
     T.atomic_json(output,out)
     println(T.JSON.json(out))
 end

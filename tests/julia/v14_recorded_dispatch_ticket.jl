@@ -1,5 +1,6 @@
 # Replay one real, interrupted dispatch under both settlement-ticket representations.
 include("v14_recorded_click_programs.jl")
+include("recorded_cognitive_graph.jl")
 
 function source_digest(directory)
     rows = [(relpath(joinpath(base,name),directory),T.content_hash(read(joinpath(base,name))))
@@ -49,7 +50,11 @@ function reject_edited_decision(store,entries,config,frozen,command,original_hea
 end
 
 function restore_ticket_at(source,historical,origin,entries,config,out;compact)
-    archived = T.recover_cognition(historical,entries;build=origin["build"])
+    build = origin["build"]
+    source_before_slot_evidence = :slot_evidence in fieldnames(T.TransitionCandidate) &&
+        build["julia_sources"]=="be4c764185b9671439531c020c5dc3f548b4c3d3f6e038600c741a9778cc72cb"
+    archived = source_before_slot_evidence ? import_recorded_slot_graph(historical,entries;build) :
+        T.recover_cognition(historical,entries;build)
     old = archived.owners["run"]
     before,last_event = entries[end-1].event,entries[end].event
     only(archived.remaining).event == last_event && old.ticket.before == before["event_id"] ||
@@ -102,7 +107,8 @@ function restore_ticket_at(source,historical,origin,entries,config,out;compact)
         return (;comparison=Dict(k=>data[k] for k in fields),original_head,compact,corrupt_hash,
                 original_fields=length(original.decision_record),retained_fields=length(ticket.decision_record),
                 decision_sha256=T.content_hash(bytes),checked_queries=length(data["effect_query_checks"]),
-                read_events=data["read_events"],restore=restored.report,second=again.report,build)
+                read_events=data["read_events"],restore=restored.report,second=again.report,build,
+                migration=get(archived,:migration,nothing))
     end
 end
 

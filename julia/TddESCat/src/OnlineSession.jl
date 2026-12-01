@@ -685,16 +685,16 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
         for t in get(something(relation_task,(;)),:transitions,())
             required=get(needed,(t.key,t.version,t.signature),nothing)
             isnothing(required) && continue
-            t.supported_here || error("A required endpoint goal lost its local qualification")
             found=Set{Tuple}()
             for q in get(t,:query_refs,())
                 q.window==:final && q.operand in required || continue
-                q.before_ref==before_ref && q.independent && q.domain_ref==t.domain_ref ||
+                q.before_ref==before_ref && q.domain_ref==t.domain_ref && endpoint_port_qualified(t,q) ||
                     error("A required endpoint proof belongs to a different control domain")
                 push!(found,q.operand)
-                push!(result,(;kind=:endpoint,q.query_ref,q.definition_version,q.semantic_digest,
+                proof=(;kind=:endpoint,q.query_ref,q.definition_version,q.semantic_digest,
                     q.operand,q.before_ref,q.context,q.phase,q.window,q.domain_ref,action=item.action,
-                    consumer=selected.source,question=selected.question))
+                    consumer=selected.source,question=selected.question)
+                push!(result,hasproperty(q,:slot) ? merge(proof,(slot=q.slot,)) : proof)
             end
             found==required || error("A selected endpoint goal lost a necessary query")
             delete!(needed,(t.key,t.version,t.signature))

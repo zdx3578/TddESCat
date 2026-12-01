@@ -251,7 +251,7 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
         ports=goal_ports.(relevant)
         tickets=[(;t.key,t.version,t.signature,t.expected,required_ports=[p.operand for p in required]) for (t,required) in zip(relevant,ports)]
         any(t->!isempty(t.required_ports),tickets) || continue
-        ready=all(t.supported_here && !isempty(required) && all(p->p.independent,required) for (t,required) in zip(relevant,ports))
+        ready=all(!isempty(required) && all(p->endpoint_port_qualified(t,p),required) for (t,required) in zip(relevant,ports))
         reads=unique([goal.reads;[ref for t in relevant for ref in t.reads]])
         note = Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
             "goal"=>goal_query_record(goal),"event_reads"=>reads,

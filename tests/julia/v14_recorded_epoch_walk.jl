@@ -1,5 +1,14 @@
 # Reuse the full state of a real dispatch and verify the next receipt's query ledger.
 include("v14_recorded_click_programs.jl")
+include("recorded_cognitive_graph.jl")
+
+function recorded_writer_state(store,entries,build)
+    if :slot_evidence in fieldnames(T.TransitionCandidate) &&
+            build["julia_sources"]=="6730d8b3acc65df06d4de23e12b07654a93b6c71a5efae718910ebd7f3bb2b14"
+        return import_recorded_slot_graph(store,entries;build,reuse_epoch=true)
+    end
+    return T.recover_cognition(store,entries;build,reuse_epoch=true)
+end
 
 function reference_epoch_pack(path)
     source = read(path,String)
@@ -40,7 +49,7 @@ function epoch_walk(archive,directory;reference=nothing)
     @assert game==source["game"] && previous.event["event_id"]==source["watermark"]
     @assert resulting.event["event_id"]==source["next"]
     recorded = T.RunStore(joinpath(archive,"compact"))
-    saved = T.recover_cognition(recorded,entries;build=report["build"],reuse_epoch=true)
+    saved = recorded_writer_state(recorded,entries,report["build"])
     @assert saved.digest==report["compact"]["manifest"] && only(saved.remaining).event==resulting.event
     run = saved.owners["run"]
     @assert run.ticket.decision_sha256==source["decision_sha256"]
@@ -66,7 +75,7 @@ function epoch_walk(archive,directory;reference=nothing)
         end
     else
         pack,reader_sha256 = reference_epoch_pack(reference)
-        old = T.recover_cognition(recorded,entries;build=report["build"],reuse_epoch=true)
+        old = recorded_writer_state(recorded,entries,report["build"])
         old_owners = (;run=old.owners["run"])
         old_warm = Base.invokelatest(pack,old_owners;store,epoch=old.epoch)
         @assert old_warm.root==warm.root && old_warm.reachable==warm.reachable
@@ -106,7 +115,7 @@ function epoch_walk(archive,directory;reference=nothing)
     @assert isnothing(verified.run.ticket) && !isempty(epoch.free)
     values = (before=prior_rows,after=length(known.query_feedback),checks=length(actual),
         verified_sha256=T.content_hash(T.JSON.json(expected)))
-    result = (;game,source=report["compact"]["manifest"],source_build=report["build"],
+    result = (;game,source=report["compact"]["manifest"],source_build=report["build"],migration=get(saved,:migration,nothing),
         writer_sha256=T.content_hash(read(joinpath(dirname(pathof(T)),"CognitiveStore.jl"))),
         script_sha256=T.content_hash(read(@__FILE__)),warm,stable=timings,compared,
         settled=(;updated.value,updated.time,updated.bytes,updated.compile_time),

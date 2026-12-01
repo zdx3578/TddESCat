@@ -1420,6 +1420,10 @@ function question_result(contract,checks,observations)
         g = observations.goal
         if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject) &&
                 g.query_status in (:public_goal_observed,:preparation_observed)
+            if contract.reason=="regress_public_endpoint" && !isempty(contract.queries) &&
+                    (length(rows)!=length(contract.queries) || verdicts!=Set([:supported]))
+                return (:pending,:awaiting_required_endpoint_outputs)
+            end
             return (:resolved,g.query_status)
         end
     elseif source == :program && observations.program in ("completed","advance") &&
@@ -1801,6 +1805,10 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
         if hasproperty(trial,:domain_definition)
             values["endpoint-domain-" * trial.key]=(;trial.domain_ref,trial.domain_definition,trial.rebound,trial.version,trial.signature,
                 trial.scope,trial.clauses,trial.reads)
+        end
+        for q in get(trial,:query_refs,())
+            hasproperty(q,:slot) || continue
+            values["endpoint-slot-" * q.query_ref]=q.slot
         end
         contracts=get(trial,:residual_contracts,())
         isempty(contracts) || (values["residual-" * trial.key]=contracts)

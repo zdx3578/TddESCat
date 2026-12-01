@@ -1,3 +1,5 @@
+const SlotIntervention = Tuple{String,String,PublicActionKey}
+
 mutable struct TransitionCandidate
     rule::EndpointTransform
     condition::TransitionCondition
@@ -12,9 +14,13 @@ mutable struct TransitionCandidate
     checked::Set{String}
     supported::Bool
     numeric_guard::Tuple
+    # A permutation can refine its classes while these concrete source/target
+    # indices remain fixed. Evidence is local to the input, context and action.
+    slot_evidence::Union{Nothing,Dict{SlotIntervention,Dict{Tuple{Int,Int},NamedTuple}}}
 end
-TransitionCandidate(rule,condition,phase,version,refs,observed,blocked,confirmed,contradicted,restricted,checked,supported) =
-    TransitionCandidate(rule,condition,phase,version,refs,observed,blocked,confirmed,contradicted,restricted,checked,supported,())
+TransitionCandidate(rule,condition,phase,version,refs,observed,blocked,confirmed,contradicted,restricted,checked,supported,guard=()) =
+    TransitionCandidate(rule,condition,phase,version,refs,observed,blocked,confirmed,contradicted,restricted,checked,supported,guard,
+        rule isa SlotTransfer ? Dict{SlotIntervention,Dict{Tuple{Int,Int},NamedTuple}}() : nothing)
 
 mutable struct TransitionMemory
     candidates::Dict{String,TransitionCandidate}
@@ -428,31 +434,61 @@ function transition_trials(memory,obs,action,view,context)
         end
         signature = semantic_hash(input)
         location = (signature,context)
-        location in candidate.contradicted_contexts && continue
+        joint_excluded=location in candidate.contradicted_contexts
+        joint_excluded && !(rule isa SlotTransfer) && continue
         conflicted = haskey(candidate.blocked,signature)
         local_witness = get(candidate.confirmed_contexts,location,nothing)
         guard = candidate.restricted && isnothing(local_witness) ?
             applicable_condition(candidate.condition,view,binding.origin) : nothing
-        !isnothing(guard) && !guard.holds && continue
         inferred = !isnothing(guard)
-        conflicted && isnothing(local_witness) && !inferred && continue
-        candidate.restricted && !haskey(candidate.observed,signature) && !inferred && continue
+        joint_applicable = !joint_excluded &&
+            (!inferred || guard.holds) && (!conflicted || !isnothing(local_witness) || inferred) &&
+            (!candidate.restricted || haskey(candidate.observed,signature) || inferred)
+        if !joint_applicable && !(rule isa SlotTransfer)
+            continue
+        end
+        slots=()
+        slot_observations=isnothing(candidate.slot_evidence) ? nothing :
+            get(candidate.slot_evidence,(signature,context,action_key(action)),nothing)
+        !joint_applicable && isnothing(slot_observations) && continue
         expected = endpoint_expectation(rule,input,view,binding.origin)
         isnothing(expected) && continue
+        if rule isa SlotTransfer
+            slot_reads=String[]
+            slots=map(enumerate(expected.ports)) do (i,p)
+                length(p.sources)==1 && !isnothing(p.expected) || return nothing
+                source=only(p.sources)
+                evidence=isnothing(slot_observations) ? nothing : get(slot_observations,(i,source),nothing)
+                isnothing(evidence) || append!(slot_reads,(evidence.before_ref,evidence.event))
+                (;source,box=expected.ports[source].box,p.expected,evidence)
+            end
+            if !joint_applicable
+                any(s->!isnothing(s) && !isnothing(s.evidence),slots) || continue
+                ports=map(expected.ports,slots) do port,slot
+                    usable=!isnothing(slot) && (isnothing(slot.evidence) || slot.evidence.status!=:withdrawn)
+                    usable ? port : merge(port,(expected=nothing,))
+                end
+                expected=slot_expectation(ports)
+                expected.known>0 || continue
+            end
+        end
         if candidate.phase > 0
             expected = merge(expected,(frame_index=candidate.phase-1,recovery=recovery_ports(rule,input,expected,view)))
         end
         partial = expected.known < expected.total
-        contrast = signature ∉ candidate.checked && (!candidate.supported || partial)
+        contrast = signature ∉ candidate.checked && (!candidate.supported || partial) ||
+            !joint_applicable && any(s->!isnothing(s) && isnothing(s.evidence),slots)
         reads = copy(candidate.witnesses)
         seen = conflicted ? local_witness : get(candidate.observed,signature,nothing)
         isnothing(seen) || push!(reads,seen)
         isnothing(local_witness) || push!(reads,local_witness)
         conflicted && push!(reads,candidate.blocked[signature])
-        scope = inferred ? :inferred_context : conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
-        inferred && append!(reads,guard.reads)
+        scope = !joint_applicable ? :independent_slots : inferred ? :inferred_context :
+            conflicted ? :observed_context : candidate.restricted ? :observed_input : :hypothesis
+        joint_applicable && inferred && append!(reads,guard.reads)
+        rule isa SlotTransfer && append!(reads,slot_reads)
         unique!(reads)
-        clauses = inferred ? guard.clauses : nothing
+        clauses = joint_applicable && inferred ? guard.clauses : nothing
         residual_origins=String[]
         residual_qualified=String[]
         residual_covers_prediction=false
@@ -494,9 +530,11 @@ function transition_trials(memory,obs,action,view,context)
         else
             candidate.supported && (isnothing(transfer) || signature in candidate.checked && !isnothing(local_witness))
         end
-        supported_here=numeric_applicability==proven && (residual_covers_prediction || local_confirmation || general_support)
+        supported_here=joint_applicable && numeric_applicability==proven &&
+            (residual_covers_prediction || local_confirmation || general_support)
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
+        rule isa SlotTransfer && (trial=merge(trial,(;slots,joint_applicable)))
         if isempty(residual_origins)
             push!(trials,trial)
         else
@@ -589,9 +627,21 @@ function transition_experiment(agenda,obs,decision,context)
 end
 
 function endpoint_domain_definition(key,candidate)
-    return (;key,rule_type=string(nameof(typeof(candidate.rule))),rule=JSON.parse(JSON.json(candidate.rule)),
-        guard=JSON.parse(JSON.json(candidate.numeric_guard)),phase=candidate.phase,restricted=candidate.restricted,
+    return (;key,rule_type=string(nameof(typeof(candidate.rule))),rule=parse_json(JSON.json(candidate.rule)),
+        guard=parse_json(JSON.json(candidate.numeric_guard)),phase=candidate.phase,restricted=candidate.restricted,
         excluded=sort!(collect(candidate.contradicted_contexts)))
+end
+
+function endpoint_slot(trial,port)
+    first(port.operand)=="slot" && hasproperty(trial,:slots) || return nothing
+    return trial.slots[port.operand[2]]
+end
+
+function endpoint_port_qualified(trial,port)
+    port.independent && !isnothing(port.expected) || return false
+    slot=endpoint_slot(trial,port)
+    evidence=isnothing(slot) ? nothing : slot.evidence
+    return isnothing(evidence) ? trial.supported_here : evidence.status==:supported
 end
 
 function freeze_endpoint_trial(memory,trial,context,before_ref,action)
@@ -617,6 +667,12 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
         binding=(trial.signature,p.operand)
         query_ref=frozen_query_ref(trial.version,obligation,binding,before_ref,action,context,w,i)
         row=(;p...,window=w,phase=i,query_ref,definition_version=trial.version,semantic_digest=trial.key,context,before_ref)
+        slot=endpoint_slot(trial,p)
+        if !isnothing(slot)
+            scope_ref=semantic_hash([trial.key,trial.signature,context,action,p.operand,slot.box,slot.expected,string(w),i])
+            proof=(;slot...,scope_ref,qualified=endpoint_port_qualified(trial,p))
+            row=merge(row,(slot=proof,))
+        end
         return isempty(domain) ? row : merge(row,(domain_ref=domain.domain_ref,))
     end
     declarations=[bind(p,window,phase) for p in endpoint_ports(candidate.rule,trial.expected)]
@@ -639,6 +695,40 @@ end
 function endpoint_rebound_source(memory,source,level)
     definition=endpoint_domain_definition(source,memory.candidates[source])
     return (;source,domain_ref=semantic_hash(definition),definition,level)
+end
+
+function settle_endpoint_slots!(candidate,trial,queries,before_ref,event,context,action)
+    isnothing(candidate.slot_evidence) && return ()
+    scope=(trial.signature,context,action_key(action))
+    results=NamedTuple[]
+    for q in queries
+        hasproperty(q,:slot) || continue
+        port=(q.operand[2],q.slot.source)
+        observed=get(candidate.slot_evidence,scope,nothing)
+        previous=isnothing(observed) ? nothing : get(observed,port,nothing)
+        outcome=if q.applicability==:applicable && q.observable && q.independent
+            q.agreement==:established ? :supported : q.agreement==:refuted ? :refuted : :unknown
+        else
+            :unknown
+        end
+        expected=if outcome==:refuted
+            :withdrawn
+        elseif outcome==:supported && isnothing(q.slot.evidence)
+            :supported
+        end
+        repeated=!isnothing(expected) && !isnothing(previous) &&
+            previous==(;status=expected,before_ref,event,q.query_ref)
+        isequal(previous,q.slot.evidence) || repeated || error("Slot proof changed before receipt settlement")
+        current=previous
+        if !isnothing(expected) && (isnothing(previous) || previous.status!=:withdrawn)
+            current=(;status=expected,before_ref,event,q.query_ref)
+            get!(Dict{Tuple{Int,Int},NamedTuple},candidate.slot_evidence,scope)[port]=current
+        end
+        push!(results,(;q.query_ref,q.slot.scope_ref,outcome,
+            previous=isnothing(q.slot.evidence) ? :unknown : q.slot.evidence.status,
+            current=isnothing(current) ? :unknown : current.status))
+    end
+    return results
 end
 
 function settle_residual_ports!(memory,trial,queries,before_ref,event,context)
@@ -747,7 +837,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     function declared_rows(trial,candidate)
         queries=get(trial,:query_refs,())
-        all(q->q.before_ref==before_ref,queries) || error("Endpoint queries belong to another public prefix")
+        all(q->q.before_ref==before_ref && q.context==context,queries) || error("Endpoint queries belong to another public prefix")
         return queries
     end
     function missing_query(q,why)
@@ -759,8 +849,12 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             candidate=transition_candidate(memory,trial)
             queries=[missing_query(q,isnothing(binding) ? :unbound_action_role : query_window(boundary,q.window,q.phase).reason)
                 for q in declared_rows(trial,candidate)]
-            push!(checks,(;trial.key,trial.version,candidate.phase,status=:unresolved,query_status=:unresolved,actual=nothing,queries,
-                residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context)))
+            settled=(;trial.key,trial.version,candidate.phase,status=:unresolved,query_status=:unresolved,actual=nothing,queries,
+                residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
+            if candidate.rule isa SlotTransfer
+                settled=merge(settled,(slot_checks=settle_endpoint_slots!(candidate,trial,queries,before_ref,event,context,next.action),))
+            end
+            push!(checks,settled)
         end
         return (;checks,learned,witnessed)
     end
@@ -799,6 +893,8 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         response=access.readable ? stage_view(phase) : nothing
         result=isnothing(response) ? (;status=:unresolved,actual=nothing,queries=()) :
             endpoint_agreement(candidate.rule,trial.expected,before,response)
+        joint_applicable=get(trial,:joint_applicable,true)
+        joint_status=joint_applicable ? result.status : :inapplicable
         results=Dict(r.operand=>r for r in result.queries)
         queries=NamedTuple[]
         for q in frozen_queries
@@ -811,12 +907,13 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             if isnothing(r)
                 push!(queries,missing_query(q,:unobserved_port))
             else
-                qualified=scoped && (r.independent || result.status==:established && q.window!=:recovery)
+                qualified=scoped && (r.independent || joint_status==:established && q.window!=:recovery)
                 push!(queries,merge(q,r,(;event,applicability=!scoped || isnothing(q.expected) ? :unknown : :applicable,
-                    joint_status=result.status,independent=r.independent,agreement=qualified ? r.status : :unresolved)))
+                    joint_status,independent=r.independent,agreement=qualified ? r.status : :unresolved)))
             end
         end
-        status=scoped ? result.status : :unresolved
+        slot_checks=settle_endpoint_slots!(candidate,trial,queries,before_ref,event,context,next.action)
+        status=scoped && joint_applicable ? result.status : :unresolved
         if candidate.rule isa EdgeTransform && status in (:established,:refuted)
             isnothing(scene[]) && (scene[] = rectangle_observation(before,binding.origin))
             remember_endpoint!(memory,candidate.rule,trigger,phase,endpoint_input(candidate.rule,before,binding.origin),
@@ -827,7 +924,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         elseif candidate.rule isa Union{SupportTransform,JointSupportTransform} && status==:established
             get!(candidate.observed,trial.signature,event)
             get!(candidate.confirmed_contexts,(trial.signature,context),event)
-        elseif !isnothing(response) && (status == :established || candidate.rule isa SlotTransfer)
+        elseif !isnothing(response) && (status == :established || candidate.rule isa SlotTransfer && joint_applicable)
             # Unchanged displays also constrain a permutation. Check even the
             # slots whose individual colors could not be forecast at dispatch.
             input = endpoint_input(candidate.rule,before,binding.origin)
@@ -854,8 +951,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         status in (:established,:refuted) && label!(candidate,status == :established)
         push!(measured,trial.key)
-        settled=(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? result.status : :unresolved,queries,
+        settled=(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? joint_status : :unresolved,queries,
             residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
+        candidate.rule isa SlotTransfer && (settled=merge(settled,(;slot_checks)))
         if status==:refuted && hasproperty(trial,:domain_definition)
             rejected=[q.query_ref for q in queries if q.applicability==:applicable && q.agreement==:refuted && q.independent && q.observable]
             replacement=endpoint_domain_definition(trial.key,candidate)
