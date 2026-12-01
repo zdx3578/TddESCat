@@ -1352,8 +1352,11 @@ end
 endpoint_question_attempt(obligation)=semantic_hash([obligation.context,obligation.models])
 
 function public_relation_question(proposal)
-    proposal.source==:relation || return nothing
     reason=proposal.reason
+    if proposal.source==:base && reason=="uncovered"
+        return (;kind=:visited_public_binding,window=:final,proposal.action)
+    end
+    proposal.source==:relation || return nothing
     if reason in ("probe_observed_advancement","continue_outcome_relation")
         return (;kind=:advancement,window=:final,expected=true)
     elseif reason=="distinguish_changed_context"
@@ -1468,6 +1471,8 @@ function public_relation_answer(query,receipt,event)
         receipt.advanced || receipt.state=="WIN"
     elseif query.kind==:action_available
         receipt.state=="NOT_FINISHED" && query.action in receipt.available_actions
+    elseif query.kind==:visited_public_binding
+        return (;status=:resolved,reason=:visited_declared_public_binding,observed=true)
     end
     return isnothing(observed) ? (;status=:pending,reason=:needs_public_receipt,observed) :
         (;status=:resolved,reason=:public_result_observed,observed)

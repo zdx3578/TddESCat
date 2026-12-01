@@ -1025,6 +1025,54 @@ def checked_changed_context_response(contract, row, event, prior, response, chec
     return ("resolved","context_response_observed")
 
 
+def checked_sequential_repeat(contract, decision, check, event, receipt):
+    from tests.bench.check_effect_comparisons import pixel_response
+    from tests.bench.check_effect_confirmation import boundary, next_question
+    from tests.bench.v14_computation_process import frame_identity
+
+    plan = decision.get("repeat_confirmation") or {}
+    group = check.get("repeat_confirmation") or {}
+    subjects = contract["subject"]
+    if plan.get("mode") != "sequential" or group.get("schema_version") != 2:
+        return None
+    if not isinstance(subjects, list) or len(subjects) != 3 or subjects[2] != "sequential":
+        raise ValueError("Sequential confirmation lacks its frozen question identity")
+    observations = group["observations"]
+    if not observations or observations[0].get("response_window") != "ordered":
+        return None
+    origin, question, _ = subjects
+    refs = [o["event"] for o in observations]
+    if (plan["origin"] != origin or plan["group"] != origin or group["origin"] != origin or refs[0] != origin
+            or refs[-1] != group["last_event"] or refs[-1] != event["event_id"] or group["receipts"] != refs[1:]
+            or len(set(refs)) != len(refs) or len(refs)-1 != plan["ordinal"] or group["confirmed_repeats"] != plan["ordinal"]
+            or plan["action"] != group["action"] or plan["action"] != event["action"]
+            or plan["before_ref"] != event["before_ref"] or plan["question"] != question):
+        raise ValueError("Sequential confirmation changed its frozen receipt chain")
+    evidence = []
+    for i, o in enumerate(observations):
+        e, after = receipt(o["event"])
+        _, before = receipt(e["before_ref"])
+        if (o["before_ref"] != e["before_ref"] or o["action"] != event["action"] or e["action"] != event["action"]
+                or (i and e["before_ref"] != refs[i-1])):
+            raise ValueError("Sequential confirmation reused a different public action")
+        if boundary(before, after) is not None or after["state"] != "NOT_FINISHED":
+            return None
+        shape, pixels = frame_identity(before["frame"][-1])
+        context = semantic_digest([shape,pixels,before["state"],before["levels_completed"],sorted(before["available_actions"])])
+        observed = pixel_response(before, after)
+        frozen = o["response_projections"]["ordered"]
+        if (o["before_digest"] != context or any(frozen[k] != observed[k] for k in ("pattern","origin"))):
+            raise ValueError("Sequential confirmation differs from its ordered public pixels")
+        evidence.append((context,observed["pattern"]))
+    remaining = next_question(evidence)
+    status = ("completed" if remaining is None else "pending" if event["action"]["id"] in after["available_actions"]
+              else "interrupted")
+    if (question != next_question(evidence[:-1]) or group["question"] != remaining
+            or group["status"] != status or group["remaining"] != int(remaining is not None)):
+        raise ValueError("Sequential confirmation lost its independently reconstructed next question")
+    return ("resolved","repeat_question_answered") if status == "completed" else ("pending","needs_observation")
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None):
     """Only return question results that can be recomputed from the public evidence."""
@@ -1078,6 +1126,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 required = "shared_context_questions" in decision.get("task_arbitration", {})
                 expected = checked_changed_context_response(c,row,event,prior,response,check,receipt,comparisons,first_binding,
                                                             required=required,binding_visits=binding_visits)
+        elif query and query["kind"] == "visited_public_binding":
+            if (source != "base" or c["reason"] != "uncovered" or row.get("public_query") != query
+                    or query["window"] != "final" or query["action"] != action or not legal or row.get("observed") is not True):
+                raise ValueError("Public binding visit conflicts with the originally confirmed legal command")
+            expected = ("resolved","visited_declared_public_binding")
         elif query:
             if (source != "relation" or row.get("public_query") != query or
                     query["window"] != "final" or query["expected"] is not True):
@@ -1107,6 +1160,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "requires_further_evidence")
         elif source == "base" and c["queries"] and set(c["queries"]) <= facts.keys():
             expected = ("resolved", "declared_action_outputs_checked")
+        elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
+            expected = checked_sequential_repeat(c,decision,check,event,receipt)
         elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
             if source == "frontier" and c["reason"] == subject[0] == "distinguish_public_frontier":
                 expected = ("resolved", "visited_public_action")
@@ -1115,6 +1170,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             elif source == "intervention" and c["reason"] == subject[0] and c["reason"] in (
                     "sample_action_alternative", "probe_visible_object", "distinguish_uncovered_coordinate"):
                 expected = ("resolved", "visited_declared_public_binding")
+            elif source == "base" and c["reason"] == subject[0] == "uncovered" and not c["queries"]:
+                expected = ("pending","needs_observation")
         if expected is not None:
             if (row["status"], row["reason"]) != expected:
                 raise ValueError("Scientific question status contradicts its own public observations")

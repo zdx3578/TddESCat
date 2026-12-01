@@ -123,6 +123,24 @@ end
     @test all(q->q.status==:pending && isnothing(q.observed),absent.questions)
 end
 
+@testset "An uncovered baseline observes the binding of its confirmed command" begin
+    action=T.click_action((11,1))
+    item=(;action,reason="uncovered")
+    service=T.ServiceRound()
+    choice=T.task_arbitration(item,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service)
+    contracts=T.freeze_question_contracts(choice,item,"before",(),nothing)
+    query=only(contracts).public_query
+    @test query == (;kind=:visited_public_binding,window=:final,action)
+    event=Dict("event_id"=>"observed","before_ref"=>"before","action"=>action,"completion"=>"confirmed")
+    result=T.settle_service!(service,merge(choice,(;contracts)),event;
+        observations=(;public=(;event="observed",window=:final)))
+    row=only(result.questions)
+    @test (row.status,row.reason,row.observed)==(:resolved,:visited_declared_public_binding,true)
+    @test isempty(result.after) && length(service.receipts)==1
+    @test T.public_relation_answer(query,(;event="old",window=:final),"observed").status==:pending
+end
+
 @testset "An unchanged receipt can resolve a frozen changed-context comparison" begin
     T=TddESCat
     query=(;kind=:changed_context_response,window=:ordered_receipt,prior="earlier",previous_context="before",
