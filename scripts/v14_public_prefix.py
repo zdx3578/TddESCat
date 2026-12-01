@@ -53,12 +53,41 @@ def check_event_names(event):
         raise ValueError("Invalid public predecessor")
 
 
+def tracks_source_semantics(public):
+    path=Path("learning/session.json")
+    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("source_semantics_version")==1
+
+
+def checked_source_epoch(public,event,raw):
+    ref=event["event_id"]
+    path=Path("learning/cognitive-journal")/(ref+"-settled.json")
+    pointer=json.loads(read_public_file(public,path)[0])
+    manifest=json.loads(public_blob(public,pointer["manifest"]))
+    scope=manifest["source_watermarks"]
+    if (manifest["event"]!=ref or manifest["sequence"]!=event["sequence"]
+            or manifest["response"]!=event["response_blob"] or manifest["changes"]["phase"]!="settled"
+            or scope["confirmed"]!=ref or scope["completed"]!=ref or scope["continuation"] is not None
+            or public_blob(public,scope["proof"])!=raw):
+        raise ValueError("Verified source epoch disagrees with its confirmed receipt")
+    return path,pointer
+
+
 def choose_prefix(public, budget):
     files = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
+    source_through = None
+    if tracks_source_semantics(public):
+        path=Path("learning/cognitive-current.json")
+        if not (public/path).is_file():
+            return None
+        current=json.loads(read_public_file(public,path)[0])
+        source=json.loads(public_blob(public,current["manifest"]))["source_watermarks"]
+        source_through=int(source["completed"].rsplit("-c",1)[-1])
     selected, ordinary = [], 0
     for path in files:
         event = json.loads(read_public_file(public, path.relative_to(public))[0])
         check_event_names(event)
+        if source_through is not None and event["sequence"]>source_through:
+            return None
         cmd = event["command_ref"] + ".json"
         sent = public / "commands" / cmd
         if not sent.is_file() or json.loads(read_public_file(public, sent.relative_to(public))[0]).get("completion") != "confirmed":
@@ -125,6 +154,9 @@ def freeze_prefix(public, destination, selected):
                 walk(decoded)
     for item in ("supervision.json","native-access.json","agent.toml","arc-source.json","supervisor.lock"):
         transfer(item)
+    tracked = tracks_source_semantics(public)
+    if tracked:
+        transfer(Path("learning/session.json"))
     for n in range(1,selected[-1]["sequence"]+1):
         cmd = transfer(Path("commands")/f"c{n:09}.json")
         tx=json.loads(cmd.read_bytes())
@@ -140,6 +172,11 @@ def freeze_prefix(public, destination, selected):
         grouped.append({"event_id":ref,"event_file":"events/"+ref+".json"})
         cmd=e["command_ref"]+".json"
         transfer(Path("predictions")/cmd)
+        if tracked:
+            raw=transfer(Path("grounding")/(ref+".json")).read_bytes()
+            path,pointer=checked_source_epoch(public,e,raw)
+            transfer(path)
+            walk(pointer)
         if not e["action"]["id"]:
             continue
         for sub in ("checks","decisions"):

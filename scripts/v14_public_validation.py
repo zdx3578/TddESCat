@@ -12,6 +12,7 @@ import tomllib
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
+from scripts.v14_public_prefix import checked_source_epoch, tracks_source_semantics
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.public_run import compute_paths
 from tddesc_tools.isolation import validate_public_access
@@ -1087,6 +1088,18 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                        descriptor_sha256=source_descriptors[e["event_id"]]) for e,_ in before]
         reprocessed=[e["event_id"] for e,_ in before[prior_index+1:]]
         continued = [watermark] if earlier.get("changes", {}).get("phase") == "source_semantics" else []
+        source = earlier.get("source_watermarks")
+        if continued and source is not None:
+            work = source["continuation"]
+            dispatch = blob(work["dispatch"])
+            if (source["confirmed"]!=watermark or source["completed"]!=cut["before_ref"]
+                    or work["event"]!=watermark or work["stage"]!="source_semantics"
+                    or work["dispatch"]!=earlier["parent"] or prior_index==0
+                    or dispatch["changes"]["phase"]!="dispatch"
+                    or dispatch["event"]!=before[prior_index-1][0]["event_id"]
+                    or dispatch["response"]!=before[prior_index-1][0]["response_blob"]
+                    or dispatch["build"]!=earlier["build"]):
+                raise ValueError("Resumed source work is detached from its original dispatch")
         if (not committed or original[:len(committed)]!=committed or len(original)-len(committed) not in (0,1)
                 or reprocessed!=receipt["reprocessed"] or len(reprocessed)>1 or
                 continued!=receipt.get("continued_interventions",[]) or
@@ -1210,6 +1223,7 @@ def audit_game(public, game):
     unverified_questions = []
     expected_sources = {}
     source_semantics = Counter()
+    tracked = tracks_source_semantics(public)
 
     @lru_cache(maxsize=32)
     def receipt(ref):
@@ -1241,8 +1255,15 @@ def audit_game(public, game):
                                    request_sha256=event["request_sha256"], response_sha256=event["response_blob"],frames=event["frame_count"]))
         assert event["before_ref"] == (previous[0]["event_id"] if previous else None)
         grounding = public / "grounding" / (ref + ".json")
+        if tracked and not grounding.is_file():
+            raise ValueError("Confirmed receipt lacks completed source semantics")
         if grounding.is_file():
-            artifact = json.loads(grounding.read_bytes())
+            raw_grounding = grounding.read_bytes()
+            artifact = json.loads(raw_grounding)
+            if tracked:
+                checked_source_epoch(public,event,raw_grounding)
+                if artifact.get("source_semantics") is None:
+                    raise ValueError("Verified source epoch lacks its executable relation")
             if artifact.get("source_semantics") is not None:
                 if artifact["event"]!=ref or artifact["response_blob"]!=event["response_blob"]:
                     raise ValueError("Source semantics is detached from the original receipt")

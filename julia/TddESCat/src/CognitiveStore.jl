@@ -418,6 +418,37 @@ function read_cognitive_owner(store,owner)
     return bytes
 end
 
+"""Bind the completed source prefix and any unfinished source work to the epoch."""
+function source_watermarks!(store,event,phase,previous,parent)
+    prior = isnothing(previous) ? nothing : get(previous,"source_watermarks",nothing)
+    confirmed = event["event_id"]
+    if phase=="source_semantics"
+        !isnothing(prior) && previous["changes"]["phase"]=="dispatch" &&
+            prior["completed"]==previous["event"]==event["before_ref"] ||
+            error("Source continuation lacks its original dispatch epoch")
+        return (;confirmed,completed=prior["completed"],proof=prior["proof"],
+            continuation=(;event=confirmed,stage=phase,dispatch=parent))
+    end
+    if !isnothing(prior) && prior["completed"]==confirmed
+        return prior
+    end
+    phase=="settled" || error("Dispatch would read an unverified source phase")
+    if event["action"]["id"]!=0
+        !isnothing(prior) && prior["confirmed"]==confirmed &&
+            previous["changes"]["phase"]=="source_semantics" &&
+            prior["continuation"]["event"]==confirmed ||
+            error("Ordinary source semantics have no committed ingestion")
+    end
+    file = read(store_path(store,"grounding",confirmed*".json"))
+    artifact = parse_json(String(copy(file)))
+    artifact["event"]==confirmed && artifact["before"]==event["before_ref"] &&
+        artifact["response_blob"]==event["response_blob"] &&
+        artifact["source_semantics"]["event"]==confirmed ||
+        error("Source completion references a different confirmed receipt")
+    proof = write_blob(store,file)
+    return (;confirmed,completed=confirmed,proof,continuation=nothing)
+end
+
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
         response_refs=nothing,epoch=CognitiveEpoch())
     started=time_ns()
@@ -432,7 +463,7 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             raw_event==event || error("Cognitive transaction does not match its persisted public receipt")
             parent = pointer()
             !isnothing(epoch.parent) && epoch.parent != parent && error("Cognitive epoch parent changed")
-            migrated = nothing
+            migrated,previous = nothing,nothing
             if !isnothing(parent)
                 previous = parse_json(String(read_blob(store,parent)))
                 previous["build"] == parse_json(JSON.json(build)) || error("Cognitive checkpoint build changed")
@@ -450,6 +481,16 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
                     error("Unsupported cognitive epoch parent")
                 end
             end
+            pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
+            work = haskey(owners,:run) ? get(owners.run,:intervention,nothing) : nothing
+            if !isnothing(work)
+                !pending && work.stage==:source_semantics && work.event==event["event_id"] &&
+                    work.before==event["before_ref"] && work.response==event["response_blob"] ||
+                    error("An ingested intervention must own the current confirmed receipt")
+            end
+            phase = !isnothing(work) ? "source_semantics" : pending ? "dispatch" : "settled"
+            tracked = haskey(owners,:run) && get(owners.run,:track_source_prefix,false)
+            sources = tracked ? source_watermarks!(store,event,phase,previous,parent) : nothing
             metrics=Dict{String,Int}()
             packed = cognitive_duration(()->pack_cognition(owners;store,epoch),metrics,"walk_and_evidence_refs_ns")
             changed = copy(epoch.dirty)
@@ -465,15 +506,8 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             type_ref=length(epoch.types)==epoch.saved_types ? epoch.types_ref : write_blob(store,codeunits(JSON.json(epoch.types)))
             graph = (;page_size=COGNITIVE_PAGE_NODES,nodes=length(epoch.nodes),root=packed.root,
                 types=type_ref,pages=[pages[i] for i in 1:count])
-            pending = haskey(owners,:run) && !isnothing(owners.run.ticket)
-            work = haskey(owners,:run) ? get(owners.run,:intervention,nothing) : nothing
-            if !isnothing(work)
-                !pending && work.event==event["event_id"] && work.before==event["before_ref"] ||
-                    error("An ingested intervention must own the current confirmed receipt")
-            end
-            phase = !isnothing(work) ? "source_semantics" : pending ? "dispatch" : "settled"
             manifest = (;schema_version=3,parent,migrated_from=migrated,event=event["event_id"],
-                sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
+                sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,source_watermarks=sources,
                 changes=(;phase,examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed)))
             digest = write_blob(store,codeunits(JSON.json(manifest)))
@@ -554,6 +588,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     run = saved.owners["run"]
     state,jobs,ticket = run.state,run.jobs,run.ticket
     work = get(run,:intervention,nothing)
+    track_source_prefix = get(run,:track_source_prefix,false)
     verify_cognitive_decision(store,ticket)
     entry = only(s for s in sources if s.event["event_id"] == saved.manifest["event"])
     length(saved.remaining) <= 1 || error("Missing frozen decisions in cognitive journal")
@@ -562,7 +597,7 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     reprocessed = String[]
     continued_interventions = String[]
     function commit(entry,state,intervention)
-        checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=nothing,intervention)),build;
+        checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=nothing,intervention,track_source_prefix)),build;
             response_refs=response_artifact_refs(responses),epoch=saved.epoch)
     end
     model_status = with_compute(config) do backends
@@ -572,6 +607,16 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
             isnothing(ticket) && isempty(saved.remaining) && saved.manifest["changes"]["phase"]=="source_semantics" ||
                 error("Unfinished intervention precedes an unexpected dispatch")
             before = only(s for s in sources if s.event["event_id"]==work.before)
+            if track_source_prefix
+                source = saved.manifest["source_watermarks"]
+                source["completed"]==work.before && source["confirmed"]==work.event &&
+                    source["continuation"]["dispatch"]==saved.manifest["parent"] ||
+                    error("Source continuation lost its original dispatch identity")
+                dispatch = parse_json(String(read_blob(store,source["continuation"]["dispatch"])))
+                dispatch["changes"]["phase"]=="dispatch" && dispatch["event"]==work.before &&
+                    dispatch["response"]==before.event["response_blob"] && dispatch["build"]==saved.manifest["build"] ||
+                    error("Source continuation does not match the original frozen epoch")
+            end
             resume_intervention_semantics!(store,before,entry,state,work)
             commit(entry,state,nothing)
             push!(continued_interventions,work.event)
@@ -610,13 +655,14 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     response_refs = response_artifact_refs(responses)
     unresolved_ticket = isempty(reprocessed) ? ticket : nothing
     report = (;watermark=entry.event["event_id"],reprocessed,continued_interventions,model_status,
+        source_completed=track_source_prefix ? entry.event["event_id"] : nothing,
         awaiting_receipt=!isnothing(unresolved_ticket),service_round=state.service.number,
         outstanding=sort!(collect(state.service.remaining)),blocked=sort!(collect(keys(state.service.blocked))),
         pending_questions=sort!(collect(keys(state.service.pending))),
         ordinary_actions=state.count,relation_events=length(state.relations.samples),
         transport="offline",online_resume="unverified_public_session",sent=0)
-    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket)),build;
+    checkpoint_cognition!(store,entry.event,(;run=(;state,jobs,ticket=unresolved_ticket,track_source_prefix)),build;
         response_refs,epoch=saved.epoch)
     atomic_json(store_path(store,"learning","cognitive-recovery.json"),report)
-    return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket,epoch=saved.epoch)
+    return (;state,jobs,report,response_refs,build,ticket=unresolved_ticket,epoch=saved.epoch,track_source_prefix)
 end

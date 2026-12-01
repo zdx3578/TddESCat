@@ -18,6 +18,7 @@ ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT),str(ROOT/"python/src")]
 
 from scripts.evaluate_public25 import prepare_cases
+from scripts.v14_public_prefix import choose_prefix, tracks_source_semantics
 from scripts.v14_public_validation import audit_game, original_play_counts
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.isolation import environment_server, host_policy, native_access_evidence, validate_public_access
@@ -182,6 +183,13 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
                 continue
             require(all(c["event_id"]==e["event_id"] for c,e in zip(completed,confirmed,strict=True)),
                     "Missing confirmed public event at interruption")
+            if phase=="source_semantics" and tracks_source_semantics(public):
+                scope=frozen["source_watermarks"]
+                count=sum(bool(row["action"]["id"]) for row in confirmed)
+                if (scope["confirmed"]!=confirmed[-1]["event_id"] or scope["completed"]!=confirmed[-2]["event_id"]
+                        or scope["continuation"]["dispatch"]!=frozen["parent"] or choose_prefix(public,count) is not None):
+                    process_signal(fd,signal.SIGCONT)
+                    raise ValueError("The unfinished receipt advanced the verified source prefix")
             before={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (public/"commands").glob("*.json")}
             interrupted={"supervisor":proc.pid,"solver":pid,"watermark":confirmed[-1]["event_id"],
                          "cognitive_manifest":watermark,"cognitive_event":frozen["event"],"commands":before,
@@ -223,6 +231,10 @@ def verify(case,actions):
             and supervisor["code"]==0 and supervisor["state"]=="FINISHED","The original supervisor was not replaced by a successful online resume")
     require(audit["ordinary_actions"]==actions and restored["next_confirmed"] in audit["event_ids"],
             "The real successor failed to execute the remaining budget")
+    if tracks_source_semantics(public):
+        selected=choose_prefix(public,actions)
+        require(selected and selected[-1]["event_id"]==audit["event_ids"][-1],
+                "The completed source prefix did not include the confirmed successor")
     commands=[load(p) for p in sorted((public/"commands").glob("*.json"))]
     server_log=(grade/"environment.log").read_text()
     posts=re.findall(r'"POST ([^ ]+) HTTP/[0-9.]+" 200 ',server_log)

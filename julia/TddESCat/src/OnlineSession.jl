@@ -2365,7 +2365,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         synthesis_input=isnothing(pending_synthesis) ? nothing : pending_synthesis.snapshot*".json")
     epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing)
-        checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention)),
+        checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
+            track_source_prefix=true)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
@@ -3404,7 +3405,8 @@ function recover_learning!(store, config, repo_root)
         atomic_json(deferred,saved)
     end
     if !isnothing(restored)
-        checkpoint_cognition!(store,last(sources).event,(;run=(;state=restored.state,jobs=restored.jobs,ticket=restored.ticket)),
+        checkpoint_cognition!(store,last(sources).event,(;run=(;state=restored.state,jobs=restored.jobs,ticket=restored.ticket,
+            restored.track_source_prefix)),
             restored.build;response_refs=restored.response_refs,epoch=restored.epoch)
     end
     return (;pending=summarize_learning!(store),programs=pending_program_jobs(store),
