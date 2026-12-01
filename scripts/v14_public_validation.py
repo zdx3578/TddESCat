@@ -1502,12 +1502,17 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
 
 
 def audit_game(public, game):
+    from tests.bench.v14_computation_process import frontier_information_observation, response_context
+
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
         raise ValueError("Missing official public receipts")
     reset_count = 0
     receipt_hashes = []
     history_reinterpretations=0
+    history_partitions = []
+    frontier_visits = defaultdict(list)
+    frontier_scopes = {}
     previous = None
     session = None
     transitions = []
@@ -1620,6 +1625,15 @@ def audit_game(public, game):
                 levels.append({"event": ref, "from": prior["levels_completed"], "to": response["levels_completed"]})
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
+            raw_context = response_context(prior)
+            visits = frontier_visits[raw_context]
+            visits.append(ref)
+            refinement = relation.get("history_refinement")
+            if refinement and refinement["status"] == "refined":
+                if refinement.get("input_information_loss") is not None:
+                    scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
+                    history_partitions.append(frontier_information_observation(event,refinement,receipt,visits,scope))
+                frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
             history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
             coverage = check.get("coverage") or {}
             support,co_visible=None,[]
@@ -1723,6 +1737,7 @@ def audit_game(public, game):
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
+        "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),

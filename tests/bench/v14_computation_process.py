@@ -812,6 +812,111 @@ def response_context(raw):
     return canonical([raw["levels_completed"],shape,ref,sorted(raw["available_actions"])])
 
 
+def frontier_information_observation(event, refinement, receipt, visits, previous_scope):
+    """Reconstruct the complete empirical carrier and its input partitions."""
+    ref = event["event_id"]
+    report = refinement["input_information_loss"]
+    before = {"width": refinement["before_width"], "receipts": refinement["before_receipts"]}
+    after = {"width": refinement["width"], "receipts": refinement["receipts"]}
+    fine = {"width": max(before["width"], after["width"]),
+            "receipts": before["receipts"] or after["receipts"]}
+    context = refinement["context"]
+    insist(refinement["status"] == "refined" and before == previous_scope
+           and type(after["width"]) is int and type(after["receipts"]) is bool
+           and after["width"] >= before["width"] and after != before
+           and (not before["receipts"] or after["receipts"]),
+           "History information used an invalid refinement of the preceding scope")
+    insist(bool(visits) and visits[-1] == ref and report["reads"] == visits
+           and report["context"] == context and report["before_scope"] == before
+           and report["after_scope"] == after and report["fine"] == fine
+           and report["target"] == "public_successor_context_and_outcome"
+           and report["measure"] == "uniform_over_confirmed_observed_interventions"
+           and report["unit"] == "nats",
+           "History information changed its original comparison population or target")
+
+    @lru_cache(maxsize=128)
+    def before_prefix(source):
+        parts = []
+        while source and len(parts) < fine["width"]:
+            row, raw = receipt(source)
+            if not row["action"]["id"]:
+                break
+            _, predecessor = receipt(row["before_ref"])
+            if any(raw[k] != predecessor[k] for k in ("levels_completed", "guid", "game_id")):
+                break
+            action = tuple(action_key(row["action"]))
+            value = canonical([response_context(raw), [frame_identity(f) for f in raw["frame"][:-1]]])
+            parts.append((source, action, value))
+            source = row["before_ref"]
+        return tuple(reversed(parts))
+
+    def scope_key(prefix, scope):
+        selected = prefix[-scope["width"]:]
+        return tuple((key, value) if scope["receipts"] else key for _, key, value in selected)
+
+    input_counts = [{}, {}, {}]
+    joint_counts = [Counter(), Counter(), Counter()]
+    cells = {}
+    records = {}
+    actions = []
+    for observed in visits:
+        row, response = receipt(observed)
+        _, prior = receipt(row["before_ref"])
+        insist(response_context(prior) == context and row["sequence"] <= event["sequence"]
+               and row["action"]["id"] in prior["available_actions"],
+               "History information used a source outside its confirmed decision domain")
+        action = tuple(action_key(row["action"]))
+        parent = row["before_ref"]
+        prefix = before_prefix(parent)
+        outcome = (response_context(response), response["state"], response["levels_completed"] > prior["levels_completed"])
+        keys = [scope_key(prefix, scope) for scope in (before, after, fine)]
+        records[observed] = (prefix, keys[0], action, outcome)
+        if action not in actions:
+            actions.append(action)
+        for i, key in enumerate(keys):
+            cell = (key, action)
+            input_counts[i][cell] = input_counts[i].get(cell,0) + 1
+            joint_counts[i][(cell, outcome)] += 1
+        outputs, reads = cells.setdefault(keys[1], {}).setdefault(action, ([], []))
+        if outcome not in outputs:
+            outputs.append(outcome)
+        reads.extend(value for value in (parent, observed) if value not in reads)
+
+    entropies = [math.fsum(n * math.log(input_counts[i][cell] / n)
+                 for (cell, _), n in counts.items()) / len(visits) for i, counts in enumerate(joint_counts)]
+    old_loss, new_loss = [max(0.0, entropies[i] - entropies[2]) for i in (0, 1)]
+    insist(report["actions"] == list(map(list, actions)) and old_loss > new_loss
+           and math.isclose(report["before"], old_loss, abs_tol=1e-10)
+           and math.isclose(report["after"], new_loss, abs_tol=1e-10),
+           "History information does not follow from the original joint counts")
+
+    other, current = refinement["evidence"]
+    insist(current == ref and other != ref and other in records, "Refinement lacks its earlier confirmed witness")
+    p, old, action, outcome = records[other]
+    q, old_current, current_action, current_outcome = records[current]
+    insist((old, action) == (old_current, current_action) and outcome != current_outcome
+           and scope_key(p, after) != scope_key(q, after)
+           and refinement["history_reads"] == [[row[0] for row in r[-after["width"]:]] for r in (p,q)],
+           "Refinement witnesses do not separate the original indistinguishable inputs")
+
+    matrix = refinement["response_matrix"]
+    _, initial = receipt(receipt(visits[0])[0]["before_ref"])
+    expected_rows = [{"history": keys, "cells": [
+        dict(action=action,status="observed",outcomes=outcomes,reads=reads)
+        for action,(outcomes,reads) in sorted(values.items())]}
+        for keys,values in cells.items()]
+    expected = {"context":context, **after, "actions":sorted(actions),
+                "available_actions":initial["available_actions"],
+                "coordinate_domain":4096 if 6 in initial["available_actions"] else 0,
+                "unrecorded_response":"unknown","rows":expected_rows}
+    insist(all(len(outcomes) == 1 for row in cells.values() for outcomes, _ in row.values())
+           and canonical(matrix) == canonical(expected),
+           "The new public history states did not populate the original query matrix")
+    return {"event": ref, "context": context, "before_scope": before, "after_scope": after,
+            "before": old_loss, "after": new_loss, "original_interventions": len(visits),
+            "witnesses": [other, current], "consumer": "frontier_response_matrix"}
+
+
 def history_suffix(ledger,eid,scope):
     event, raw = ledger[eid]
     suffix = []
