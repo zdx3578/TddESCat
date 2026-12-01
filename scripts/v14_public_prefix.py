@@ -278,6 +278,10 @@ def frozen_replay_tree(root, out, verifier=None):
              Path("tests/julia/v14_public_replay.jl")]
     for folder in ("julia/TddESCat/src", "third_party/symbolic-planners"):
         paths.extend(p.relative_to(root) for p in (root / folder).rglob("*") if p.is_file() and ".git" not in p.parts)
+    worker = root / "python/compute/src/tddesc_compute"
+    if not (worker / "launch.py").is_file():
+        raise ValueError("Paired replay requires the controller's native compute worker")
+    paths.extend(p.relative_to(root) for p in worker.rglob("*.py") if p.is_file())
     paths = sorted(paths)
     validator = Path("tests/julia/v14_public_replay.jl")
     def source_file(directory, path):
