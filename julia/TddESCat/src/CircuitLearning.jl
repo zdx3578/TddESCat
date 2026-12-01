@@ -2187,9 +2187,12 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
         response_field(ticket,:next_before)==before_ref || continue
         steps=response_field(ticket,:steps)
         events=response_field(ticket,:events)
-        push!(next_tests,(ticket=response_field(ticket,:id),scope=response_field(ticket,:model_ref),before_ref,
+        id=response_field(ticket,:id)
+        saved=get(fit.protocols,id,nothing)
+        continuation=!isempty(events) && !isnothing(saved) && saved.record["status"]=="continuation"
+        push!(next_tests,(ticket=id,scope=response_field(ticket,:model_ref),before_ref,
             action=steps[length(events)+1][1],source=response_field(ticket,:source),column=response_field(ticket,:column),
-            prefix=response_field(ticket,:prefix),events,window=length(steps)))
+            prefix=response_field(ticket,:prefix),events,window=length(steps),continuation))
     end
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
@@ -2213,15 +2216,20 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     return (;scope=memory.spectral_ref,state=spectral,edges,next_tests)
 end
 
-function history_test_proposals(model,decision)
+function history_test_proposals(model,decision,available_actions)
     offers=NamedTuple[]
     isnothing(model) && return offers
     for t in get(model,:next_tests,())
-        i=findfirst(row->history_action(row.action)==t.action,decision.ranked)
-        isnothing(i) && continue
-        action=decision.ranked[i].action
+        key=tryparse.(Int,split(t.action,':'))
+        length(key)==3 && all(!isnothing,key) || continue
+        id,x,y=key
+        id in available_actions && id!=0 || continue
+        (id==6 ? 0<=x<64 && 0<=y<64 : x==y==-1) || continue
+        action=concrete_action((id,x,y))
+        history_action(action)==t.action || continue
         history=(;t.scope,t.ticket,t.column,t.source,t.prefix,t.window,answer="unknown",
-            state=get(model,:state,nothing),changed_action=action!=first(decision.ranked).action)
+            continuation=get(t,:continuation,false),state=get(model,:state,nothing),
+            changed_action=action!=first(decision.ranked).action)
         reads=unique!([t.source,t.before_ref,t.events...])
         push!(offers,(;action,intent=:test_history_response,tests=NamedTuple[],reads,
             obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))

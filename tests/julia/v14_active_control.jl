@@ -136,3 +136,32 @@ end
     @test T.public_relation_answer(merge(query,(;appearance="different-role")),receipt,receipt.event).status==:pending
     @test T.public_relation_answer(merge(query,(;prior_confirmed_tests=1)),receipt,receipt.event).status==:pending
 end
+
+@testset "A confirmed history continuation retains its legal public action" begin
+    T=TddESCat
+    base=(;action=Dict("id"=>1),reason="base",rank=1)
+    decision=(;ranked=[base])
+    step=(;ticket="frozen-test",scope="model",column=0,source="older-witness",
+        prefix="prefix",window=2,before_ref="first-result",events=["first-result"],
+        action="6:17:33",continuation=true)
+    offers=actions->T.history_test_proposals((;next_tests=[step]),decision,actions)
+    @test only(offers([1,6])).action==Dict("id"=>6,"x"=>17,"y"=>33)
+    @test isempty(offers([1]))
+    invalid=merge(step,(;action="6:64:33"))
+    @test isempty(T.history_test_proposals((;next_tests=[invalid]),decision,[1,6]))
+    state=T.ServiceRound()
+    choose(tasks)=T.task_arbitration(base,nothing,nothing,tasks,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,service=state)
+    initial=choose(offers([1,6]))
+    history=only(p for p in initial.candidates if p.source==:relation)
+    baseline=only(p for p in initial.candidates if p.source==:base)
+    @test isempty(initial.history_continuations)
+    push!(state.remaining,baseline.question)
+    state.pending[history.question]=(;source=:relation,reason=:awaiting_next_input)
+    next=choose(offers([1,6]))
+    @test next.choice==history
+    @test next.history_continuations==[history.question]
+    @test history.question in next.ready && history.question in next.served
+    unavailable=choose(offers([1]))
+    @test unavailable.choice==baseline && isempty(unavailable.history_continuations)
+end

@@ -1572,6 +1572,15 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
             dispatch = p.get("prospective_dispatch")
             arb = decision["task_arbitration"]
             choice = arb["choice"]
+            if "history_continuations" in arb:
+                continuing = arb["history_continuations"]
+                demand, x, y = map(int, trace[i][0].split(":"))
+                legal = (demand != 0 and demand in ledger[before][1]["available_actions"]
+                         and (0 <= x < 64 and 0 <= y < 64 if demand == 6 else x == y == -1))
+                insist(len(continuing) == len(set(continuing)) and set(continuing) <= set(arb["ready"])
+                       and (not continuing or choice["question"] in continuing)
+                       and (protocol["question"] in continuing) == (i > 0 and legal),
+                       "A legal confirmed history continuation escaped the shared dispatch order")
             selected = (choice["source"] == "relation" and choice["reason"] == "test_history_response"
                         and choice["question"] in arb["served"] and (choice["subject"][4] or {}).get("history",{}).get("ticket") == protocol["ticket"])
             exact_tickets = [t for t in p["future_tests"] if t["id"] == protocol["ticket"]]

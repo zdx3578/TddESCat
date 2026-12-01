@@ -1063,7 +1063,7 @@ end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing)
-    offers = history_test_proposals(history_model,decision)
+    offers = history_test_proposals(history_model,decision,obs.available_actions)
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous
@@ -1783,7 +1783,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # Previously blocked questions rejoin a finite round when their producer
     # can supply a public command again. New questions wait for its boundary.
     resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
-    ready = fresh ? questions : union(active,resumed)
+    function continues_history(p)
+        p.source==:relation && p.reason=="test_history_response" || return false
+        history=get(something(p.subject[5],(;)),:history,nothing)
+        !isnothing(history) && get(history,:continuation,false) || return false
+        prior=get(service.pending,p.question,nothing)
+        return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
+    end
+    history_continuations=Set(p.question for p in available if continues_history(p))
+    ready = fresh ? questions : union(active,resumed,history_continuations)
+    selection = isempty(history_continuations) ? ready : history_continuations
     merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
     service_index = length(service.receipts)
     function select_group(offers,ready_questions)
@@ -1800,7 +1809,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         group = grouped[winner]
         return group,argmax(merit,filter(eligible,group))
     end
-    group,choice = select_group(available,ready)
+    group,choice = select_group(available,selection)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
     function without_source(source)
@@ -1808,8 +1817,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         remaining = filter(p->p.source!=source,available)
         questions = Set(p.question for p in remaining)
         eligible = intersect(ready,questions)
+        continued = intersect(history_continuations,questions)
         # If the removed source owned every ready question, open the next round.
-        return last(select_group(remaining,isempty(eligible) ? questions : eligible))
+        isempty(eligible) && (eligible=questions)
+        return last(select_group(remaining,isempty(continued) ? eligible : continued))
     end
     function ticket_for(source)
         options = filter(p->p.source == source && p.question in ready && haskey(tickets,ticket_key(p)),group)
@@ -1848,7 +1859,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     frontier_task = same_action_ticket(frontier_tickets)
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
-        ready=sort!(collect(ready)),blocked,endpoint_blocked,served,without_comparison=without_source(:effect_comparison),
+        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),blocked,endpoint_blocked,
+        served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 
