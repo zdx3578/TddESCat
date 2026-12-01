@@ -434,7 +434,7 @@ function prepare_program_learning!(knowledge,config,store,repo_root,corpus;retry
         corpus.programs,corpus.origins,corpus.slots;repo_root,config_text,
         engine_identity=settings["engine_identity"],input_scope_complete=isempty(corpus.obligations),
         intent="program",consumer="program-semantics",obligation_refs=refs,
-        predecessor_job=isnothing(retry_of) ? nothing : joinpath(dirname(job),retry_of))
+        predecessor_job=isnothing(retry_of) ? nothing : joinpath(dirname(job),retry_of),counterexample_store=store)
     atomic_json(joinpath(job,"program-submission.json"),Dict(
         "snapshot"=>snapshot,"key"=>key,"retry_of"=>retry_of,"evidence"=>refs,
         "cohort"=>get(corpus,:cohort,nothing)))

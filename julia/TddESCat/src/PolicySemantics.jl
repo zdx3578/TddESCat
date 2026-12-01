@@ -154,7 +154,7 @@ function prepare_policy_learning!(knowledge,config,store,root,control;
     manifest = freeze_stitch_job(joinpath(job,"input"),basename(job),snapshot,library,
         corpus.signature,corpus.programs,corpus.origins,corpus.slots;repo_root=root,
         config_text=policy,engine_identity=settings["engine_identity"],intent="program",
-        consumer="policy-semantics",obligation_refs=corpus.events)
+        consumer="policy-semantics",obligation_refs=corpus.events,counterexample_store=store)
     atomic_json(joinpath(job,"policy-corpus.json"),merge(corpus,(;cutoff,reads)))
     inputs = if isnothing(entries)
         (;agenda=nothing,entries=nothing)

@@ -9,7 +9,7 @@ import signal
 import subprocess
 import tomllib
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
@@ -197,6 +197,54 @@ def retained_search_roots(public, job, identity, *, current=False):
     return roots
 
 
+def checked_search_refutations(public, record, context):
+    publication = record["counterexample_publication"]
+    if not re.fullmatch(r"[0-9a-f]{64}", publication):
+        raise ValueError("Invalid counterexample publication")
+    bundle = public / "publication" / (publication + ".json")
+    raw = public_bytes(public, bundle)
+    prior = json.loads(raw)
+    if sha256(raw).hexdigest() != publication or prior["input_sha256"] != record["from_manifest"]:
+        raise ValueError("Counterexample lost its published search input")
+    used = {r["definition_ref"] for r in prior["calls"]}
+    for definition in reversed(prior["library"]):
+        if definition["stable_id"] in used:
+            used.update(definition["definition"]["dependencies"])
+    scopes = {ref for program in context["programs"] for ref in program["event_refs"]}
+    seen = set()
+    for witness in record["counterexamples"]:
+        event, command = witness["event"], witness["command"]
+        if (event in seen or event not in scopes or event not in record["new_obligations"]
+                or not re.fullmatch(r"e-[0-9a-f]+-c[0-9]{9,}", event) or not re.fullmatch(r"c[0-9]{9,}", command)):
+            raise ValueError("Counterexample was outside the newly frozen search scope")
+        seen.add(event)
+        root = public / "learning" / "stitch-counterexamples" / (event + ".json")
+        retained = json.loads(public_bytes(public, root))
+        descriptor = json.loads(public_bytes(public, public / "events" / (event + ".json")))
+        if (any(witness[field] != retained[field] for field in ("event", "command", "sequence", "decision", "check"))
+                or (descriptor["event_id"], descriptor["command_ref"], descriptor["sequence"], descriptor["completion"])
+                != (event, command, witness["sequence"], "confirmed")):
+            raise ValueError("Search refutation differs from its confirmed receipt")
+        for kind, key in (("decisions","decision"), ("checks","check")):
+            path = public / kind / (command + ".json")
+            with public_stream(public, path, "rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != witness[key]:
+                    raise ValueError("Search refutation changed its original prediction or check")
+        expected = {r["query"]: r for r in retained["reads"]}
+        reads = {r["query"]: r for r in witness["reads"]}
+        if not reads or len(reads) != len(witness["reads"]):
+            raise ValueError("Missing or repeated frozen counterexample")
+        for key, row in reads.items():
+            saved = expected.get(key)
+            definitions = set(row["definitions"])
+            if (saved is None or not definitions or len(definitions) != len(row["definitions"])
+                    or not definitions <= used.intersection(saved["definitions"])
+                    or any(row[k] != saved[k] for k in ("withdrawn", "replacement"))):
+                raise ValueError("Search refutation did not read a prior published definition")
+    if not seen:
+        raise ValueError("Empty counterexample search handoff")
+
+
 def search_obligation_handoff(public, job, frozen, contracts):
     path = job / "search-obligation-handoff.json"
     if not path.is_file():
@@ -223,6 +271,8 @@ def search_obligation_handoff(public, job, frozen, contracts):
              record["changed_dependencies"]) != (sorted(previous & current), sorted(previous - current),
                                                  sorted(current - previous), changed)):
         raise ValueError("Search handoff does not reproduce its frozen scientific obligations")
+    if "counterexamples" in record:
+        checked_search_refutations(public, record, context)
     return sha256(raw).hexdigest()
 
 

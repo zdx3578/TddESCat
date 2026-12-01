@@ -1,8 +1,95 @@
+function stitch_refutation_reads(revisions,claims,checks,event)
+    revised=Dict((r["withdrawn"],q)=>r["replacement"] for r in revisions
+        if r["domain_continuous"] && r["withdrawn"]!=r["replacement"] && r["event_ref"]==event
+        for q in r["refuted_queries"])
+    isempty(revised) && return NamedTuple[]
+    observed=Set(response_field(r,:query_ref) for r in checks if response_field(r,:event)==event &&
+        string(response_field(r,:status))=="refuted" && response_field(r,:observable)===true &&
+        response_field(r,:independent)===true)
+    rows=NamedTuple[]
+    for q in claims
+        ref=response_field(q,:query_ref)
+        version=response_field(q,:definition_version)
+        ref in observed && string(response_field(q,:guard))=="proven" &&
+            !isnothing(response_field(q,:holds)) && haskey(revised,(version,ref)) || continue
+        reads=Set{String}(response_field(q,:definition_reads,()))
+        union!(reads,(response_field(r,:definition) for r in response_field(q,:relation_reads,())))
+        filter!(r->startswith(r,"lib_"),reads)
+        isempty(reads) || push!(rows,(;query=ref,withdrawn=version,replacement=revised[(version,ref)],
+            definitions=sort!(collect(reads))))
+    end
+    return rows
+end
+
+function stitch_publication_calls(bundle)
+    entries=bundle["library"]
+    used=Set{String}(row["definition_ref"] for row in bundle["calls"])
+    for entry in Iterators.reverse(entries)
+        entry["stable_id"] in used && union!(used,entry["definition"]["dependencies"])
+    end
+    return used
+end
+
+function counterexample_stitch_predecessor(store,kind,consumer,sources,requested)
+    refs = intersect(Set(row["event_ref"] for row in sources),Set(requested))
+    paths=[store_path(store,"learning","stitch-counterexamples",ref*".json") for ref in sort!(collect(refs))]
+    witnesses=[read_json(path) for path in paths if isfile(path)]
+    isempty(witnesses) && return nothing
+    # An existing handoff already owns this input's refutation. Its worker or
+    # persisted frontier continues under the ordinary search lifecycle.
+    settled=Set{Tuple{String,String,String}}()
+    sequences=Dict{String,Int}()
+    sequence(ref)=get!(sequences,ref) do
+        path=store_path(store,"events",ref*".json")
+        isfile(path) ? read_json(path)["sequence"] : typemax(Int)
+    end
+    for job in Iterators.reverse(learning_jobs(store))
+        handoff=joinpath(job,"search-obligation-handoff.json")
+        if isfile(handoff) && isfile(joinpath(job,"input","manifest.json"))
+            old=read_json(handoff)
+            if old["intent"]==kind && old["consumer"]==consumer
+                for witness in get(old,"counterexamples",())
+                    union!(settled,((witness["event"],r["query"],definition)
+                        for r in witness["reads"] for definition in r["definitions"]))
+                end
+            end
+        end
+        assessment=joinpath(job,"assessment.json")
+        isfile(assessment) || continue
+        publication=get(read_json(assessment),"publication",nothing)
+        isnothing(publication) && continue
+        input=joinpath(job,"input")
+        manifest=joinpath(input,"manifest.json")
+        isfile(manifest) || continue
+        original=read(manifest)
+        context=stitch_input(input,parse_json(String(copy(original))),"semantic_context")
+        (context["intent"],context["consumer"])==(kind,consumer) || continue
+        previous=context["obligation_refs"]
+        cutoff=maximum(sequence,previous;init=0)
+        eligible=filter(w->w["sequence"]>cutoff && w["event"] ∉ previous,witnesses)
+        isempty(eligible) && continue
+        prior=read_published_stitch(store_path(store,"publication");publication)
+        prior.bundle["input_sha256"]==content_hash(original) || continue
+        used=stitch_publication_calls(prior.bundle)
+        matched=Dict{String,Any}[]
+        for witness in eligible
+            rows=Dict{String,Any}[]
+            for r in witness["reads"]
+                relevant=filter(d->d in used && (witness["event"],r["query"],d) ∉ settled,r["definitions"])
+                isempty(relevant) || push!(rows,merge(r,Dict("definitions"=>relevant)))
+            end
+            isempty(rows) || push!(matched,merge(witness,Dict("reads"=>rows)))
+        end
+        isempty(matched) || return (;job,publication,witnesses=matched)
+    end
+    return nothing
+end
+
 function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnapshot,
                            signature, programs, origins, slots; repo_root, config_path=nothing,
                            config_text=nothing, engine_identity=nothing, input_scope_complete=true,
                            intent="symbolic", consumer="structural-search", obligation_refs=String[],
-                           predecessor_job=nothing)
+                           predecessor_job=nothing, counterexample_store=nothing)
     xor(isnothing(config_path), isnothing(config_text)) || error("Provide one worker configuration source")
     config = isnothing(config_text) ? read(config_path, String) : config_text
     stitch_policy(config)
@@ -30,6 +117,10 @@ function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnaps
     )
     sources, semantics = describe_learning_context(signature,library.entries,programs,origins,slots;
         intent,consumer,obligation_refs)
+    counterexample = if isnothing(predecessor_job) && !isnothing(counterexample_store)
+        counterexample_stitch_predecessor(counterexample_store,intent,consumer,sources,obligation_refs)
+    end
+    isnothing(counterexample) || (predecessor_job=counterexample.job)
     for (name, extension, data) in (
         ("signature", "json", JSON.json(signature)),
         ("programs", "json", JSON.json(programs)),
@@ -65,7 +156,7 @@ function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnaps
         changed = sort!([key for key in keys(manifest) if old[key] != manifest[key]])
         # A retry owns a new search. The previous heap, seen/exclusions and partial
         # proofs remain at their original input even when the event sets overlap.
-        atomic_json(joinpath(job,"search-obligation-handoff.json"),Dict(
+        handoff=Dict(
             "format"=>"stitch-obligation-handoff/v1", "intent"=>intent,"consumer"=>consumer,
             "from_job"=>old["job_id"], "from_manifest"=>content_hash(old_bytes),
             "to_job"=>job_id, "to_manifest"=>content_hash(manifest_bytes),
@@ -73,7 +164,12 @@ function freeze_stitch_job(directory, job_id, snapshot_id, library::LibrarySnaps
             "continued_obligations"=>sort!(collect(intersect(previous_refs,next_refs))),
             "previous_only_obligations"=>sort!(collect(setdiff(previous_refs,next_refs))),
             "new_obligations"=>sort!(collect(setdiff(next_refs,previous_refs))),
-            "search_state_transfer"=>"none", "prior_search_owner"=>old["job_id"]))
+            "search_state_transfer"=>"none", "prior_search_owner"=>old["job_id"])
+        if !isnothing(counterexample)
+            handoff["counterexample_publication"]=counterexample.publication
+            handoff["counterexamples"]=counterexample.witnesses
+        end
+        atomic_json(joinpath(job,"search-obligation-handoff.json"),handoff)
     end
     atomic_write(joinpath(directory, "manifest.json"), manifest_bytes)
     return manifest

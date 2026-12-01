@@ -1969,7 +1969,8 @@ def original_searches(public,ledger,*,binary=None):
                 else:
                     raise ValueError("Old search was accepted as a new frozen result")
                 separation={"from":record["from_job"],"changed":record["changed_dependencies"],
-                            "arrivals":record["new_obligations"],"denied":record["from_manifest"]}
+                            "arrivals":record["new_obligations"],"denied":record["from_manifest"],
+                            "counterexamples":record.get("counterexamples", [])}
         roots=retained_search_roots(public,job,identity)
         cold=False
         if roots and code==0:
@@ -2135,6 +2136,14 @@ def observe(public):
             decl,checks,_,_=values(eid)
             rejected=refuted_library_reads(decl,checks,load(prediction_path),e,previous[1],response,earlier,
                                            previous[0]["action"]["id"],old_ids)
+            causes=r["old_output_rejected"]["counterexamples"]
+            if causes:
+                declared={q["query"]:q for witness in causes if witness["event"]==eid for q in witness["reads"]}
+                independently_rejected={q["query"]:q for q in rejected}
+                insist(all(q in independently_rejected and set(cause["definitions"]) <= set(independently_rejected[q]["definitions"])
+                           and all(cause[k]==independently_rejected[q][k] for k in ("withdrawn","replacement"))
+                           for q,cause in declared.items()), "Search handoff differs from its actual frozen counterexample")
+                rejected=[q for q in rejected if q["query"] in declared]
             if rejected:
                 replay_jobs[old["manifest"]]=old
                 reopened.append({"event":eid,"old":old["job"],"new":r["job"],"rejected":rejected})

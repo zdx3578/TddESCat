@@ -1537,7 +1537,8 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         freeze_stitch_job(input,basename(job),evidence,base,corpus.signature,
             corpus.programs,corpus.origins,corpus.slots;repo_root,config_text,
             engine_identity=supervision["engine_identity"],input_scope_complete=corpus.complete,
-            intent="effect", consumer="joint-mechanisms", obligation_refs=[row[2] for row in batch["inputs"]])
+            intent="effect", consumer="joint-mechanisms", obligation_refs=[row[2] for row in batch["inputs"]],
+            counterexample_store=store)
     end
     return (; job,batch,evidence,input,manifest,corpus,pairs)
 end
@@ -1684,6 +1685,7 @@ function receipt_action_item(item)
         claims = map(group.claims) do q
             (;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
+                definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
         end
         (;group.choice,group.qualification,claims)
@@ -2183,8 +2185,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
+    claims = Iterators.flatten(f.claims for f in item.forecasts)
+    if !frozen && !isempty(revisions)
+        recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)
+        if !isempty(recalculation)
+            atomic_json(store_path(store,"learning","stitch-counterexamples",sample.event_id * ".json"),
+                (;event=sample.event_id,command=id,sequence=event["sequence"],decision=ticket.decision_sha256,
+                    check=compact_fit ? check_digest : content_hash_file(check_path),reads=recalculation))
+        end
+    end
     fit = if compact_fit
-        claims = Iterators.flatten(f.claims for f in item.forecasts)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
         (;results...,check=check_digest)

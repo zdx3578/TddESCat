@@ -57,7 +57,8 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
             "events"=>refs,"source_programs"=>corpus.programs,"roots"=>corpus.roots))
         manifest = freeze_stitch_job(joinpath(job,"input"),basename(job),snapshot,base,corpus.signature,
             corpus.programs,corpus.origins,corpus.slots;repo_root,config_text=policy,
-            engine_identity=settings["engine_identity"],intent="relation",consumer="relation-predicate",obligation_refs=refs)
+            engine_identity=settings["engine_identity"],intent="relation",consumer="relation-predicate",obligation_refs=refs,
+            counterexample_store=store)
         return (;job,key,snapshot,corpus,manifest)
     end
     return nothing
