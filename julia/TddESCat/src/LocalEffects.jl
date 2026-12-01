@@ -637,6 +637,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
     ports = Dict{Tuple{Int,String},Int}()
     schemas = NamedTuple[]
     schema_ids = Set{String}()
+    additional_sources = Dict{String,Vector{NamedTuple}}()
     source_terms = Dict{String,Dict{String,NamedTuple}}()
     compared = Set{Tuple{String,String}}()
     typed_registry = evidence_signature()
@@ -736,6 +737,13 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                     on_type_mismatch=w->push!(type_rejections,merge(w,(;definition=schema.ref,port,slots=slot_sorts,source=render_term(term)))))
                 isnothing(arguments) && continue
                 push!(applications,(;port,definition=schema.ref,arguments=render_term.(arguments),sources=schema.sources,source_proof=schema.source_proof))
+                if schema.ref in schema_ids && hasproperty(schema,:ports) && output.event_id ∉ schema.sources
+                    evidence=get!(Vector{NamedTuple},additional_sources,schema.ref)
+                    if !any(row->row.event==output.event_id,evidence)
+                        push!(evidence,(;event=output.event_id,input=render_term(term),slots=copy(slot_sorts),
+                            port,arguments=render_term.(arguments)))
+                    end
+                end
                 push!(compiled_schema,schema.ref)
                 if isnothing(choice) || schema.ref<choice.name
                     choice=Call(schema.ref,arguments)
@@ -789,6 +797,16 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
                 "event_ref"=>output.event_id, "interpretation_ref"=>"bounded-event-effects-v1",
                 "slot_bindings_ref"=>reference,"support_ref"=>reference,"source_kind"=>kind))
         end
+    end
+    for schema in copy(schemas)
+        extra=filter(row->row.event ∉ schema.sources,get(additional_sources,schema.ref,()))
+        isempty(extra) && continue
+        extended=merge(schema,(;sources=(schema.sources...,getproperty.(extra,:event)...),
+            inputs=(schema.inputs...,getproperty.(extra,:input)...),
+            slot_sorts=(schema.slot_sorts...,getproperty.(extra,:slots)...),
+            ports=(schema.ports...,getproperty.(extra,:port)...),
+            substitutions=(schema.substitutions...,getproperty.(extra,:arguments)...)))
+        push!(schemas,merge(extended,(;source_proof=semantic_hash(constructed_source_record(extended)))))
     end
     return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,
         complete=all(output -> output.complete, observed))

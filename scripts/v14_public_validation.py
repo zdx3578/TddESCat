@@ -140,6 +140,43 @@ def independently_read_port(q, row, before, after):
     return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
 
 
+def check_open_effect_value(query,before,cache):
+    expression=query.get("expression")
+    if not isinstance(expression,dict) or expression.get("kind") not in (
+            "unique_before_role_color","unique_before_role_displacement"):
+        return
+    from tests.bench.v14_numeric_process import components
+    old={tuple(c) for c in query["operand"]}
+    if not old or not has_public_component(before,old):
+        raise ValueError("Open output did not bind its visible input role")
+    if "groups" not in cache:
+        cache["groups"]=components(before)
+    bound=frozenset((x,y) for x,y,_ in old)
+    anchor=lambda cells: (min(x for x,_ in cells),min(y for _,y in cells))
+    x0,y0=anchor(bound)
+    selectors={}
+    for color,cells in cache["groups"]:
+        if cells==bound:
+            continue
+        x,y=anchor(cells)
+        shape=semantic_digest(sorted((p-x,q-y) for p,q in cells))
+        value=color if expression["kind"]=="unique_before_role_color" else [x-x0,y-y0]
+        selectors.setdefault(shape,[]).append((x-x0,y-y0,value))
+    for selector in expression["selectors"]:
+        fields=selector.split("/")
+        candidates=selectors.get(fields[-1],[])
+        if len(fields)==4:
+            dx,dy=map(int,fields[1:3])
+            candidates=[(x,y,value) for x,y,value in candidates if ((x>0)-(x<0),(y>0)-(y<0))==(dx,dy)]
+        if len(fields)>1 and candidates:
+            shortest=min(abs(x)+abs(y) for x,y,_ in candidates)
+            candidates=[(x,y,value) for x,y,value in candidates if abs(x)+abs(y)==shortest]
+        if len(candidates)!=1 or candidates[0][2]!=query["value"]:
+            raise ValueError("Open output does not follow from the frozen before-frame relation")
+    if not expression["selectors"]:
+        raise ValueError("Open output has no executable input role")
+
+
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier):
     if "adopted_proofs" not in decision:
         return [], []
@@ -196,6 +233,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                     forecast.get("action")!=event["action"]):
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
     facts = []
+    open_reads = {}
     for row in check.get("effect_query_checks", []):
         q = queries[row["query_ref"]]
         ref = semantic_digest(dict(definition_version=q["definition_version"], obligation={"definition":q["definition"],"port":q["port"]},
@@ -206,6 +244,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 ("qualification" in q and (pre.get("qualification")!=q["qualification"] or row.get("qualification")!=q["qualification"])) or
                 any(pre.get(k) != q[k] for k in ("value","holds","channel","definition_version","before_ref","phase","window"))):
             raise ValueError("Query changed between forecast and receipt")
+        check_open_effect_value(q,prior["frame"][-1],open_reads)
         if row["status"] not in ("supported","refuted") or q["guard"] != "proven" or q["window"] != "final":
             continue
         role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
@@ -949,6 +988,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if row.get("observed") is not actual:
                 raise ValueError("Scientific answer contradicts the original public receipt")
             expected = ("resolved", "public_result_observed")
+        elif source == "effect_discrimination" and c["reason"]=="test_constructed_effect_output":
+            refs=set(c["queries"])
+            if refs and refs<=facts.keys() and all(isinstance(declarations[r].get("expression"),dict)
+                    and declarations[r]["expression"].get("kind","").startswith("unique_before_role_") for r in refs):
+                expected=("resolved","constructed_output_observed")
         elif source == "effect_discrimination":
             by_channel = defaultdict(set)
             for ref in set(c["queries"]) & facts.keys():

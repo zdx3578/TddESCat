@@ -487,7 +487,7 @@ function mechanism_key(rule; composing=false)
         (patch.shape,patch.moving,patch.fixed) : nothing
     portable_pigment = !isnothing(rule.click) && rule.click.local_pigment
     meaning = [rule.action_id,
-        [(item.family,item.template,portable_pigment ? nothing : item.position,item.family in (:selection,:count,:measurement) ? Int[] : item.values,
+        [(item.family,item.template,portable_pigment ? nothing : item.position,effect_key_values(item),
           item.visibility,item.family==:count ? count_domain_ref(item.count_domain,item.template) : nothing,item.enclosed,isnothing(item.measurement) ? nothing :
             (meter_layout(item.measurement),meter_window(item.measurement.face.box),item.measurement.face.fill))
             for item in rule.effects],
@@ -498,8 +498,18 @@ function mechanism_key(rule; composing=false)
         push!(meaning,(geometry(click.support),relative_click(click.point,click.support),
             click.local_pigment ? nothing : anchor(click.support)))
     end
+    if any(m->!isnothing(m.output_relation),rule.effects)
+        push!(meaning,[isnothing(m.output_relation) ? nothing : m.output_relation.structure for m in rule.effects])
+    end
     composing && push!(meaning,observation)
     return content_hash(JSON.json(meaning))
+end
+
+function effect_key_values(model)
+    if !isnothing(model.output_relation)
+        return model.family==:pigment ? [first(model.values)] : Int[]
+    end
+    return model.family in (:selection,:count,:measurement) ? Int[] : model.values
 end
 
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
@@ -593,7 +603,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         scoped=!partial || (!isnothing(slice) && !isnothing(witness) && count(==(channel),channels)==1)
         images=isnothing(part) ? nothing : get(part,:images,nothing)
         expected=isnothing(part) ? nothing : part.expected
-        options=isnothing(images) ? [(expression=nothing,value=expected)] : images
+        expression=isnothing(part) ? nothing : get(part,:expression,nothing)
+        options=isnothing(images) ? [(;expression,value=expected)] : images
         alternatives=map(options) do outcome
             (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(Vector{UInt8},outcome.expression),
                 applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
@@ -1003,6 +1014,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
             proofs = surviving_control_proofs(expected,claims,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
+            open_outputs_confirmed(model.rule,selected.fragments,proofs,knowledge.query_feedback) || continue
             push!(supports,(;model,selected.fragments,expected,proofs))
         end
         filter!(choice -> isnothing(choice.model.rule.parent) || choice.model.rule.parent ∉ blocked_parents,supports)
@@ -1401,18 +1413,23 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
     has_parameter(t)=t isa Parameter || t isa Call && any(has_parameter,t.children)
     for schema in corpus.schemas
         body=schema.pattern
-        # Geometry/color effects with a free payload remain useful relations.
-        # Only numerics have an independent pre-action solver for such a value.
         scalar=body.name in ("count_shift","display_shift")
         joint=body.name=="pair"
-        value_is_open=!scalar && !joint && any(has_parameter,body.children[3:end])
+        value_is_open=!scalar && !joint && body.name!="selection" && has_parameter(last(body.children))
+        open_relation = if value_is_open && all(>(0),schema.ports)
+            examples = map(zip(schema.sources,schema.ports)) do (event,port)
+                pre,_=events[event]
+                (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),effect=compiled[event].effects[port])
+            end
+            compile_open_effect_relation(examples)
+        end
         for (event,port) in zip(schema.sources,schema.ports)
             output=compiled[event]
             pre,post=events[event]
             before=last(pre.observation.frames)
             after=last(post.observation.frames)
             register_source_roles!(knowledge.role_language,schema,output,port,before)
-            value_is_open && continue
+            value_is_open && isnothing(open_relation) && continue
             if port==0
                 # Numeric ports solve their output parameter prospectively.
                 # Other free writes stay executable for matching/verification.
@@ -1423,8 +1440,9 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
                 parts,output.residual,output.alternatives,output.public_delta,output.complete,output.candidate_roles,
                 output.live_meters,output.uncertain_meters)
             model=observed_joint_model(slice,before,after;references=[schema.ref])
-            for world in (model,competing_count_domains(model,slice,before,after)...)
-                typed=world===model
+            executable=bind_open_effect_models(model,open_relation)
+            for (typed,world) in Iterators.flatten((((true,m) for m in executable),
+                    ((false,m) for m in competing_count_domains(model,slice,before,after))))
                 id=typed ? "constructed-"*semantic_hash([schema.ref,mechanism_key(world)]) :
                     "scoped-count-"*mechanism_key(world)
                 id in owners && continue
@@ -1498,10 +1516,13 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
         recorded=parse_json(JSON.json(public_effect_record.(corpus.observed)))
         recorded==saved["events"] || error("Resumed effects differ from the frozen public evidence")
     else
+        open_relations=[(;rule=rule.id,port,relation=m.output_relation)
+            for rule in knowledge.rules if rule.id in activated for (port,m) in enumerate(rule.effects)
+            if !isnothing(m.output_relation)]
         atomic_json(observation_path,Dict("scope_complete"=>corpus.complete,
             "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
             "dispositions"=>corpus.dispositions,"construction_head"=>head.ref,"activated"=>activated,
-            "scope"=>motion_guard_limits(config)))
+            "open_relations"=>open_relations,"scope"=>motion_guard_limits(config)))
     end
     if isempty(corpus.programs)
         learning_assessment!(job,batch,"no_eligible_terms"; complete=true)
@@ -2738,8 +2759,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
         end
         contrast_rows = filter(row->row.separation>0,decision.ranked)
+        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
-            program=false,program_offers,goal_offers,continuing_contact,
+            program=false,program_offers,goal_offers,continuing_contact,open_questions,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,

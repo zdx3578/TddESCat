@@ -4,6 +4,46 @@ struct FiniteEncoding
     layout::NamedTuple
 end
 
+function rational_rank_factor(matrix::Matrix{Rational{BigInt}})
+    reduced=copy(matrix)
+    rows=collect(axes(reduced,1))
+    columns=Int[]
+    pivots=Rational{BigInt}[]
+    for column in axes(reduced,2)
+        k=length(columns)+1
+        pivot=findfirst(row->!iszero(reduced[row,column]),k:size(reduced,1))
+        isnothing(pivot) && continue
+        p=k+pivot-1
+        reduced[[k,p],:]=reduced[[p,k],:]
+        rows[k],rows[p]=rows[p],rows[k]
+        value=reduced[k,column]
+        reduced[k,:]./=value
+        for row in axes(reduced,1)
+            row==k && continue
+            reduced[row,:].-=reduced[row,column].*reduced[k,:]
+        end
+        push!(columns,column)
+        push!(pivots,value)
+    end
+    rank=length(columns)
+    left,right=matrix[:,columns],reduced[1:rank,:]
+    left*right==matrix || error("Rank factors do not reconstruct the declared cut")
+    return (;rank,left,right,rows=rows[1:rank],columns,pivots)
+end
+
+"""Exact rank of a declared finite cut, with the legality factor kept separate."""
+function rational_cut(entries;legal=trues(size(entries)),zero_extend=false)
+    size(legal)==size(entries) || throw(ArgumentError("Rank cut and legality mask use different domains"))
+    rectangle=all(legal)
+    !rectangle && !zero_extend && return (;status=:nonrectangular_legal_domain)
+    any(i->legal[i] && !(entries[i] isa Union{Integer,Rational}),eachindex(entries)) &&
+        return (;status=:unknown_legal_cell)
+    exact=Rational{BigInt}[legal[i,j] ? entries[i,j] : 0 for i in axes(entries,1),j in axes(entries,2)]
+    factor=rational_rank_factor(exact)
+    legality=rectangle ? nothing : rational_rank_factor(Rational{BigInt}.(legal))
+    return (;status=rectangle ? :rectangular : :zero_extended,domain=size(entries),factor,legality)
+end
+
 function finite_encoding(domains; style="balanced")
     values = Dict{Any,Int}[]
     blocks = UnitRange{Int}[]

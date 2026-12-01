@@ -9,7 +9,11 @@ struct EffectModel
     count_domain::CountDomain
     readings::Vector{NamedTuple{(:before,:after,:event),Tuple{Int,Int,String}}}
     numeric::Union{Nothing,ScalarFrontier}
+    output_relation::Union{Nothing,NamedTuple}
 end
+
+EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,readings,numeric) =
+    EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,readings,numeric,nothing)
 
 function EffectModel(family,template,position,values,visibility,enclosed,measurement,domain,readings)
     f = family in (:count,:measurement) ? ScalarFrontier() : nothing
@@ -508,6 +512,7 @@ indexed_grid(shape,index::EffectRoleIndex) = get!(() -> support_grid(shape),inde
 
 function support_signature(shape,view,index)
     view == :appearance && return shape_template(shape)
+    view == :geometry_sha256 && return open_role_geometry(shape)
     grid = indexed_grid(shape,index).canonical
     return view == :enclosure ? [(x,y) for (x,y,_) in grid] : grid
 end
@@ -566,7 +571,13 @@ function motion_role_bindings(rule,movers,groups,enclosure,index;join_pairs=exac
     return rows
 end
 
-function motion_fragment(model,bound,index,relative)
+function motion_fragment(model,bound,index,relative;groups=nothing)
+    if !isnothing(model.output_relation)
+        solved = open_effect_value(model.output_relation,bound,groups,index)
+        isnothing(solved) && return nothing
+        return (;family=:translation,basis=bound,expected=solved.value,value=anchor(bound),relative,
+            expression=solved.expression,reads=model.output_relation.reads)
+    end
     unit = indexed_grid(model.template,index).unit
     scaled = model.values .* indexed_grid(bound,index).unit
     all(v->mod(v,unit) == 0,scaled) || return nothing
@@ -583,7 +594,7 @@ end
 function joint_motion_fragments(rule,movers,frame,groups,enclosure,index,guard;
                                 base,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
     isempty(rows) && return nothing
-    fragments = [[motion_fragment(rule.effects[id],shape,index,true) for (id,shape) in zip(movers,row)] for row in rows]
+    fragments = [[motion_fragment(rule.effects[id],shape,index,true;groups) for (id,shape) in zip(movers,row)] for row in rows]
     length(rows) == 1 && return any(isnothing,only(fragments)) ? nothing : only(fragments)
     colors = [any(isnothing,parts) ? nothing : destination_colors(frame,parts) for parts in fragments]
     observed = findall(!isnothing,colors)
@@ -637,7 +648,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
-        return motion_fragment(model,bound,role_index,!isnothing(position))
+        return motion_fragment(model,bound,role_index,!isnothing(position);groups)
     elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
@@ -663,6 +674,12 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
             position_offsets(s) == position_offsets(model.template)] : [clicked]
         length(seen) == 1 || return nothing
         bound = only(seen)
+        if !isnothing(model.output_relation)
+            solved = open_effect_value(model.output_relation,bound,groups,role_index)
+            isnothing(solved) && return nothing
+            return (;family=:pigment,basis=bound,expected=solved.value,value=Int(before[y+1,x+1]),
+                expression=solved.expression,reads=model.output_relation.reads)
+        end
         return (family=:pigment, basis=bound, expected=last(model.values), value=Int(before[y+1,x+1]))
     elseif model.family != :selection
         error("No joint consumer for " * string(model.family))

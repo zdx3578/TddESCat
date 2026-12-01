@@ -1,6 +1,135 @@
 const BEFORE_ROLE_COLUMN = ("RoleBefore","before")
 const BEFORE_COLOR_COLUMN = ("Color","timeless")
 
+open_role_geometry(shape) = semantic_hash(sort!(position_offsets(shape)))
+open_effect_reader(family,bound,other) = family==:pigment ? Int(first(other)[3]) : anchor(other).-anchor(bound)
+
+function nearest_open_role(basis,groups)
+    isempty(groups) && return nothing
+    distance(shape)=sum(abs,anchor(shape).-basis)
+    nearest=minimum(distance,groups)
+    hits=filter(shape->distance(shape)==nearest,groups)
+    return length(hits)==1 ? only(hits) : nothing
+end
+
+function open_effect_rows(family,bound,groups)
+    named = Dict{String,Vector{MotionShape}}()
+    for shape in groups
+        shape==bound && continue
+        selector=open_role_geometry(shape)
+        push!(get!(Vector{MotionShape},named,selector),shape)
+    end
+    values = Dict{String,Any}()
+    basis=anchor(bound)
+    for (geometry,alternatives) in named
+        if length(alternatives)==1
+            values[geometry]=open_effect_reader(family,bound,only(alternatives))
+        end
+        nearest=nearest_open_role(basis,alternatives)
+        isnothing(nearest) || (values["nearest/"*geometry]=open_effect_reader(family,bound,nearest))
+        directions=Dict{Tuple{Int,Int},Vector{MotionShape}}()
+        for shape in alternatives
+            direction=sign.(anchor(shape).-basis)
+            push!(get!(Vector{MotionShape},directions,direction),shape)
+        end
+        for ((dx,dy),local_roles) in directions
+            nearest=nearest_open_role(basis,local_roles)
+            isnothing(nearest) || (values["nearest/"*string(dx)*"/"*string(dy)*"/"*geometry]=
+                open_effect_reader(family,bound,nearest))
+        end
+    end
+    return values
+end
+
+function compile_open_effect_relation(examples)
+    length(examples)>=2 || return nothing
+    family=first(examples).effect.family
+    family in (:pigment,:translation) && all(x->x.effect.family==family,examples) || return nothing
+    actual=[family==:pigment ? last(x.effect.values) : Tuple(x.effect.values) for x in examples]
+    length(unique(actual))>=2 || return nothing
+    observations=[open_effect_rows(family,x.effect.before,public_components(x.before)) for x in examples]
+    sources=String[x.event for x in examples]
+    allunique(sources) || error("One intervention cannot instantiate several construction sources")
+    vocabulary=sort!(collect(union((keys(r) for r in observations)...)))
+    incidence=Dict((event,attribute)=>(value==answer ? proven : disproven)
+        for (event,row,answer) in zip(sources,observations,actual) for (attribute,value) in row)
+    seeds=[sources]
+    view=relational_factors(sources,vocabulary,incidence,seeds)
+    isempty(view.concepts) && return nothing
+    selectors=only(view.concepts).intent
+    # A partial cell stays unknown in the Boolean carrier. Only the declared
+    # fully read rectangular cut admits a linear factorization.
+    readable=[v for v in vocabulary if all(haskey(r,v) for r in observations)]
+    exact=rational_cut([Int(incidence[(event,v)]==proven) for event in sources,v in readable])
+    certificate=(;relation=factor_certificate(view,incidence,seeds),readable,rank=exact.factor.rank,
+        row_pivots=exact.factor.rows,column_pivots=exact.factor.columns,
+        left=[string.(exact.factor.left[i,:]) for i in axes(exact.factor.left,1)],
+        right=[string.(exact.factor.right[i,:]) for i in axes(exact.factor.right,1)])
+    reads=sort!(unique!([sources;String[x.before_ref for x in examples]]))
+    structure=(;kind=family==:pigment ? "unique_before_role_color" : "unique_before_role_displacement",selectors)
+    return (;family,structure,sources,reads,certificate)
+end
+
+function open_effect_value(relation,bound,groups,index=nothing)
+    value=nothing
+    basis=anchor(bound)
+    for selector in relation.structure.selectors
+        fields=split(selector,'/')
+        candidates=filter(!=(bound),matching_supports(index,groups,:geometry_sha256,last(fields)))
+        if length(fields)==4
+            direction=(parse(Int,fields[2]),parse(Int,fields[3]))
+            filter!(shape->sign.(anchor(shape).-basis)==direction,candidates)
+        end
+        other=length(fields)==1 ? (length(candidates)==1 ? only(candidates) : nothing) :
+            nearest_open_role(basis,candidates)
+        isnothing(other) && return nothing
+        read=open_effect_reader(relation.family,bound,other)
+        (isnothing(value) || value==read) || return nothing
+        value=read
+    end
+    return isnothing(value) ? nothing : (;value,expression=relation.structure)
+end
+
+function bind_open_effect_models(model,relation)
+    isnothing(relation) && return (model,)
+    m=only(model.effects)
+    return map(relation.structure.selectors) do selector
+        structure=merge(relation.structure,(;selectors=[selector]))
+        output=merge(relation,(;structure))
+        effect=EffectModel(m.family,m.template,m.position,m.values,m.visibility,
+            m.enclosed,m.measurement,m.count_domain,m.readings,m.numeric,output)
+        JointMechanism(model.id,model.action_id,[effect],model.references,model.training_event,model.anchors,
+            model.spacing,model.entry_colors,model.parent,model.patch,model.click)
+    end
+end
+
+function open_outputs_confirmed(rule,fragments,proofs,feedback)
+    for (m,part) in zip(rule.effects,fragments)
+        relation = m.output_relation
+        isnothing(relation) && continue
+        claim = get(proofs,scope_key(part),nothing)
+        isnothing(claim) && return false
+        row = get(feedback,(claim.definition,claim.qualification),nothing)
+        !isnothing(row) && row.status==:supported && row.event ∉ relation.sources || return false
+    end
+    return true
+end
+
+function open_effect_questions(decision,feedback)
+    questions = NamedTuple[]
+    for row in decision.ranked, forecast in row.forecasts, q in forecast.claims
+        output = forecast.choice.model.effects[q.port].output_relation
+        isnothing(output) && continue
+        q.semantics==:sufficient && q.holds===true && q.guard=="proven" || continue
+        haskey(feedback,(q.definition,q.qualification)) && continue
+        # A real binding already visited under another vocabulary remains
+        # eligible for this prospectively frozen output question.
+        identity=(q.definition,q.qualification)
+        push!(questions,(;row.action,definition=q.definition,identity))
+    end
+    return unique!(questions)
+end
+
 """
 Build witnessed Boolean rectangles. An unknown cell is eligible for the
 possible extent and can never enter the represented positive incidence.

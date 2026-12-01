@@ -223,11 +223,20 @@ function program_effect_relation(family,prototype,values,domain=nothing)
     return effect_relation(family,meaning,values)
 end
 
-function producer_relations(rule)
+function producer_relations(rule,fragments=nothing)
     return [program_effect_relation(model.family,
         isnothing(model.measurement) ? model.template : meter_pattern(model.measurement),
-        model.family == :selection ? Tuple(relative_click(model.values,rule.click.support)) : model.values,
-        model.count_domain) for model in rule.effects]
+        producer_values(model,rule,isnothing(fragments) ? nothing : fragments[i]),
+        model.count_domain) for (i,model) in pairs(rule.effects)]
+end
+
+function producer_values(model,rule,fragment)
+    if model.family==:selection
+        return Tuple(relative_click(model.values,rule.click.support))
+    elseif isnothing(model.output_relation) || isnothing(fragment)
+        return model.values
+    end
+    return model.family==:pigment ? [fragment.value,fragment.expected] : collect(fragment.expected)
 end
 
 function observed_producer!(agenda,sample,before,after;groups=nothing)
@@ -1495,6 +1504,10 @@ function question_result(contract,checks,observations;event=nothing)
                 history_verdict in ("supported","refuted") && return (:resolved,:history_prediction_checked)
             end
         end
+    elseif source == :effect_discrimination && contract.reason=="test_constructed_effect_output"
+        if !isempty(rows) && length(rows)==length(contract.queries) && all(s->s in (:supported,:refuted),verdicts)
+            return (:resolved,:constructed_output_observed)
+        end
     elseif source == :effect_discrimination || source == :endpoint
         # Two outcomes on different ports can coexist. Only opposing forecasts
         # of the same observable can witness this particular discrimination.
@@ -1600,7 +1613,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),
-                          comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,service=ServiceRound(),qualify=_->true)
+                          comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),
+                          service=ServiceRound(),qualify=_->true)
     proposals = NamedTuple[]
     question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
@@ -1623,6 +1637,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for c in as_offers(contrast)
         ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
+    end
+    for q in open_questions
+        add(:effect_discrimination,q.action,"test_constructed_effect_output",[q.definition];
+            contrast=true,measure=q.definition,identity=q.identity)
     end
     base = program ? :program : :base
     model_control = !isnothing(get(item,:chosen,nothing)) && item.reason=="published_joint_effects"
