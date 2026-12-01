@@ -1672,7 +1672,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
-            choice=(;choice.action,choice.source,choice.question))
+            choice=(;choice.action,choice.source,choice.question,choice.control))
 end
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
@@ -2181,7 +2181,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit
         claims = Iterators.flatten(f.claims for f in item.forecasts)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
-            arbitration.choice,arbitration.contracts,event;frozen,compact=true)
+            arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
         (;results...,check=check_digest)
     end
     knowledge.receipt = after_regions
@@ -2268,7 +2268,8 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         verify_cognitive_decision(store,ticket)
         result=ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
             frozen,remaining,elapsed)
-        fit = isnothing(result.fit) ? archived_intervention_fit(store,event,(;frozen)) : result.fit
+        fit = isnothing(result.fit) ?
+            archived_intervention_fit(store,event,(;frozen);transitions=state.relations.transitions) : result.fit
         Base.structdiff(result,(;fit=nothing)),fit
     catch ex
         ex isa InterruptException || record_ingestion_failure!(store,event,ticket,ex)

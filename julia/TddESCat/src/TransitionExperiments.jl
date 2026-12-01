@@ -538,6 +538,8 @@ function transition_options(memory,level,action,binding,view)
     return options
 end
 
+endpoint_scope_excluded(candidate,location) = location in candidate.contradicted_contexts
+
 function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}())
     binding = transition_binding(action,view.groups)
     isnothing(binding) && return NamedTuple[]
@@ -556,7 +558,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         end
         signature = semantic_hash(input)
         location = (signature,context)
-        joint_excluded=location in candidate.contradicted_contexts
+        joint_excluded=endpoint_scope_excluded(candidate,location)
         conflicted = haskey(candidate.blocked,signature)
         local_witness = get(candidate.confirmed_contexts,location,nothing)
         guard = if candidate.restricted && (joint_excluded || isnothing(local_witness)) &&
@@ -973,7 +975,7 @@ end
 endpoint_context_signature(signature,context,version) = semantic_hash(["verified-endpoint-context",signature,context,version])
 
 function restrict_transition!(candidate,event,signature,context)
-    (signature,context) in candidate.contradicted_contexts && return
+    endpoint_scope_excluded(candidate,(signature,context)) && return
     candidate.supported = false
     delete!(candidate.checked,signature)
     if candidate.rule isa Union{EdgeTransform,SlotTransfer}

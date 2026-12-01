@@ -211,6 +211,37 @@ function required_endpoint_repairs(endpoints,proofs,choice,contracts)
     return sort!(result)
 end
 
+function endpoint_scope_learning(transitions,endpoints,event)
+    gains = NamedTuple[]
+    for row in endpoints
+        revision = response_field(row,:revision)
+        isnothing(revision) && continue
+        source(k) = response_field(revision,k)
+        old,new = source(:parent_meaning),source(:replacement_meaning)
+        source(:kind)=="endpoint_domain" && source(:domain_continuous)===true &&
+            source(:event_ref)==event || continue
+        key = response_field(row,:key)
+        location = (source(:signature),source(:context))
+        excluded(body) = Set(Tuple(x) for x in response_field(body,:excluded))
+        prior = excluded(old)
+        location ∉ prior && excluded(new)==union(prior,[location]) &&
+            response_field(old,:key)==response_field(new,:key)==key &&
+            all(k->response_field(old,k)==response_field(new,k),(:rule,:rule_type,:phase,:guard)) || continue
+        rejected = sort!(String[response_field(q,:query_ref) for q in response_field(row,:queries)
+            if response_field(q,:event)==event && response_field(q,:observable)===true &&
+                response_field(q,:independent)===true && string(response_field(q,:window))!="recovery" &&
+                string(response_field(q,:applicability))=="applicable" && string(response_field(q,:agreement))=="refuted"])
+        isempty(rejected) && continue
+        rejected==sort!(copy(source(:refuted_queries))) || continue
+        candidate = get(transitions.candidates,key,nothing)
+        isnothing(candidate) && error("A revised endpoint lost its registered domain")
+        endpoint_scope_excluded(candidate,location) || error("A revised endpoint did not exclude the observed scope")
+        push!(gains,(;key,signature=first(location),context=last(location),withdrawn=source(:withdrawn),
+            replacement=source(:replacement),refuted_queries=rejected,consumer="transition_trials"))
+    end
+    return sort!(gains;by=r->(r.key,r.withdrawn,r.replacement))
+end
+
 function history_input_gain(relation,event)
     isnothing(relation) && return nothing
     refinement = response_field(relation,:history_refinement)
@@ -234,7 +265,7 @@ function history_input_gain(relation,event)
         original_interventions=length(reads),witnesses,matrix_sha256=semantic_hash(parse_json(JSON.json(matrix))))
 end
 
-function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact)
+function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing)
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
     roots = check_receipt_contracts(check["effect_query_checks"],claims,check["question_settlement"],contracts,event;compact)
@@ -243,17 +274,19 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
     required_endpoints = frozen ? String[] : required_endpoint_repairs(endpoints,proofs,choice,contracts)
     history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
-    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),history_gain)
+    endpoint_gains = !frozen && !isnothing(transitions) ?
+        endpoint_scope_learning(transitions,endpoints,event["event_id"]) : NamedTuple[]
+    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),history_gain,endpoint_gains)
 end
 
-function archived_intervention_fit(store,event,work)
+function archived_intervention_fit(store,event,work;transitions=nothing)
     command = event["command_ref"] * ".json"
     check_bytes = read(store_path(store,"checks",command))
     check = parse_json(String(copy(check_bytes)))
     decision = read_json(store_path(store,"decisions",command))
     choice = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
     fit = intervention_fit(check,get(decision,"effect_declarations",()),get(decision,"adopted_proofs",()),
-        choice,decision["question_contracts"],event;work.frozen,compact=false)
+        choice,decision["question_contracts"],event;work.frozen,compact=false,transitions)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 
@@ -268,11 +301,13 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
         error("The scope of required endpoint fitting differs from the receipt")
     repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
     history_gain = get(fit,:history_gain,nothing)
-    learned = work.source.learned || !isnothing(history_gain) || any(r->r.status=="finite_scope_evaluated",repairs)
+    endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
+    learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) ||
+        any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
-        control,roots,repairs,history_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+        control,roots,repairs,history_gain,endpoint_gains,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

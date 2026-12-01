@@ -1328,7 +1328,7 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
-                          *, history_input=None):
+                          *, history_input=None, endpoint_changes=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -1391,6 +1391,16 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         if proof["history_gain"] != expected_history:
             raise ValueError("History learning certificate has no matching original response matrix")
         history_learned = expected_history is not None
+    endpoint_gains=[]
+    if session["cognitive_closure_version"] >= 6:
+        if not frozen:
+            endpoint_gains=sorted((
+                dict(key=r["parent_meaning"]["key"], signature=r["signature"], context=r["context"],
+                     withdrawn=r["withdrawn"], replacement=r["replacement"],
+                     refuted_queries=sorted(r["refuted_queries"]), consumer="transition_trials")
+                for r in endpoint_changes),key=lambda r:(r["key"],r["withdrawn"],r["replacement"]))
+        if proof["endpoint_gains"] != endpoint_gains:
+            raise ValueError("Endpoint learning does not match an independently verified change of domain")
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -1404,7 +1414,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    verdict="R" if control else "L" if learned or repairs_learned or history_learned else "F"
+    verdict="R" if control else "L" if learned or repairs_learned or history_learned or endpoint_gains else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
@@ -1415,8 +1425,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or (not progress["open"] and manifest["event"]==ref and dict(counts)!=reported)):
         raise ValueError("Cognitive verdict totals omit or repeat a confirmed intervention")
     independent={q["ref"] for q in verified_ports if q["adopted"] and q["status"]=="supported"}
-    return {"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending,
+    result={"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending,
             "history_learning":history_learned}
+    if session["cognitive_closure_version"] >= 6:
+        result["endpoint_learning"]=len(endpoint_gains)
+    return result
 
 
 def audit_receipt_semantics(event, response, previous, source):
@@ -1739,7 +1752,8 @@ def audit_game(public, game):
                 proof_epoch=json.loads(marker.read_bytes()) if marker.is_file() else epoch
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
-                    decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input))
+                    decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
+                    endpoint_changes=endpoint_changes))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

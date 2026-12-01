@@ -9,10 +9,14 @@ const V15Progress = TddESCat
     settlement=(;event="event",questions=NamedTuple[])
     check=Dict("event_ref"=>"event","action"=>event["action"],"question_settlement"=>settlement,
         "effect_query_checks"=>checks,"policy"=>Dict("public_goal_feedback"=>(;query_status=:preparation_observed)))
-    choice=(;source=:public_goal,control=true)
-    fit=T.intervention_fit(check,reverse(claims),[first(claims)],choice,(),event;frozen=false,compact=true)
+    choice=(;action=event["action"],source=:public_goal,question="goal",control=true)
+    ticket=T.receipt_dispatch_inputs(Dict("adopted_proofs"=>[first(claims)]),"decision-digest","before",nothing,choice)
+    fit=T.intervention_fit(check,reverse(claims),ticket.decision_record["adopted_proofs"],ticket.choice,(),event;
+        frozen=false,compact=true)
     @test fit.roots.effects==(;count=2,sha256=T.content_hash(join([c.query_ref for c in claims],'\n')))
     @test fit.control==[first(claims).query_ref]
+    @test ticket.choice.control===true
+    @test isempty(T.confirmed_control_outputs(check,claims,ticket.choice,()))
     @test_throws ErrorException T.check_receipt_contracts([first(checks),first(checks)],claims,settlement,(),event)
     mktempdir() do dir
         path=joinpath(dir,"check.json")
@@ -39,6 +43,32 @@ end
     @test gain.original_interventions==2 && gain.matrix_sha256==T.semantic_hash(T.parse_json(T.JSON.json(matrix)))
     @test isnothing(T.history_input_gain((;history_refinement=merge(refinement,(status="unresolved",))),event))
     @test_throws ErrorException T.history_input_gain((;history_refinement=merge(refinement,(response_matrix=(rows=[],),))),event)
+end
+
+@testset "Endpoint learning is tied to a new observed scope exclusion" begin
+    T=V15Progress
+    candidate=T.TransitionCandidate(T.EdgeDisplacement(3,3,(0,0,0,2),1),
+        T.TransitionCondition(),0,"version",String[],Dict(),Dict(),Dict(),Set(),false,Set(),true)
+    memory=T.TransitionMemory()
+    memory.candidates["endpoint"]=candidate
+    old=T.endpoint_domain_definition("endpoint",candidate)
+    T.restrict_transition!(candidate,"event","signature","context")
+    new=T.endpoint_domain_definition("endpoint",candidate)
+    revision=(;kind="endpoint_domain",domain_continuous=true,event_ref="event",signature="signature",context="context",
+        parent_meaning=old,replacement_meaning=new,withdrawn=T.semantic_hash(old),replacement=T.semantic_hash(new),
+        refuted_queries=["query"])
+    query=(;query_ref="query",event="event",observable=true,independent=true,window=:final,applicability=:applicable,
+        agreement=:refuted)
+    row=(;key="endpoint",revision,queries=[query])
+    gain=only(T.endpoint_scope_learning(memory,[row],"event"))
+    @test gain.consumer=="transition_trials" && gain.refuted_queries==["query"]
+    @test gain.withdrawn!=gain.replacement && T.endpoint_scope_excluded(candidate,("signature","context"))
+    @test !T.endpoint_scope_excluded(candidate,("signature","other"))
+    @test isempty(T.endpoint_scope_learning(memory,[row],"later-event"))
+    @test isempty(T.endpoint_scope_learning(memory,[merge(row,(;queries=[merge(query,(;observable=false))]))],"event"))
+    @test isempty(T.endpoint_scope_learning(memory,[merge(row,(;revision=merge(revision,(;parent_meaning=new))))],"event"))
+    empty!(candidate.contradicted_contexts)
+    @test_throws ErrorException T.endpoint_scope_learning(memory,[row],"event")
 end
 
 @testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
