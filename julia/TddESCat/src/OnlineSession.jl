@@ -2140,6 +2140,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         effect_comparisons.pending = nothing
     end
     transition_feedback = isnothing(relation_feedback) ? nothing : get(relation_feedback,:feedback,nothing)
+    context_comparison = get(something(transition_feedback,(;)),:comparison,nothing)
+    isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
         observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),

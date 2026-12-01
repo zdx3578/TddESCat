@@ -122,3 +122,17 @@ end
     absent = T.settle_service!(T.ServiceRound(),ticket,event)
     @test all(q->q.status==:pending && isnothing(q.observed),absent.questions)
 end
+
+@testset "An unchanged receipt can resolve a frozen changed-context comparison" begin
+    T=TddESCat
+    query=(;kind=:changed_context_response,window=:ordered_receipt,prior="earlier",previous_context="before",
+        context="after",appearance="bound-role",prior_confirmed_tests=0)
+    comparison=(;query.prior,query.previous_context,query.context,query.appearance,
+        previous_comparison=nothing,confirmed_tests=1,response_changed=false)
+    receipt=(;event="measured",window=:final,context_comparison=comparison)
+    measured=T.public_relation_answer(query,receipt,receipt.event)
+    @test measured == (;status=:resolved,reason=:context_response_observed,observed=false)
+    @test T.public_relation_answer(query,receipt,"different-receipt").status==:pending
+    @test T.public_relation_answer(merge(query,(;appearance="different-role")),receipt,receipt.event).status==:pending
+    @test T.public_relation_answer(merge(query,(;prior_confirmed_tests=1)),receipt,receipt.event).status==:pending
+end

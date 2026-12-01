@@ -451,13 +451,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         legal = all(in(observed_action_gain(sample)),proposal.obligation.public_available)
         feedback = merge(feedback,(result=next.state == "NOT_FINISHED" && legal ? :established : :refuted,))
     elseif !isnothing(proposal) && proposal.intent == :distinguish_changed_context && !isnothing(binding)
-        scope = (sample.level,action,binding.appearance)
-        comparisons = get!(Vector{Int},agenda.context_comparisons,scope)
-        previous_comparison = isempty(comparisons) ? nothing : relation_ref(agenda.samples[last(comparisons)])
-        push!(comparisons,index)
-        comparison = (;prior=proposal.obligation.prior,previous_comparison,confirmed_tests=length(comparisons),
-            response_changed=!sample.unchanged)
-        feedback = merge(feedback,(;comparison))
+        comparison = confirm_changed_context!(agenda,sample,binding,proposal.obligation,index)
+        isnothing(comparison) || (feedback=merge(feedback,(;result=:observed,comparison)))
     end
     if !isnothing(feedback)
         history = !isempty(proposal.tests) && (action[1] == 6 ||
@@ -1355,6 +1350,10 @@ function public_relation_question(proposal)
     reason=proposal.reason
     if reason in ("probe_observed_advancement","continue_outcome_relation")
         return (;kind=:advancement,window=:final,expected=true)
+    elseif reason=="distinguish_changed_context"
+        obligation=last(proposal.subject)
+        return (;kind=:changed_context_response,window=:ordered_receipt,obligation.prior,obligation.previous_context,
+            obligation.context,obligation.appearance,obligation.prior_confirmed_tests)
     elseif reason=="prepare_public_outcome"
         obligation=last(proposal.subject)
         action=get(something(obligation,(;)),:action,nothing)
@@ -1447,6 +1446,15 @@ function endpoint_question_feedback(observation,checks,event)
 end
 
 function public_relation_answer(query,receipt,event)
+    if query.kind==:changed_context_response
+        comparison = isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:context_comparison,nothing)
+        if isnothing(comparison) || any(k->getproperty(query,k)!=getproperty(comparison,k),
+                (:prior,:previous_context,:context,:appearance)) ||
+                comparison.confirmed_tests!=query.prior_confirmed_tests+1
+            return (;status=:pending,reason=:needs_context_comparison,observed=nothing)
+        end
+        return (;status=:resolved,reason=:context_response_observed,observed=comparison.response_changed)
+    end
     if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
         return (;status=:pending,reason=:needs_public_receipt,observed=nothing)
     end
@@ -1844,6 +1852,27 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         without_circuit=without_source(:circuit))
 end
 
+function confirm_changed_context!(agenda,sample,binding,obligation,index)
+    action = action_key(sample.effects.action)
+    prior_context = obligation.previous_context
+    sample.context==obligation.context && sample.context!=prior_context && binding.appearance==obligation.appearance ||
+        return nothing
+    prior = get(agenda.visits,(prior_context,action),())
+    isempty(prior) && return nothing
+    previous = agenda.samples[last(prior)]
+    current = get(agenda.visits,(sample.context,action),())
+    relation_ref(previous)==obligation.prior && previous.level==sample.level &&
+        previous.unchanged && !isnothing(previous.binding) && previous.binding.appearance==binding.appearance &&
+        length(current)==1 && first(current)==index || return nothing
+    scope = (sample.level,action,binding.appearance)
+    comparisons = get!(Vector{Int},agenda.context_comparisons,scope)
+    length(comparisons)==obligation.prior_confirmed_tests || return nothing
+    previous_comparison = isempty(comparisons) ? nothing : relation_ref(agenda.samples[last(comparisons)])
+    push!(comparisons,index)
+    return (;prior=obligation.prior,previous_context=prior_context,context=sample.context,binding.appearance,
+        previous_comparison,confirmed_tests=length(comparisons),response_changed=!sample.unchanged)
+end
+
 function changed_context_probes(agenda,obs,scene)
     offers = NamedTuple[]
     agenda.previous == 0 && return offers
@@ -1863,9 +1892,9 @@ function changed_context_probes(agenda,obs,scene)
         comparisons = get(agenda.context_comparisons,(obs.levels_completed,key,appearance),nothing)
         count = isnothing(comparisons) ? 0 : length(comparisons)
         reads = unique([relation_refs(earlier);relation_refs(latest)])
-        count > 0 && push!(reads,relation_ref(agenda.samples[last(comparisons)]))
+        count > 0 && union!(reads,(relation_ref(agenda.samples[last(comparisons)]),))
         obligation = (;reads,prior=relation_ref(earlier),previous_context=latest.context,context=latest.next_context,
-            prior_confirmed_tests=count)
+            appearance,prior_confirmed_tests=count)
         push!(offers,(;action,probe=:representative,candidate,goal=nothing,fallback=nothing,
             changed_context=obligation,reason="distinguish_changed_object_context"))
     end

@@ -971,7 +971,55 @@ def binding_record(row):
                 template_sha256=semantic_digest(row["template"]),port=row["port"],context=row.get("context"))
 
 
-def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts):
+def checked_changed_context_response(contract, row, event, prior, response, check, receipt, comparisons, first_binding):
+    from tests.bench.v14_computation_process import clicked_role, response_context
+
+    query = contract["public_query"]
+    obligation = contract["subject"][-1]
+    fields = ("prior","previous_context","context","appearance","prior_confirmed_tests")
+    if (contract["source"] != "relation" or contract["reason"] != "distinguish_changed_context"
+            or row.get("public_query") != query or query["window"] != "ordered_receipt"
+            or any(query[k] != obligation[k] for k in fields)):
+        raise ValueError("Changed-context observation lost its frozen comparison")
+    old, old_response = receipt(query["prior"])
+    _, old_before = receipt(old["before_ref"])
+    action = event["action"]
+    if (old["sequence"] >= event["sequence"] or old["action"] != action or action["id"] != 6
+            or not {old["before_ref"], old["event_id"], event["before_ref"]} <= set(obligation["reads"])):
+        raise ValueError("Changed-context comparison did not read an earlier matching action")
+    same_context = all(old_before[k] == old_response[k] for k in ("levels_completed","state","available_actions"))
+    old_unchanged = same_context and all(f == old_before["frame"][-1] for f in old_response["frame"])
+    current_role = clicked_role(prior["frame"][-1],action)
+    old_role = clicked_role(old_before["frame"][-1],action)
+    scope = (prior["levels_completed"], action["x"], action["y"], query["appearance"])
+    previous = comparisons.get(scope, ())
+    latest = previous[-1] if previous else None
+    count = len(previous) - (latest == event["event_id"])
+    if latest == event["event_id"]:
+        latest = previous[-2] if count else None
+    comparable = (first_binding and old_unchanged and old_before["levels_completed"] == prior["levels_completed"]
+                  and query["previous_context"] == response_context(old_before)
+                  and query["context"] == response_context(prior) != query["previous_context"]
+                  and query["appearance"] == current_role == old_role and count == query["prior_confirmed_tests"])
+    relation = (check.get("public_relation_feedback") or {}).get("feedback") or {}
+    saved = (check.get("public_outcome_facts") or {}).get("context_comparison")
+    if not comparable or saved is None:
+        if row.get("observed") is not None:
+            raise ValueError("Unqualified changed-context comparison was given a public answer")
+        return ("pending","needs_context_comparison")
+    current_changed = not (all(prior[k] == response[k] for k in ("levels_completed","state","available_actions"))
+                           and all(f == prior["frame"][-1] for f in response["frame"]))
+    measured = {k: query[k] for k in fields if k != "prior_confirmed_tests"}
+    measured.update(previous_comparison=latest,confirmed_tests=count+1,response_changed=current_changed)
+    if saved != measured or relation.get("comparison") != measured or row.get("observed") is not current_changed:
+        raise ValueError("Changed-context comparison contradicts the two original public receipts")
+    if event["event_id"] not in previous:
+        comparisons.setdefault(scope, []).append(event["event_id"])
+    return ("resolved","context_response_observed")
+
+
+def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
+                              receipt=None, comparisons=None, first_binding=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1018,7 +1066,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("resolved", "distinguished_predictions")
             else:
                 expected = ("pending", "no_competing_outcome")
-        elif query := c.get("public_query"):
+        elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
+            if receipt is not None and comparisons is not None and first_binding is not None:
+                expected = checked_changed_context_response(c,row,event,prior,response,check,receipt,comparisons,first_binding)
+        elif query:
             if (source != "relation" or row.get("public_query") != query or
                     query["window"] != "final" or query["expected"] is not True):
                 raise ValueError("Public scientific answer belongs to a different query")
@@ -1328,7 +1379,7 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
-                          *, history_input=None, endpoint_changes=()):
+                          *, history_input=None, endpoint_changes=(), context_gain=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -1401,6 +1452,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                 for r in endpoint_changes),key=lambda r:(r["key"],r["withdrawn"],r["replacement"]))
         if proof["endpoint_gains"] != endpoint_gains:
             raise ValueError("Endpoint learning does not match an independently verified change of domain")
+    if session["cognitive_closure_version"] >= 7 and proof["context_gain"] != (None if frozen else context_gain):
+        raise ValueError("Changed-context gain did not reach its measured comparison consumer")
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -1414,7 +1467,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    verdict="R" if control else "L" if learned or repairs_learned or history_learned or endpoint_gains else "F"
+    verdict="R" if control else "L" if learned or repairs_learned or history_learned or endpoint_gains or context_gain else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
@@ -1429,6 +1482,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             "history_learning":history_learned}
     if session["cognitive_closure_version"] >= 6:
         result["endpoint_learning"]=len(endpoint_gains)
+    if session["cognitive_closure_version"] >= 7:
+        result["changed_context_learning"]=context_gain is not None
     return result
 
 
@@ -1569,6 +1624,7 @@ def audit_game(public, game):
     history_partitions = []
     frontier_visits = defaultdict(list)
     frontier_scopes = {}
+    context_comparisons = {}
     previous = None
     session = None
     transitions = []
@@ -1661,10 +1717,13 @@ def audit_game(public, game):
             if action["id"] == 6:
                 for k in ("x", "y"):
                     assert 0 <= action[k] < 64 and action[k] == response["action_input"]["data"][k]
-            context = (int(prior["levels_completed"]), hashlib.sha256(
-                bytes(v for row in prior["frame"][-1] for v in row)).hexdigest(), tuple(sorted(prior["available_actions"])))
+            frame = prior["frame"][-1]
+            context = (int(prior["levels_completed"]), (len(frame), len(frame[0])), hashlib.sha256(
+                bytes(v for row in frame for v in row)).hexdigest(), tuple(sorted(prior["available_actions"])))
             available.add(context)
-            attempted.add((context, action["id"], action.get("x"), action.get("y")))
+            binding_key = (context, action["id"], action.get("x"), action.get("y"))
+            first_binding = binding_key not in attempted
+            attempted.add(binding_key)
             decision = json.loads((public / "decisions" / (command + ".json")).read_bytes())
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
             assert check["event_ref"] == ref and decision["before_ref"] == previous[0]["event_id"]
@@ -1739,13 +1798,19 @@ def audit_game(public, game):
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
+            context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
-                verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts)
+                verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
+                    receipt=receipt,comparisons=context_comparisons,first_binding=first_binding)
                 for question in check["question_settlement"]["questions"]:
-                    if question["question"] not in verified:
+                    outcome = verified.get(question["question"])
+                    if outcome is None:
                         unverified_questions.append(dict(event=ref,question=question["question"],source=question["source"]))
+                    elif context_gain is None and outcome == ("resolved","context_response_observed"):
+                        context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
+                                            comparison=check["public_outcome_facts"]["context_comparison"])
             facts = facts + endpoints
             if closure_tracked:
                 marker=public/"learning/cognitive-journal"/(ref+"-adjudication.json")
@@ -1753,7 +1818,7 @@ def audit_game(public, game):
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                     decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
-                    endpoint_changes=endpoint_changes))
+                    endpoint_changes=endpoint_changes,context_gain=context_gain))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

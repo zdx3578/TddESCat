@@ -265,6 +265,20 @@ function history_input_gain(relation,event)
         original_interventions=length(reads),witnesses,matrix_sha256=semantic_hash(parse_json(JSON.json(matrix))))
 end
 
+function changed_context_gain(settlement,comparison,event)
+    isnothing(comparison) && return nothing
+    for row in settlement.questions
+        query = get(row,:public_query,nothing)
+        if isnothing(query) || query.kind!=:changed_context_response || row.status!=:resolved
+            continue
+        end
+        row.event==event && row.observed==comparison.response_changed ||
+            error("Context comparison gained evidence from another receipt")
+        return (;event,question=row.question,comparison,consumer="changed_context_probes")
+    end
+    return nothing
+end
+
 function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing)
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
@@ -276,7 +290,10 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
     endpoint_gains = !frozen && !isnothing(transitions) ?
         endpoint_scope_learning(transitions,endpoints,event["event_id"]) : NamedTuple[]
-    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),history_gain,endpoint_gains)
+    context_gain = compact && !frozen ?
+        changed_context_gain(check["question_settlement"],response_field(something(feedback,(;)),:comparison),event["event_id"]) : nothing
+    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
+        history_gain,endpoint_gains,context_gain)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -302,12 +319,13 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
     repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
     history_gain = get(fit,:history_gain,nothing)
     endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
-    learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) ||
+    context_gain = get(fit,:context_gain,nothing)
+    learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
         any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
-        control,roots,repairs,history_gain,endpoint_gains,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+        control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)
