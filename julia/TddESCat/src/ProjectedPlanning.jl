@@ -38,6 +38,8 @@ function goal_truth(goal,frame,history=Int[])
     return all(==(proven),facts) ? proven : unknown_truth
 end
 
+projected_goal_relations(goal,after) = observed_goal_relations(goal,after.frame,after.history)
+
 goal_target(goal::ObservedGoal) = goal.marker
 function goal_binding(goal::ObservedGoal)
     return (role_color=Int(goal.role_color),role_geometry=goal.role_geometry,marker=goal.marker,
@@ -121,6 +123,15 @@ function projected_program_ports(choice,frame,selected=eachindex(choice.fragment
     return ports
 end
 
+function projected_program_state(contract,previous,history)
+    projection_allowed(contract) || return nothing
+    frame,coverage = contract.frame,contract.coverage
+    available_actions = coverage.action_complete ? copy(coverage.next_actions) : nothing
+    game_id = hasproperty(previous,:game_id) ? previous.game_id : nothing
+    return (;frame,frames=[frame],available_actions,history,coverage,
+        levels_completed=previous.levels_completed,game_id)
+end
+
 function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accepts,reaches,steps_available)
     draft = ProgramCursor(cursor.program,cursor.next_step,copy(cursor.outputs))
     merge!(draft.substitution,cursor.substitution)
@@ -139,10 +150,13 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
         accepts(i,previous,item,frame) || return nothing
         outputs = projected_program_ports(item.chosen,frame,item.program_ports)
         isnothing(outputs) && return nothing
-        push!(sequence,(;item,frame))
         recent = [recent;item.action["id"]]
         recent = last(recent,min(width,length(recent)))
-        reaches(i,frame,recent) && return sequence
+        successor = projected_program_state(item.projection_contract,observation,recent)
+        isnothing(successor) && return nothing
+        push!(sequence,(;item,frame,successor))
+        reaches(i,successor) && return sequence
+        isnothing(successor.available_actions) && return nothing
         draft.outputs = outputs
         # Hypothetical values stay inside this forecast. The executing cursor waits for the receipt.
         assignments=program_output_substitution(item.program_application,Dict(enumerate(outputs)),nothing)
@@ -150,10 +164,7 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
         merge!(draft.substitution,item.program_application.inputs,assignments)
         draft.next_step += 1
         previous = frame
-        contract=item.projection_contract
-        (!isnothing(contract) && contract.coverage.action_complete) || return nothing
-        observation=(frames=[frame],available_actions=contract.coverage.next_actions,levels_completed=obs.levels_completed,
-            game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
+        observation = successor
     end
     return nothing
 end
@@ -163,7 +174,7 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
     left = length(cursor.program.steps)-cursor.next_step+1
     if !isnothing(goal)
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-            (_,_,_,_)->true,(_,frame,recent)->goal_truth(goal,frame,recent) == proven,min(left,primitive_limit))
+            (_,_,_,_)->true,(_,after)->all(==(proven),projected_goal_relations(goal,after)),min(left,primitive_limit))
         if !isnothing(path)
             return (contract=goal_query_record(goal)["relation"],target=goal_target(goal),role=nothing,path,continuation=nothing)
         end
@@ -172,8 +183,9 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
         targets = Dict(state_key(primitive.projection.states[step["after"]])=>(index,trace[index+1:end])
             for (index,step) in enumerate(trace[1:end-1]))
         successor = nothing
-        function establishes_tail(index,frame,recent)
-            key = state_key(ProjectedState(frame,sort(obs.available_actions),recent))
+        function establishes_tail(index,after)
+            isnothing(after.available_actions) && return false
+            key = state_key(ProjectedState(after.frame,sort(after.available_actions),after.history))
             target = get(targets,key,nothing)
             isnothing(target) && return false
             index == left && index <= first(target) || return false
@@ -194,7 +206,7 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
         anchors = Pixel[spatial_choice.destination,(step.to for step in tail)...]
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
             (_,_,_,frame)->!isnothing(locate_role(frame,spatial.role)),
-            (_,frame,_)->locate_role(frame,spatial.role) in anchors,left)
+            (_,after)->locate_role(after.frame,spatial.role) in anchors,left)
         isnothing(path) && return nothing
         return (contract="observed_route_waypoint",target=locate_role(last(path).frame,spatial.role),role=copy(spatial.role),path,
             continuation=nothing)
@@ -207,7 +219,8 @@ function goal_program_record(forecast)
         "continuation"=>forecast.continuation,
         "regression"=>get(forecast,:regression,nothing),
         "steps"=>[Dict("action"=>step.item.action,"frame_sha256"=>frame_key(step.frame),
-            "mechanism"=>active_id(step.item.chosen.model),"queries"=>step.item.chosen.expected)
+            "mechanism"=>active_id(step.item.chosen.model),"queries"=>step.item.chosen.expected,
+            "next_action_domain"=>step.successor.available_actions,"successor_reads"=>step.successor.coverage.reads)
             for step in forecast.path])
 end
 
@@ -289,8 +302,8 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
     expanded=Set{Int}()
     while index <= length(states)
         state = states[index]
-        reached = goal_truth(goal,state.frame,state.history)
-        if reached == proven
+        facts = projected_goal_relations(goal,(;state.frame,state.history,available_actions=state.actions))
+        if all(==(proven),facts)
             push!(goals,index)
             enabled[index] = Set{ConcreteAction}()
             break

@@ -18,7 +18,7 @@ end
 
 function goal_producer_needs(knowledge,goal,observation,history,coordinates,meters)
     view = public_action_candidates(observation,coordinates)
-    facts = observed_goal_relations(goal,view.frame,history)
+    facts = projected_goal_relations(goal,(;view.frame,history,observation.available_actions))
     needs = NamedTuple[]
     for model in knowledge.active
         isempty(model.condition.atoms) && continue
@@ -30,7 +30,7 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
             gate.truth == proven && continue
             patch = projection_patch((;model,base.fragments),view.frame)
             isnothing(patch) && continue
-            after = observed_goal_relations(goal,patch.frame,[history;action["id"]])
+            after = projected_goal_relations(goal,(;frame=patch.frame,history=[history;action["id"]],available_actions=nothing))
             establishes = [key for key in keys(facts) if getproperty(facts,key) != proven &&
                 getproperty(after,key) == proven]
             isempty(establishes) && continue
@@ -45,14 +45,14 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
 end
 
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs)
-    initial = observed_goal_relations(goal,last(obs.frames),history)
+    initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions))
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
     tail = nothing
     certificate = nothing
     reopened = Set{Symbol}()
-    function reaches(index,frame,recent)
-        facts = observed_goal_relations(goal,frame,recent)
+    function reaches(index,after)
+        facts = projected_goal_relations(goal,after)
         union!(reopened,(key for key in keys(initial) if getproperty(initial,key) == proven &&
             getproperty(facts,key) != proven))
         fulfilled = [key for key in missing if getproperty(facts,key) == proven]
@@ -60,20 +60,26 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         binding = goal_binding(goal)
         if enough
             certificate = (;body=GOAL_REGRESSION_BODY,initial,missing,established=fulfilled,actual=facts,
-                binding,producer=nothing,reads=String[],reopened=sort!(collect(reopened)))
+                binding,producer=nothing,reads=after.coverage.reads,reopened=sort!(collect(reopened)))
             return true
         end
+        isnothing(after.available_actions) && return false
         producer = nothing
         if !isempty(needs)
-            view = public_action_candidates((frames=[frame],available_actions=obs.available_actions),coordinates)
+            groups = public_components(after.frame)
+            enclosure = enclosure_pairs(groups)
             for need in needs
+                id = need.action["id"]
+                id in after.available_actions || continue
+                id == 6 && !checkbounds(Bool,after.frame,need.action["y"]+1,need.action["x"]+1) && continue
                 active = only(model for model in knowledge.active if model.rule.id == need.rule)
-                result = candidate_evaluation(active,frame,view.groups,view.enclosure,need.action,recent;meters)
+                result = candidate_evaluation(active,after.frame,groups,enclosure,need.action,after.history;meters)
                 result.truth == proven || continue
-                projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),frame,recent;
-                    action=need.action,public_input=obs)
-                projection_allowed(projection) || continue
-                successors = observed_goal_relations(goal,projection.frame,[recent;need.action["id"]])
+                projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),after.frame,after.history;
+                    action=need.action,public_input=after)
+                next = projected_program_state(projection,after,[after.history;need.action["id"]])
+                isnothing(next) && continue
+                successors = projected_goal_relations(goal,next)
                 establishes = filter(key->getproperty(facts,key) != proven &&
                     getproperty(successors,key) == proven,need.establishes)
                 isempty(establishes) && continue
@@ -84,13 +90,12 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         end
         isempty(fulfilled) && isnothing(producer) && return false
         index < limit || return false
-        view = (frames=[frame],available_actions=obs.available_actions,levels_completed=obs.levels_completed)
-        remaining = search_observed_goal(knowledge,view,recent,goal,width,coordinates,"relation-tail";meters)
+        remaining = search_observed_goal(knowledge,after,after.history,goal,width,coordinates,"relation-tail";meters)
         isnothing(remaining.cursor) && return false
         trace = projected_trace(remaining.cursor)
         index + length(trace) <= limit || return false
         tail = trace
-        reads = isnothing(producer) ? String[] : producer.reads
+        reads = isnothing(producer) ? after.coverage.reads : union(after.coverage.reads,producer.reads)
         certificate = (;body=GOAL_REGRESSION_BODY,initial,missing,established=fulfilled,actual=facts,
             binding,producer,reads,reopened=sort!(collect(reopened)))
         return true
@@ -191,7 +196,7 @@ function contact_goal_domain(control,spatial,obs)
     return (;control,spatial,actions,facts,fitted,progress,floor)
 end
 
-function feasible_contact(domain,frame,previous,event;target=nothing)
+function feasible_contact(domain,frame,previous,event;target=nothing,available_actions=domain.actions)
     control,spatial = domain.control,domain.spatial
     here = locate_role(frame,spatial.role)
     signal = visual_value(frame,control.field)
@@ -202,7 +207,8 @@ function feasible_contact(domain,frame,previous,event;target=nothing)
     candidates = NamedTuple[]
     facts = ContactFacts(domain.facts.remaining,previous,domain.facts.domain_reads)
     points = first.(facts.remaining)
-    for action in domain.actions
+    for action in available_actions
+        haskey(spatial.offsets,action) || continue
         delta,range_reads = measured_offset(spatial,action)
         edge = projected_motion(control,spatial,frame,here,action,delta,here,domain.floor,points;
             current=true,previous_action=previous)
@@ -239,8 +245,9 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
         return all(point != site_point && visual_value(frame,site.field) == site.value
             for (site_point,site) in domain.facts.remaining)
     end
-    function reaches(_,frame,recent)
-        candidate = feasible_contact(domain,frame,last(recent),event)
+    function reaches(_,after)
+        isnothing(after.available_actions) && return false
+        candidate = feasible_contact(domain,after.frame,last(after.history),event;after.available_actions)
         isnothing(candidate) && return false
         !isnothing(baseline) && baseline.progress.judgment == :progress && candidate.rank != 0 && return false
         required = candidate
@@ -257,7 +264,7 @@ end
 
 function planned_contact_step(scope,target,obs,event)
     isnothing(scope) && return nothing
-    current = feasible_contact(scope,last(obs.frames),obs.action["id"],event;target)
+    current = feasible_contact(scope,last(obs.frames),obs.action["id"],event;target,obs.available_actions)
     isnothing(current) && return nothing
     return (id=current.action,reason="learned_visual_contact",reads=current.reads,role=current.here,
         destination=current.point,frontier=current.point,expected=nothing,
@@ -270,8 +277,8 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     for goal in goals
-        facts = goal_truth(goal,last(obs.frames),history)
-        if facts == proven
+        facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions))
+        if all(==(proven),facts)
             index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
             isnothing(index) && continue
             counter = [r for r in get(agenda.visits,(relation_context(obs),action_key(goal.outcome_action)),Int[])

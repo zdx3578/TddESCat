@@ -166,10 +166,11 @@ goal_query_record(goal::PublicPreparation) = Dict("relation"=>"public_advancemen
     "preparation"=>goal.condition,"goal_action"=>goal.outcome_action,"reads"=>goal.reads,
     "outcome_query"=>"level_increased_or_win","source_level"=>goal.source_level,"level"=>goal.level)
 
-function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
+function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];available_actions=goal.actions)
     c = goal.condition
     fact = if c.kind == :observed_context
-        current = relation_context((levels_completed=goal.level,frames=[frame],available_actions=goal.actions))
+        isnothing(available_actions) && return (preparation=unknown_truth,)
+        current = relation_context((levels_completed=goal.level,frames=[frame],available_actions))
         current == c.context ? proven : disproven
     elseif c.kind == :interface_query
         program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history)))
@@ -181,16 +182,19 @@ function observed_goal_relations(goal::PublicPreparation,frame,history=Int[])
         box_in_frame(c.box,frame) ? (get(EndpointView(frame,public_components(frame)).rectangles,c.box,nothing) ==
             c.color ? proven : disproven) : unknown_truth
     else
-        isempty(history) && return (preparation=unknown_truth,)
+        (isempty(history) || isnothing(available_actions)) && return (preparation=unknown_truth,)
         for target in c.targets
             reachable = feasible_contact(goal.domain,frame,last(history),goal.definition;
-                target=(point=target,action=goal.outcome_action["id"]))
+                target=(point=target,action=goal.outcome_action["id"]),available_actions)
             !isnothing(reachable) && reachable.rank == 0 && return (preparation=proven,)
         end
         unknown_truth
     end
     return (preparation=fact,)
 end
+
+projected_goal_relations(goal::PublicPreparation,after) = observed_goal_relations(goal,after.frame,after.history;
+    available_actions=after.available_actions)
 
 # A component claim reads its support and adjacent pixels in the *same*
 # successor. Unknown cells in the cached rendering cannot prove an absence.
@@ -201,7 +205,8 @@ function projected_preparation(goal::PublicPreparation,item,history)
     full=projection_allowed(projection)
     c=goal.condition
     facts=if full
-        goal_truth(goal,frame,[history;item.action["id"]])
+        successor=projected_program_state(projection,(levels_completed=goal.level,),[history;item.action["id"]])
+        only(projected_goal_relations(goal,successor))
     elseif c.kind==:role_output || c.kind==:solid_rectangle ||
             c.kind==:template_membership && c.present
         groups=public_components(frame)
