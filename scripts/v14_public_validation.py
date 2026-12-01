@@ -1464,12 +1464,50 @@ def audit_receipt_semantics(event, response, previous, source):
     return counts
 
 
+def checked_endpoint_history_reinterpretations(event, relation, receipt):
+    rows=relation.get("history_reinterpretations", ())
+    if not rows:
+        return 0
+    refinement=relation["history_refinement"]
+    context=refinement["context"]
+    width=refinement["width"]
+    definition=semantic_digest(["public_pre_action_suffix",context,width,refinement["receipts"]])
+    if refinement["status"]!="refined" or not refinement["evidence"]:
+        raise ValueError("Reinterpretation lacks a new witnessed history language")
+    used=set()
+    for row in rows:
+        target, response=receipt(row["event"])
+        old,new=row["previous"],row["history"]
+        scope,reads=row["scope"],row["reads"]
+        source=target["before_ref"]
+        data=[row["event"],row["kind"],scope,reads]
+        if (target["sequence"]>event["sequence"] or not target["action"]["id"] or row["before"]!=source
+                or row["kind"]!="endpoint_history_condition" or row["work"]!=semantic_digest(data)
+                or scope["definition"]!=definition or scope["context"]!=context
+                or reads!={"before":source,"prefix":new["reads"]} or row["work"] in used
+                or not len(old["reads"])<len(new["reads"])<=width
+                or len(old["reads"])!=len(old["actions"]) or len(new["reads"])!=len(new["actions"])
+                or old["reads"]!=new["reads"][len(new["reads"])-len(old["reads"]):]
+                or old["actions"]!=new["actions"][len(new["actions"])-len(old["actions"]):]):
+            raise ValueError("Reinterpreted history changed or duplicated the original source")
+        for ref, action in reversed(list(zip(new["reads"],new["actions"],strict=True))):
+            r, measured=receipt(ref)
+            _, prior=receipt(r["before_ref"])
+            if (ref!=source or r["action"]["id"]!=action or not transition_condition_continuous(r,prior,measured)
+                    or measured["guid"]!=response["guid"]):
+                raise ValueError("Reinterpreted history crossed its original contiguous public prefix")
+            source=r["before_ref"]
+        used.add(row["work"])
+    return len(used)
+
+
 def audit_game(public, game):
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
         raise ValueError("Missing official public receipts")
     reset_count = 0
     receipt_hashes = []
+    history_reinterpretations=0
     previous = None
     session = None
     transitions = []
@@ -1582,6 +1620,7 @@ def audit_game(public, game):
                 levels.append({"event": ref, "from": prior["levels_completed"], "to": response["levels_completed"]})
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
+            history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
             coverage = check.get("coverage") or {}
             support,co_visible=None,[]
             binding=relation.get("binding")
@@ -1683,7 +1722,7 @@ def audit_game(public, game):
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
-        "source_semantics":dict(source_semantics),
+        "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         "cognitive_closure":dict(counts=dict(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),

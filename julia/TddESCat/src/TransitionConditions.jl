@@ -240,7 +240,8 @@ function advance_transition_condition!(condition,work;effect=nothing)
     anchor=rows[searchsortedfirst(ids,seed)]
     selection=[anchor;negative]
     evaluate=(p,i)->condition_term(p,selection[i].observation)
-    scope=(kind="transition_support_domain",anchor.definition,anchor.version,window=string(anchor.window),anchor.phase,anchor=seed,effect)
+    scope=(kind="transition_support_domain",anchor.definition,anchor.version,window=string(anchor.window),anchor.phase,
+        anchor=seed,effect,history_reads=[row.observation.history.reads for row in selection])
     groundings=()->[(before=r.source,history_reads=r.observation.history.reads) for r in selection]
     result=search_guards([r.event for r in selection],[1],2:length(selection),pool,evaluate;max_work=work,
         local_scopes=false,keep_frontier=true,frontier=get(previous.frontiers,seed,nothing),query_scope=scope,groundings)

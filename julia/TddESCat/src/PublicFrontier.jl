@@ -295,6 +295,52 @@ function frontier_observe!(search,agenda)
         status=isnothing(refined) ? "unresolved" : "refined")
 end
 
+function reinterpret_endpoint_history!(agenda,refinement)
+    context=refinement.context
+    scope=history_scope(agenda,context)
+    earlier=Dict(relation_ref(row)=>row for row in agenda.samples if row.context==context)
+    memory=agenda.transitions
+    completed=NamedTuple[]
+    for key in sort!(collect(keys(memory.candidates)))
+        condition=memory.candidates[key].condition
+        isnothing(condition.rows) && continue
+        renewed=false
+        for ref in sort!(collect(keys(condition.rows)))
+            row=condition.rows[ref]
+            row.context==context && haskey(earlier,ref) || continue
+            sample=earlier[ref]
+            row.source==sample.effects.before_id || error("Historical endpoint lost its original input")
+            old=row.observation.history
+            prior=frontier_prior(agenda,sample.preceding,scope.width)
+            length(prior)>length(old.actions) || continue
+            history=(;actions=Tuple(agenda.samples[i].effects.action["id"] for i in prior),
+                reads=Tuple(relation_ref(agenda.samples[i]) for i in prior))
+            first_new=length(prior)-length(old.actions)+1
+            history.actions[first_new:end]==old.actions && history.reads[first_new:end]==old.reads ||
+                error("New history changed an earlier confirmed prefix")
+            cell=public_history_cell(agenda,context,sample.preceding;scope)
+            scope_key=(;transition=key,context,definition=cell.definition)
+            reads=(;before=row.source,prefix=history.reads)
+            kind="endpoint_history_condition"
+            work=interpretation_work_id(ref,kind,scope_key,reads)
+            condition.rows[ref]=merge(row,(observation=merge(row.observation,(;history)),))
+            push!(completed,(;work,event=ref,kind,scope=scope_key,reads,before=row.source,
+                previous=old,history))
+            renewed=true
+        end
+        renewed || continue
+        old=condition.construction
+        # Existing conjunctions can be tried directly on the extended reads.
+        # The changed finite search domain must still reopen every old anchor.
+        isnothing(old) || (condition.construction=merge(old,(events=String[],known=String[])))
+        if !condition.queued && mixed_condition_evidence(condition)
+            condition.queued=true
+            push!(memory.condition_queue,key)
+        end
+    end
+    return completed
+end
+
 function frontier_untried(search,node;options=get(search.options,first(node),PublicActionKey[]))
     tried = get(search.outcomes,node,nothing)
     return isnothing(tried) ? options : filter(key->!haskey(tried,key),options)

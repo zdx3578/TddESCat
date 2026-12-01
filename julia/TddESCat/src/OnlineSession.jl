@@ -1818,10 +1818,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             relation_proposal;groups=decision.groups,after_groups,after_regions,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
         expanded = expand_transition_frontier!(relations.transitions,synthesis_work)
-        if !isnothing(expanded)
-            atomic_json(store_path(store,"learning","synthesis",effects.event_id * ".json"),
-                (;event=effects.event_id,cursor=relations.transitions.cursor,expanded...))
-        end
+        historical=NamedTuple[]
         finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
         if !isnothing(exploration_frontier)
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
@@ -1829,6 +1826,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             if !isnothing(refined)
                 observation = merge(observation,(history_refinement=refined,))
                 if refined.status=="refined"
+                    historical=reinterpret_endpoint_history!(relations,refined)
                     samples = [(;event=relation_ref(row),cell=public_history_cell(relations,row.context,row.preceding))
                         for row in relations.samples if relation_ref(row) in refined.evidence]
                     proof = bind_confirmation_history!(confirmations,first(samples).cell.definition,
@@ -1841,6 +1839,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             end
             route = confirm_frontier_route!(exploration_frontier,relations,relation_proposal)
             isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
+        end
+        if !isempty(historical)
+            observation=merge(observation,(history_reinterpretations=historical,))
+            expanded=isnothing(expanded) ?
+                (;scope="history",frontier=nothing,added=String[],condition=nothing,reinterpretations=historical) :
+                merge(expanded,(reinterpretations=[expanded.reinterpretations;historical],))
+        end
+        if !isnothing(expanded)
+            atomic_json(store_path(store,"learning","synthesis",effects.event_id * ".json"),
+                (;event=effects.event_id,cursor=relations.transitions.cursor,expanded...))
         end
         observation
     end
