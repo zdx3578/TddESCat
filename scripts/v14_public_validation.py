@@ -651,7 +651,7 @@ def binding_record(row):
                 template_sha256=semantic_digest(row["template"]),port=row["port"],context=row.get("context"))
 
 
-def checked_question_outcomes(decision, check, event, prior, endpoint_windows, effect_facts):
+def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -698,6 +698,20 @@ def checked_question_outcomes(decision, check, event, prior, endpoint_windows, e
                 expected = ("resolved", "distinguished_predictions")
             else:
                 expected = ("pending", "no_competing_outcome")
+        elif query := c.get("public_query"):
+            if (source != "relation" or row.get("public_query") != query or
+                    query["window"] != "final" or query["expected"] is not True):
+                raise ValueError("Public scientific answer belongs to a different query")
+            if query["kind"] == "advancement" and c["reason"] in ("probe_observed_advancement", "continue_outcome_relation"):
+                actual = response["levels_completed"] > prior["levels_completed"] or response["state"] == "WIN"
+            elif (query["kind"] == "action_available" and c["reason"] == "prepare_public_outcome" and
+                    query["action"] == subject[-1]["action"]):
+                actual = response["state"] == "NOT_FINISHED" and query["action"] in response["available_actions"]
+            else:
+                raise ValueError("Scientific query does not name its frozen public observation")
+            if row.get("observed") is not actual:
+                raise ValueError("Scientific answer contradicts the original public receipt")
+            expected = ("resolved", "public_result_observed")
         elif source == "effect_discrimination":
             by_channel = defaultdict(set)
             for ref in set(c["queries"]) & facts.keys():
@@ -977,7 +991,7 @@ def audit_game(public, game):
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
-                verified = checked_question_outcomes(decision,check,event,prior,windows,facts)
+                verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts)
                 for question in check["question_settlement"]["questions"]:
                     if question["question"] not in verified:
                         unverified_questions.append(dict(event=ref,question=question["question"],source=question["source"]))

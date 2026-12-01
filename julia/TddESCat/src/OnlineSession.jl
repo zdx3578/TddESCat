@@ -2083,7 +2083,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
     transition_feedback = isnothing(relation_feedback) ? nothing : get(relation_feedback,:feedback,nothing)
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
-        observations=(;confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
+        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing)))
     atomic_json(store_path(store,"checks",id * ".json"),
         Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,

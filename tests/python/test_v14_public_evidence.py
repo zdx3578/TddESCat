@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 
-from scripts.v14_public_validation import semantic_digest
+from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
 from tests.bench.v14_computation_process import refuted_library_reads
 
 
@@ -42,3 +42,25 @@ class FrozenLibraryReads(unittest.TestCase):
         prediction["predicted_values"]["claim-" + ref]["definition_reads"] = []
         with self.assertRaisesRegex(ValueError, "not read by the frozen query"):
             audit({library_ref})
+
+
+class PublicRelationOutcomes(unittest.TestCase):
+    def test_shared_dispatch_checks_each_public_predicate(self):
+        action = {"id": 2}
+        event = dict(event_id="after", before_ref="before", action=action)
+        contract = dict(question="availability", source="relation", reason="prepare_public_outcome",
+                        subject=["prepare_public_outcome", [2, -1, -1], [], [], {"action": 5}],
+                        before_ref="before", action=action, queries=[],
+                        public_query={"kind": "action_available", "action": 5, "window": "final", "expected": True})
+        outcome = dict(question="availability", source="relation", event="after", before_ref="before",
+                       action=action, attempted=True, queries=[], public_query=contract["public_query"],
+                       status="resolved", reason="public_result_observed", observed=True)
+        prior = {"available_actions": [2], "levels_completed": 0}
+        response = {"available_actions": [5], "levels_completed": 0, "state": "NOT_FINISHED"}
+        decision = {"question_contracts": [contract]}
+        report = {"question_settlement": {"questions": [outcome]}}
+        self.assertEqual(checked_question_outcomes(decision, report, event, prior, response, (), ()),
+                         {"availability": ("resolved", "public_result_observed")})
+        outcome["observed"] = False
+        with self.assertRaisesRegex(ValueError, "contradicts the original public receipt"):
+            checked_question_outcomes(decision, report, event, prior, response, (), ())

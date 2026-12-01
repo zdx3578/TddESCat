@@ -1340,6 +1340,20 @@ end
 
 endpoint_question_attempt(obligation)=semantic_hash([obligation.context,obligation.models])
 
+function public_relation_question(proposal)
+    proposal.source==:relation || return nothing
+    reason=proposal.reason
+    if reason in ("probe_observed_advancement","continue_outcome_relation")
+        return (;kind=:advancement,window=:final,expected=true)
+    elseif reason=="prepare_public_outcome"
+        obligation=last(proposal.subject)
+        action=get(something(obligation,(;)),:action,nothing)
+        action isa Int || return nothing
+        return (;kind=:action_available,window=:final,action,expected=true)
+    end
+    return nothing
+end
+
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
@@ -1380,8 +1394,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         else
             [q.query_ref for q in proofs if q.question==id]
         end
+        public_query=public_relation_question(p)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
-        push!(result,isnothing(observation) ? record : merge(record,(;observation)))
+        isnothing(observation) || (record=merge(record,(;observation)))
+        isnothing(public_query) || (record=merge(record,(;public_query)))
+        push!(result,record)
     end
     return result
 end
@@ -1417,6 +1434,19 @@ function endpoint_question_feedback(observation,checks,event)
         (:pending,:no_competing_outcome)
     end
     return (;status,reason,observed_value=actual)
+end
+
+function public_relation_answer(query,receipt,event)
+    if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
+        return (;status=:pending,reason=:needs_public_receipt,observed=nothing)
+    end
+    observed = if query.kind==:advancement
+        receipt.advanced || receipt.state=="WIN"
+    elseif query.kind==:action_available
+        receipt.state=="NOT_FINISHED" && query.action in receipt.available_actions
+    end
+    return isnothing(observed) ? (;status=:pending,reason=:needs_public_receipt,observed) :
+        (;status=:resolved,reason=:public_result_observed,observed)
 end
 
 function question_result(contract,checks,observations;event=nothing)
@@ -1536,11 +1566,20 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             error("Question was not frozen for this command")
         observation=get(c,:observation,nothing)
         measured=isnothing(observation) ? nothing : endpoint_question_feedback(observation,by_ref,event["event_id"])
-        status,reason = isnothing(measured) ? question_result(c,by_ref,observations;event=event["event_id"]) :
-            (measured.status,measured.reason)
+        public_query=get(c,:public_query,nothing)
+        public_answer=isnothing(public_query) ? nothing : public_relation_answer(public_query,
+            get(observations,:public,nothing),event["event_id"])
+        status,reason = if !isnothing(measured)
+            measured.status,measured.reason
+        elseif !isnothing(public_answer)
+            public_answer.status,public_answer.reason
+        else
+            question_result(c,by_ref,observations;event=event["event_id"])
+        end
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
         isnothing(measured) || (last_result=merge(last_result,(;observation,measured.observed_value)))
+        isnothing(public_answer) || (last_result=merge(last_result,(;public_query,public_answer.observed)))
         push!(results,last_result)
         if status==:resolved
             delete!(state.pending,c.question)

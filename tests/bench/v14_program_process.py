@@ -825,7 +825,7 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 and len({p["source"] for p in ready})>=3 and contracts[choice["question"]].get("action")==action):
             state.record("P23","competing_ready",point)
         answers=settled.get("questions",[])
-        verified=checked_question_outcomes(dec,check,event,prior,endpoint_windows,facts)
+        verified=checked_question_outcomes(dec,check,event,prior,response,endpoint_windows,facts)
         if len(contracts)>1 and set(contracts)==set(verified):
             state.record("P23","shared_settlement",point)
         if any(q.get("reason")=="distinguished_predictions" and len(q.get("queries",[]))>=2 for q in answers):

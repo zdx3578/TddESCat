@@ -100,3 +100,25 @@ end
     T.settle_service!(state,ticket(2,["c"],["c"],String[],3),event("3",3))
     @test isempty(state.blocked) && length(state.receipts)==3
 end
+@testset "One receipt settles distinct public relation questions" begin
+    action = Dict("id"=>2)
+    proposal(id,reason,obligation) = (;question=id,source=:relation,reason,
+        subject=(Symbol(reason),(2,-1,-1),String[],String[],obligation),action)
+    advances = proposal("advances","continue_outcome_relation",nothing)
+    enables = proposal("enables","prepare_public_outcome",(action=5,))
+    arbitration = (;choice=advances,served=[advances.question,enables.question],candidates=[advances,enables])
+    contracts = T.freeze_question_contracts(arbitration,(;action),"before",(),nothing)
+    @test length(contracts) == 2
+    @test contracts[1].public_query.kind == :advancement
+    @test contracts[2].public_query.action == 5
+    ticket = merge(arbitration,(;round=1,ready=arbitration.served,blocked=String[],contracts))
+    event = Dict("event_id"=>"after","before_ref"=>"before","action"=>action,"completion"=>"confirmed")
+    receipt = (;event="after",window=:final,advanced=false,state="NOT_FINISHED",available_actions=[5])
+    service = T.ServiceRound()
+    result = T.settle_service!(service,ticket,event;observations=(;public=receipt))
+    @test [(q.status,q.observed) for q in result.questions] == [(:resolved,false),(:resolved,true)]
+    @test isempty(result.after)
+    @test isempty(T.settle_service!(service,ticket,event).questions)
+    absent = T.settle_service!(T.ServiceRound(),ticket,event)
+    @test all(q->q.status==:pending && isnothing(q.observed),absent.questions)
+end
