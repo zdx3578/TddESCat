@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import Event, Lock
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -30,14 +30,31 @@ class PublicCampaignTest(unittest.TestCase):
             profile = root / "config/v14_public25.toml"
             synthetic_identity = {"isolated_test_build": True}
             counted, lock = [], Lock()
+            busy, overlap = set(), []
+            roster = suite["game_ids"]
+            second_cpu_progress = Event()
+
             def reported(case, game, runtime, *, cpu=None):
                 with lock:
                     counted.append(game)
+                    if cpu in busy:
+                        overlap.append((game, cpu))
+                    busy.add(cpu)
+                try:
+                    if game == roster[0]:
+                        if not second_cpu_progress.wait(timeout=5):
+                            raise RuntimeError("An idle CPU did not advance its own queue")
+                    elif game == roster[3]:
+                        second_cpu_progress.set()
+                finally:
+                    with lock:
+                        busy.discard(cpu)
                 return {"game_id":game,"worker_exit":0,"verified":True,"state":"WIN","scorecard_win":True}
             def entrant(i):
                 args = SimpleNamespace(agent=profile, output=scratch / f"request-{i}", bundle=official, workers=2)
                 return campaign.shared_public_campaign(args)
             with (patch.object(campaign, "ROOT", scratch),
+                  patch.object(campaign.os,"sched_getaffinity",return_value={0,1}),
                   patch.object(campaign,"learning_build_identity",return_value=synthetic_identity),
                   patch.object(campaign,"verify_compute_profile",return_value={"capabilities":{}}),
                   patch.object(campaign,"build_identity",return_value={"isolated_test_worker":True}),
@@ -46,6 +63,7 @@ class PublicCampaignTest(unittest.TestCase):
                     results = list(pool.map(entrant, (1,2)))
             self.assertEqual(results[0], results[1])
             self.assertCountEqual(counted, suite["game_ids"])
+            self.assertEqual(overlap, [])
             status, selected = results[0]
             self.assertEqual(status,0)
             manifest=json.loads((selected/"manifest.json").read_bytes())

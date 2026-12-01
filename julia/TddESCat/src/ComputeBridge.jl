@@ -48,7 +48,11 @@ function compute_wire(io,value)
         error("Unsupported compute input")
     end
 end
-compute_digest(value) = bytes2hex(sha256(sprint(compute_wire,value)))
+function compute_digest(value)
+    bytes=IOBuffer()
+    compute_wire(bytes,value)
+    return content_hash(take!(bytes))
+end
 
 const COMPUTE_KINDS = ("Boolean","Integer","Rational","Relation","Probability","Candidate","Checkpoint",
     "Handle","Artifact","Capabilities","Acknowledgement")

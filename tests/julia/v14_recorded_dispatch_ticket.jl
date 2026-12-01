@@ -68,7 +68,8 @@ function restore_ticket_at(source,historical,origin,entries,config,out;compact)
     @assert length(retained.decision_record) < length(original.decision_record)
     ticket = if compact
         merge(Base.structdiff(original,(;prediction=nothing)),
-              (;retained.decision_record,retained.decision_sha256,retained.read_events,
+              (;item=T.receipt_action_item(original.item),
+                retained.decision_record,retained.decision_sha256,retained.read_events,
                 arbitration=merge(original.arbitration,(;retained.choice))))
     else
         original
@@ -88,7 +89,7 @@ function restore_ticket_at(source,historical,origin,entries,config,out;compact)
         @assert restored.report.reprocessed==[last_event["event_id"]] && isnothing(restored.ticket)
         data=T.read_json(check)
         original_check=T.read_json(joinpath(source,"checks",command*".json"))
-        fields=("event_ref","action","read_events","question_settlement","effect_query_checks")
+        fields=("event_ref","action","read_events","question_settlement","effect_query_checks","coverage")
         @assert data["event_ref"]==last_event["event_id"] && data["action"]==last_event["action"]
         @assert data["read_events"]==original_check["read_events"]==retained.read_events
         @assert restored.report.pending_questions==sort(original_check["question_settlement"]["after"])

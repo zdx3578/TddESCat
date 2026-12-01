@@ -89,7 +89,7 @@ function replay_controller(input,entries,metrics)
                 P.atomic_json(P.store_path(store,"learning","cognitive-current.json"),ticket)
                 for folder in ("decisions","predictions")
                     path=P.store_path(source,folder,cmd)
-                    isfile(path) && P.atomic_json(P.store_path(store,folder,cmd),P.read_json(path))
+                    isfile(path) && P.atomic_write(P.store_path(store,folder,cmd),read(path))
                 end
             end
             isfile(checked) && error("Replay has read a future receipt judgment")

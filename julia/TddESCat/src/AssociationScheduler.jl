@@ -132,7 +132,7 @@ function mixed_prefix_experiments(schedule,level,available,history;cell=nothing)
     untried = [id for id in available if id != 6 && !haskey(past,id)]
     isempty(untried) && return NamedTuple[]
     baseline = argmax(id->(first(past[id]),-id),tried)
-    return [prefix_probe(schedule,prefix,past,baseline,id;independent=true) for id in sort(untried)]
+    return NamedTuple[prefix_probe(schedule,prefix,past,baseline,id;independent=true) for id in sort(untried)]
 end
 
 mixed_prefix_experiment(schedule,level,available,history) = first_offer(mixed_prefix_experiments(schedule,level,available,history))

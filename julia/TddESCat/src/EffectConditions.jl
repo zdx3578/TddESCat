@@ -184,13 +184,14 @@ function effect_guard_predictions(atoms,fragments,frame,history;transients=nothi
         for binding in Iterators.product(options...))
 end
 
-function effect_condition_truth(atoms,fragments,frame,history;transients=nothing,source=nothing,default=default_effect_port(fragments))
+function effect_condition_truth(atoms,fragments,frame,history;transients=nothing,source=nothing,
+                                components=nothing,default=default_effect_port(fragments))
     isempty(atoms) && return proven
     roles = effect_role.(fragments)
     available = .!isnothing.(fragments)
     uncertain = false
     for atom in atoms
-        truth = effect_condition_value(atom,roles,default,frame,history,nothing,transients,source;available)
+        truth = effect_condition_value(atom,roles,default,frame,history,components,transients,source;available)
         truth == disproven && return disproven
         uncertain |= truth == unknown_truth
     end

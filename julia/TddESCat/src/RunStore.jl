@@ -3,7 +3,14 @@ struct RunStore
 end
 
 store_path(store, parts...) = joinpath(store.public_dir, parts...)
-content_hash(bytes) = bytes2hex(sha256(bytes))
+
+# SHA.update! copies one 64-byte block at a time. With String code units,
+# Julia 1.12 checks aliases by hashing the backing string on each copy.
+# Give a multi-block message one contiguous byte buffer.
+sha_input(bytes) = bytes
+sha_input(bytes::Base.CodeUnits{UInt8}) = length(bytes)>64 ? Vector{UInt8}(bytes) : bytes
+sha_input(text::AbstractString) = sha_input(codeunits(String(text)))
+content_hash(bytes) = bytes2hex(sha256(sha_input(bytes)))
 utc_timestamp() = string(now(UTC)) * "Z"
 
 function sync_directory(directory)

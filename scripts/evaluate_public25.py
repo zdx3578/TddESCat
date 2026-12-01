@@ -1,8 +1,8 @@
 """Evaluate the cold controller on all 25 versioned public games until completion."""
 
 import argparse
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter, deque
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from hashlib import file_digest, sha256
 import fcntl
 import os
@@ -338,6 +338,8 @@ def evaluate_campaign(args, *, shared=None):
             report = json.loads(report_file.read_bytes())
             if "ending_build" in report:
                 return 0 if report["status"] == "PASS" else 1
+        if previous["cpu_assignment"] != cpu_assignment:
+            raise ValueError("The resumed native CPU assignment differs from the original campaign")
     online_runtime = (
         prepare_online_runtime(runtime)
         if getattr(args, "precompile_online", False)
@@ -373,7 +375,7 @@ def evaluate_campaign(args, *, shared=None):
         "command_budget": "unlimited",
         "ordinary_action_budget": settings["execution"].get("max_ordinary_actions", "unlimited"),
         "wall_clock_budget_seconds": None,
-        "workers": args.workers,
+        "workers": len(cpus),
         "execution_mode": "native_host", "cpu_assignment": cpu_assignment,
     }
     if shared and (build != shared["build"] or commit != shared["commit"]):
@@ -403,23 +405,36 @@ def evaluate_campaign(args, *, shared=None):
         return result
     report = campaign_report(games, finished)
     atomic_json(report_file, report)
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        tasks = {pool.submit(run_game, game): game for game in games if game not in finished}
-        for task in as_completed(tasks):
-            game = tasks[task]
-            try:
-                row = task.result()
-            except Exception as error:
-                row = {"game_id": game, "error": str(error)}
-            row["verdict"] = game_verdict(row)
-            finished[game] = row
-            report = campaign_report(games, finished)
-            atomic_json(report_file, report)
-            print(
-                f"{game} {row['verdict']} "
-                f"({report['wins']}/{len(games)} WIN, {report['finished']} finished)",
-                flush=True,
-            )
+    queues = {cpu: deque(game for game in games if game not in finished and cpu_assignment[game] == cpu)
+              for cpu in cpus}
+    with ThreadPoolExecutor(max_workers=len(cpus)) as pool:
+        tasks = {}
+
+        def dispatch(cpu):
+            if queues[cpu]:
+                game = queues[cpu].popleft()
+                tasks[pool.submit(run_game, game)] = (game, cpu)
+
+        for cpu in cpus:
+            dispatch(cpu)
+        while tasks:
+            completed, _ = wait(tasks, return_when=FIRST_COMPLETED)
+            for task in completed:
+                game, cpu = tasks.pop(task)
+                try:
+                    row = task.result()
+                except Exception as error:
+                    row = {"game_id": game, "error": str(error)}
+                row["verdict"] = game_verdict(row)
+                finished[game] = row
+                report = campaign_report(games, finished)
+                atomic_json(report_file, report)
+                print(
+                    f"{game} {row['verdict']} "
+                    f"({report['wins']}/{len(games)} WIN, {report['finished']} finished)",
+                    flush=True,
+                )
+                dispatch(cpu)
     end = learning_build_identity(ROOT, runtime, compute_paths=binaries)
     report["stable_build"] = end == build
     report["ending_build"] = end

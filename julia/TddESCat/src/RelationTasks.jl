@@ -961,7 +961,8 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
             matches = NamedTuple[]
             for model in models
                 known = candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;
-                    meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing))
+                    meters,transients=condition_view.transients,role_index,relative_transfer=true,source=get(condition_view,:source,nothing),
+                    components=get(condition_view,:components,nothing))
                 assessable_binding(known) || continue
                 # The condition may be shared with another training instance. Bind this
                 # producer's roles as well before attributing that instance's prediction.
@@ -970,7 +971,7 @@ function prepare_relation_tests(agenda,context,obs,groups,action;meters=(),condi
                 else
                     candidate_evaluation(model,frame,groups,enclosure,action,condition_view.history;rule,
                         meters,transients=condition_view.transients,role_index,relative_transfer=true,
-                        source=get(condition_view,:source,nothing))
+                        source=get(condition_view,:source,nothing),components=get(condition_view,:components,nothing))
                 end
                 assessable_binding(bound) && plan_channels(bound.fragments) == plan_channels(known.fragments) || continue
                 push!(matches,(;model,bound))
@@ -1477,7 +1478,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     proposals = NamedTuple[]
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
                  measure=nothing,identity=question)
-        q = content_hash(JSON.json([string(source),identity]))
+        q = content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)

@@ -337,7 +337,7 @@ end
 function query_hash_prefix(chunks...)
     ctx=SHA.SHA256_CTX()
     for chunk in chunks
-        SHA.update!(ctx,codeunits(chunk))
+        SHA.update!(ctx,sha_input(chunk))
     end
     return ctx
 end
@@ -345,7 +345,7 @@ end
 function complete_query_hash(prefix, chunks...)
     ctx=copy(prefix)
     for chunk in chunks
-        SHA.update!(ctx,codeunits(chunk))
+        SHA.update!(ctx,sha_input(chunk))
     end
     return bytes2hex(SHA.digest!(ctx))
 end
@@ -494,10 +494,10 @@ function mechanism_key(rule; composing=false)
     return content_hash(JSON.json(meaning))
 end
 
-function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),
+function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
                               observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,rule=active.rule)
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
-        parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,default=default_effect_port(rule.effects))
+        parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
     role_condition = role_boundary_condition(active.condition)
     result = evaluate_joint_rule(rule,before,groups,enclosure,action;
         meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history)
@@ -508,7 +508,7 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     end
     active.condition.feasible ||
         return (truth=unknown_truth,fragments=result.fragments,reason="unresolved_condition")
-    truth = effect_condition_truth(active.condition.atoms,result.fragments,before,history;transients,source)
+    truth = effect_condition_truth(active.condition.atoms,result.fragments,before,history;transients,source,components)
     truth == proven && return result
     return (truth, fragments=result.fragments, reason=
         truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
@@ -552,7 +552,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         expected=isnothing(part) ? nothing : part.expected
         options=isnothing(images) ? [(expression=nothing,value=expected)] : images
         alternatives=map(options) do outcome
-            (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(outcome.expression),
+            (;expression=outcome.expression,value=outcome.value,encoding=sha_input(JSON.json(outcome.expression)),
                 applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
                 definitions=union(rule.references,get(outcome,:definitions,())))
         end
@@ -562,14 +562,14 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             reads=isnothing(part) ? String[] : get(part,:reads,String[]),
             slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
             definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
-            qualification_tail=string(qual_scope,canonical_bytes(operand),"]"),
+            qualification_tail=sha_input(string(qual_scope,canonical_bytes(operand),"]")),
             frozen_scope=frozen_port_scope(version,operand,before_ref,action,context,slot))
     end
     for terms in guard_alternatives(active.condition.atoms)
         witnesses_for_guard=guard_witnesses(active.condition,terms)
         reads_by_port=[unique([rule.training_event;witnesses_for_guard;p.reads;p.slice_reads]) for p in ports]
         for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
-            guard_bytes=JSON.json(branch.guard)
+            guard_bytes=sha_input(JSON.json(branch.guard))
             predicate=content_hash(guard_bytes)
             relation_reads=get(branch,:relations,())
             for p in ports
@@ -577,7 +577,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 reads=reads_by_port[p.slot]
                 for outcome in p.alternatives
                     expr_prefix=copy(definition_prefix)
-                    SHA.update!(expr_prefix,codeunits(outcome.encoding))
+                    SHA.update!(expr_prefix,outcome.encoding)
                     all_reads=isnothing(outcome.reads) ? reads : union(reads,outcome.reads)
                     combined=!p.scoped ? unknown_truth : disproven in (branch.truth,outcome.applicability) ? disproven :
                         unknown_truth in (branch.truth,outcome.applicability) ? unknown_truth : proven
@@ -746,6 +746,9 @@ function query_disagreement(queries)
     return best
 end
 
+independent_effect_port(q) = get(q,:independent_port,
+    !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing)))
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing)
     checks = NamedTuple[]
     for group in forecasts
@@ -768,8 +771,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             observable=!isnothing(actual)
             effect=observable && !isnothing(q.value) ? actual==q.value : nothing
             applicability=q.guard=="proven" ? :applicable : q.guard=="disproven" ? :inapplicable : :unknown
-            independent=length(group.choice.model.effects)==1 ||
-                !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing))
+            independent=length(group.choice.model.effects)==1 || independent_effect_port(q)
             status = isnothing(q.holds) ? (applicability==:inapplicable && q.semantics==:sufficient ? :inapplicable : :unknown) :
                 isnothing(effect) || incomplete && !independent ? :unknown : effect==q.holds ? :supported : :refuted
             row=(;q.definition,q.channel,q.context,qualification=get(q,:qualification,q.context),query_ref=get(q,:query_ref,nothing),
@@ -778,7 +780,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             push!(checks,row)
             if learn && status in (:supported,:refuted)
-                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = row
+                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = (;status,event=effects.event_id)
             end
         end
     end
@@ -930,7 +932,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
-                source=guard_source)
+                source=guard_source,components=guard_components)
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments))
             retired = NamedTuple[]
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
@@ -1273,7 +1275,9 @@ function relation_condition_view(knowledge,rec,history,obs)
     end
     receipts = Dict{String,Vector{String}}()
     reads(model) = get!(() -> recovery_reads(rec,model),receipts,model.rule.id)
-    return (;models,history,reads,source=rec.before_ref,transients=isnothing(knowledge.receipt) ?
+    components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
+    return (;models,history,reads,source=rec.before_ref,components,
+        transients=isnothing(knowledge.receipt) ?
         receipt_transient_colors(obs.frames) : knowledge.receipt.transients)
 end
 
@@ -1519,7 +1523,8 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     knowledge.definition_depths=definition_depths(current_learning_library(publication_dir).snapshot.entries)
     composing = !isnothing(config.planning) && haskey(config.planning,"goal")
     qualified_key(rule)=(mechanism_key(rule;composing),Tuple(sort(rule.references)))
-    known = Dict(qualified_key(rule)=>rule for rule in knowledge.rules)
+    known = Dict{Tuple{String,Tuple{Vararg{String}}},JointMechanism}(
+        qualified_key(rule)=>rule for rule in knowledge.rules)
     for rule in incoming
         get!(known,qualified_key(rule),rule)
     end
@@ -1614,6 +1619,22 @@ function receipt_dispatch_inputs(record, bytes, before, prediction, choice)
             decision_sha256=content_hash(bytes),
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
             choice=(;choice.action,choice.source,choice.question))
+end
+
+"""The original decision carries the full declaration. Retain the fields read by receipt settlement."""
+function receipt_action_item(item)
+    fields = (:state_history,:program_choice,:program_ports,:program_probe,
+              :program_application,:program_interface,:program_command)
+    kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
+    forecasts = map(item.forecasts) do group
+        claims = map(group.claims) do q
+            (;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
+                q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
+                independent_port=independent_effect_port(q))
+        end
+        (;group.choice,group.qualification,claims)
+    end
+    return (;item.action,item.chosen,item.reason,kept...,forecasts)
 end
 
 """Apply one frozen decision to its confirmed public receipt, including offline replay."""
@@ -2131,9 +2152,11 @@ function restore_online_job(store,name)
     occursin(r"^job-[0-9]+\z",name) || error("Unknown cognitive job identifier")
     dir = store_path(store,"learning",name)
     owner = load_learning_input(store,joinpath(dir,"frozen-consumer.json"))
-    content_hash(read(joinpath(dir,"input","manifest.json"))) == owner.manifest ||
+    input = joinpath(dir,"input")
+    content_hash(read(joinpath(input,"manifest.json"))) == owner.manifest ||
         error("Pending job input differs from its cognitive owner")
-    return (;owner.kind,job=dir,prepared=merge(owner.input,(;job=dir)))
+    prepared = hasproperty(owner.input,:input) ? merge(owner.input,(;job=dir,input)) : merge(owner.input,(;job=dir))
+    return (;owner.kind,job=dir,prepared)
 end
 
 function start_policy_synthesis(source,worker)
@@ -2905,13 +2928,14 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
-        decision_bytes = codeunits(JSON.json(decision_record) * "\n")
+        decision_bytes = JSON.json(Vector{UInt8},decision_record)
+        push!(decision_bytes,0x0a)
         atomic_write(store_path(rec.store,"decisions",id * ".json"),decision_bytes)
         state = current_state()
         receipt = receipt_dispatch_inputs(decision_record,decision_bytes,rec.before_ref,prediction,arbitration.choice)
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,contracts)
-        ticket = (;kind=:action,before=rec.before_ref,item,program_selected,program_attempt,relation_policy,
+        ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,

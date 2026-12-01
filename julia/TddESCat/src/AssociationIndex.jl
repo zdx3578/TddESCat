@@ -71,7 +71,7 @@ mutable struct AssociationOrders
     digest::Function
     lock::ReentrantLock
 end
-association_bucket(value) = bytes2hex(sha256(codeunits(value)))
+association_bucket(value) = content_hash(codeunits(value))
 order_epochs(index) = [(String(axis),domain,n) for ((axis,domain),n) in sort!(collect(index.generations);by=first)]
 AssociationOrders(;digest=association_bucket) = AssociationOrders(Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Dict(),Set(),digest,ReentrantLock())
 
