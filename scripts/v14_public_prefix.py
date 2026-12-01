@@ -15,7 +15,7 @@ import shutil
 import zlib
 
 
-def read_public_file(public, name):
+def read_public_file(public, name, *, digest=False):
     relative = Path(name)
     if relative.is_absolute() or not relative.parts or ".." in relative.parts:
         raise ValueError("Invalid public evidence path")
@@ -30,7 +30,8 @@ def read_public_file(public, name):
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Public evidence must be a regular file")
-            return stream.read(), info
+            contents = hashlib.file_digest(stream, "sha256").hexdigest() if digest else stream.read()
+            return contents, info
     finally:
         os.close(directory)
 
@@ -60,7 +61,7 @@ def tracks_source_semantics(public):
 
 def tracks_cognitive_closure(public):
     path=Path("learning/session.json")
-    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in (1,2,3)
+    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in (1,2,3,4)
 
 
 def live_cognitive_progress(public):

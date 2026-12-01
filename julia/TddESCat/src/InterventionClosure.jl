@@ -56,6 +56,11 @@ function verify_intervention_work_origin(store,work,manifest)
         dispatch["response"]==prior["response_blob"] && dispatch["build"]==manifest["build"] ||
         error("Continuation does not match the original frozen epoch")
     verify_cognitive_decision(store,work.ticket)
+    if hasproperty(work,:fit)
+        receipt = read_json(store_path(store,"events",work.event * ".json"))
+        path = store_path(store,"checks",receipt["command_ref"] * ".json")
+        content_hash_file(path)==work.fit.check || error("Public check differs from its frozen cognitive work")
+    end
     return nothing
 end
 
@@ -95,32 +100,41 @@ function minimum_pattern_identity(action,source)
         before=source["public_before"],after=source["public_after"]))
 end
 
-function check_receipt_contracts(check,decision,event)
-    declarations = Dict(q["query_ref"]=>q for q in get(decision,"effect_declarations",()))
-    checks = check["effect_query_checks"]
-    Set(keys(declarations))==Set(q["query_ref"] for q in checks) && length(checks)==length(declarations) ||
-        error("Some frozen effect declarations did not reach the receipt evaluator")
-    for row in checks
-        declaration = declarations[row["query_ref"]]
-        row["event"]==event["event_id"] && row["definition_version"]==declaration["definition_version"] &&
-            row["status"] in ("supported","refuted","unknown","inapplicable") ||
-            error("Effect feedback does not belong to its frozen declaration")
+function check_receipt_contracts(checks,claims,settlement,contracts,event;compact=false)
+    declarations = Dict{String,String}()
+    for claim in claims
+        ref = response_field(claim,:query_ref)
+        haskey(declarations,ref) && error("Duplicate frozen effect declaration")
+        declarations[ref] = response_field(claim,:definition_version)
     end
-    settlement = check["question_settlement"]
-    contracts = Dict(c["question"]=>c for c in decision["question_contracts"])
-    questions = settlement["questions"]
-    settlement["event"]==event["event_id"] &&
-        Set(keys(contracts))==Set(q["question"] for q in questions) && length(contracts)==length(questions) ||
+    seen = Set{String}()
+    for row in checks
+        ref = response_field(row,:query_ref)
+        version = get(declarations,ref,nothing)
+        !isnothing(version) && ref ∉ seen && response_field(row,:event)==event["event_id"] &&
+            response_field(row,:definition_version)==version &&
+            string(response_field(row,:status)) in ("supported","refuted","unknown","inapplicable") ||
+            error("Effect feedback does not belong to its frozen declaration")
+        push!(seen,ref)
+    end
+    length(seen)==length(declarations) || error("Some frozen effect declarations did not reach the receipt evaluator")
+    by_question = Dict(response_field(c,:question)=>c for c in contracts)
+    questions = response_field(settlement,:questions)
+    response_field(settlement,:event)==event["event_id"] &&
+        Set(keys(by_question))==Set(response_field(q,:question) for q in questions) &&
+        length(questions)==length(by_question)==length(contracts) ||
         error("Some frozen questions did not reach the original service owner")
     for row in questions
-        contract = contracts[row["question"]]
-        row["event"]==event["event_id"] && row["before_ref"]==event["before_ref"] &&
-            row["action"]==event["action"] && row["queries"]==contract["queries"] &&
-            row["status"] in ("resolved","pending") ||
+        contract = by_question[response_field(row,:question)]
+        response_field(row,:event)==event["event_id"] && response_field(row,:before_ref)==event["before_ref"] &&
+            response_field(row,:action)==event["action"] && response_field(row,:queries)==response_field(contract,:queries) &&
+            string(response_field(row,:status)) in ("resolved","pending") ||
             error("Question feedback does not belong to its frozen declaration")
     end
-    return (;effects=sort!(collect(keys(declarations))),questions=sort!(collect(keys(contracts))),
-        pending=sort!([q["question"] for q in questions if q["status"]=="pending"]))
+    ids = sort!(collect(seen))
+    effects = compact ? (;count=length(ids),sha256=content_hash(join(ids,'\n'))) : ids
+    return (;effects,questions=sort!(collect(keys(by_question))),
+        pending=sort!([response_field(q,:question) for q in questions if string(response_field(q,:status))=="pending"]))
 end
 
 function record_ingestion_failure!(store,event,ticket,ex)
@@ -139,28 +153,27 @@ function record_ingestion_failure!(store,event,ticket,ex)
     return nothing
 end
 
-function confirmed_control_outputs(check,decision)
-    proofs = get(decision,"adopted_proofs",())
+function confirmed_control_outputs(check,proofs,choice,endpoints)
     isempty(proofs) && return String[]
-    arbitration = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
-    isempty(arbitration) && return String[]
-    arbitration["control"]===true || return String[]
-    relation = get(check,"public_relation_feedback",nothing)
-    feedback = isnothing(relation) ? nothing : get(relation,"feedback",nothing)
-    endpoints = isnothing(feedback) ? () : get(feedback,"transition_checks",())
-    supported = Set(row["query_ref"] for row in check["effect_query_checks"] if row["status"]=="supported")
-    for endpoint in endpoints, row in get(endpoint,"queries",())
-        row["status"]=="established" && row["agreement"]=="established" && row["observable"]===true &&
-            push!(supported,row["query_ref"])
+    response_field(choice,:control)===true || return String[]
+    required = String[response_field(p,:query_ref) for p in proofs]
+    allunique(required) || return String[]
+    remaining = Set(required)
+    for row in check["effect_query_checks"]
+        string(response_field(row,:status))=="supported" && delete!(remaining,response_field(row,:query_ref))
     end
-    required = String[p["query_ref"] for p in proofs]
-    allunique(required) && all(in(supported),required) || return String[]
+    for endpoint in endpoints, row in response_field(endpoint,:queries,())
+        string(response_field(row,:status))=="established" && string(response_field(row,:agreement))=="established" &&
+            response_field(row,:observable)===true && delete!(remaining,response_field(row,:query_ref))
+    end
+    isempty(remaining) || return String[]
     program = get(check,"program",nothing)
-    if arbitration["source"]=="program"
+    if string(response_field(choice,:source))=="program"
         !isnothing(program) && get(program,"feedback",nothing) in ("advance","completed") || return String[]
-    elseif arbitration["source"]=="public_goal"
+    elseif string(response_field(choice,:source))=="public_goal"
         goal=get(something(get(check,"policy",nothing),Dict()),"public_goal_feedback",nothing)
-        !isnothing(goal) && goal["query_status"] in ("preparation_observed","public_goal_observed") || return String[]
+        !isnothing(goal) && string(response_field(goal,:query_status)) in ("preparation_observed","public_goal_observed") ||
+            return String[]
     end
     return sort!(required)
 end
@@ -180,43 +193,61 @@ function record_minimum_pattern!(store,state,event,work)
     return (;signature,readable,learned,prior,consumer="receipt_pixel_query")
 end
 
-function required_endpoint_repairs(check,decision)
-    active = Set{String}(p["query_ref"] for p in get(decision,"adopted_proofs",()))
-    choice = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
-    for contract in decision["question_contracts"]
-        contract["question"]==get(choice,"question",nothing) &&
-            contract["source"] in ("endpoint","public_goal") && union!(active,contract["queries"])
+function required_endpoint_repairs(endpoints,proofs,choice,contracts)
+    active = Set{String}(response_field(p,:query_ref) for p in proofs)
+    for contract in contracts
+        response_field(contract,:question)==response_field(choice,:question) &&
+            string(response_field(contract,:source)) in ("endpoint","public_goal") &&
+            union!(active,response_field(contract,:queries))
     end
-    relation=get(check,"public_relation_feedback",nothing)
-    feedback=isnothing(relation) ? nothing : get(relation,"feedback",nothing)
-    endpoints=isnothing(feedback) ? () : get(feedback,"transition_checks",())
-    return sort!([r["key"] for r in endpoints if haskey(r,"revision") &&
-        any(in(active),r["revision"]["refuted_queries"]) &&
-        r["revision"]["parent_meaning"]["rule_type"] in ("EdgeDisplacement","EdgeExpression")])
+    result = String[]
+    for row in endpoints
+        revision = response_field(row,:revision)
+        isnothing(revision) && continue
+        any(in(active),response_field(revision,:refuted_queries)) &&
+            string(response_field(response_field(revision,:parent_meaning),:rule_type)) in ("EdgeDisplacement","EdgeExpression") &&
+            push!(result,response_field(row,:key))
+    end
+    return sort!(result)
+end
+
+function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact)
+    check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
+        error("Receipt fit belongs to a different intervention")
+    roots = check_receipt_contracts(check["effect_query_checks"],claims,check["question_settlement"],contracts,event;compact)
+    relation = get(check,"public_relation_feedback",nothing)
+    feedback = isnothing(relation) ? nothing : response_field(relation,:feedback)
+    endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
+    required_endpoints = frozen ? String[] : required_endpoint_repairs(endpoints,proofs,choice,contracts)
+    return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints))
+end
+
+function archived_intervention_fit(store,event,work)
+    command = event["command_ref"] * ".json"
+    check_bytes = read(store_path(store,"checks",command))
+    check = parse_json(String(copy(check_bytes)))
+    decision = read_json(store_path(store,"decisions",command))
+    choice = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
+    fit = intervention_fit(check,get(decision,"effect_declarations",()),get(decision,"adopted_proofs",()),
+        choice,decision["question_contracts"],event;work.frozen,compact=false)
+    return (;fit...,check=write_blob(store,check_bytes))
 end
 
 function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
-    command = event["command_ref"] * ".json"
-    check_bytes = read(store_path(store,"checks",command))
-    check = parse_json(String(copy(check_bytes)))
-    decision = read_json(store_path(store,"decisions",command))
-    check["event_ref"]==ref && check["action"]==event["action"] ||
-        error("Receipt fit belongs to a different intervention")
-    roots = check_receipt_contracts(check,decision,event)
-    endpoints = work.frozen ? String[] : required_endpoint_repairs(check,decision)
+    fit = hasproperty(work,:fit) ? work.fit : archived_intervention_fit(store,event,work)
+    (;roots,control,check) = fit
+    endpoints = fit.required_endpoints
     endpoints==work.required_endpoints && allunique(endpoints) ||
         error("The scope of required endpoint fitting differs from the receipt")
     repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
-    control = confirmed_control_outputs(check,decision)
     learned = work.source.learned || any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
-        control,roots,repairs,frozen=work.frozen,decision=work.ticket.decision_sha256,
-        check=write_blob(store,check_bytes))
+        control,roots,repairs,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

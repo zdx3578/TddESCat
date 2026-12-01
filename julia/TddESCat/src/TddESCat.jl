@@ -2,6 +2,7 @@ module TddESCat
 
 using TOML
 using SHA
+using OpenSSL_jll: libcrypto
 using Dates
 import CodecZlib
 import HTTP

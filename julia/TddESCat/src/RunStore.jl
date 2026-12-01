@@ -11,6 +11,32 @@ sha_input(bytes) = bytes
 sha_input(bytes::Base.CodeUnits{UInt8}) = length(bytes)>64 ? Vector{UInt8}(bytes) : bytes
 sha_input(text::AbstractString) = sha_input(codeunits(String(text)))
 content_hash(bytes) = bytes2hex(sha256(sha_input(bytes)))
+content_hash_file(path) = open(content_hash_io, path, "r")
+
+function content_hash_io(io)
+    # OpenSSL uses the host's SHA-256 instructions when available. Keep the
+    # same content address as the ordinary in-memory SHA-256 path.
+    ctx = ccall((:EVP_MD_CTX_new, libcrypto), Ptr{Cvoid}, ())
+    ctx == C_NULL && error("Could not initialize a SHA-256 file digest")
+    try
+        method = ccall((:EVP_sha256, libcrypto), Ptr{Cvoid}, ())
+        ccall((:EVP_DigestInit_ex, libcrypto), Cint, (Ptr{Cvoid},Ptr{Cvoid},Ptr{Cvoid}),
+            ctx,method,C_NULL)==1 || error("Could not initialize a SHA-256 file digest")
+        buffer = Vector{UInt8}(undef, 64 * 1024)
+        while !eof(io)
+            count = readbytes!(io, buffer)
+            ccall((:EVP_DigestUpdate, libcrypto), Cint, (Ptr{Cvoid},Ptr{UInt8},Csize_t),
+                ctx,buffer,count)==1 || error("Could not update a SHA-256 file digest")
+        end
+        digest = Vector{UInt8}(undef, 32)
+        output_size = Ref{Cuint}(0)
+        ccall((:EVP_DigestFinal_ex, libcrypto), Cint, (Ptr{Cvoid},Ptr{UInt8},Ref{Cuint}),
+            ctx,digest,output_size)==1 && output_size[]==length(digest) || error("Could not finish a SHA-256 file digest")
+        return bytes2hex(digest)
+    finally
+        ccall((:EVP_MD_CTX_free, libcrypto), Cvoid, (Ptr{Cvoid},), ctx)
+    end
+end
 utc_timestamp() = string(now(UTC)) * "Z"
 
 function sync_directory(directory)
@@ -23,25 +49,41 @@ function sync_directory(directory)
     end
 end
 
-function atomic_write(path, bytes)
+function atomic_write(write_content::Function, path)
     directory = dirname(path)
     mkpath(directory)
     temp, io = mktemp(directory)
     try
-        write(io, bytes)
+        result = write_content(io)
         flush(io)
         systemerror("fsync file", ccall(:fsync, Cint, (Cint,), fd(io)) != 0)
         close(io)
         systemerror("rename", ccall(:rename, Cint, (Cstring, Cstring), temp, path) != 0)
         sync_directory(directory)
+        return result
     finally
         isopen(io) && close(io)
         isfile(temp) && rm(temp)
     end
-    return nothing
 end
 
-atomic_json(path, value) = atomic_write(path, JSON.json(value) * "\n")
+function atomic_write(path, bytes)
+    return atomic_write(path) do io
+        write(io, bytes)
+        nothing
+    end
+end
+
+function atomic_json(path, value; digest=false)
+    return atomic_write(path) do io
+        JSON.json(io, value)
+        write(io, UInt8('\n'))
+        digest || return nothing
+        flush(io)
+        seekstart(io)
+        return content_hash_io(io)
+    end
+end
 parse_json(text) = JSON.parse(text; dicttype=Dict{String,Any}, allownan=false)
 read_json(path) = JSON.parsefile(path; dicttype=Dict{String,Any}, allownan=false)
 

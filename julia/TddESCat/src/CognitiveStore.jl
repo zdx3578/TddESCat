@@ -668,7 +668,7 @@ function verify_cognitive_decision(store,ticket)
     if !isnothing(ticket) && hasproperty(ticket,:decision_sha256)
         id = ticket.decision_record["command_id"]
         occursin(r"^c[0-9]+\z",id) || error("Invalid cognitive dispatch command")
-        content_hash(read(store_path(store,"decisions",id * ".json"))) == ticket.decision_sha256 ||
+        content_hash_file(store_path(store,"decisions",id * ".json")) == ticket.decision_sha256 ||
             error("Public decision differs from its frozen cognitive ticket")
     end
     return nothing

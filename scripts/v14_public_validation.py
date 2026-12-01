@@ -12,7 +12,7 @@ import tomllib
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
-from scripts.v14_public_prefix import checked_source_epoch, public_blob, tracks_cognitive_closure, tracks_source_semantics
+from scripts.v14_public_prefix import checked_source_epoch, public_blob, read_public_file, tracks_cognitive_closure, tracks_source_semantics
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.public_run import compute_paths
 from tddesc_tools.isolation import validate_public_access
@@ -1222,7 +1222,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
     return result
 
 
-def checked_independent_dispatch(public,dispatch,decision,raw_decision):
+def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     p=dispatch["cognitive_progress"]
     if p["completed"]==dispatch["event"]:
         return
@@ -1234,7 +1234,7 @@ def checked_independent_dispatch(public,dispatch,decision,raw_decision):
            "state_definition","mechanism_version","public_relation_task","program","policy","learned_policy",
            "relation_policy","projection","intervention","spatial_experiment","factor_role_proof","resource_constraint_proof")
     if (not independent or independent["before"]!=before
-            or independent["decision"]!=hashlib.sha256(raw_decision).hexdigest()
+            or independent["decision"]!=decision_digest
             or independent["unfinished"]!=sorted(p["open"])
             or independent["reads"]!=[{"event":before,"kind":"public_legal_actions_and_binding"}]
             or independent["source"]!=choice["source"] or independent["action"]!=decision["action"]
@@ -1318,15 +1318,20 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         raise ValueError("Settled intervention lacks its necessary completion certificate")
     proof=json.loads(public_blob(public,latest["proof"]))
     command=event["command_ref"]+".json"
-    raw_check=(public/"checks"/command).read_bytes()
-    raw_decision=(public/"decisions"/command).read_bytes()
+    session=json.loads((public/"learning/session.json").read_bytes())
+    compact=session["cognitive_closure_version"]>=4
+    if compact:
+        verified_check=read_public_file(public,Path("checks")/command,digest=True)[0]==proof["check"]
+    else:
+        verified_check=public_blob(public,proof["check"])==read_public_file(public,Path("checks")/command)[0]
+    decision_digest=read_public_file(public,Path("decisions")/command,digest=True)[0]
     dispatch=json.loads(public_blob(public,latest["dispatch"]))
     parent=json.loads(public_blob(public,manifest["parent"]))
     while parent["sequence"]>=event["sequence"] and (parent["event"]!=ref or parent["changes"]["phase"]!="event_fit"):
         parent=json.loads(public_blob(public,parent["parent"]))
     if (proof["event"]!=ref or proof["stage"]!="event_fit" or proof["necessary_complete"] is not True
-            or proof["verdict"]!=latest["verdict"] or public_blob(public,proof["check"])!=raw_check
-            or hashlib.sha256(raw_decision).hexdigest()!=proof["decision"] or dispatch["event"]!=event["before_ref"]
+            or proof["verdict"]!=latest["verdict"] or not verified_check
+            or decision_digest!=proof["decision"] or dispatch["event"]!=event["before_ref"]
             or dispatch["changes"]["phase"]!="dispatch"
             or dispatch["build"]!=manifest["build"]
             or parent["event"]!=ref or parent["changes"]["phase"]!="event_fit"
@@ -1334,19 +1339,20 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or parent["cognitive_progress"]["open"][ref]["decision"]!=proof["decision"]
             or parent["cognitive_progress"]["open"][ref]["stage"]!="event_fit"):
         raise ValueError("Event completion does not follow its original receipt fit and dispatch")
-    checked_independent_dispatch(public,dispatch,decision,raw_decision)
+    checked_independent_dispatch(public,dispatch,decision,decision_digest)
     declared=sorted(q["query_ref"] for q in decision.get("effect_declarations",()))
     served=sorted(q["question"] for q in decision["question_contracts"])
     questions=check["question_settlement"]["questions"]
     pending=sorted(q["question"] for q in questions if q["status"]=="pending")
-    if proof["roots"]!={"effects":declared,"questions":served,"pending":pending}:
+    effects=(dict(count=len(declared),sha256=hashlib.sha256("\n".join(declared).encode()).hexdigest())
+             if compact else declared)
+    if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
                                    before=source["public_before"],after=source["public_after"]))
     readable=any(w["alignment"]=="aligned" for w in windows) or source["public_before"]!=source["public_after"]
     prior=seen.get(signature)
-    session=json.loads((public/"learning/session.json").read_bytes())
     frozen=session["frozen"]
     learned=not frozen and readable and prior is None
     if proof["frozen"]!=frozen or proof["source"]!=dict(signature=signature,readable=readable,
@@ -1647,11 +1653,17 @@ def audit_game(public, game):
             future = check.get("effect_query_checks", [])
             new_uses = []
             earlier = set(expected_sources)
-            for declaration in decision.get("effect_declarations", []):
-                read = set(declaration.get("reads", ()))
-                if read and read <= earlier and any(expected_sources[k] < prior["levels_completed"] for k in read):
-                    new_uses.append({"definition": declaration["definition"], "reads": sorted(read),
-                                     "settled": [r["status"] for r in future if r["definition"] == declaration["definition"]]})
+            prior_levels = {ref for ref, level in expected_sources.items() if level < prior["levels_completed"]}
+            if prior_levels:
+                statuses_by_definition = defaultdict(list)
+                for row in future:
+                    statuses_by_definition[row["definition"]].append(row["status"])
+                for declaration in decision.get("effect_declarations", []):
+                    read = set(declaration.get("reads", ()))
+                    if read <= earlier and not read.isdisjoint(prior_levels):
+                        definition = declaration["definition"]
+                        new_uses.append({"definition": definition, "reads": sorted(read),
+                                         "settled": statuses_by_definition.get(definition, [])})
             numeric_versions.append({(q["definition_version"],q["semantic_digest"],q["port"])
                                      for q in decision.get("effect_declarations", ()) if q.get("numeric_scope")})
             declared_by_ref = {q["query_ref"]:q for q in decision.get("effect_declarations", ()) if q.get("query_ref")}

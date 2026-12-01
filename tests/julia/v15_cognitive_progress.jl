@@ -1,6 +1,30 @@
 using Test, TddESCat
 const V15Progress = TddESCat
 
+@testset "Receipt fit commits the exact original query identities and raw bytes" begin
+    T=V15Progress
+    event=Dict("event_id"=>"event","before_ref"=>"before","action"=>Dict("id"=>1))
+    claims=[(;query_ref="a"^64,definition_version="v1"),(;query_ref="b"^64,definition_version="v2")]
+    checks=[(;c...,event="event",status=i==1 ? :supported : :unknown) for (i,c) in enumerate(claims)]
+    settlement=(;event="event",questions=NamedTuple[])
+    check=Dict("event_ref"=>"event","action"=>event["action"],"question_settlement"=>settlement,
+        "effect_query_checks"=>checks,"policy"=>Dict("public_goal_feedback"=>(;query_status=:preparation_observed)))
+    choice=(;source=:public_goal,control=true)
+    fit=T.intervention_fit(check,reverse(claims),[first(claims)],choice,(),event;frozen=false,compact=true)
+    @test fit.roots.effects==(;count=2,sha256=T.content_hash(join([c.query_ref for c in claims],'\n')))
+    @test fit.control==[first(claims).query_ref]
+    @test_throws ErrorException T.check_receipt_contracts([first(checks),first(checks)],claims,settlement,(),event)
+    mktempdir() do dir
+        path=joinpath(dir,"check.json")
+        expected=T.JSON.json(check)*"\n"
+        digest=T.atomic_json(path,check;digest=true)
+        @test read(path,String)==expected
+        @test digest==T.content_hash(expected)==T.content_hash_file(path)
+        open(io->write(io,' '),path,"a")
+        @test digest!=T.content_hash_file(path)
+    end
+end
+
 @testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
     closure=V15Progress.InterventionClosure()
     state=(;intervention_closure=closure)

@@ -1117,12 +1117,13 @@ function coverage_record(decision, item, effects, assessment;checks=(),service=n
     end
     verdicts = Dict(get(c,:query_ref,nothing)=>c.status for c in checks)
     units = NamedTuple[]
-    for f in get(item,:forecasts,()), q in f.claims
-        part = f.choice.fragments[q.port]
-        binding = isnothing(part) ? nothing : program_input(part)
-        push!(units,(;q.definition,q.query_ref,q.definition_version,q.channel,q.context,guard=q.predicate,q.semantics,
-            role=binding,pre_action_references=q.reads,expected=q.value,asserted=q.holds,
-            verdict=get(verdicts,q.query_ref,:unknown)))
+    for f in get(item,:forecasts,())
+        bindings = [isnothing(part) ? nothing : program_input(part) for part in f.choice.fragments]
+        for q in f.claims
+            push!(units,(;q.definition,q.query_ref,q.definition_version,q.channel,q.context,guard=q.predicate,q.semantics,
+                role=bindings[q.port],pre_action_references=q.reads,expected=q.value,asserted=q.holds,
+                verdict=get(verdicts,q.query_ref,:unknown)))
+        end
     end
     transitions = NamedTuple[]
     feedback = isnothing(relation_result) ? nothing : relation_result.feedback
@@ -1664,11 +1665,12 @@ function collect_online_job!(knowledge,config,rec,job,status,publications,progra
 end
 
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
-function receipt_dispatch_inputs(record, bytes, before, prediction, choice)
+function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
-                 "history_prediction", "context_coverage", "public_relation_task")
+                 "history_prediction", "context_coverage", "public_relation_task", "adopted_proofs")
+    compact = content isa AbstractString
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
-            decision_sha256=content_hash(bytes),
+            decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
             choice=(;choice.action,choice.source,choice.question))
 end
@@ -2142,8 +2144,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
         observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing)))
-    atomic_json(store_path(store,"checks",id * ".json"),
-        Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
+    check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
             "read_events"=>hasproperty(ticket,:read_events) ? ticket.read_events :
                 isnothing(ticket.prediction) ? [sample.before_id] : ticket.prediction.payload["event_reads"],
@@ -2173,7 +2174,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "visual_feedback"=>visual_feedback,"contact_feedback"=>contact_feedback,
             "site_transitions"=>site_transitions,
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
-            "visual_observation"=>visual_observation,"motion_revision"=>motion_revision))
+            "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
+    compact_fit = get(ticket,:fit_format,1)==2
+    check_path = store_path(store,"checks",id * ".json")
+    check_digest = atomic_json(check_path,check_record;digest=compact_fit)
+    fit = if compact_fit
+        claims = Iterators.flatten(f.claims for f in item.forecasts)
+        results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
+            arbitration.choice,arbitration.contracts,event;frozen,compact=true)
+        (;results...,check=check_digest)
+    end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
     push!(history,item.action["id"])
@@ -2183,7 +2193,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     policy_needs_review |= !isnothing(contact_feedback) || !isempty(site_transitions)
     return (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
         pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
-        spatial_origin,consumed_depth)
+        spatial_origin,consumed_depth,fit)
 end
 
 function save_intervention_work!(entry,state,work,commit)
@@ -2198,7 +2208,6 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
         work.before == before.event["event_id"] == event["before_ref"] &&
         work.response == event["response_blob"] ||
         error("Unfinished intervention does not match its confirmed receipt")
-    verify_cognitive_decision(store,work.ticket)
     pattern = state.knowledge.observations[work.event].pattern
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
@@ -2255,21 +2264,19 @@ end
 Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,resulting,
         @nospecialize(state),@nospecialize(ticket),config,responses,backends;frozen,remaining,elapsed,commit)
     event = resulting.event
-    settled,required_endpoints = try
+    settled,fit = try
         verify_cognitive_decision(store,ticket)
         result=ingest_confirmed_intervention!(store,before,resulting,state,ticket,config,responses,backends;
             frozen,remaining,elapsed)
-        file=event["command_ref"]*".json"
-        scopes=frozen ? String[] : required_endpoint_repairs(read_json(store_path(store,"checks",file)),
-            read_json(store_path(store,"decisions",file)))
-        result,scopes
+        fit = isnothing(result.fit) ? archived_intervention_fit(store,event,(;frozen)) : result.fit
+        Base.structdiff(result,(;fit=nothing)),fit
     catch ex
         ex isa InterruptException || record_ingestion_failure!(store,event,ticket,ex)
         rethrow()
     end
     current = merge(state,Base.structdiff(settled,(;entry=nothing)))
     work = (;stage=:source_semantics,event=event["event_id"],before=event["before_ref"],
-        response=event["response_blob"],ticket,frozen,required_endpoints,failure=nothing)
+        response=event["response_blob"],ticket,frozen,required_endpoints=fit.required_endpoints,fit,failure=nothing)
     save_intervention_work!(resulting,current,work,commit)
     resume_intervention_semantics!(store,before,resulting,current,work;commit,
         limit=get(config.execution,"required_cognition_seconds",nothing),defer=remaining>0)
@@ -2388,7 +2395,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
-    receipt=receipt_dispatch_inputs(record,bytes,before,prediction,ar.choice)
+    receipt=receipt_dispatch_inputs(record,content_hash(bytes),before,prediction,ar.choice)
     cognitive_independence=independent_action_scope(entry,state.intervention_closure,record,receipt,ar.choice,contracts)
     isnothing(cognitive_independence) && return nothing
     atomic_write(store_path(rec.store,"decisions",id * ".json"),bytes)
@@ -2397,7 +2404,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
         :projection_choice,:program_note,:program_forecast,:contact_domain,:plan,:policy_note,:goal_cursor,
         :policy_task,:conditional_response,:effect_history,:task))...)
     ticket=(;kind=:action,before,item=receipt_action_item(item),program_selected=false,omitted...,
-        receipt.decision_record,receipt.decision_sha256,receipt.read_events,experiment=ar.experiment_offer,
+        receipt.decision_record,receipt.decision_sha256,receipt.read_events,receipt.fit_format,experiment=ar.experiment_offer,
         confirmation=state.confirmations.pending,
         comparison_context=relation_context(obs),decision=(;view.groups,ranked=[(;action)]),
         arbitration=(;receipt.choice,ar.round,ar.ready,ar.served,ar.blocked,ar.endpoint_blocked,contracts),
@@ -3242,11 +3249,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["policy_counterexample"] = policy_counterexample
             policy_counterexample = nothing
         end
-        decision_bytes = JSON.json(Vector{UInt8},decision_record)
-        push!(decision_bytes,0x0a)
-        atomic_write(store_path(rec.store,"decisions",id * ".json"),decision_bytes)
+        decision_digest = atomic_json(store_path(rec.store,"decisions",id * ".json"),decision_record;digest=true)
         state = current_state()
-        receipt = receipt_dispatch_inputs(decision_record,decision_bytes,rec.before_ref,prediction,arbitration.choice)
+        receipt = receipt_dispatch_inputs(decision_record,decision_digest,rec.before_ref,prediction,arbitration.choice)
         cognitive_independence=independent_action_scope(entry,intervention_closure,decision_record,receipt,arbitration.choice,contracts)
         if isnothing(cognitive_independence) && !isempty(intervention_closure.unfinished)
             resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
@@ -3255,7 +3260,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
-        receipt.decision_record,receipt.decision_sha256,confirmation,
+        receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
