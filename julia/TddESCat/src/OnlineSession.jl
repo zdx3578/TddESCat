@@ -1406,7 +1406,7 @@ end
 
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
     events=Dict(b.event["event_id"]=>(a,b) for (a,b) in pairs)
-    compiled=Dict(x.output.event_id=>x.output for x in corpus.compiled)
+    compiled=Dict(x.output.event_id=>x for x in corpus.compiled)
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
     language_size=length(knowledge.role_language)
@@ -1419,20 +1419,19 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
         open_relation = if value_is_open && all(>(0),schema.ports)
             examples = map(zip(schema.sources,schema.ports)) do (event,port)
                 pre,_=events[event]
-                (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),effect=compiled[event].effects[port])
+                (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),effect=compiled[event].output.effects[port])
             end
             compile_open_effect_relation(examples)
         end
+        joint_plan=joint && all(iszero,schema.ports) ? compile_open_joint(schema,compiled,events) : nothing
         for (event,port) in zip(schema.sources,schema.ports)
-            output=compiled[event]
+            output=compiled[event].output
             pre,post=events[event]
             before=last(pre.observation.frames)
             after=last(post.observation.frames)
             register_source_roles!(knowledge.role_language,schema,output,port,before)
             value_is_open && isnothing(open_relation) && continue
-            if port==0
-                # Numeric ports solve their output parameter prospectively.
-                # Other free writes stay executable for matching/verification.
+            if port==0 && isnothing(joint_plan)
                 all(e->e.family in (:count,:measurement),output.effects) || continue
             end
             parts=port==0 ? output.effects : [output.effects[port]]
@@ -1440,7 +1439,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
                 parts,output.residual,output.alternatives,output.public_delta,output.complete,output.candidate_roles,
                 output.live_meters,output.uncertain_meters)
             model=observed_joint_model(slice,before,after;references=[schema.ref])
-            executable=bind_open_effect_models(model,open_relation)
+            executable=isnothing(joint_plan) ? bind_open_effect_models(model,open_relation) : bind_open_joint(model,joint_plan)
             for (typed,world) in Iterators.flatten((((true,m) for m in executable),
                     ((false,m) for m in competing_count_domains(model,slice,before,after))))
                 id=typed ? "constructed-"*semantic_hash([schema.ref,mechanism_key(world)]) :

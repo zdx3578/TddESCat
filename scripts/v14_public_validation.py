@@ -177,12 +177,46 @@ def check_open_effect_value(query,before,cache):
         raise ValueError("Open output has no executable input role")
 
 
+def check_joint_open_reads(queries):
+    parts=defaultdict(dict)
+    links=defaultdict(list)
+    for q in queries:
+        if q.get("holds") is not True:
+            continue
+        version=q["definition_version"]
+        family=q["channel"].split("-",1)[0]
+        if family not in ("translation","pigment","selection"):
+            continue
+        before=tuple(sorted(map(tuple,q["operand"])))
+        if family=="translation":
+            dx,dy=q["value"]
+            after=tuple(sorted((x+dx,y+dy,c) for x,y,c in before))
+        elif family=="pigment":
+            after=tuple(sorted((x,y,q["value"]) for x,y,_ in before))
+        else:
+            after=before
+        reading=(before,after)
+        known=parts[version].setdefault(q["port"],reading)
+        if known!=reading:
+            raise ValueError("Joint open output has incompatible reads for one variable")
+        if isinstance(q.get("expression"),dict):
+            links[version].extend(q["expression"].get("joint_links",()))
+    for version,required in links.items():
+        for link in required:
+            left,right=(parts[version].get(link[key]) for key in ("left","right"))
+            index=("before","after").index(link["phase"])
+            if left is not None and right is not None and left[index]!=right[index]:
+                raise ValueError("Joint open effect changed a shared role binding")
+
+
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
     frozen = prediction.get("predicted_values", {})
     queries = {q["query_ref"]: q for q in decision.get("effect_declarations", [])}
+    if any(isinstance(q.get("expression"),dict) and q["expression"].get("joint_links") for q in queries.values()):
+        check_joint_open_reads(queries.values())
     trials = (decision.get("public_relation_task") or {}).get("transitions", [])
     endpoint = {q["query_ref"]: q for t in trials for q in t.get("query_refs", [])}
     adopted = set()

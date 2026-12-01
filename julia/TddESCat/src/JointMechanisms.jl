@@ -768,6 +768,8 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
         end
     end
     any(isnothing,fragments) && return (truth=unknown_truth, fragments, reason="incomplete_effect_binding")
+    open_joint_bindings_agree(rule,fragments) ||
+        return (truth=unknown_truth,fragments,reason="unresolved_joint_role_equality")
     relative && (fragments = [merge(part,(click_origin=anchor(support),)) for part in fragments])
     for (effect,fragment) in zip(rule.effects, fragments)
         if effect.family in (:count,:measurement) && isnothing(fragment.expected)

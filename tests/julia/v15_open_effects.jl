@@ -29,6 +29,18 @@ const OpenEffects = TddESCat
     @test isnothing(OpenEffects.open_effect_value(relation,held.effect.before,OpenEffects.public_components(ambiguous)))
 end
 
+@testset "A compound open effect preserves its shared output role" begin
+    color=OpenEffects.ColorCell[(2,2,0x01),(3,2,0x01)]
+    read=(;structure=(;joint_links=[(;phase="after",left=1,right=2)]))
+    m=(;output_relation=read)
+    rule=(;effects=[m,(;output_relation=nothing)])
+    paint=(;family=:pigment,basis=color,expected=4)
+    @test OpenEffects.open_joint_bindings_agree(rule,[paint,paint])
+    @test !OpenEffects.open_joint_bindings_agree(rule,[paint,merge(paint,(;expected=7))])
+    translated=(;family=:translation,basis=color,expected=(5,-2))
+    @test OpenEffects.open_joint_output(translated)==OpenEffects.ColorCell[(7,0,0x01),(8,0,0x01)]
+end
+
 @testset "Exact rank separates nonrectangular legality and unknown cells" begin
     declared=[0 2 2;1 -2 -1;2 5 7]
     rank=OpenEffects.rational_cut(declared)

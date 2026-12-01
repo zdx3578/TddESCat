@@ -90,17 +90,91 @@ function open_effect_value(relation,bound,groups,index=nothing)
     return isnothing(value) ? nothing : (;value,expression=relation.structure)
 end
 
+function bind_open_output(m,output)
+    return EffectModel(m.family,m.template,m.position,m.values,m.visibility,
+        m.enclosed,m.measurement,m.count_domain,m.readings,m.numeric,output)
+end
+
+function replace_open_outputs(model,effects)
+    return JointMechanism(model.id,model.action_id,effects,model.references,model.training_event,model.anchors,
+        model.spacing,model.entry_colors,model.parent,model.patch,model.click)
+end
+
 function bind_open_effect_models(model,relation)
     isnothing(relation) && return (model,)
-    m=only(model.effects)
     return map(relation.structure.selectors) do selector
         structure=merge(relation.structure,(;selectors=[selector]))
         output=merge(relation,(;structure))
-        effect=EffectModel(m.family,m.template,m.position,m.values,m.visibility,
-            m.enclosed,m.measurement,m.count_domain,m.readings,m.numeric,output)
-        JointMechanism(model.id,model.action_id,[effect],model.references,model.training_event,model.anchors,
-            model.spacing,model.entry_colors,model.parent,model.patch,model.click)
+        replace_open_outputs(model,[bind_open_output(only(model.effects),output)])
     end
+end
+
+function compile_open_joint(schema,compiled,events)
+    rows=[compiled[event] for event in schema.sources]
+    all(r->length(r.output.effects)==length(first(rows).output.effects),rows) || return nothing
+    parts=first(rows).output.effects
+    relations=Union{Nothing,NamedTuple}[]
+    for (port,part) in enumerate(parts)
+        effects=[r.output.effects[port] for r in rows]
+        all(e->e.family==part.family,effects) || return nothing
+        if part.family in (:count,:measurement,:selection)
+            push!(relations,nothing)
+            continue
+        end
+        outcomes=part.family==:pigment ? [last(e.values) for e in effects] : [Tuple(e.values) for e in effects]
+        if all(==(first(outcomes)),outcomes)
+            push!(relations,nothing)
+            continue
+        end
+        examples=map(zip(schema.sources,effects)) do (event,effect)
+            pre,_=events[event]
+            (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),effect)
+        end
+        solved=compile_open_effect_relation(examples)
+        isnothing(solved) && return nothing
+        push!(relations,solved)
+    end
+    all(isnothing,relations) && return nothing
+    links=NamedTuple[]
+    for i in eachindex(parts), j in i+1:length(parts), (phase,slot) in (("before",1),("after",2))
+        all(r->r.roles[i][slot]==r.roles[j][slot],rows) || continue
+        all(k->parts[k].family in (:translation,:pigment,:selection),(i,j)) || return nothing
+        push!(links,(;phase,left=i,right=j))
+    end
+    return (;relations,links)
+end
+
+function bind_open_joint(model,plan)
+    effects=map(model.effects,plan.relations) do m,r
+        isnothing(r) && return m
+        bind_open_output(m,merge(r,(;structure=merge(r.structure,(;joint_links=plan.links)))))
+    end
+    return (replace_open_outputs(model,effects),)
+end
+
+function open_joint_output(part)
+    if part.family==:translation
+        dx,dy=part.expected
+        return ColorCell[(x+dx,y+dy,c) for (x,y,c) in part.basis]
+    elseif part.family==:pigment
+        return ColorCell[(x,y,UInt8(part.expected)) for (x,y,_) in part.basis]
+    elseif part.family==:selection
+        return part.basis
+    end
+    return nothing
+end
+
+function open_joint_bindings_agree(rule,fragments)
+    for model in rule.effects
+        isnothing(model.output_relation) && continue
+        for link in get(model.output_relation.structure,:joint_links,())
+            left,right=fragments[link.left],fragments[link.right]
+            roles=link.phase=="before" ? (left.basis,right.basis) : (open_joint_output(left),open_joint_output(right))
+            any(isnothing,roles) && return false
+            sort(roles[1])==sort(roles[2]) || return false
+        end
+    end
+    return true
 end
 
 function open_outputs_confirmed(rule,fragments,proofs,feedback)
