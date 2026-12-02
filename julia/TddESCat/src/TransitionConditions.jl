@@ -324,9 +324,9 @@ end
 transition_guard_rank(row)=(!row.guard.qualified,length(row.guard.terms),row.id)
 
 function live_guard_family(proof,negatives,truth)
-    proof.negatives==negatives && !any(isempty,proof.clauses) || return (;factors=nothing,possibilities=Truth[])
+    proof.negatives==negatives && !any(isempty,proof.clauses) || return (;clauses=nothing,possibilities=Truth[])
     if any(clause->all(i->truth(i)==disproven,clause),proof.clauses)
-        return (;factors=nothing,possibilities=[disproven])
+        return (;clauses=nothing,possibilities=[disproven])
     end
     proven_clauses=[BitSet(i for i in clause if truth(i)==proven) for clause in proof.clauses]
     if any(isempty,proven_clauses)
@@ -334,10 +334,39 @@ function live_guard_family(proof,negatives,truth)
         # hit every clause. Every relevant literal can occur in a minimal guard.
         possible=any(i->truth(i)==disproven,Iterators.flatten(proof.clauses)) ?
             [unknown_truth,disproven] : [unknown_truth]
-        return (;factors=nothing,possibilities=possible)
+        return (;clauses=nothing,possibilities=possible)
     end
-    factors=factored_guard_subsets(proven_clauses,length(proof.literals);work=nothing)
-    return (;factors,possibilities=Truth[])
+    return (;clauses=minimal_guard_clauses(proven_clauses),possibilities=Truth[])
+end
+
+function best_live_transition_guard(fit,clauses,rows)
+    anchor=only(r for r in rows if r.event==fit.proof.ref)
+    literals=fit.proof.literals
+    terms=fit.terms
+    active=BitSet(i for clause in clauses for i in clause)
+    # Qualification needs a second supporting context and a false literal
+    # for every still-applicable unknown response in the original scope.
+    unknown=BitSet[BitSet(i for i in active if condition_term(terms[i],r.observation)==disproven)
+        for r in rows if r.outcome.truth==:unknown && r.outcome.applicability!=:inapplicable]
+    choices=BitSet[]
+    if !any(isempty,unknown)
+        for row in rows
+            row.outcome.truth==:supported && row.context!=anchor.context || continue
+            available=BitSet(i for i in active if condition_term(terms[i],row.observation)==proven)
+            all(c->!isdisjoint(c,available),clauses) || continue
+            any(other->issubset(available,other),choices) && continue
+            filter!(other->!issubset(other,available),choices)
+            push!(choices,available)
+        end
+    end
+    best=isempty(choices) ? nothing : shortest_guard_cover(clauses,minimal_guard_clauses(unknown),choices,literals)
+    if isnothing(best)
+        best=shortest_guard_cover(clauses,BitSet[],(active,),literals)
+    end
+    isnothing(best) && return nothing
+    guard=grade_transition_guard(Tuple(terms[i] for i in best.indices),rows)
+    isnothing(guard) && error("A live guard cover lost its frozen source")
+    return (;best.id,guard,truth=proven)
 end
 
 function factored_transition_answer(proofs,rows,observation)
@@ -346,6 +375,7 @@ function factored_transition_answer(proofs,rows,observation)
     negatives=[r.event for r in rows if r.outcome.truth==:refuted]
     possibilities=Set{Truth}()
     candidates=NamedTuple[]
+    selected=nothing
     for fit in proofs
         literals=fit.proof.literals
         terms=fit.terms
@@ -354,8 +384,16 @@ function factored_transition_answer(proofs,rows,observation)
         if hasproperty(fit.proof,:clauses)
             live=live_guard_family(fit.proof,negatives,live_value)
             union!(possibilities,live.possibilities)
-            isnothing(live.factors) && continue
-            physical=live.factors
+            if !isnothing(live.clauses)
+                answer=best_live_transition_guard(fit,live.clauses,rows)
+                if !isnothing(answer)
+                    push!(possibilities,proven)
+                    if isnothing(selected) || transition_guard_rank(answer)<transition_guard_rank(selected)
+                        selected=answer
+                    end
+                end
+            end
+            continue
         end
         (;factors,covers)=physical
         options=map(factors) do factor
@@ -387,14 +425,14 @@ function factored_transition_answer(proofs,rows,observation)
             end
         end
     end
-    isempty(candidates) && return (;possibilities,selected=nothing)
+    isempty(candidates) && return (;possibilities,selected)
     best_rank=minimum(c.rank for c in candidates)
-    selected=nothing
+    !isnothing(selected) && transition_guard_rank(selected)[1:2]<best_rank && return (;possibilities,selected)
     for c in candidates
         c.rank==best_rank || continue
         for binding in Iterators.product((o.yes for o in c.choices)...)
             id=content_hash(JSON.json(sort!([c.literals[i] for i in binding])))
-            if isnothing(selected) || id<selected.id
+            if isnothing(selected) || (c.rank...,id)<transition_guard_rank(selected)
                 terms=Tuple(c.terms[i] for i in sort!(collect(binding)))
                 selected=(;id,guard=merge(c.guard,(;terms)),truth=proven)
             end

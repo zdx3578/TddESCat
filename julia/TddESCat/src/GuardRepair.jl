@@ -321,12 +321,102 @@ function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=n
     return visited
 end
 
+function guard_clause_less(left,right)
+    length(left)==length(right) || return length(left)<length(right)
+    for (a,b) in zip(left,right)
+        a==b || return a<b
+    end
+    return false
+end
+
 function minimal_guard_clauses(rows)
     clauses=BitSet[]
-    for row in sort!(unique(BitSet.(rows));by=r->(length(r),Tuple(r)))
+    for row in sort!(unique(BitSet.(rows));lt=guard_clause_less)
         any(c->issubset(c,row),clauses) || push!(clauses,row)
     end
     return clauses
+end
+
+function shortest_guard_cover(negatives, additional, allowed_sets, literals)
+    clauses=[negatives;additional]
+    negative_rows=BitSet(eachindex(negatives))
+    incidence=[BitSet() for _ in literals]
+    for (row,clause) in pairs(clauses), i in clause
+        push!(incidence[i],row)
+    end
+    chosen=Int[]
+    best=Int[]
+    found=false
+    order=invperm(sortperm(literals))
+    encoded=codeunits.(JSON.json.(literals))
+    sorted=Int[]
+    message=UInt8[]
+    digest=Vector{UInt8}(undef,32)
+    best_digest=similar(digest)
+    function consider!()
+        resize!(sorted,length(chosen))
+        copyto!(sorted,chosen)
+        sort!(sorted;by=i->order[i])
+        empty!(message)
+        push!(message,UInt8('['))
+        for (j,i) in pairs(sorted)
+            j>1 && push!(message,UInt8(','))
+            append!(message,encoded[i])
+        end
+        push!(message,UInt8(']'))
+        # Use the same compact JSON bytes and SHA-256 identity for every tie.
+        ccall((:SHA256,libcrypto),Ptr{UInt8},(Ptr{UInt8},Csize_t,Ptr{UInt8}),
+            message,length(message),digest)!=C_NULL || error("Could not address a guard cover")
+        if !found || length(chosen)<length(best) || length(chosen)==length(best) && isless(digest,best_digest)
+            resize!(best,length(chosen))
+            copyto!(best,chosen)
+            copyto!(best_digest,digest)
+            found=true
+        end
+    end
+    function visit!(uncovered,witnesses,available)
+        if isempty(uncovered)
+            consider!()
+            return
+        end
+        limit=found ? length(best) : length(available)+length(chosen)
+        length(chosen)>=limit && return
+        pivot=nothing
+        disjoint_choices=BitSet()
+        lower=0
+        for row in uncovered
+            choices=intersect(clauses[row],available)
+            isempty(choices) && return
+            if isnothing(pivot) || length(choices)<length(pivot)
+                pivot=choices
+            end
+            if isdisjoint(disjoint_choices,choices)
+                union!(disjoint_choices,choices)
+                lower+=1
+            end
+        end
+        length(chosen)+lower>limit && return
+        remaining=copy(available)
+        for i in sort!(collect(pivot);by=i->-length(intersect(incidence[i],uncovered)))
+            # Assign a cover to the first literal it uses in this clause.
+            delete!(remaining,i)
+            covered=incidence[i]
+            witness=intersect(uncovered,covered,negative_rows)
+            isempty(witness) && continue
+            # Each chosen literal needs its own negative receipt. A witness
+            # lost by adding a literal stays lost in every descendant.
+            private=[setdiff(rows,covered) for rows in witnesses]
+            any(isempty,private) && continue
+            push!(private,witness)
+            push!(chosen,i)
+            visit!(setdiff(uncovered,covered),private,remaining)
+            pop!(chosen)
+        end
+    end
+    for available in allowed_sets
+        visit!(BitSet(eachindex(clauses)),BitSet[],available)
+    end
+    return found ? (;indices=sort!(best),id=bytes2hex(best_digest)) : nothing
 end
 
 """Represent every minimal conjunction as choices of literals with equal exclusions."""
@@ -338,7 +428,7 @@ function factored_guard_subsets(rows,literal_count;work)
     end
     factors = sort!(collect(values(partition));by=first)
     class_rows = [BitSet(i for (i,factor) in pairs(factors) if first(factor) in row) for row in rows]
-    clauses = sort!(unique(class_rows);by=c->(length(c),Tuple(c)))
+    clauses = sort!(unique(class_rows);lt=guard_clause_less)
     frontier = GuardFrontier("",1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
     visited = advance_guard_subsets!(frontier,clauses,class_rows,eachindex(class_rows);max_work=work)
     frontier.cursor>length(frontier.queue) || return nothing

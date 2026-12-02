@@ -62,15 +62,21 @@ end
     compact=deepcopy(c)
     compact.construction=merge(compact.construction,(;solutions=Dict{String,NamedTuple}(),factored=facts.proofs))
     compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(compact))))
+    clause_proofs=T.factored_transition_guards(c,0;clause_families=true).proofs
+    implicit=deepcopy(compact)
+    implicit.construction=merge(implicit.construction,(;factored=clause_proofs))
     for (left,right) in Iterators.product((true,false),(true,false))
         live=snapshot(board(left,right;extra=9))
         @test T.applicable_condition(compact,live)==T.applicable_condition(c,live)
+        @test T.applicable_condition(implicit,live)==T.applicable_condition(c,live)
     end
     record(board(true,true;extra=9),"unknown",:unknown)
     compact.rows["unknown"]=c.rows["unknown"]
+    implicit.rows["unknown"]=c.rows["unknown"]
     @test c.rows["unknown"].outcome.truth==:unknown && !c.rows["unknown"].outcome.observable
     heldout=T.applicable_condition(c,snapshot(board(true,true;extra=9)))
     @test T.applicable_condition(compact,snapshot(board(true,true;extra=9)))==heldout
+    @test T.applicable_condition(implicit,snapshot(board(true,true;extra=9)))==heldout
     @test heldout.truth==T.proven && !heldout.qualified && heldout.guard.unresolved==["unknown"]
     record(board(true,true),"n3",:refuted)
     compact.rows["n3"]=c.rows["n3"]
@@ -313,12 +319,22 @@ end
     proof=(;negatives,literals=["one","two","three"],clauses=collect.(clauses))
     live=[T.proven,T.disproven,T.proven]
     slice=T.live_guard_family(proof,negatives,i->live[i])
-    @test slice.factors.factors==[[1],[3]] && slice.factors.covers==[[1,2]]
+    @test collect.(slice.clauses)==[[1],[3]]
     live[3]=T.unknown_truth
     @test Set(T.live_guard_family(proof,negatives,i->live[i]).possibilities)==Set([T.unknown_truth,T.disproven])
     live[3]=T.disproven
     @test T.live_guard_family(proof,negatives,i->live[i]).possibilities==[T.disproven]
     @test isempty(T.live_guard_family(proof,[negatives;"new"],i->live[i]).possibilities)
+    available=(BitSet(1:3),)
+    original=BitSet.([[1,2],[1,3]])
+    @test T.shortest_guard_cover(original,BitSet[],available,proof.literals).indices==[1]
+    @test T.shortest_guard_cover(original,[BitSet([2,3])],available,proof.literals).indices==[2,3]
+    @test isnothing(T.shortest_guard_cover(original,BitSet.([[1],[2]]),available,proof.literals))
+    ties=[T.content_hash(T.JSON.json([literal])) for literal in proof.literals]
+    @test T.shortest_guard_cover([BitSet(1:3)],BitSet[],available,proof.literals).id==minimum(ties)
+    names=["换", "quoted \"value\"", "line\nbreak"]
+    @test T.shortest_guard_cover(BitSet.([[1],[2],[3]]),BitSet[],available,names).id==
+        T.content_hash(T.JSON.json(sort(names)))
 end
 
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin
