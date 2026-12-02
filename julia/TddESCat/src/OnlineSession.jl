@@ -760,7 +760,7 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     selected.control && selected.action == item.action || return NamedTuple[]
     result = NamedTuple[]
     operation = isnothing(goal_note) ? nothing : get(goal_note,"operation",nothing)
-    if selected.source == :public_goal && operation == "regress_public_endpoint"
+    if selected.source == :public_goal && endpoint_preparation_note(goal_note)
         needed = Dict((t.key,t.version,t.signature)=>Set(t.required_ports) for t in goal_note["endpoint_queries"])
         !isempty(needed) && !any(isempty,values(needed)) || error("A ready endpoint goal has no required output proof")
         for t in get(something(relation_task,(;)),:transitions,())
@@ -3169,8 +3169,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 isempty(tests) ? nothing : (action=item.action,intent=:apply_relation,tests,reads=String[],obligation=nothing)
             end
         end
-        required_endpoint=selected.source==:public_goal && !isnothing(policy_note) &&
-            get(policy_note,"operation",nothing)=="regress_public_endpoint"
+        required_endpoint=selected.source==:public_goal && endpoint_preparation_note(policy_note)
         if relation_tasks
             relation_proposal = bind_transition_trials(relations,relation_proposal,obs,item.action,decision.groups;
                 context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)

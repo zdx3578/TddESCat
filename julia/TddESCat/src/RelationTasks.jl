@@ -1574,7 +1574,7 @@ function question_result(contract,checks,observations;event=nothing)
                 g.query_status==:command_role_observed && g.before==contract.before_ref &&
                     g.action==contract.action && g.event==event && return (:resolved,:command_role_observed)
             elseif g.query_status in (:public_goal_observed,:preparation_observed)
-                if contract.reason=="regress_public_endpoint" && !isempty(contract.queries) &&
+                if contract.reason in ("regress_public_endpoint","repair_program_interface") && !isempty(contract.queries) &&
                         (length(rows)!=length(contract.queries) || verdicts!=Set([:supported]))
                     return (:pending,:awaiting_required_endpoint_outputs)
                 end
@@ -2122,6 +2122,8 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
             (values["transition-condition-" * trial.key]=trial.condition_proof)
         hasproperty(trial,:support_relation) &&
             (values["endpoint-relation-" * trial.key]=trial.support_relation)
+        hasproperty(trial,:support_validation) &&
+            (values["endpoint-confirmation-" * trial.key]=trial.support_validation)
         claim.known == 0 && continue
         values["endpoint-" * trial.key] = claim
         if hasproperty(trial,:domain_definition)

@@ -236,16 +236,103 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
         next_action_known=projection.coverage.action_complete,reads=unique([projection.training;projection.reads;projection.coverage.reads]))
 end
 
+function preparation_template(condition)
+    condition.kind==:template_membership && condition.present && return condition.template
+    condition.kind==:interface_query && condition.present && condition.query["kind"]=="template_membership" &&
+        return condition.query["template"]
+    return nothing
+end
+
+function support_preparation_shapes(condition,frame,assigned)
+    if condition.kind==:solid_rectangle
+        box_in_frame(condition.box,frame) || return MotionShape[]
+        x,y,u,v=condition.box
+        return [ColorCell[(i,j,UInt8(condition.color)) for i in x:u for j in y:v]]
+    elseif condition.kind==:role_output
+        return [condition.role]
+    end
+    template=preparation_template(condition)
+    isnothing(template) && return MotionShape[]
+    partial=fill(0xff,size(frame))
+    for ((x,y),value) in assigned
+        partial[y+1,x+1]=UInt8(value)
+    end
+    return filter(g->first(g)[3]!=0xff && semantic_hash(shape_template(g))==template,public_components(partial))
+end
+
+function support_preparation_scope(shape,frame)
+    isempty(shape) && return nothing
+    color=Int(first(shape)[3])
+    extent=Set((x,y) for (x,y,ink) in shape if ink==color && checkbounds(Bool,frame,y+1,x+1))
+    length(extent)==length(shape) || return nothing
+    neighbors=Set(point.+d for point in extent for d in FOUR_NEIGHBORS)
+    filter!(p->checkbounds(Bool,frame,p[2]+1,p[1]+1),neighbors)
+    required=Dict(p=>(p in extent) for p in union(extent,neighbors))
+    return (;color,required)
+end
+
+function conflicts_with_support_preparation(expected,scope)
+    c=expected.kind
+    hasproperty(expected,:frame_index) && return false
+    c==:joint_support && return any(p->conflicts_with_support_preparation(p,scope),expected.claims)
+    if c==:support_transform
+        return any(expected.cells) do (x,y,sign,value)
+            required=get(scope.required,(x,y),nothing)
+            isnothing(required) && return false
+            return sign==1 ? (value==scope.color)!=required : required && value==scope.color
+        end
+    elseif c==:edge_displacement
+        return any(inside_box(expected.box,x,y) && (expected.color==scope.color)!=required for ((x,y),required) in scope.required)
+    end
+    return false
+end
+
+function support_preparation_offer(goal,item,frame,trials)
+    candidates=NamedTuple[]
+    for trial in trials
+        claim=trial.expected
+        hasproperty(trial,:support_relation) && !hasproperty(claim,:frame_index) || continue
+        assigned=Dict((x,y)=>value for (x,y,sign,value) in claim.cells if sign==1)
+        for shape in support_preparation_shapes(goal.condition,frame,assigned)
+            scope=support_preparation_scope(shape,frame)
+            isnothing(scope) && continue
+            all(haskey(assigned,p) && (assigned[p]==scope.color)==required for (p,required) in scope.required) || continue
+            reads=sort!(collect(scope.required);by=first)
+            ports=[("pixel",x,y,1,claim.query_color) for ((x,y),_) in reads]
+            ready=trial.supported_here && hasproperty(trial,:support_validation) &&
+                all(t->!conflicts_with_support_preparation(t.expected,scope),trials)
+            push!(candidates,(;trial,ports,shape,reads,ready))
+        end
+    end
+    isempty(candidates) && return nothing
+    answer=first(sort!(candidates;by=r->(!r.ready,length(r.ports),r.trial.key)))
+    (;trial,ports,shape,reads,ready)=answer
+    ticket=(;trial.key,trial.version,trial.signature,trial.expected,required_ports=ports)
+    note=Dict("operation"=>"regress_public_endpoint","status"=>ready ? "ready" : "experimental",
+        "goal"=>goal_query_record(goal),"event_reads"=>unique([goal.reads;trial.reads]),"endpoint_queries"=>[ticket],
+        "support_preparation"=>(;shape,requirements=[(;point,member) for (point,member) in reads]))
+    return (;item=merge(item,(reason="regress_public_endpoint",)),note,cursor=nothing)
+end
+
+endpoint_preparation_note(note) = !isnothing(note) && haskey(note,"endpoint_queries") &&
+    get(note,"operation",nothing) in ("regress_public_endpoint","repair_program_interface")
+
 function endpoint_preparation_offers(goal,agenda,obs,decision,history)
-    goal.condition.kind == :solid_rectangle || return NamedTuple[]
+    rectangle=goal.condition.kind==:solid_rectangle
+    arbitrary=goal.condition.kind==:role_output || !isnothing(preparation_template(goal.condition))
+    has_support=!isempty(agenda.transitions.support_relations.proofs)
+    rectangle || arbitrary && has_support || return NamedTuple[]
     view = EndpointView(last(obs.frames),decision.groups)
     offers = NamedTuple[]
     context = relation_context(obs)
-    box,color = goal.condition.box,goal.condition.color
     prior=endpoint_history(agenda,context)
     condition_views=Dict{Pixel,NamedTuple}()
     for item in decision.ranked
         trials = transition_trials(agenda.transitions,obs,item.action,view,context;history=prior,condition_views)
+        support=has_support ? support_preparation_offer(goal,item,view.frame,trials) : nothing
+        isnothing(support) || push!(offers,support)
+        rectangle || continue
+        box,color = goal.condition.box,goal.condition.color
         sources=Set(t.expected.source for t in trials if t.expected.kind==:edge_displacement &&
             !hasproperty(t.expected,:frame_index) && t.expected.color==color &&
             t.expected.box==box && t.expected.source!=box)

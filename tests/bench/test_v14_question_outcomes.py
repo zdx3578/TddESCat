@@ -9,7 +9,7 @@ import unittest
 from scripts.v14_public_validation import (
     checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
-    required_program_condition, semantic_digest,
+    required_program_condition, semantic_digest, support_preparation_ports,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
@@ -57,7 +57,7 @@ class QuestionEvidenceTest(unittest.TestCase):
                                                               sorts=["Atom", "Atom"], inputs=originals))
         rule = dict(input_color=1, query_color=1, operation=["copy", 4, 0], total=False,
                     selectors=[dict(kind="shape", shape="[[0,0,1],[1,0,1]]", dx=0, dy=0)])
-        domain = dict(key="compiled", phase=2, rule_type="SupportTransform", rule=rule)
+        domain = dict(key="compiled", phase=2, rule_type="SupportTransform", rule=rule, restricted=False, excluded=[])
         signature = semantic_digest([[1,0,1,4], [2,0,1,1]])
         expected = dict(kind="support_transform", cells=[[1,0,1,4], [2,0,1,1]], missing=[], known=2, total=2,
                         unbound=False, query_color=1, source_color=1, frame_index=1)
@@ -81,6 +81,60 @@ class QuestionEvidenceTest(unittest.TestCase):
         proof["cells"][-1] = "unknown_truth"
         with self.assertRaisesRegex(ValueError,"positive, refuted or unknown cell"):
             checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
+        proof["cells"][-1] = "disproven"
+        validation = dict(signature="validation-binding", expression=semantic_digest(proof), queries=["earlier-query"],
+                          event="validated",source="before-validation",context="earlier-context",ticket="original-snapshot")
+        trial["support_validation"] = validation
+        trial["reads"].extend([validation["event"],validation["source"]])
+        prediction["event_reads"].extend([validation["event"],validation["source"]])
+        prediction["predicted_values"]["endpoint-confirmation-compiled"] = validation
+        with self.assertRaisesRegex(ValueError,"source-external confirmation"):
+            checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
+        independently_measured = {("compiled","validated"):(validation,[1,8])}
+        observed = set(receipts) | {validation["event"],validation["source"]}
+        self.assertEqual(checked_support_relations(decision,prediction,dispatch,before,observed,receipts.__getitem__,
+                                                  verified,independently_measured),{"port-1","port-2"})
+
+    def test_goal_preparation_requires_its_complete_component_boundary_and_confirmed_outputs(self):
+        operation = "repair_program_interface"
+        goal = dict(definition="component-preparation",preparation=dict(kind="role_output",role=[[0,1,4]]))
+        readings = [(0,0,0),(0,1,4),(0,2,0),(1,1,0)]
+        ports = [dict(query_ref=f"p-{x}-{y}", operand=["pixel",x,y,1,1],expected=value,
+                      independent=True,window="final") for x,y,value in readings]
+        claim = dict(kind="support_transform",cells=[[x,y,1,value] for x,y,value in readings])
+        trial = dict(key="relation",version="v",signature="bound",expected=claim,domain_definition=dict(phase=0),
+                     query_refs=ports,supported_here=True,support_validation=dict(event="earlier-held-out"))
+        ticket = {key:trial[key] for key in ("key","version","signature","expected")}
+        ticket["required_ports"] = [p["operand"] for p in ports]
+        policy = dict(operation=operation,status="ready",goal=goal,endpoint_queries=[ticket],
+                      support_preparation=dict(shape=[[0,1,4]],requirements=[dict(point=[x,y],member=value==4)
+                                                                           for x,y,value in readings]))
+        choice = dict(control=True, source="public_goal",question="prepare")
+        decision = dict(policy=policy,task_arbitration=dict(choice=choice))
+        before = [[1,1,0],[1,1,0],[1,1,0]]
+        adopted = {p["query_ref"] for p in ports}
+        self.assertEqual(support_preparation_ports(decision,before,[trial],adopted),adopted)
+        with self.assertRaisesRegex(ValueError,"all necessary known outputs"):
+            support_preparation_ports(decision,before,[trial],adopted-{"p-1-1"})
+        competing = dict(expected=dict(kind="support_transform",cells=[[1,1,1,4]]),key="opposition")
+        with self.assertRaisesRegex(ValueError,"competing forecast"):
+            support_preparation_ports(decision,before,[trial,competing],adopted)
+
+        prior = dict(self.prior,frame=[before])
+        after = dict(prior,frame=[[[0,0,0],[4,0,0],[0,0,0]]])
+        contract = dict(question="prepare",source="public_goal",reason="regress_public_endpoint",
+                        subject=[goal["definition"],operation,[5,-1,-1]],before_ref=self.event["before_ref"],
+                        action=self.action,queries=sorted(adopted))
+        decision["question_contracts"] = [contract]
+        feedback = dict(scope=goal["definition"],event=self.event["event_id"],action=self.action,
+                        query_status="preparation_observed")
+        outcome = dict(contract,event=self.event["event_id"],attempted=True,status="resolved",reason="preparation_observed")
+        check = dict(policy=dict(public_goal_feedback=feedback),question_settlement=dict(questions=[outcome]))
+        answers = [dict(query=ref,outcome="established") for ref in adopted]
+        self.assertEqual(checked_question_outcomes(decision,check,self.event,prior,after,answers,[]),
+                         {"prepare":("resolved","preparation_observed")})
+        with self.assertRaisesRegex(ValueError,"Scientific question status"):
+            checked_question_outcomes(decision,check,self.event,prior,after,answers[1:],[])
 
     def test_structure_learning_requires_actual_same_domain_use(self):
         prediction=dict(members=[dict(id=c,log_weight=math.log(0.5),weight_status="supported") for c in "ab"])

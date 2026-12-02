@@ -665,6 +665,23 @@ end
 
 endpoint_scope_excluded(candidate,location) = location in candidate.contradicted_contexts
 
+function required_support_confirmation(candidate,relation,location,extent,guard)
+    isnothing(candidate.condition.rows) && return nothing
+    expression=semantic_hash(relation)
+    guarded=isnothing(guard) || !guard.qualified ? () : guard.guard.support
+    for event in sort!(collect(keys(candidate.condition.rows));rev=true)
+        row=candidate.condition.rows[event]
+        confirmation=get(row,:support_confirmation,nothing)
+        isnothing(confirmation) && continue
+        original=(confirmation.signature,row.context)
+        row.outcome.truth==:supported && confirmation.expression==expression && row.observation.extent==extent &&
+            !endpoint_scope_excluded(candidate,original) || continue
+        candidate.restricted && original!=location && event ∉ guarded && continue
+        return merge(confirmation,(;row.source,row.event,row.context,row.ticket))
+    end
+    return nothing
+end
+
 function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}())
     binding = transition_binding(action,view.groups)
     isnothing(binding) && return NamedTuple[]
@@ -745,6 +762,9 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             candidate.restricted ? :observed_input : :hypothesis
         joint_applicable && (inferred || guard_question) && append!(reads,guard.reads)
         rule isa SlotTransfer && append!(reads,slot_reads)
+        validation = isnothing(support_relation) ? nothing :
+            required_support_confirmation(candidate,support_relation,location,size(view.frame),guard)
+        isnothing(validation) || append!(reads,(validation.source,validation.event))
         unique!(reads)
         clauses = joint_applicable && inferred ? guard.clauses : nothing
         condition_proof = joint_applicable && inferred ?
@@ -799,6 +819,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
         isnothing(support_relation) || (trial=merge(trial,(;support_relation)))
+        isnothing(validation) || (trial=merge(trial,(support_validation=validation,)))
         isnothing(condition_proof) || (trial=merge(trial,(;condition_proof)))
         rule isa SlotTransfer && (trial=merge(trial,(;slots,joint_applicable)))
         if isempty(residual_origins)
@@ -1170,8 +1191,14 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         ports=filter(q->get(q,:window,nothing)!=:recovery,queries)
         outcome=condition_outcome(status,ports;applicability,reason)
         refs=(q.query_ref for q in ports if hasproperty(q,:query_ref))
+        support_confirmation=if hasproperty(trial,:support_relation) && outcome.truth==:supported &&
+                length(ports)==trial.expected.known==trial.expected.total && !isempty(ports) &&
+                all(q->q.observable && q.independent && q.agreement==:established && hasproperty(q,:variable),ports) &&
+                all(r->r.event!=event,trial.support_relation.reads)
+            (;trial.signature,expression=semantic_hash(trial.support_relation),queries=sort!([q.query_ref for q in ports]))
+        end
         record_transition_condition!(memory,trial.key,candidate,condition_before(),outcome,context,(before_ref,event);
-            ticket=trial.version,queries=refs)
+            ticket=trial.version,queries=refs,support_confirmation)
     end
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
     stages = Dict{Int,EndpointView}(0=>after)

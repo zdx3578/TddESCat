@@ -29,6 +29,105 @@ const OpenEffects = TddESCat
     @test isnothing(OpenEffects.open_effect_value(relation,held.effect.before,OpenEffects.public_components(ambiguous)))
 end
 
+@testset "Confirmed open outputs support a program preparation with complete boundaries" begin
+    T=OpenEffects
+    action=Dict("id"=>1)
+    next_action=Dict("id"=>2)
+    function example(value,event;wrong_border=false)
+        before=zeros(UInt8,8,12)
+        before[2:4,1:3].=0x01
+        before[3,5:6].=value
+        after=copy(before)
+        after[2:4,1:3].=before[2:4,6:8]
+        wrong_border && (after[3,2]=value)
+        make(frame)=T.PublicObservation("public","session",[frame],"NOT_FINISHED",0,1,action,[1,2],nothing)
+        previous=(;event=Dict("event_id"=>"before-"*event),observation=make(before))
+        current=(;event=Dict("event_id"=>event,"before_ref"=>previous.event["event_id"],"completion"=>"confirmed","action"=>action),
+            observation=make(after))
+        (;before,after,previous,current,event)
+    end
+    agenda=T.RelationAgenda()
+    memory=agenda.transitions
+    groups(frame)=T.public_components(frame)
+    function observe(sample,trial=nothing)
+        prev,next=sample.previous,sample.current
+        return T.observe_transitions!(memory,prev.observation,next.observation,sample.event,prev.event["event_id"],trial,
+            groups(sample.before),groups(sample.after);pattern=T.receipt_pattern(prev,next))
+    end
+    observe(example(0x02,"source-one"))
+    observe(example(0x03,"source-two"))
+    for _ in 1:32
+        T.expand_support_transitions!(memory,1)
+        isempty(memory.support_relations.proofs) || break
+    end
+    key=only(k for (k,p) in memory.support_relations.proofs if p.phase==0 && p.offset==(5,0))
+    item=(;action,rank=(0,),reason="uncovered",projection=nothing,chosen=nothing)
+    decision(sample)=(;ranked=[item],groups=groups(sample.before))
+    function prepare(sample,value)
+        target=T.semantic_hash([(0,0,value)])
+        predicate=(;kind=:interface_query,query=Dict("kind"=>"template_membership","template"=>target),present=true)
+        step=Dict{String,Any}("action"=>next_action,"effects"=>[],"event_ref"=>"step-after","before_ref"=>"step-before")
+        program=T.LearnedProgram("publication","definition",1,["step-after"],[step],Vector[],nothing)
+        cursor=T.ProgramCursor(program,1,Any[])
+        cursor.repair=(;conditions=[predicate],scope="local-program-interface",step=1,reads=["step-before","step-after"])
+        obs=sample.previous.observation
+        offers=T.program_repair_offers(cursor,agenda,T.OnlineKnowledge(),obs,[0],decision(sample),32,(),1)
+        return only(o for o in offers if haskey(o.note,"support_preparation")),cursor
+    end
+    validation=example(0x04,"source-external")
+    before_validation,_=prepare(validation,0x04)
+    @test before_validation.note["status"]=="experimental"
+    initial=T.bind_transition_trials(agenda,nothing,validation.previous.observation,action,groups(validation.before);
+        before_ref=validation.previous.event["event_id"],required_endpoint=true)
+    @test any(t->t.key==key && !hasproperty(t,:support_validation),initial.transitions)
+    @test only(r for r in observe(validation,initial).checks if r.key==key).status==:established
+
+    future=example(0x05,"new-use")
+    offer,cursor=prepare(future,0x05)
+    @test offer.note["status"]=="ready" && offer.repair_cursor===cursor
+    @test offer.note["operation"]=="repair_program_interface" && !T.program_repair_ready(cursor,future.before)
+    @test length(only(offer.note["endpoint_queries"]).required_ports)==4
+    base=merge(item,(;action=next_action))
+    service=T.ServiceRound()
+    arbitrate()=T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=false,object_probes=false,goal_offers=[offer],service)
+    selection=arbitrate()
+    if selection.choice.source==:base
+        @test selection.choice.action==next_action
+        T.settle_service!(service,selection,Dict("event_id"=>"previous-ordinary-question","completion"=>"confirmed","action"=>next_action))
+        selection=arbitrate()
+    end
+    @test selection.choice.source==:public_goal && selection.choice.control
+    before=future.previous.event["event_id"]
+    frozen=T.bind_transition_trials(agenda,nothing,future.previous.observation,action,groups(future.before);
+        before_ref=before,required_endpoint=true)
+    task=T.relation_task_record(frozen)
+    proofs=T.adopted_control_proofs(selection.choice,item,before,offer.note,task)
+    @test length(proofs)==4 && Set(p.predicted_value for p in proofs)==Set([0,5])
+    trial=only(t for t in frozen.transitions if t.key==key)
+    @test trial.support_validation.event==validation.event && validation.event in trial.reads
+    @test trial.support_validation.signature!=trial.signature
+
+    competing=merge(trial,(;key="competing",expected=merge(trial.expected,(;cells=[(0,2,1,0)]))))
+    target=offer.note["goal"]["preparation"]
+    goal=T.PublicPreparation("program-repair",0,[1,2],next_action,target,["step-before"],nothing)
+    @test T.support_preparation_offer(goal,item,future.before,[trial,competing]).note["status"]=="experimental"
+    missing=merge(trial,(;expected=merge(trial.expected,(;cells=filter(c->c[1:2]!=(1,2),trial.expected.cells)))))
+    @test isnothing(T.support_preparation_offer(goal,item,future.before,[missing]))
+
+    satisfied=copy(offer.note)
+    T.settle_public_goal!(satisfied,action,future.previous.observation,future.current.observation,future.event)
+    @test satisfied["public_goal_feedback"].query_status==:preparation_observed && T.program_repair_ready(cursor,future.after)
+
+    counterexample=example(0x05,"new-use";wrong_border=true)
+    T.settle_public_goal!(offer.note,action,counterexample.previous.observation,counterexample.current.observation,counterexample.event)
+    @test offer.note["public_goal_feedback"].query_status==:preparation_absent
+    feedback=observe(counterexample,frozen)
+    checks=only(row.queries for row in feedback.checks if row.key==key)
+    @test count(q->q.agreement==:refuted,checks)==1
+    @test T.required_endpoint_repairs(memory,feedback.checks,proofs,selection.choice,(),counterexample.event)==[key]
+end
+
 @testset "A compound open effect preserves its shared output role" begin
     color=OpenEffects.ColorCell[(2,2,0x01),(3,2,0x01)]
     read=(;structure=(;joint_links=[(;phase="after",left=1,right=2)]))

@@ -181,11 +181,13 @@ function condition_outcome(status,queries;applicability=:applicable,reason=:obse
     return (;truth,applicability,observable=observable>0,observed,reversed,output_value,reason)
 end
 
-function observe_condition!(condition,observation,outcome,context,refs,definition,version,phase;ticket=version,queries=())
+function observe_condition!(condition,observation,outcome,context,refs,definition,version,phase;ticket=version,queries=(),
+        support_confirmation=nothing)
     isnothing(condition.rows) && (condition.rows=Dict{String,NamedTuple}())
     source,event=refs
     row=(;observation,outcome,context,source,event,definition,version,ticket,
         window=iszero(phase) ? :final : :indexed,phase=phase-1,queries=Tuple(queries))
+    isnothing(support_confirmation) || (row=merge(row,(;support_confirmation)))
     if haskey(condition.rows,event)
         old=condition.rows[event]
         (old.source,old.context,old.definition,old.outcome.truth)==(source,context,definition,outcome.truth) ||
