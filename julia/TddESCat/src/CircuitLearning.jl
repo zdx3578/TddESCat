@@ -242,8 +242,15 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
         any(r->r.level==row.level && r.attempt!=row.attempt && r.context==row.context,agenda.samples)
 
     if !isnothing(memory.history.model)
-        binding = current_history_state(memory.history.model,agenda,row.next_context)
-        if !isnothing(refinement) || binding.status == :contradicted
+        model=memory.history.model
+        binding = current_history_state(model,agenda,row.next_context)
+        changed_scope=false
+        if !isnothing(refinement)
+            context=response_field(refinement,:context)
+            sources=Set(model["read_events"])
+            changed_scope=isnothing(context) || any(r->r.next_context==context && relation_ref(r) in sources,agenda.samples)
+        end
+        if changed_scope || binding.status == :contradicted
             memory.history.model = nothing
             memory.history.scope = nothing
             memory.history_ref = nothing
@@ -1768,11 +1775,33 @@ function current_history_state(model,agenda,context)
     return history_walk(model,prefix.steps)
 end
 
+function history_corpus_scopes(agenda,corpus)
+    events=Set(s.event for episode in corpus.episodes for s in episode.steps)
+    contexts=Set(row.next_context for row in agenda.samples if relation_ref(row) in events)
+    return Dict(context=>begin
+        scope=history_scope(agenda,context)
+        (;scope.width,scope.receipts)
+    end for context in contexts)
+end
+
+function compatible_history_scopes(model,scopes)
+    recorded=get(model,"output_scopes",nothing)
+    if isnothing(recorded)
+        encoding=get(model,"output_scope_digest",nothing)
+        return isnothing(encoding) || encoding==response_digest(scopes) ? scopes : nothing
+    end
+    for (context,scope) in recorded
+        current=get(scopes,context,(width=1,receipts=false))
+        response_field(scope,:width)==response_field(current,:width) &&
+            response_field(scope,:receipts)==response_field(current,:receipts) || return nothing
+    end
+    return recorded
+end
+
 function spectral_history_state(model,prefix;scopes=nothing)
     isnothing(model) && return nothing
     get(model,"origin",nothing)==prefix.origin || return nothing
-    encoding=get(model,"output_scope_digest",nothing)
-    !isnothing(scopes) && !isnothing(encoding) && encoding!=response_digest(scopes) && return nothing
+    !isnothing(scopes) && isnothing(compatible_history_scopes(model,scopes)) && return nothing
     if model["status"]!="validated_observed_tests"
         node=foldl((parent,s)->response_digest([parent,s.input,s.output]),prefix.steps;init=model["prefix_root"])
         ix=findfirst(row->row["prefix_id"]==node,model["matrix"])
@@ -1831,8 +1860,8 @@ function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
     isnothing(spec) && return tickets
     spec["origin"]==prefix.origin || return tickets
     any(t->haskey(t["source"],"prefix"),spec["tests"]) || return tickets
-    encoding=get(spec,"output_scope_digest",nothing)
-    !isnothing(encoding) && encoding!=response_digest(scopes) && return tickets
+    recorded=compatible_history_scopes(spec,scopes)
+    isnothing(recorded) && return tickets
     root=spec["prefix_root"]
     for s in prefix.steps
         root=response_digest([root,s.input,s.output])
@@ -1849,7 +1878,7 @@ function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
         isnothing(ref) && continue
         id=response_digest((;model_ref=ref,column=i-1,before_ref))
         push!(tickets,(;id,model_ref=ref,column=i-1,start=before_ref,prefix=root,next_before=before_ref,
-            scopes,steps=test["steps"],events=String[],matches=true,source=source["counterexample"]))
+            scopes=recorded,steps=test["steps"],events=String[],matches=true,source=source["counterexample"]))
     end
     return sort!(tickets;by=t->response_field(t,:id))
 end
@@ -1928,6 +1957,11 @@ end
 function history_spectral_record(record)
     spectral=record["spectral"]
     scopes=get(record,"scopes",nothing)
+    if !isnothing(spectral) && haskey(spectral,"output_scopes")
+        spectral["output_scopes"]==scopes && spectral["output_scope_digest"]==response_digest(scopes) ||
+            error("History record changed its output scope reads")
+        return spectral
+    end
     (isnothing(spectral) || haskey(spectral,"output_scope_digest") || isnothing(scopes)) && return spectral
     return merge(spectral,Dict("output_scope_digest"=>response_digest(scopes)))
 end
@@ -2112,8 +2146,9 @@ function request_history_model!(memory,worker,agenda,snapshot,batch;priority=fal
     level = memory.level
     corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples,protocols=fit.protocols)
     isnothing(corpus) && return
-    scopes = Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
-    fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),worker.pin,worker.config_digest)
+    scopes = history_corpus_scopes(agenda,corpus)
+    fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),
+        scope_digest=response_digest(scopes),worker.pin,worker.config_digest)
     fit.job = Threads.@spawn begin
         response = compute_request!(worker,snapshot,"learn_history",corpus)
         return (;snapshot,level,corpus,scopes,response,worker_pin=worker.pin,config_digest=worker.config_digest)
@@ -2155,7 +2190,10 @@ function collect_history_model!(memory,store,agenda)
         false
     end
     spectral = reply.value isa AbstractDict ? get(reply.value,"spectral_research",nothing) : nothing
-    isnothing(spectral) || (spectral=merge(spectral,Dict("output_scope_digest"=>response_digest(result.scopes))))
+    if !isnothing(spectral)
+        scopes=parse_json(JSON.json(result.scopes))
+        spectral=merge(spectral,Dict("output_scopes"=>scopes,"output_scope_digest"=>response_digest(scopes)))
+    end
     record = (;format="response-history/v3",result.snapshot,result.level,result.worker_pin,result.config_digest,
         corpus_digest=response_digest(result.corpus),episodes=result.corpus.episodes,counterexamples=result.corpus.counterexamples,
         scopes=result.scopes,model,applicable,spectral,
@@ -2489,7 +2527,9 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         memory.history.pending = history_pending
         if !isnothing(worker) && !isempty(agenda.samples)
             corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
+            scope_digest=response_field(history_pending,:scope_digest)
             exact = !isnothing(corpus) && response_digest(corpus)==response_field(history_pending,:corpus_digest) &&
+                (isnothing(scope_digest) || scope_digest==response_digest(history_corpus_scopes(agenda,corpus))) &&
                 response_field(history_pending,:pin)==worker.pin && response_field(history_pending,:config_digest)==worker.config_digest
             cut = exact ? response_field(history_pending,:snapshot) : relation_ref(last(agenda.samples))
             memory.history.needed = true

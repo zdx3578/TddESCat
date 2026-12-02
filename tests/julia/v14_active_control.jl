@@ -42,6 +42,30 @@ end
     @test T.query_disagreement([claim(1,true),claim(1,nothing)]) == 0
 end
 
+@testset "Future history tests read only their model's frozen output definitions" begin
+    memory=T.ResponseLearning()
+    root=T.response_digest(["controlled-history-prefix","origin"])
+    records=Dict("scene-a"=>(width=2,receipts=true),"scene-b"=>(width=1,receipts=false))
+    source=Dict("counterexample"=>"observed-row","prefix"=>root)
+    memory.spectral=Dict("origin"=>"origin","prefix_root"=>root,"output_scopes"=>records,
+        "output_scope_digest"=>T.response_digest(records),"training_events"=>["observed-row"],
+        "validation_events"=>String[],"tests"=>[Dict("source"=>source,"steps"=>[["1:-1:-1","old"]])],
+        "status"=>"unresolved","matrix"=>[Dict("prefix_id"=>root,"completely_observed_first_actions"=>String[])])
+    memory.spectral_ref="history-model"
+    prefix=(origin="origin",steps=NamedTuple[])
+    current=Dict("scene-a"=>(width=2,receipts=true),"unread"=>(width=3,receipts=true))
+    get_test(scopes)=T.frozen_future_tests(memory,prefix,nothing,"current-receipt",scopes)
+    selected=only(get_test(current))
+    @test selected.scopes==records
+    @test selected==only(get_test(Dict("scene-a"=>current["scene-a"])))
+    @test T.spectral_history_state(memory.spectral,prefix;scopes=current).obligations==["1:-1:-1"]
+    changed=merge(current,Dict("scene-b"=>(width=2,receipts=true)))
+    @test isempty(get_test(changed))
+    @test isnothing(T.spectral_history_state(memory.spectral,prefix;scopes=changed))
+    memory.history.future_tests[selected.id]=selected
+    @test only(get_test(changed))==selected
+end
+
 @testset "Circuit credit uses the other ready sources on the same round" begin
     act(i) = Dict("id"=>i)
     base = (;action=act(1),reason="coverage")

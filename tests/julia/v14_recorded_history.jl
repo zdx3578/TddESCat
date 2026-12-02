@@ -30,7 +30,7 @@ function audit_recorded_history(paths,destination,host,limit)
                 view=T.history_experiment(memory,agenda,context,before.observation.levels_completed;before_ref=before.event["event_id"])
                 if !isnothing(view) && !isempty(view.next_tests)
                     ranked=[(;action=c["action"]) for c in get(decision,"candidates",[]) if haskey(c,"action")]
-                    for offer in T.history_test_proposals(view,(;ranked))
+                    for offer in T.history_test_proposals(view,(;ranked),before.observation.available_actions)
                         @assert all(r->startswith(r,"e-"),offer.reads) && offer.obligation.history.scope ∉ offer.reads
                         push!(proposals,(;before=before.event["event_id"],actual=after.observation.action,offer.action,
                             offer.obligation.history.ticket,offer.obligation.baseline))

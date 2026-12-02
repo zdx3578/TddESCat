@@ -1759,6 +1759,12 @@ def history_checks(public, ledger, blob, values):
         if not steps or not all(s["event"] in ledger for s in steps):
             continue
         scopes=model.get("scopes",{})
+        spectral=model.get("spectral") or {}
+        if "output_scopes" in spectral:
+            contexts={response_context(ledger[s["event"]][1]) for s in steps}
+            insist(set(scopes)==contexts and scopes==spectral["output_scopes"] and
+                   digest(scopes)==spectral["output_scope_digest"],
+                   "Frozen history model changed its original output scope reads")
         exact=True
         for s in steps:
             eid=s["event"]
