@@ -69,7 +69,7 @@ def checked_opportunity(test, events):
             status, reason = "terminated", boundary
     if not applied or status != test["status"] or reason != test["reason"]:
         raise ValueError("Prospective opportunity lost its initiation or completion status")
-    return {"ticket": ticket, "prefix": past, "trace": trace, "applied": applied, "start": start,
+    return {"ticket": ticket, "origin": test["origin"], "prefix": past, "trace": trace, "applied": applied, "start": start,
             "last": positions[-1], "events": seen, "status": status, "reason": reason}
 
 
@@ -225,16 +225,6 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
         if extension is not None:
             return extension
         return {"status": "unknown", "reason": "unclosed_controlled_operator", "fit": fit}
-    for h, state in zip(basis, coordinates):
-        for q in eligible:
-            projected = trace_probability(state, q, operators, termination)
-            if projected is None or not np.isclose(projected, probability(h, q), atol=1e-8, rtol=0):
-                return {"status": "unknown", "reason": "inconsistent_controlled_operator", "fit": fit}
-    projected = trace_probability(initial, query, operators, termination)
-    if projected is None or not np.isclose(projected, response, atol=1e-8, rtol=0):
-        return {"status": "unknown", "reason": "inconsistent_controlled_response", "fit": fit}
-    if not validation:
-        return required_protocols("missing_later_same_protocol", [query])
     certificate = {
         "basis": [[list(pair) for pair in q] for q in eligible],
         "basis_prefixes": basis,
@@ -242,6 +232,25 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
         "fit": fit, "state": initial.tolist(), "termination": termination.tolist(),
         "operators": [{"test": list(pair), "matrix": op.tolist()} for pair, op in operators.items()],
     }
+
+    def refuted_fit(reason, h, trace, projected):
+        cell = training.measure(h, trace)
+        source = cell["observed"][0]
+        comparison = {"prefix": h, "steps": [list(pair) for pair in trace],
+                      "measured": cell["probability"], "projected": projected,
+                      "ticket": source["ticket"], "events": source["events"]}
+        return required_observations(reason, [(h, trace)], fit_discrepancy=comparison, counterexample_fit=certificate)
+
+    for h, state in zip(basis, coordinates):
+        for q in eligible:
+            projected = trace_probability(state, q, operators, termination)
+            if projected is None or not np.isclose(projected, probability(h, q), atol=1e-8, rtol=0):
+                return refuted_fit("inconsistent_controlled_operator", h, q, projected)
+    projected = trace_probability(initial, query, operators, termination)
+    if projected is None or not np.isclose(projected, response, atol=1e-8, rtol=0):
+        return refuted_fit("inconsistent_controlled_response", prefix, query, projected)
+    if not validation:
+        return required_protocols("missing_later_same_protocol", [query])
     losses = []
     for later in validation:
         actual = tuple((r["input"], r["output"]) for r in later["applied"])
@@ -300,11 +309,11 @@ def prospective_history(episodes, records, fit_history_operators):
                 check = identify_query(prefix, query, training, opportunities, columns, fit_history_operators)
             results.append({"prefix": prefix, "steps": [list(pair) for pair in query],
                             "later_tickets": [r["ticket"] for r in opportunities], "blocked_later_tickets": blocked, **check})
-        blocks.append({"scope": scope, "origin": records[0]["origin"], "absent_cell": "unmeasured",
+        blocks.append({"scope": scope, "origin": ordered[0]["origin"], "absent_cell": "unmeasured",
                        "tests": [[list(pair) for pair in q] for q in columns], "matrix": cells,
                        "training_tickets": [r["ticket"] for r in train], "validation_tickets": [r["ticket"] for r in later],
                        "opportunities": [{"ticket": r["ticket"], "status": r["status"], "reason": r["reason"],
                                           "completed_prefix": [step["event"] for step in r["applied"]]} for r in ordered],
                        "queries": results})
     return {"method": "prospective-empirical-hankel-svd", "scope": "preregistered_action_prefixes",
-            "overlapping_tickets": sorted(overlapping), "required_cell_version": 3, "blocks": blocks}
+            "overlapping_tickets": sorted(overlapping), "required_cell_version": 4, "blocks": blocks}

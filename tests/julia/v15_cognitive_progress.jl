@@ -299,6 +299,32 @@ end
             counterexample["events"]=["later-1"]
             @test_throws ErrorException T.controlled_history_requirements(need_spectral,[protocol("train"),later])
         end
+        @testset "A closed operator discrepancy reopens only its confirmed measurement" begin
+            actual=[[steps[1][1],"unmodeled"],steps[2]]
+            rows=[Dict("event"=>"measurement-"*string(i),"input"=>pair[1],"output"=>pair[2],"applied"=>true)
+                  for (i,pair) in enumerate(actual)]
+            measured=merge(protocol("train"),Dict("receipts"=>rows))
+            cell=[actual[1]]
+            discrepancy=Dict("ticket"=>"train","prefix"=>anchor,"steps"=>cell,"events"=>["measurement-1"],
+                "measured"=>0.5,"projected"=>0.25)
+            failed=Dict("status"=>"unknown","reason"=>"inconsistent_controlled_operator","prefix"=>anchor,
+                "steps"=>steps,"fit_discrepancy"=>discrepancy,"required_cells"=>[Dict("prefix"=>anchor,"steps"=>cell)])
+            need_block=merge(block,Dict("queries"=>[failed]))
+            need_spectral=merge(spectral,Dict("prospective_identification"=>merge(spec,Dict("blocks"=>[need_block]))))
+            need_record=merge(record,(;spectral=need_spectral,prospective_tests=[measured,protocol("test")]))
+            learner=T.ResponseLearning()
+            learner.level=0
+            learner.spectral_ref=T.save_circuit_blob(store,need_record)
+            learner.spectral=T.history_spectral_record(T.circuit_blob(store,learner.spectral_ref))
+            work=T.history_experiment(learner,agenda,context,0;before_ref="prefix")
+            candidate=only(work.next_tests)
+            @test candidate.source=="measurement-1" && candidate.requirement.fit_discrepancy==discrepancy
+            @test candidate.window==1 && isempty(work.edges)
+            @test only(T.history_test_proposals(work,(;ranked=[(;action=Dict("id"=>2),reason="test",rank=1)]),
+                [1,2,3])).action==Dict("id"=>1)
+            discrepancy["events"]=["measurement-2"]
+            @test_throws ErrorException T.controlled_history_requirements(need_spectral,[measured,protocol("test")])
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

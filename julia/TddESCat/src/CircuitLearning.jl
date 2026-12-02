@@ -2296,6 +2296,7 @@ function controlled_history_requirements(spectral,protocols)
                 error("Invalid controlled response protocol")
             expansion=get(query,"basis_extension",nothing)
             counterexample=get(query,"later_counterexample",nothing)
+            discrepancy=get(query,"fit_discrepancy",nothing)
             source_record=if !isnothing(counterexample)
                 ticket=counterexample["ticket"]
                 ticket in block["validation_tickets"] && prefix==query["prefix"] &&
@@ -2308,6 +2309,19 @@ function controlled_history_requirements(spectral,protocols)
                     [[r["input"],r["output"]] for r in measured]==steps ||
                     error("Controlled response revision changed its original counterexample")
                 later
+            elseif !isnothing(discrepancy)
+                ticket=discrepancy["ticket"]
+                ticket in block["training_tickets"] && prefix==discrepancy["prefix"] && steps==discrepancy["steps"] &&
+                    query["reason"] in ("inconsistent_controlled_operator","inconsistent_controlled_response") ||
+                    error("Controlled fit revision left its measured cell")
+                training=records[ticket]
+                measured=filter(r->r["applied"],training["receipts"])
+                horizon=length(steps)
+                training["prefix"]==prefix && length(measured)>=horizon &&
+                    getindex.(measured[1:horizon],"event")==discrepancy["events"] &&
+                    getindex.(measured[1:horizon],"input")==first.(steps) ||
+                    error("Controlled fit revision changed the measured action sequence")
+                training
             elseif !isnothing(expansion)
                 ticket=expansion["ticket"]
                 ticket in block["training_tickets"] && prefix==expansion["prefix"] ||
@@ -2329,12 +2343,14 @@ function controlled_history_requirements(spectral,protocols)
             end
             applied=filter(r->r["applied"],source_record["receipts"])
             isempty(applied) && error("Controlled experiment request has no actual source receipt")
-            source=if isnothing(expansion)
-                last(applied)["event"]
-            else
+            source=if !isnothing(expansion)
                 expansion["source"] in getindex.(applied,"event")[2:end] ||
                     error("Successor basis request has no original continuation")
                 expansion["source"]
+            elseif !isnothing(discrepancy)
+                last(discrepancy["events"])
+            else
+                last(applied)["event"]
             end
             identity=response_digest([block["scope"],prefix,steps])
             identity in seen && continue
@@ -2343,6 +2359,7 @@ function controlled_history_requirements(spectral,protocols)
             prefix==query["prefix"] || (requirement=merge(requirement,(query_prefix=query["prefix"],)))
             isnothing(expansion) || (requirement=merge(requirement,(basis_extension=expansion,)))
             isnothing(counterexample) || (requirement=merge(requirement,(later_counterexample=counterexample,)))
+            isnothing(discrepancy) || (requirement=merge(requirement,(fit_discrepancy=discrepancy,)))
             push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
                 root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
         end

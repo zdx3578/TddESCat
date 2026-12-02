@@ -15,7 +15,7 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
-    checked_history_preparation, checked_later_history_counterexample,
+    checked_history_fit_discrepancy, checked_history_preparation, checked_later_history_counterexample,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -170,6 +170,41 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"omitted a measured basis or output"):
             checked_later_history_counterexample(dict(query,counterexample_fit=dict(fit,operators=[])),
                                                  block,cell,records[1:],{later:later_rows},[])
+
+    def test_controlled_fit_discrepancy_checks_original_data_and_required_horizon(self):
+        a, b = "1:-1:-1", "2:-1:-1"
+        prefix = "measured"
+        basis = [[[act,outcome]] for act in (a,b) for outcome in ("other","same")]
+        word = [[a,"same"],[a,"same"],[b,"same"]]
+        rows = [dict(event=f"result-{i}",input=action,applied=True) for i,(action,_) in enumerate(word)]
+        events = [r["event"] for r in rows]
+
+        def cell(h,steps):
+            value = {1:0.5,2:0.25}.get(len(steps),0.25 if steps==word else None) if h==prefix else None
+            return dict(probability=value,observed=[dict(ticket="measurement",events=events[:len(steps)])])
+
+        scale = math.sqrt(0.5)
+        fit = dict(basis=basis,basis_prefixes=[prefix],fit=dict(rank=1,observation_basis=[[scale,*[scale/2]*4]]),
+                   state=[2*scale],termination=[scale],operators=[dict(test=p,matrix=[[0.5]]) for (p,) in basis],
+                   shifted_cells=[dict(prefix=prefix,symbol=p,cells=[cell(prefix,[p]),
+                                  *[cell(prefix,[p,*test]) for test in basis]]) for (p,) in basis])
+        evidence = dict(prefix=prefix,steps=word,measured=0.25,projected=0.125,ticket="measurement",events=events)
+        query = dict(prefix=prefix,steps=word,reason="inconsistent_controlled_response",counterexample_fit=fit,
+                     required_cells=[dict(prefix=prefix,steps=word)],fit_discrepancy=evidence)
+        block = dict(scope="scope",tests=[*basis,word],matrix=[dict(prefix=prefix)],queries=[query],
+                     training_tickets=["measurement"],validation_tickets=[])
+        checked_history_fit_discrepancy(query,block,cell)
+        with self.assertRaisesRegex(ValueError,"measured discrepancy"):
+            checked_history_fit_discrepancy(dict(query,fit_discrepancy=dict(evidence,projected=0.25)),block,cell)
+        with self.assertRaisesRegex(ValueError,"requested cell"):
+            checked_history_fit_discrepancy(dict(query,required_cells=[dict(prefix=prefix,steps=word[:2])]),block,cell)
+        model = dict(spectral=dict(prospective_identification=dict(blocks=[block])),prospective_tests=[
+            dict(ticket="measurement",prefix=prefix,origin="origin",steps=word,scopes={},receipts=rows)])
+        requirement = dict(scope="scope",prefix=prefix,reason=query["reason"],query=word,fit_discrepancy=evidence)
+        self.assertEqual(history_test_definition(model,0,requirement)["source"],events[-1])
+        evidence["events"]=events[:2]
+        with self.assertRaisesRegex(ValueError,"original measured cell"):
+            history_test_definition(model,0,requirement)
 
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}

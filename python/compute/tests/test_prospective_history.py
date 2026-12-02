@@ -1,4 +1,5 @@
 import copy
+from itertools import product
 import unittest
 
 from tddesc_compute.spectral_history import spectral_history
@@ -9,28 +10,31 @@ class ProspectiveHistoryTest(unittest.TestCase):
     def setUp(self):
         self.episodes = [{"origin": "root", "steps": [{"input": "1:-1:-1", "output": "same", "event": "pilot"}]}]
 
-    def opportunity(self, status="completed", output="same", action="1:-1:-1", next_action=None):
+    def opportunity(self, status="completed", output="same", action="1:-1:-1", next_action=None,
+                    *, actions=None, outcomes=None, origin="root", pilot="pilot"):
         n = len(self.episodes)
         start = f"start-{n}"
+        actions = actions or [action,next_action or action]
         record = {"format": "frozen-history-protocol/v1", "model_ref": "f" * 64, "column": 0,
-                  "source": "pilot", "origin": "root", "context": "root", "start": start, "level": 0, "history": [],
-                  "prefix": digest(["controlled-history-prefix", "root"]), "scopes": {},
+                  "source": pilot, "origin": origin, "context": origin, "start": start, "level": 0, "history": [],
+                  "prefix": digest(["controlled-history-prefix", origin]), "scopes": {},
                   "projection": "all_declared_action_prefixes", "question": "d" * 64,
-                  "steps": [[action, "same"], [next_action or action, "same"]], "prediction": "a" * 64, "status": status,
+                  "steps": [[a,"same"] for a in actions], "prediction": "a" * 64, "status": status,
                   "reason": {"deviated": "not_selected", "terminated": "game_over"}.get(status), "receipts": []}
         record["ticket"] = digest({"model_ref": record["model_ref"], "column": 0, "before_ref": start})
-        count = 1 if status in {"terminated", "continuation"} else 2
+        count = 1 if status in {"terminated", "continuation"} else len(actions)
+        outcomes = outcomes or ["same", *[output]*(len(actions)-1)]
         steps = []
         for j in range(count):
             event = f"event-{n}-{j}"
-            actual = {"input": record["steps"][j][0], "output": output if j else "same", "event": event}
+            actual = {"input": actions[j], "output": outcomes[j], "event": event}
             selected = status != "deviated" or not j
             record["receipts"].append({**actual, "command": f"command-{n}-{j}", "before": start,
                                        "boundary": "game_over" if status == "terminated" else None,
                                        "selected": selected, "applied": selected, "prediction": record["prediction"]})
             steps.append(actual)
             start = event
-        self.episodes.append({"origin": "root", "steps": steps})
+        self.episodes.append({"origin": origin, "steps": steps})
         return record
 
     def block(self, records):
@@ -191,6 +195,44 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertEqual(query["required_cells"],[dict(prefix=later["prefix"],steps=actual)])
         self.assertIn("operators",query["counterexample_fit"])
         self.assertNotIn("operators",query)
+
+    def test_closed_fits_request_the_measured_cell_they_fail_to_reproduce(self):
+        a, b = "1:-1:-1", "2:-1:-1"
+        even = [(0,0,0),(0,1,1),(1,0,1),(1,1,0)]
+        pairs = list(product((0,1),repeat=2))
+        fixtures = [
+            ("inconsistent_controlled_operator", (a,b), 0.5,0.25,
+             [((a,a,b),(x,y,y)) for x,y in pairs]+[((b,a,b),(x,y,y)) for x,y in pairs]+
+             [((a,b),(x,x)) for x in (0,1)]),
+            ("inconsistent_controlled_response", (a,a,b), 0.25,0.125,
+             [((a,a,b),output) for output in even]+[(word,pair) for word in ((a,b),(b,a),(b,b)) for pair in pairs]),
+        ]
+        values = ("same","different")
+        for reason, word, measured, projected, training in fixtures:
+            with self.subTest(reason=reason):
+                records = [self.opportunity(actions=actions,outcomes=[values[x] for x in output])
+                           for actions,output in training]
+                records.extend(self.opportunity(actions=word) for _ in range((len(training)+3)//4))
+                block, _ = self.block(records)
+                steps = [[action,"same"] for action in word]
+                query = next(q for q in block["queries"] if q["steps"]==steps)
+                self.assertEqual(query["reason"],reason)
+                discrepancy = query["fit_discrepancy"]
+                self.assertEqual(discrepancy["measured"],measured)
+                self.assertAlmostEqual(discrepancy["projected"],projected)
+                target = [[action,"different"] for action in word] if reason=="inconsistent_controlled_operator" else steps
+                self.assertEqual(discrepancy["steps"],target)
+                self.assertEqual(query["required_cells"],[dict(prefix=query["prefix"],steps=target)])
+                self.assertIn(discrepancy["ticket"],block["training_tickets"])
+                self.assertNotIn("operators",query)
+
+    def test_each_controlled_block_keeps_its_own_origin(self):
+        self.episodes.append({"origin":"other","steps":[dict(input="1:-1:-1",output="same",event="other-pilot")]})
+        records = [self.opportunity(),self.opportunity(origin="other",pilot="other-pilot")]
+        result = spectral_history(self.episodes,prospective_tests=records)["prospective_identification"]
+        self.assertEqual({b["origin"] for b in result["blocks"]},{"root","other"})
+        for block in result["blocks"]:
+            self.assertEqual(block["matrix"][0]["prefix"],digest(["controlled-history-prefix",block["origin"]]))
 
 
 if __name__ == "__main__":
