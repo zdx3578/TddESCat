@@ -2717,7 +2717,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
-        program_binding_history=(store=rec.store,cutoff=rec.next_sequence)
+        program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
+            role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
         decision = merge(decision,(;condition_view,program_binding_history))
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
@@ -2824,6 +2825,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                         isnothing(inherited) ? nothing : inherited.revision.version],
                     "purpose"=>experimental ? "test_program_interface" : "execute_program")
                 isnothing(applied) || (note["parameter_binding"]=applied)
+                command=get(next,:program_command,nothing)
+                role=get(something(command,(;)),:observation,nothing)
+                isnothing(role) || (note["command_role_read"]=role)
                 if !isnothing(inherited)
                     note["interface_read"]=(;inherited.revision.interface,inherited.revision.version,
                         inherited.domain,inherited.cell,inherited.ready,inherited.qualified,reads=inherited.revision.reads,
@@ -3108,6 +3112,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             isnothing(program.available_after) || push!(plan_reads,program.available_after)
             application = something(get(item,:program_application,nothing),(;))
             append!(plan_reads,(r.event for r in get(application,:shared_inputs,())))
+            role=get(program_note,"command_role_read",nothing)
+            isnothing(role) || append!(plan_reads,[role.before,role.event])
             numeric_program_step = get(program_note,"numeric_step",nothing)
             if !isnothing(numeric_program_step)
                 append!(plan_reads,numeric_program_step.reads)

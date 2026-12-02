@@ -1187,9 +1187,14 @@ def program_command_support(frame, action, window):
     return None
 
 
-def checked_program_binding(contract, observed, event, prior, receipt):
+def program_command_scene(raw):
     from tests.bench.v14_computation_process import frame_identity
 
+    return semantic_digest([raw["game_id"],raw["guid"],raw["levels_completed"],raw["state"],
+                            sorted(raw["available_actions"]),frame_identity(raw["frame"][-1])[1]])
+
+
+def checked_program_binding(contract, observed, event, prior, receipt):
     binding=contract["program_binding"]
     query=binding["query"]
     action=event["action"]
@@ -1203,8 +1208,7 @@ def checked_program_binding(contract, observed, event, prior, receipt):
     window=query["contract"]
     wanted=semantic_digest([binding["publication"],binding["definition"],binding["step"],query["parameter"],
                             query["scene"],window,query["point"],query["support"]])
-    scene=semantic_digest([prior["game_id"],prior["guid"],prior["levels_completed"],prior["state"],
-                           sorted(prior["available_actions"]),frame_identity(prior["frame"][-1])[1]])
+    scene=program_command_scene(prior)
     if query["scope"] != wanted or query["point"] != point or query["scene"] != scene:
         raise ValueError("Program role was not declared for this exact command and public predecessor")
     _, source_frame=receipt(source)
@@ -1225,6 +1229,63 @@ def checked_program_binding(contract, observed, event, prior, receipt):
                    or raw["bindings"] != ({} if query["parameter"] is None else {query["parameter"]: query["support"]})):
         raise ValueError("Program binding substituted a different component")
     return ("resolved","command_role_observed") if proved else ("pending","needs_observation")
+
+
+def checked_reused_program_role(public, decision, check, prediction, event, prior, receipt):
+    call=decision.get("program") or {}
+    read=call.get("command_role_read")
+    if read is None:
+        return None
+    scope=read["scope"]
+    if len(scope)!=64 or any(c not in "0123456789abcdef" for c in scope):
+        raise ValueError("Invalid program command role scope")
+    path=Path("learning/program-command-observations")/(scope+".json")
+    recorded=json.loads(read_public_file(public,path)[0])
+    earlier,_=receipt(read["event"])
+    previous,before=receipt(read["before"])
+    binding=recorded["binding"]
+    role_keys=("definition","step","parameter","scene","contract","point","support")
+    recorded_scope=semantic_digest([binding["publication"],*(binding[k] for k in role_keys)])
+    requested_scope=semantic_digest([call["publication"],*(binding[k] for k in role_keys)])
+    expected_read=dict(scope=recorded_scope,requested_scope=requested_scope,event=recorded["event"],
+                       before=recorded["before"],response=recorded["response"])
+    action=event["action"]
+    if ((check.get("program") or {}).get("command_role_read")!=read or
+            read!=expected_read or recorded["scope"]!=scope or previous["sequence"]>=earlier["sequence"] or
+            earlier["sequence"]>=event["sequence"] or earlier["completion"]!="confirmed" or
+            (earlier["before_ref"],earlier["action"],earlier["sequence"],earlier["response_blob"]) !=
+                (recorded["before"],action,recorded["sequence"],recorded["response"]) or
+            recorded["action"]!=action or {read["before"],read["event"]}-set(prediction["event_reads"]) or
+            action["id"]!=6 or 6 not in prior["available_actions"] or
+            (binding["definition"],binding["step"])!=(call["definition"],call["index"]) or
+            binding["scene"]!=program_command_scene(prior) or binding["scene"]!=program_command_scene(before) or
+            binding["point"]!=[action["x"],action["y"]] or
+            program_command_support(prior["frame"][-1],action,binding["contract"])!=binding["support"]):
+        raise ValueError("Program reused a role from a different command, binding or scene")
+    name=earlier["command_ref"]+".json"
+    original=json.loads(read_public_file(public,Path("decisions")/name)[0])
+    settled=json.loads(read_public_file(public,Path("checks")/name)[0])
+    for original_question in original["question_contracts"]:
+        query=(original_question.get("program_binding") or {}).get("query") or {}
+        if query.get("scope")!=scope:
+            continue
+        result=next((r for r in settled.get("program_binding_observations",())
+                     if r["question"]==original_question["question"]),None)
+        if result is not None and checked_program_binding(original_question,result,earlier,before,receipt)==(
+                "resolved","command_role_observed"):
+            return read["event"]
+    old=original.get("policy") or {}
+    query=old.get("command_role_query") or {}
+    measured=settled.get("policy") or {}
+    if old.get("operation")=="observe_program_binding" and query.get("scope")==scope and measured.get("command_role_receipt"):
+        goal=old["goal"]["definition"]
+        original_query=dict(source="public_goal",reason=old["operation"],subject=[goal],question=goal,
+            program_binding=dict(publication=old["publication"],definition=old["program"],step=old["step"],
+                                 query=query,reads=old["event_reads"]))
+        observed=dict(question=goal,receipt=measured["command_role_receipt"],result=measured["public_goal_feedback"])
+        if checked_program_binding(original_query,observed,earlier,before,receipt)==("resolved","command_role_observed"):
+            return read["event"]
+    raise ValueError("Program role is missing its original confirmed observation")
 
 
 def checked_program_numeric(contract, decision, check, prediction, event, prior, response, receipt):
@@ -2228,6 +2289,7 @@ def audit_game(public, game):
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
+            program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                                                  question_effects=question_effects)
@@ -2277,6 +2339,7 @@ def audit_game(public, game):
                 "prefix_frame":prior["frame"][-1] if facts and (check.get("revisions") or endpoint_changes) else [],
                 "selected_support":support,"co_visible_earlier_supports":co_visible,
                 "command":command,"before_history_event": event["before_ref"], "confirmation_comparability": check.get("repeat_confirmation"),
+                "program_command_role_source":program_role_source,
                 "effect_families": dict(Counter(str(ef.get("family",ef.get("kind","unresolved"))) for ef in effects)),
                 "remaining_questions": arbitration.get("ready"),"blocked_questions": arbitration.get("blocked"),
                 "served_questions":arbitration.get("served"),"selected_question":(arbitration.get("choice") or {}).get("question"), "event": ref, "before": event["before_ref"], "action": action, "available": prior["available_actions"],

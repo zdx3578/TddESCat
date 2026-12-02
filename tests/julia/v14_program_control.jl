@@ -1,6 +1,18 @@
 using Test, TddESCat
 const V14Control = TddESCat
 
+@testset "An observed program command is reusable across equivalent publications" begin
+    T=V14Control
+    old=(;publication="first",definition="program",step=1,parameter="1",scene="public",
+        contract=(;denominator=2,offset=(1,1)),point=(4,5),support="observed")
+    latest=merge(old,(;publication="second"))
+    @test T.program_role_scope(old)!=T.program_role_scope(latest)
+    @test T.program_role_identity(old)==T.program_role_identity(latest)
+    @test all(T.program_role_identity(merge(latest,change))!=T.program_role_identity(old)
+        for change in ((;point=(4,6)),(;step=2),(;scene="different"),(;parameter="2"),(;definition="different")))
+    @test isnothing(T.program_role_observation(nothing,latest))
+end
+
 @testset "Program inputs retain the exact confirmed scalar output they read" begin
     T=V14Control
     port=(;family=:measurement,instance="meter",basis=49)

@@ -620,6 +620,15 @@ program_command_scene(obs::PublicObservation) = semantic_hash([obs.game_id,obs.g
 program_role_scope(binding) = semantic_hash([response_field(binding,k) for k in
     (:publication,:definition,:step,:parameter,:scene,:contract,:point,:support)])
 
+function program_bound_role(cursor,hit,scene)
+    return (;publication=cursor.program.publication,definition=cursor.program.definition,
+        step=cursor.next_step,hit.parameter,scene,hit.contract,
+        point=(hit.action["x"],hit.action["y"]),support=semantic_hash(hit.support))
+end
+
+program_role_identity(binding) = semantic_hash([response_field(binding,k) for k in
+    (:definition,:step,:parameter,:scene,:contract,:point,:support)])
+
 function program_role_receipt_path(store,scope)
     occursin(r"^[0-9a-f]{64}\z",scope) || error("Invalid program role scope")
     return store_path(store,"learning","program-command-observations",scope * ".json")
@@ -669,6 +678,65 @@ function program_command_role(query,before,action)
     identity = semantic_hash(shape)
     return identity==response_field(query,:support) && point==program_click_point(response_field(query,:contract),shape) ?
         identity : nothing
+end
+
+function program_role_index(store,cutoff)
+    path=store_path(store,"learning","program-command-observations")
+    index=Dict{String,Vector{String}}()
+    isdir(path) || return index
+    for file in readdir(path;join=true)
+        endswith(file,".json") || continue
+        receipt=read_json(file)
+        binding=get(receipt,"binding",nothing)
+        isnothing(binding) && continue
+        receipt["sequence"]<cutoff && receipt["scope"]==program_role_scope(binding) || continue
+        push!(get!(Vector{String},index,program_role_identity(binding)),receipt["scope"])
+    end
+    return index
+end
+
+function program_role_observation(history,binding)
+    isnothing(history) && return nothing
+    scope=program_role_scope(binding)
+    function read_scope(key)
+        read_receipt()=program_role_receipt(history.store,key;cutoff=history.cutoff)
+        return hasproperty(history,:memo) ? get!(read_receipt,history.memo,key) : read_receipt()
+    end
+    exact=read_scope(scope)
+    !isnothing(exact) && return exact
+    index=if hasproperty(history,:role_index)
+        if isnothing(history.role_index[])
+            history.role_index[]=program_role_index(history.store,history.cutoff)
+        end
+        history.role_index[]
+    else
+        program_role_index(history.store,history.cutoff)
+    end
+    for equivalent in get(index,program_role_identity(binding),())
+        proof=read_scope(equivalent)
+        isnothing(proof) || return proof
+    end
+    return nothing
+end
+
+function qualified_program_commands(cursor,decision)
+    step=cursor.program.steps[cursor.next_step]
+    hits=program_click_bindings(step,get(decision,:groups,());cursor)
+    length(hits)>1 || return hits
+    history=get(decision,:program_binding_history,nothing)
+    obs=get(decision,:public_observation,nothing)
+    (isnothing(history) || !(obs isa PublicObservation)) && return NamedTuple[]
+    scene=program_command_scene(obs)
+    result=NamedTuple[]
+    for hit in hits
+        binding=program_bound_role(cursor,hit,scene)
+        proof=program_role_observation(history,binding)
+        isnothing(proof) && continue
+        observation=(;scope=proof["scope"],requested_scope=program_role_scope(binding),
+            event=proof["event"],before=proof["before"],response=proof["response"])
+        push!(result,merge(hit,(;observation)))
+    end
+    return result
 end
 
 function program_command_observation(query,before,observed)
@@ -1085,7 +1153,7 @@ function current_program_step(cursor, decision;inspect_interface=false)
     cursor.next_step <= length(cursor.program.steps) || return nothing
     step = cursor.program.steps[cursor.next_step]
     action = step["action"]["id"]
-    hits = action == 6 ? program_click_bindings(step,get(decision,:groups,());cursor) : ()
+    hits = action == 6 ? qualified_program_commands(cursor,decision) : ()
     action == 6 && length(hits) != 1 && return nothing
     selected = nothing
     for item in decision.ranked
@@ -1118,7 +1186,7 @@ function program_interface_probe(cursor,decision,knowledge)
     isempty(cursor.program.shared[cursor.next_step-1]) && return nothing
     published = Dict(m.rule.id=>m for m in knowledge.active if program_accepts_action(cursor,m.rule.action_id))
     click = step["action"]["id"] == 6
-    hits = click ? program_click_bindings(step,get(decision,:groups,());cursor) : ()
+    hits = click ? qualified_program_commands(cursor,decision) : ()
     click && length(hits) != 1 && return nothing
     selected = nothing
     identity = nothing
@@ -1278,12 +1346,11 @@ function program_binding_offers(cursor,decision)
         selection = point in observed
         hit = get(command_roles,point,nothing)
         if !isnothing(hit)
-            support=semantic_hash(hit.support)
-            binding=(;publication=cursor.program.publication,definition=cursor.program.definition,
-                step=cursor.next_step,hit.parameter,scene,hit.contract,point,support)
+            binding=program_bound_role(cursor,hit,scene)
+            support=binding.support
             scope=isnothing(scene) ? nothing : program_role_scope(binding)
             if !isnothing(binding_history) && !isnothing(scope)
-                prior=program_role_receipt(binding_history.store,scope;cutoff=binding_history.cutoff)
+                prior=program_role_observation(binding_history,binding)
                 isnothing(prior) || (hit=nothing)
             end
         end
