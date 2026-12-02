@@ -216,6 +216,50 @@ end
     @test [p.steps for p in offered()]==[first_probe.steps,other_probe.steps]
 end
 
+@testset "A shared rebound question retains its confounded paired observation" begin
+    start=fill(0x00,3,4)
+    prepared=copy(start)
+    prepared[2,2]=0x03
+    late=copy(start)
+    late[3,4]=0x08
+    function entry(ref,parent,id,frame)
+        action=Dict("id"=>id)
+        event=Dict("event_id"=>ref,"before_ref"=>parent,"action"=>action,"completion"=>"confirmed")
+        observation=T.PublicObservation("rebound","session",[frame],"NOT_FINISHED",0,2,action,[1,2],false)
+        return (;event,observation)
+    end
+    entries=[entry("reset",nothing,0,start),entry("source","reset",2,start),
+        entry("writer","source",1,prepared),entry("original","writer",2,start),
+        entry("current","original",2,late),entry("measured","current",2,late)]
+    agenda=T.RelationAgenda()
+    for (before,after) in zip(entries,entries[2:end])
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
+    end
+    before,after=entries[end-1:end]
+    action=after.event["action"]
+    context=T.relation_context(before.observation)
+    uncontrolled=(;observed_before="source",prepared_before="current",available_added=Int[],available_removed=Int[],
+        pixel_spans=[(2,3,3,0,8)])
+    reads=["source","writer","original","current"]
+    obligation=(;writer=2,consumer=3,source_event="source",writer_event="writer",consumer_event="original",
+        consumer_before="writer",before="current",comparison_context=context,source_context=T.relation_context(entries[2].observation),
+        uncontrolled,reads,history_width=1,history_receipts=false,paired_scope=:confounded_rebinding,isolated=false)
+    task=(;action,intent=:test_rebound_omission,tests=NamedTuple[],reads,obligation)
+    item=(;action,reason="ordinary")
+    arb=T.task_arbitration(item,nothing,nothing,[task],nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false)
+    arb=merge(arb,(;choice=arb.baseline))
+    contracts=T.freeze_question_contracts(arb,item,"current",(),nothing)
+    response=T.rebound_response_readings(agenda,contracts,T.receipt_pattern(before,after))
+    public_result=(;event="measured",window=:final,rebound_responses=response)
+    settled=T.settle_service!(T.ServiceRound(),merge(arb,(;contracts)),after.event;observations=(;public=public_result))
+    result=only(row for row in settled.questions if row.source==:relation)
+    @test result.status==:resolved && result.reason==:rebound_windows_observed
+    @test result.observed.source.final_changes==1 && result.observed.response.final_changes==0
+    @test result.observed.scope==:confounded_rebinding && !result.observed.isolated
+    @test isempty(agenda.uses.rebound_receipts)
+end
+
 @testset "Circuit credit uses the other ready sources on the same round" begin
     act(i) = Dict("id"=>i)
     base = (;action=act(1),reason="coverage")

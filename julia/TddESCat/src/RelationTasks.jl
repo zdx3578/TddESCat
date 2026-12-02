@@ -1394,6 +1394,13 @@ function public_relation_question(proposal)
         hasproperty(something(obligation,(;)),:prefix_before) || return nothing
         return (;kind=:delayed_response,window=:ordered_receipts,obligation.prefix,obligation.prefix_before,
             input=obligation.action,followup=proposal.action)
+    elseif reason=="test_rebound_omission"
+        obligation=last(proposal.subject)
+        hasproperty(something(obligation,(;)),:consumer_event) || return nothing
+        return (;kind=:rebound_response,window=:ordered_receipts,proposal.question,obligation.source_event,
+            obligation.writer_event,obligation.consumer_event,obligation.consumer_before,obligation.before,obligation.source_context,
+            obligation.comparison_context,obligation.history_width,obligation.history_receipts,
+            obligation.uncontrolled,obligation.reads)
     elseif reason=="prepare_public_outcome"
         obligation=last(proposal.subject)
         action=get(something(obligation,(;)),:action,nothing)
@@ -1555,6 +1562,13 @@ function public_relation_answer(query,receipt,event)
             end
         end
         return (;status=:pending,reason=:followup_window_unresolved,observed)
+    elseif query.kind==:rebound_response
+        readings=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:rebound_responses,nothing)
+        observed=isnothing(readings) ? nothing : get(readings,query.question,nothing)
+        if !isnothing(observed) && !isnothing(observed.source.final_changes) && !isnothing(observed.response.final_changes)
+            return (;status=:resolved,reason=:rebound_windows_observed,observed)
+        end
+        return (;status=:pending,reason=:rebound_window_unresolved,observed)
     end
     if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
         return (;status=:pending,reason=:needs_public_receipt,observed=nothing)

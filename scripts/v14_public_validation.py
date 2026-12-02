@@ -2066,22 +2066,40 @@ def checked_endpoint_readings(contract,prediction,event,prior,response,receipt):
     return rows
 
 
-def receipt_window_counts(event,prior,response):
+def screen_edits(before,after):
+    edits=bytearray()
+    for x in range(len(after[0])):
+        for y in range(len(after)):
+            old,new=before[y][x],after[y][x]
+            if old!=new:
+                edits.extend((x,y,old,new))
+    return edits
+
+
+def receipt_window_counts(event,prior,response,*,include_edits=False):
     boundary=receipt_boundary(event,prior,response)
     initial=prior["frame"][-1]
 
     def changes(before,after):
-        if (len(before),len(before[0]))!=(len(after),len(after[0])):
-            return None
         return sum(a!=b for row_a,row_b in zip(before,after) for a,b in zip(row_a,row_b))
 
     frames=[initial,*response["frame"]]
-    counts=[changes(a,b) if phase or boundary=="continuous" else None
-            for phase,(a,b) in enumerate(zip(frames,frames[1:]))]
+    counts,edit_digests=[],[]
+    for phase,(a,b) in enumerate(zip(frames,frames[1:])):
+        aligned=(phase or boundary=="continuous") and (len(a),len(a[0]))==(len(b),len(b[0]))
+        if include_edits:
+            edits=screen_edits(a,b) if aligned else None
+            counts.append(len(edits)//4 if edits is not None else None)
+            edit_digests.append(hashlib.sha256(edits).hexdigest() if edits is not None else None)
+        else:
+            counts.append(changes(a,b) if aligned else None)
     final=changes(initial,frames[-1]) if all(v is not None for v in counts) else None
     same_context=all(prior[k]==response[k] for k in ("levels_completed","state","available_actions"))
-    return dict(event=event["event_id"],before=event["before_ref"],boundary=boundary,changes=counts,
+    result=dict(event=event["event_id"],before=event["before_ref"],boundary=boundary,changes=counts,
                 final_changes=final,same_context=same_context)
+    if include_edits:
+        result["edit_digests"]=edit_digests
+    return result
 
 
 def checked_followup_response(contract,row,event,prior,response,receipt,prediction):
@@ -2107,6 +2125,79 @@ def checked_followup_response(contract,row,event,prior,response,receipt,predicti
     if initial["same_context"] and all(n==0 for n in initial["changes"]) and followup["final_changes"] is not None:
         return "resolved","ordered_followup_observed"
     return "pending","followup_window_unresolved"
+
+
+def rebound_history(receipt,ref,width,include_receipts):
+    from tests.bench.v14_computation_process import action_key
+
+    history=[]
+    for _ in range(width):
+        event,raw=receipt(ref)
+        ref=event["before_ref"]
+        if ref is None or raw["state"]!="NOT_FINISHED" or not event["action"]["id"]:
+            raise ValueError("Rebound question lost its continuous original history")
+        if not transition_condition_continuous(event,receipt(ref)[1],raw):
+            raise ValueError("Rebound question crosses a different scene boundary")
+        action=action_key(event["action"])
+        history.append((action,response_context(raw),raw["frame"][:-1]) if include_receipts else action)
+    return history
+
+
+def checked_rebound_response(contract,row,event,prior,response,receipt,prediction):
+    q=contract["public_query"]
+    trial=contract["subject"][4]
+    fields=("source_event","writer_event","consumer_event","consumer_before","before","source_context",
+            "comparison_context","history_width","history_receipts","uncontrolled","reads")
+    source,source_raw=receipt(q["source_event"])
+    writer,writer_raw=receipt(q["writer_event"])
+    earlier,consumer_input=receipt(q["consumer_before"])
+    consumer,consumer_reply=receipt(q["consumer_event"])
+    controls=q["uncontrolled"]
+    if (contract["source"]!="relation" or contract["reason"]!="test_rebound_omission" or q!=row.get("public_query") or
+            q["window"]!="ordered_receipts" or q["question"]!=contract["question"] or
+            any(q[k]!=trial[k] for k in fields) or trial["paired_scope"]!="confounded_rebinding" or trial["isolated"] is not False or
+            prediction["predicted_values"].get("question-"+contract["question"])!=contract):
+        raise ValueError("Rebound question changed its original confounded comparison")
+    if (q["before"]!=event["before_ref"] or writer["before_ref"]!=q["source_event"] or consumer["before_ref"]!=q["consumer_before"] or
+            not source["sequence"]<writer["sequence"]<=earlier["sequence"]<consumer["sequence"]<event["sequence"] or
+            consumer["action"]!=event["action"] or event["action"]["id"] not in prior["available_actions"] or
+            event["action"]["id"] not in consumer_input["available_actions"] or
+            not transition_condition_continuous(writer,source_raw,writer_raw) or
+            not {q[k] for k in ("source_event","writer_event","consumer_event","consumer_before","before")}<=set(q["reads"]) or
+            not set(q["reads"])<=set(prediction["event_reads"]) or any(receipt(r)[0]["sequence"]>=event["sequence"] for r in q["reads"])):
+        raise ValueError("Rebound question changed its original paired command or historical evidence")
+    first,live=(raw["frame"][-1] for raw in (source_raw,prior))
+    if ((len(first),len(first[0]))!=(len(live),len(live[0])) or
+            any(source_raw[k]!=prior[k] for k in ("guid","game_id","levels_completed")) or
+            q["source_context"]!=response_context(source_raw) or q["comparison_context"]!=response_context(prior) or
+            q["source_context"]==q["comparison_context"] or q["history_width"]<1):
+        raise ValueError("Rebound comparison changed its original public extent")
+    ref=q["before"]
+    while ref!=q["source_event"]:
+        visit,packet=receipt(ref)
+        parent=visit["before_ref"]
+        if (parent is None or visit["sequence"]<=source["sequence"] or
+                not transition_condition_continuous(visit,receipt(parent)[1],packet)):
+            raise ValueError("Rebound comparison crossed its original attempt boundary")
+        ref=parent
+    original=set(source_raw["available_actions"])
+    available=set(prior["available_actions"])
+    declared={(x,y,old,new) for y,a,b,old,new in controls["pixel_spans"] for x in range(a,b+1)}
+    edits=screen_edits(first,live)
+    if (not declared or declared!=set(zip(edits[::4],edits[1::4],edits[2::4],edits[3::4])) or
+            controls["observed_before"]!=q["source_event"] or controls["prepared_before"]!=q["before"] or
+            controls["available_added"]!=sorted(available-original) or controls["available_removed"]!=sorted(original-available) or
+            rebound_history(receipt,q["source_event"],q["history_width"],q["history_receipts"])!=
+            rebound_history(receipt,q["before"],q["history_width"],q["history_receipts"])):
+        raise ValueError("Rebound question changed its uncontrolled differences or measured history")
+    source_counts=receipt_window_counts(consumer,consumer_input,consumer_reply,include_edits=True)
+    rebound_counts=receipt_window_counts(event,prior,response,include_edits=True)
+    observed=dict(source=source_counts,response=rebound_counts,uncontrolled=controls,scope="confounded_rebinding",isolated=False)
+    if row.get("observed")!=observed:
+        raise ValueError("Rebound answer differs from its two original public responses")
+    if source_counts["final_changes"] is not None and rebound_counts["final_changes"] is not None:
+        return "resolved","rebound_windows_observed"
+    return "pending","rebound_window_unresolved"
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
@@ -2220,6 +2311,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif query and query["kind"] == "delayed_response":
             if receipt is not None and prediction is not None:
                 expected=checked_followup_response(c,row,event,prior,response,receipt,prediction)
+        elif query and query["kind"] == "rebound_response":
+            if receipt is not None and prediction is not None:
+                expected=checked_rebound_response(c,row,event,prior,response,receipt,prediction)
         elif query and query["kind"] == "visited_public_binding":
             if (source != "base" or c["reason"] != "uncovered" or row.get("public_query") != query
                     or query["window"] != "final" or query["action"] != action or not legal or row.get("observed") is not True):
@@ -3343,11 +3437,7 @@ def audit_receipt_semantics(event, response, previous, source):
         expected = bytearray()
         if alignment == "aligned":
             height,width = shape
-            for x in range(width):
-                for y in range(height):
-                    old,new = prior_frame[y][x],frame[y][x]
-                    if old!=new:
-                        expected.extend((x,y,old,new))
+            expected = screen_edits(prior_frame,frame)
             changes = len(expected)//4
             coverage = dict(changed=changes,held=height*width-changes)
             counts["identity_windows"] += changes==0

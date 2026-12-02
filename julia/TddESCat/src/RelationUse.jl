@@ -420,11 +420,13 @@ function rebound_omission_experiment(agenda,obs,decision,context)
         current=relation_ref(agenda.samples[agenda.previous])
         uncontrolled=(;pixel_spans=spans,available_added=Int[],available_removed=Int[],
             observed_before=source.effects.before_id,prepared_before=current)
-        obligation=merge(trial,(;comparison_context=context,source_context=source.context,source_event=source.effects.before_id,
-            paired_scope=:confounded_rebinding,uncontrolled,source_uncontrolled=trial.uncontrolled,isolated=false,
-            before=current,history_width=scope.width,history_receipts=scope.receipts))
         indices=[sources;latest]
         reads=unique([omission_evidence_refs(agenda,trial);relation_ref.(agenda.samples[indices]);current])
+        consumer=agenda.samples[trial.consumer]
+        obligation=merge(trial,(;comparison_context=context,source_context=source.context,source_event=source.effects.before_id,
+            writer_event=relation_ref(source),consumer_event=relation_ref(consumer),consumer_before=consumer.effects.before_id,reads,
+            paired_scope=:confounded_rebinding,uncontrolled,source_uncontrolled=trial.uncontrolled,isolated=false,
+            before=current,history_width=scope.width,history_receipts=scope.receipts))
         order=omission_order(record.action,obligation)
         if isnothing(best_order) || order < best_order
             best=(;action=concrete_action(record.action),intent=:test_rebound_omission,tests=NamedTuple[],reads,obligation,
@@ -433,6 +435,31 @@ function rebound_omission_experiment(agenda,obs,decision,context)
         end
     end
     return best
+end
+
+function rebound_response_readings(agenda,contracts,pattern)
+    results=Dict{String,NamedTuple}()
+    isnothing(pattern) && return results
+    for c in contracts
+        query=get(c,:public_query,nothing)
+        (!isnothing(query) && query.kind==:rebound_response) || continue
+        trial=c.subject[5]
+        writer,consumer=agenda.samples[trial.writer],agenda.samples[trial.consumer]
+        current=last(agenda.samples)
+        writer.effects.before_id==query.source_event && relation_ref(writer)==query.writer_event &&
+            trial.writer<trial.consumer<length(agenda.samples) && relation_ref(consumer)==query.consumer_event &&
+            consumer.effects.before_id==query.consumer_before &&
+            consumer.effects.action==current.effects.action==c.action &&
+            current.context==query.comparison_context && current.effects.before_id==query.before &&
+            pattern.event==relation_ref(current) && pattern.before==query.before ||
+            error("Rebound observation changed its original paired receipt or binding")
+        original=consumer.effects.pattern
+        isnothing(original) && continue
+        source=receipt_window_counts(original;include_edits=true)
+        response=receipt_window_counts(pattern;include_edits=true)
+        results[c.question]=(;source,response,query.uncontrolled,scope=:confounded_rebinding,isolated=false)
+    end
+    return results
 end
 
 function omitted_preparation_experiment(agenda,obs,decision,context)

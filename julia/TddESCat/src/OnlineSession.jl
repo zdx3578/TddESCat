@@ -2260,6 +2260,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             initial=receipt_window_counts(before_regions.pattern),followup=receipt_window_counts(after_regions.pattern))
         public_results=merge(public_results,(;delayed_response))
     end
+    rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern)
+    isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
@@ -3416,6 +3418,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 if !isnothing(public_query) && public_query.kind==:delayed_response
                     public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
                     union!(prediction.payload["event_reads"],[public_query.prefix_before,public_query.prefix])
+                elseif !isnothing(public_query) && public_query.kind==:rebound_response
+                    public_query.before==rec.before_ref || error("Rebound question changed its original binding")
+                    union!(prediction.payload["event_reads"],public_query.reads)
                 end
                 if hasproperty(c,:observation) && hasproperty(c.observation,:readings)
                     union!(prediction.payload["event_reads"],c.observation.reads)
