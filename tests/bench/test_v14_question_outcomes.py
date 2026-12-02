@@ -12,7 +12,7 @@ from scripts.v14_public_validation import (
     required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
-from tests.bench.v14_computation_process import checked_circuit_weight_read
+from tests.bench.v14_computation_process import checked_circuit_weight_read, checked_output_revision, digest
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
@@ -38,6 +38,66 @@ class QuestionEvidenceTest(unittest.TestCase):
             checked_circuit_weight_read(prediction,feedback,None)
         feedback["mass_status"]="unresolved"
         self.assertIsNone(checked_circuit_weight_read(prediction,feedback,None))
+
+    def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
+        event = dict(self.event,command_ref="c000000002",sequence=2)
+        ledger = {"previous":({"sequence":1},self.prior),"observed":(event,self.prior)}
+        action = dict(id="public-action",kind="action",phase="before",domain=[5])
+        count = dict(id="count",kind="effect",phase="receipt",domain=["i0;","i1;"])
+        response = dict(id="public-action-response",kind="response",phase="receipt",domain=[0,1,2,3])
+        targets = [count,response]
+        category = [dict(kind="category",variable=i) for i in range(3)]
+
+        def indicator(variable, value):
+            return dict(kind="indicator",variable=variable,value=value)
+
+        def product(*children):
+            return dict(kind="product",children=list(children))
+
+        original = dict(kind="sum",children=[product(category[0],indicator(1,0),indicator(2,2)),
+                                            product(category[0],indicator(1,1),indicator(2,0))])
+        member_id = digest(original)
+        basis = dict(job=dict(snapshot="previous",construction_events=["previous"],schema=[action,*targets],
+                              targets=[2,3],structures=[dict(identity=member_id,tree=original)]))
+        frozen = dict(before_ref="previous",command=event["command_ref"],action=event["action"],provenance="live_decision",
+                      model_ref="basis",scope="scope",stratum="stratum",conditions=[0],targets=targets,
+                      members=[dict(id=member_id,weight=1.,weight_status="supported",forecast=dict(
+                          status="supported",structural_support=[i in (2,4) for i in range(8)]))])
+        frozen["digest"] = digest(frozen)
+        feedback = dict(event="observed",prediction=frozen["digest"],model_ref="basis",mass_status="structural_zero",
+                        qualification="frozen_forecast_on_confirmed_intervention",structure_growth=True,actual=["i0;",0])
+        rejected = dict(layer="common_refinement",positions=[1,2])
+        obligation = dict(event="observed",source="feedback",scope="scope",stratum="stratum",
+                          action=event["action"],targets=targets,conflict_projection=targets,rejected=rejected,
+                          reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate")
+        other = dict(count,id="also")
+        schema = [action,other,*targets]
+        full = [dict(kind="category",variable=i) for i in range(4)]
+        whole = dict(kind="sum",children=[product(*full),
+            product(*full[:2],indicator(2,0),dict(kind="sum",children=[indicator(3,0),indicator(3,1)]))])
+        revision = dict(event="observed",source="feedback",forecast=frozen["digest"],model_ref="basis",
+                        scope="scope",stratum="stratum",action=event["action"],positions=[1,2],rejected=rejected,
+                        targets=targets,obligation=digest(obligation),member=digest(whole),
+                        request=digest(dict(source="feedback",schema=digest(schema))),
+                        cells=[dict(index=3,values=[0]),dict(index=4,values=[0,1])])
+        job = dict(construction_events=["observed"],schema=schema,schema_digest=digest(schema),targets=[3,4],
+                   samples=[dict(event="observed",values=[0,0,0,0])],output_revision=revision,
+                   structures=[dict(tree=whole,identity=digest(whole))])
+        blobs = {"feedback":feedback,"basis":basis}
+        def values(_):
+            return dict(circuit_prediction=frozen),dict(circuit_prediction_feedback=feedback),{},{"count":"i0;"}
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            directory = public/"learning/circuit-obligations"
+            directory.mkdir(parents=True)
+            (directory/"observed.json").write_text(json.dumps(obligation))
+            self.assertEqual(checked_output_revision(public,ledger,blobs.__getitem__,job,values),
+                             dict(event="observed",member=digest(whole),positions=[1,2],layer="common_refinement"))
+            with self.assertRaisesRegex(ValueError,"entire rejected output relation"):
+                checked_output_revision(public,ledger,blobs.__getitem__,dict(job,targets=[4]),values)
+            basis["job"]["structures"][0]["tree"] = product(*category)
+            with self.assertRaisesRegex(ValueError,"frozen structural support"):
+                checked_output_revision(public,ledger,blobs.__getitem__,job,values)
 
     def test_negative_total_forecast_is_scored_for_discrimination(self):
         queries, results = [], []

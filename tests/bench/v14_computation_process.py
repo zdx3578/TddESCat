@@ -184,7 +184,123 @@ def posterior_identity(job, artifact, post):
     return target
 
 
-def training(public, ledger, report, values):
+def checked_output_revision(public, ledger, blob, job, values):
+    revision = job.get("output_revision")
+    if revision is None:
+        return None
+    eid = revision["event"]
+    event, _ = ledger[eid]
+    decision, check, _, post = values(eid)
+    frozen = decision["circuit_prediction"]
+    feedback = blob(revision["source"])
+    basis = blob(frozen["model_ref"])
+    source = basis["job"]
+    claimed = load(public/"learning/circuit-obligations"/(eid+".json"))
+    insist(eid in job["construction_events"] and eid not in source["construction_events"]
+           and ledger[source["snapshot"]][0]["sequence"] < event["sequence"]
+           and frozen["digest"]==digest({k:v for k,v in frozen.items() if k!="digest"})
+           and (frozen["before_ref"],frozen["command"],frozen["action"])==
+               (event["before_ref"],event["command_ref"],event["action"])
+           and (revision["forecast"],revision["model_ref"],revision["scope"],revision["stratum"],revision["action"])==
+               (frozen["digest"],frozen["model_ref"],frozen["scope"],frozen["stratum"],event["action"])
+           and frozen["provenance"]=="live_decision" and feedback==check["circuit_prediction_feedback"]
+           and (feedback["event"],feedback["prediction"],feedback["model_ref"],feedback["mass_status"])==
+               (eid,frozen["digest"],frozen["model_ref"],"structural_zero")
+           and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" and feedback["structure_growth"],
+           "Directed construction detached its original confirmed forecast")
+    targets = frozen["targets"]
+    actual = [raw_class(ledger,eid) if t["kind"]=="response" else post.get(t["id"]) for t in targets]
+    coordinates = [i for i, value in enumerate(actual) if value is not None]
+    insist(actual == feedback["actual"] and coordinates
+           and all(actual[i] in targets[i]["domain"] for i in coordinates)
+           and targets == [source["schema"][i-1] for i in source["targets"]],
+           "Directed construction changed the observed relation or source carrier")
+    sizes = [len(t["domain"]) for t in targets]
+    domain = list(itertools.product(*(range(size) for size in sizes)))
+    trees = {s["identity"]:s["tree"] for s in source["structures"]}
+    members = [m for m in frozen["members"] if m["weight_status"] != "excluded"]
+    insist(members and all(m["weight_status"]=="supported" and isinstance(m["weight"], (int,float))
+                          and m["weight"]>=0 for m in members) and close(sum(m["weight"] for m in members),1.),
+           "Directed construction replaced an unknown model weight with zero")
+    supported = set()
+    for m in members:
+        if m["weight"] == 0:
+            continue
+        tree = trees[m["id"]]
+        assignment = frozen["conditions"] + [None]*(len(source["schema"])-len(frozen["conditions"]))
+        support = []
+        for row in domain:
+            for i, value in zip(source["targets"], row, strict=True):
+                assignment[i-1] = value
+            support.append(admitted(tree, assignment))
+        insist(m["forecast"]["status"]=="supported" and any(support) and support==m["forecast"]["structural_support"],
+               "Directed output conflict does not follow the frozen structural support")
+        supported.update(tuple(t["domain"][x] for t,x in zip(targets,row,strict=True))
+                         for row, ok in zip(domain,support,strict=True) if ok)
+
+    def allows(row, coordinates):
+        return all(row[i]==actual[i] for i in coordinates)
+
+    insist(supported and not any(allows(row,coordinates) for row in supported),
+           "Directed construction treated an allowed or unavailable response as an exact conflict")
+    position = next((i for i in coordinates if (targets[i]["kind"],targets[i]["id"],targets[i]["domain"])
+                     ==("response","public-action-response",[0,1,2,3])),None)
+    fibre, layer = None, None
+    if position is not None:
+        fibre = [0,1] if actual[position] in (0,1) else [2,3]
+        other = [i for i in coordinates if i!=position]
+        public_rows = {row for row in supported if row[position] in fibre}
+        effect_rows = {row for row in supported if allows(row,other)}
+        if not public_rows:
+            layer, selected = "public_outcome", [position]
+        elif not effect_rows:
+            layer, selected = "effect_outputs", other
+        elif not public_rows & effect_rows:
+            layer, selected = "common_refinement", sorted([position, *other])
+    if layer is None:
+        selected = []
+        for i in sorted(coordinates,key=lambda i:(targets[i]["kind"]!="response",i)):
+            selected.append(i)
+            if not any(allows(row,selected) for row in supported):
+                break
+    projection = [targets[i] for i in selected]
+    positions = [i+1 for i in selected]
+    rejected = dict(layer=layer,positions=positions) if layer else None
+    insist(claimed==dict(event=eid,source=revision["source"],scope=frozen["scope"],stratum=frozen["stratum"],
+                         action=event["action"],targets=targets,conflict_projection=projection,rejected=rejected,
+                         reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate")
+           and revision["obligation"]==digest(claimed) and revision["positions"]==positions
+           and revision["rejected"]==rejected and revision["targets"]==projection
+           and revision["request"]==digest(dict(source=revision["source"],schema=job["schema_digest"])),
+           "Directed circuit chose a different output than the original scoped counterexample")
+    sample = next(row["values"] for row in job["samples"] if row["event"]==eid)
+    cells = []
+    for i in selected:
+        t = targets[i]
+        (j,) = (j for j,v in enumerate(job["schema"]) if
+                all(v[k]==t[k] for k in ("id","kind","phase")))
+        d = job["schema"][j]["domain"]
+        values_here = fibre if i==position and layer in ("public_outcome","common_refinement") else [actual[i]]
+        insist(sample[j]==d.index(actual[i]),"Directed circuit did not train on the original response")
+        cells.append(dict(index=j+1,values=[d.index(value) for value in values_here]))
+    full = [dict(kind="category",variable=i) for i in range(len(job["schema"]))]
+    focused = full.copy()
+
+    def combine(kind, children):
+        return children[0] if len(children)==1 else dict(kind=kind,children=children)
+
+    for cell in cells:
+        j = cell["index"]-1
+        focused[j] = combine("sum",[dict(kind="indicator",variable=j,value=k) for k in cell["values"]])
+    expected = dict(kind="sum",children=[combine("product",full),combine("product",focused)])
+    insist(revision["cells"]==cells and job["targets"]==sorted({len(full),*(c["index"] for c in cells)})
+           and revision["member"]==digest(expected) and any(s["identity"]==revision["member"] and s["tree"]==expected
+                                                          for s in job["structures"]),
+           "Directed circuit did not evaluate the entire rejected output relation")
+    return dict(event=eid,member=revision["member"],positions=positions,layer=layer)
+
+
+def training(public, ledger, blob, report, values):
     job = report["job"]
     ids = [r["event"] for r in job["samples"]]
     unknowns, multiple = set(), False
@@ -223,6 +339,7 @@ def training(public, ledger, report, values):
                             "last_action": prev["id"], "predicate": pre.get(vid), "effect": post.get(vid)}[k]
             idx = v["domain"].index(observed) if observed in v["domain"] else None
             insist(idx == stored, f"Frozen {k} cell differs at {eid}")
+    revision=checked_output_revision(public,ledger,blob,job,values)
     synergy=[]
     for s in job["structures"]:
         if s["source"] not in ("observed-cell-specialization","joint-conditional-residual","shared-response-factors"):
@@ -256,7 +373,7 @@ def training(public, ledger, report, values):
             "unknown_encoders": sorted(unknowns), "multiframe_or_declarations": multiple,
             "families": sorted({s["source"] for s in job["structures"]}), "level": job["level"],
             "member_families":{s["identity"]:s["source"] for s in job["structures"]},
-            "variables":[v["kind"] for v in job["schema"]]}
+            "variables":[v["kind"] for v in job["schema"]], "output_revision":revision}
 
 
 def log_sum(values):
@@ -823,7 +940,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     report = blob(p["model_ref"])
     job = report["job"]
     if report["id"] not in cache:
-        cache[report["id"]] = training(public,ledger,report,values)
+        cache[report["id"]] = training(public,ledger,blob,report,values)
     sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"])
     insist(all(ledger[e][0]["sequence"] < event["sequence"] for e in sources), "Future leakage in model or weights")
     actual = [raw_class(ledger,eid) if t["kind"] == "response" else values(eid)[3].get(t["id"]) for t in p["targets"]]

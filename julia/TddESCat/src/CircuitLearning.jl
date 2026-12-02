@@ -47,10 +47,11 @@ mutable struct ResponseLearning
     design_cache::Dict{Any,Any}
     unfinished::Vector{String}
     spectral_ref::Union{Nothing,String}
+    revision_jobs::Dict{String,String}
 end
 
 ResponseLearning() = ResponseLearning(nothing,0,Any[],nothing,HistoryLearning(),-1,(7,4),Dict(),false,
-    String[],Dict(),0,Dict(),false,NamedTuple[],big(0),nothing,nothing,nothing,nothing,nothing,nothing,NamedTuple[],Int[],nothing,nothing,Dict(),Dict(),Dict(),String[],nothing)
+    String[],Dict(),0,Dict(),false,NamedTuple[],big(0),nothing,nothing,nothing,nothing,nothing,nothing,NamedTuple[],Int[],nothing,nothing,Dict(),Dict(),Dict(),String[],nothing,Dict())
 
 function response_class(row)
     row.state == "GAME_OVER" && return 3
@@ -550,6 +551,10 @@ function defer_circuit_job!(memory,store,report,reason;expected_schema=nothing)
         memory.pending=nothing
     end
     job=report["job"]
+    revision=get(job,"output_revision",nothing)
+    if !isnothing(revision) && get(memory.revision_jobs,revision["request"],nothing)==id
+        delete!(memory.revision_jobs,revision["request"])
+    end
     current=response_digest(memory.schema)
     ref=read_json(circuit_job_path(store,id))["ref"]
     obligation=(;job=id,reason,frozen_schema=job["schema_digest"],expected_schema,current_schema=current,
@@ -678,6 +683,115 @@ function run_circuit_job!(memory,store,worker,id)
     return
 end
 
+function response_conflict_projection(targets,mass)
+    isnothing(mass) && return (;positions=collect(eachindex(targets)),rejected=nothing)
+    field(k) = response_field(mass,k)
+    refinement=response_field(mass,:refinement)
+    zero(layer)=response_field(layer,:status)=="structural_zero"
+    if !isnothing(refinement)
+        view(k)=response_field(refinement,k)
+        public_position=response_field(view(:fiber),:position)
+        effects=view(:other_positions)
+        rejected = if zero(view(:public_event))
+            (;positions=[public_position],layer="public_outcome")
+        elseif zero(view(:effects_event))
+            (;positions=effects,layer="effect_outputs")
+        elseif zero(view(:joint_given_public))
+            (;positions=sort!([public_position;effects]),layer="common_refinement")
+        end
+        isnothing(rejected) || return (;rejected.positions,rejected)
+    end
+    layers=something(field(:layers),())
+    first_conflict=findfirst(zero,layers)
+    positions=isnothing(first_conflict) ? collect(eachindex(targets)) :
+        response_field(layers[first_conflict],:positions)
+    return (;positions,rejected=nothing)
+end
+
+function response_conflict_source(store,feedback,ref)
+    event=feedback["event"]
+    source=circuit_blob(store,ref)
+    source==feedback && source["mass_status"]=="structural_zero" &&
+        source["structure_growth"] && source["qualification"]=="frozen_forecast_on_confirmed_intervention" ||
+        error("Directed circuit construction lost its confirmed conflict")
+    receipt=read_json(store_path(store,"events",event*".json"))
+    decision=read_json(store_path(store,"decisions",source["command"]*".json"))
+    ticket=copy(decision["circuit_prediction"])
+    forecast=pop!(ticket,"digest")
+    response_digest(ticket)==forecast==source["prediction"] && ticket["provenance"]=="live_decision" &&
+        receipt["event_id"]==event && receipt["command_ref"]==ticket["command"]==source["command"] &&
+        receipt["before_ref"]==ticket["before_ref"]==source["before"] && receipt["action"]==ticket["action"] &&
+        ticket["model_ref"]==source["model_ref"] && ticket["scope"]==source["scope"] &&
+        ticket["stratum"]==source["stratum"] || error("Circuit conflict lost its pre-action model")
+    path=store_path(store,"learning","circuit-obligations",event*".json")
+    obligation=read_json(path)
+    targets=ticket["targets"]
+    projection=response_conflict_projection(targets,source["layered_mass"])
+    selected=targets[projection.positions]
+    obligation["reason"]=="all_declared_members_refuted_in_this_design" &&
+        obligation["event"]==event && obligation["source"]==ref && obligation["targets"]==targets &&
+        obligation["action"]==ticket["action"] && obligation["scope"]==ticket["scope"] &&
+        obligation["stratum"]==ticket["stratum"] && obligation["conflict_projection"]==selected &&
+        obligation["rejected"]==parse_json(JSON.json(projection.rejected)) ||
+        error("Directed circuit construction changed its frozen output conflict")
+    return (;event,source=ref,model_ref=ticket["model_ref"],forecast,scope=ticket["scope"],
+        stratum=ticket["stratum"],action=ticket["action"],projection.positions,projection.rejected,
+        targets=selected,obligation=response_digest(obligation))
+end
+
+function response_conflict_revision(memory,store,agenda,schema)
+    schema_digest=response_digest(schema)
+    for row in agenda.samples
+        row.level==memory.level || continue
+        event=relation_ref(row)
+        feedback=get(memory.evaluations,event,nothing)
+        isnothing(feedback) && continue
+        feedback["structure_growth"] && get(feedback,"mass_status",nothing)=="structural_zero" &&
+            feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" || continue
+        source=memory.evaluation_refs[event]
+        request=response_digest((;source,schema=schema_digest))
+        haskey(memory.revision_jobs,request) && continue
+        repair=response_conflict_source(store,feedback,source)
+        repair.action==row.effects.action || error("The directed circuit changed its confirmed action")
+        cells=NamedTuple[]
+        encoded=response_encoding(memory,agenda,row)
+        for (position,variable) in zip(repair.positions,repair.targets)
+            i=findfirst(v->v.kind==variable["kind"] && v.id==variable["id"] &&
+                v.phase==variable["phase"],schema)
+            isnothing(i) && break
+            actual=feedback["actual"][position]
+            isnothing(actual) && break
+            code=findfirst(isequal(actual),schema[i].domain)
+            isnothing(code) && break
+            encoded.values[i]==code-1 || error("The circuit repair read a different observed output")
+            values = if !isnothing(repair.rejected) &&
+                    repair.rejected.layer in ("public_outcome","common_refinement") && variable["kind"]=="response"
+                feedback["layered_mass"]["refinement"]["fiber"]["values"]
+            else
+                [actual]
+            end
+            if !all(in(schema[i].domain),values)
+                break
+            end
+            push!(cells,(;index=i,values=Int[findfirst(isequal(v),schema[i].domain)-1 for v in values]))
+        end
+        length(cells)==length(repair.targets) && !isempty(cells) || continue
+        return (;repair...,request,cells)
+    end
+    return nothing
+end
+
+function response_conflict_structure(schema,revision)
+    full=NamedTuple[circuit_leaf(i) for i in eachindex(schema)]
+    focused=copy(full)
+    for cell in revision.cells
+        indicators=[(;kind="indicator",variable=cell.index-1,value) for value in cell.values]
+        focused[cell.index]=length(indicators)==1 ? only(indicators) : circuit_mixture(indicators)
+    end
+    # Keep open support while introducing a branch for the entire rejected joint event.
+    return circuit_mixture([circuit_product(full),circuit_product(focused)])
+end
+
 function request_response_model!(memory,worker,agenda,snapshot,batch;policy=nothing,store,resume=false)
     isnothing(memory.job) && !isempty(agenda.samples) || return
     n = length(agenda.samples)
@@ -685,13 +799,18 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         run_circuit_job!(memory,store,worker,response_field(memory.pending,:id))
         return
     end
+    last(agenda.samples).advanced && return
+    repair=response_conflict_revision(memory,store,agenda,memory.schema)
     latest=relation_ref(last(agenda.samples))
-    urgent=n>memory.submitted && haskey(memory.evaluations,latest) && memory.evaluations[latest]["structure_growth"]
-    if n-memory.submitted<batch && !resume && !urgent
-        isempty(memory.unfinished) || run_circuit_job!(memory,store,worker,first(memory.unfinished))
+    urgent=n>memory.submitted && get(get(memory.evaluations,latest,Dict()),"structure_growth",false)
+    if n-memory.submitted<batch && !resume && !urgent && isnothing(repair)
+        if !isempty(memory.unfinished) && worker.available
+            id=first(memory.unfinished)
+            report=read_circuit_job(store,id)
+            any(circuit_member_pending,values(report["members"])) && run_circuit_job!(memory,store,worker,id)
+        end
         return
     end
-    last(agenda.samples).advanced && return
     fitting = response_training_policy(policy)
     schema,level = deepcopy(memory.schema),memory.level
     dimensions = length.(getproperty.(schema,:domain))
@@ -699,9 +818,21 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     length(rows)>=max(batch,4) || return
     allunique(r.event for r in rows) || error("Circuit fitting requires distinct interventions")
     targets = [length(schema)]
-    effects = filter(i->schema[i].kind=="effect" && length(schema[i].domain)>1,eachindex(schema))
-    isempty(effects) || pushfirst!(targets,effects[1+Int(mod(memory.frontier÷fitting.work,length(effects)))])
-    proposed,next = response_structures(schema,memory.frontier,fitting.work;training=rows,target=first(targets))
+    primary=last(targets)
+    if isnothing(repair)
+        effects = filter(i->schema[i].kind=="effect" && length(schema[i].domain)>1,eachindex(schema))
+        isempty(effects) || pushfirst!(targets,effects[1+Int(mod(memory.frontier÷fitting.work,length(effects)))])
+        primary=first(targets)
+    else
+        targets=sort!(unique!([getproperty.(repair.cells,:index);targets]))
+        primary=first(repair.cells).index
+    end
+    proposed,next = response_structures(schema,memory.frontier,fitting.work;training=rows,target=primary)
+    directed = if !isnothing(repair)
+        tree=response_conflict_structure(schema,repair)
+        pushfirst!(proposed,(;tree,source="directed-output-conflict",prior=1/64))
+        merge(repair,(;member=response_digest(tree)))
+    end
     identities = Set(s.identity for s in memory.catalogue)
     for s in proposed
         identity = response_digest(s.tree)
@@ -725,10 +856,12 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         construction_events,role_domain=copy(memory.roles),history_feature=memory.history_feature,
         history_definitions=[(;context,scope.width,scope.receipts) for (context,scope) in sort!(collect(agenda.history_scopes);by=first)],
         level,cursor=string(memory.frontier),next=string(next),fitting,worker_pin=worker.pin,worker.config_digest)
+    isnothing(directed) || (job=merge(job,(;output_revision=directed)))
     id = response_digest(job)
     if !isfile(circuit_job_path(store,id))
         checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
     end
+    isnothing(directed) || (memory.revision_jobs[directed.request]=id)
     memory.worker = worker
     memory.submitted = n
     run_circuit_job!(memory,store,worker,id)
@@ -798,18 +931,20 @@ function activate_circuit!(memory,store,report,ref,agenda,worker)
 end
 
 function service_response_continuation!(memory,store,agenda)
-    isempty(memory.unfinished) && return
-    isnothing(memory.worker) && return
-    report=read_circuit_job(store,first(memory.unfinished))
-    job=report["job"]
-    if !isempty(agenda.samples) && length(agenda.samples)-memory.submitted>=job["batch"]
-        fit=job["fitting"]
-        policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],
-            threads=fit["backend"]["threads"],checkpoint_steps=get(fit,"checkpoint_steps",fit["steps"]))
-        request_response_model!(memory,memory.worker,agenda,relation_ref(last(agenda.samples)),job["batch"];store,policy)
-    elseif memory.worker.available && any(circuit_member_pending,values(report["members"]))
-        run_circuit_job!(memory,store,memory.worker,report["id"])
+    (isempty(agenda.samples) || isnothing(memory.worker)) && return
+    report = if !isempty(memory.unfinished)
+        read_circuit_job(store,first(memory.unfinished))
+    elseif !isnothing(memory.checkpoint_ref) && length(agenda.samples)>memory.submitted &&
+            any(r->r["structure_growth"],values(memory.evaluations))
+        circuit_blob(store,memory.checkpoint_ref)
+    else
+        return
     end
+    job=report["job"]
+    fit=job["fitting"]
+    policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],
+        threads=fit["backend"]["threads"],checkpoint_steps=get(fit,"checkpoint_steps",fit["steps"]))
+    request_response_model!(memory,memory.worker,agenda,relation_ref(last(agenda.samples)),job["batch"];store,policy)
 end
 
 function collect_response_model!(memory,store,agenda;service_open=false)
@@ -1723,23 +1858,10 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     memory.evaluations[id] = parse_json(JSON.json(row))
     memory.evaluation_refs[id] = ref
     if row.structure_growth
-        first_conflict=isnothing(layered_mass) ? nothing :
-            findfirst(layer->layer.status=="structural_zero",layered_mass.layers)
-        refinement=isnothing(layered_mass) ? nothing : get(layered_mass,:refinement,nothing)
-        rejected = if isnothing(refinement)
-            nothing
-        elseif refinement.public_event.status=="structural_zero"
-            (;positions=[refinement.fiber.position],layer="public_outcome")
-        elseif refinement.effects_event.status=="structural_zero"
-            (;positions=refinement.other_positions,layer="effect_outputs")
-        elseif refinement.joint_given_public.status=="structural_zero"
-            (;positions=sort!([refinement.fiber.position;refinement.other_positions]),layer="common_refinement")
-        end
-        scope = !isnothing(rejected) ? p["targets"][rejected.positions] :
-            isnothing(first_conflict) ? p["targets"] : p["targets"][layered_mass.layers[first_conflict].positions]
+        projection=response_conflict_projection(p["targets"],layered_mass)
         atomic_json(store_path(store,"learning","circuit-obligations",id*".json"),(;event=id,source=ref,
-            scope=p["scope"],stratum=p["stratum"],action=p["action"],targets=p["targets"],conflict_projection=scope,
-            rejected,
+            scope=p["scope"],stratum=p["stratum"],action=p["action"],targets=p["targets"],
+            conflict_projection=p["targets"][projection.positions],projection.rejected,
             reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate"))
     end
     return memory.evaluations[id]
@@ -2348,7 +2470,8 @@ function response_artifact_refs(memory)
         history_counterexamples=sort!(collect(memory.history.counterexamples)),history_future_tests=copy(memory.history.future_tests),
         history_protocols=Dict(ticket=>saved.ref for (ticket,saved) in memory.history.protocols),
         history_test_models=sort!(collect(keys(memory.history.test_sources))),
-        evaluation_refs=copy(memory.evaluation_refs),unfinished=copy(memory.unfinished),submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
+        evaluation_refs=copy(memory.evaluation_refs),revision_jobs=copy(memory.revision_jobs),unfinished=copy(memory.unfinished),
+        submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
 end
 
 function recover_response_observations!(memory,store,agenda)
@@ -2491,6 +2614,18 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
             frozen["model_ref"]==recovered["model_ref"] || error("Missing frozen source of circuit score")
         memory.evaluations[event] = recovered
         memory.evaluation_refs[event] = ref
+    end
+    for (request,id) in pairs(response_field(refs,:revision_jobs,Dict()))
+        job=read_circuit_job(store,id)["job"]
+        revision=job["output_revision"]
+        event=revision["event"]
+        get(memory.evaluation_refs,event,nothing)==revision["source"] && event in job["construction_events"] &&
+            request==revision["request"]==response_digest((;source=revision["source"],schema=job["schema_digest"])) ||
+            error("Saved directed circuit work lost its original conflict")
+        source=response_conflict_source(store,memory.evaluations[event],revision["source"])
+        all(revision[string(k)]==parse_json(JSON.json(v)) for (k,v) in pairs(source)) ||
+            error("Saved directed circuit work changed its projected conflict")
+        memory.revision_jobs[request]=id
     end
     checkpoint = response_field(refs,:checkpoint)
     if same_schema && !isnothing(checkpoint)

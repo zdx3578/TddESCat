@@ -268,3 +268,82 @@ end
         close(worker)
     end
 end
+
+@testset "A confirmed joint output conflict directs the next ordinary circuit fit" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            channels=["also","count"]
+            declarations=[(claims=[(;definition="fixture",channel,guard="proven") for channel in channels],)]
+            evidence(i,value)=[(;definition="fixture",channel,actual=value,event="event-"*string(i)) for channel in channels]
+            for i in 1:4
+                record_state_sample!(agenda,memory,2,true;attempt=i,declarations,checks=evidence(i,i%2))
+            end
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            targets=[findfirst(v->v["id"]=="count",schema),length(schema)]
+            @test schema[first(targets)-1]["id"]=="also"
+            branch(output,outcome)=T.circuit_product([i in targets ?
+                (;kind="indicator",variable=i-1,value=i==first(targets) ? output : outcome) : T.circuit_leaf(i)
+                for i in eachindex(schema)])
+            original=T.circuit_mixture([branch(0,2),branch(1,0)])
+            id=T.response_digest(original)
+            baseline=fill(1/8,8)
+            posterior_contract=T.response_posterior_contract(schema)
+            job=(;format="frozen-response-fit/v4",schema,schema_digest=T.response_digest(schema),targets,
+                posterior_contract,baseline,structures=[(;tree=original,identity=id)],snapshot="event-4",
+                construction_events=T.relation_ref.(agenda.samples))
+            member=(;parameters="fixture-parameters",posterior="fixture-posterior",parameter_status="qualified")
+            publication=(;id=T.response_digest(job),job,members=Dict(id=>member))
+            model_ref=T.save_circuit_blob(store,publication)
+            support=[i in (3,5) for i in eachindex(baseline)]
+            forecast=(;status="supported",structural_support=support,
+                probabilities=[ok ? 0.5 : 0.0 for ok in support],log_probabilities=[ok ? log(0.5) : nothing for ok in support])
+            members=[(;id,member.parameters,parameter_checkpoint=member.posterior,posterior_ref=member.posterior,
+                weight=1.0,log_weight=0.0,weight_status="supported",forecast)]
+            action=Dict("id"=>1)
+            original_ticket=(;format="circuit-prediction/v3",command="c000000006",before_ref="before-event-5",action,
+                job.schema_digest,model_ref,targets=schema[targets],baseline,posterior_contract,members,
+                scope="original-scope",stratum="original-stratum",weight_version="original-weights",weight_events=String[],
+                provenance="live_decision")
+            ticket=(;original_ticket...,digest=T.response_digest(original_ticket))
+            event=Dict("event_id"=>"event-5","command_ref"=>ticket.command,"before_ref"=>ticket.before_ref,"action"=>action)
+            T.atomic_json(T.store_path(store,"events","event-5.json"),event)
+            T.atomic_json(T.store_path(store,"decisions",ticket.command*".json"),(;circuit_prediction=ticket))
+            checks=evidence(5,0)
+            record_state_sample!(agenda,memory,1,true;attempt=5,declarations,checks)
+            feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations,checks)
+            @test feedback["mass_status"]=="structural_zero" && feedback["structure_growth"]
+            memory.submitted=4
+            T.request_response_model!(memory,worker,agenda,"event-5",4;store,policy=(;steps=4,structure_work=1))
+            refs=T.response_artifact_refs(memory)
+            @test refs.pending.snapshot=="event-5" && length(refs.revision_jobs)==1
+            f=T.read_circuit_job(store,refs.pending.id)["job"]
+            revision=f["output_revision"]
+            @test revision["rejected"]==Dict("positions"=>[1,2],"layer"=>"common_refinement")
+            @test revision["cells"]==[Dict("index"=>targets[1],"values"=>[0]),Dict("index"=>targets[2],"values"=>[0,1])]
+            @test f["targets"]==targets && revision["source"]==memory.evaluation_refs["event-5"]
+            wait(memory.job)
+            T.collect_response_model!(memory,store,agenda)
+            design=only(values(current_designs(memory,agenda,worker,"event-5",[(;action)])))
+            @test design.targets==schema[targets]
+            directed=only(m for m in design.members if m.id==revision["member"])
+            @test directed.parameters!==nothing && directed.forecast["status"]=="supported"
+            @test all(directed.forecast["structural_support"])
+            recovered=T.ResponseLearning()
+            # The ordinary recovery path has already reconstructed receipt features.
+            recovered.observations=copy(memory.observations)
+            recovered.schema=memory.schema
+            recovered.level=memory.level
+            restored=T.restore_response_artifacts!(recovered,store,agenda,worker;refs)
+            @test restored.circuit==:restored && "circuit_same_input" in restored.resumed
+            @test recovered.revision_jobs==refs.revision_jobs && recovered.ensemble.job==f
+            T.request_response_model!(recovered,worker,agenda,"event-5",4;store)
+            @test recovered.revision_jobs==refs.revision_jobs
+        end
+    finally
+        close(worker)
+    end
+end
