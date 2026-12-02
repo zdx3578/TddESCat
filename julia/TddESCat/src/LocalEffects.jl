@@ -689,7 +689,15 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
         get!(referents,key,(;event,term,slots=copy(sorts),port,links))
         return made
     end
-    for output in observed
+    # Indexed reads have their own candidate owner. A final effect can be
+    # compiled independently, but cannot account for those earlier changes.
+    indexed_questions=Dict{String,Vector{NamedTuple}}()
+    for ((before,after),output) in zip(pairs,observed)
+        if !isnothing(output.pattern) && length(output.pattern.windows)>1 &&
+                haskey(after.event,"response_blob") && haskey(after.event,"sequence") && haskey(before.event,"sequence")
+            questions=transient_residual_queries(before,after,output)
+            isempty(questions) || (indexed_questions[output.event_id]=questions)
+        end
         available=[filter(v->all(e->e ∉ remaining,v.sources),historical);schemas]
         delete!(remaining,output.event_id)
         if isempty(output.effects)
@@ -808,6 +816,6 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             substitutions=(schema.substitutions...,getproperty.(extra,:arguments)...)))
         push!(schemas,merge(extended,(;source_proof=semantic_hash(constructed_source_record(extended)))))
     end
-    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,
-        complete=all(output -> output.complete, observed))
+    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,indexed_questions,
+        complete=isempty(indexed_questions) && all(output -> output.complete, observed))
 end

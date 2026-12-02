@@ -43,7 +43,9 @@ function learning_dispositions(store)
         isfile(joinpath(job,"batch.json")) || continue
         batch = read_json(joinpath(job,"batch.json"))
         observed = joinpath(job,"observations.json")
-        dispositions = isfile(observed) ? read_json(observed)["dispositions"] : Dict()
+        facts = isfile(observed) ? read_json(observed) : Dict()
+        dispositions = get(facts,"dispositions",Dict())
+        indexed = get(facts,"indexed_questions",Dict())
         path = joinpath(job,"assessment.json")
         assessment = isfile(path) ? read_json(path) : Dict("result"=>"awaiting_worker", "complete"=>false)
         for (_,ref,_) in batch["inputs"]
@@ -52,7 +54,7 @@ function learning_dispositions(store)
                 "result"=>assessment["result"], "complete"=>assessment["complete"],
                 "termination_reason"=>get(assessment,"termination_reason",nothing),
                 "fixed_point"=>get(assessment,"fixed_point",false),
-                "needs_reinterpretation"=>get(dispositions,ref,"pending_interpretation") != "compiled")
+                "needs_reinterpretation"=>(haskey(indexed,ref) || get(dispositions,ref,"pending_interpretation") != "compiled"))
             if !isnothing(previous) && previous["complete"]
                 error("Completed intervention was scheduled again")
             end

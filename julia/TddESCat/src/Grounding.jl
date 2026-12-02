@@ -217,15 +217,16 @@ end
 receipt_public_reads(obs) = (;obs.state,obs.levels_completed,obs.win_levels,
     available_actions=Tuple(obs.available_actions),obs.full_reset)
 
+function receipt_source_boundary(prior,current)
+    isnothing(prior) || return receipt_query_boundary(prior,current).reason
+    return current.action["id"]==0 || current.full_reset===true ? :reset : :missing_predecessor
+end
+
 function receipt_pattern(previous,entry)
     current = entry.observation
     prior = isnothing(previous) ? nothing : previous.observation
     earlier = isnothing(prior) ? nothing : last(prior.frames)
-    boundary = if isnothing(prior)
-        current.action["id"] == 0 ? :reset : :missing_predecessor
-    else
-        receipt_query_boundary(prior,current).reason
-    end
+    boundary = receipt_source_boundary(prior,current)
     alignment = boundary == :continuous ? :aligned : boundary
     windows = ReceiptWindow[]
     for frame in current.frames

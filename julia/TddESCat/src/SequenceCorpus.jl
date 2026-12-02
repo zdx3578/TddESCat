@@ -424,6 +424,47 @@ function sequence_residual_queries(before,after,result)
     return output
 end
 
+"""Compile pre-action-to-phase questions for changes hidden by the final image.
+
+Only comparable phases can establish a recovery. Each question uses a
+closed, typed read of the original addresses and keeps its own output phase.
+"""
+function transient_residual_queries(before,after,result)
+    pattern=result.pattern
+    (isnothing(pattern) || length(pattern.windows)<2 ||
+        any(w->w.alignment!=:aligned,pattern.windows)) && return NamedTuple[]
+    frames=after.observation.frames
+    final=last(frames)
+    output=NamedTuple[]
+    signature=nothing
+    for (i,edits) in enumerate(receipt_endpoint_edits(pattern))
+        i==length(frames) && break
+        points=Pixel[]
+        for j in 1:4:length(edits)
+            x,y=Int(edits[j]),Int(edits[j+1])
+            final[y+1,x+1]==edits[j+3] || push!(points,(x,y))
+        end
+        isempty(points) && continue
+        isnothing(signature) && (signature=typed_motion_signature([]))
+        material=receipt_relation_material(pattern,i-1,before,after,points;from_before=true,signature)
+        table=evaluate_relation(material.expression.term,material.evaluation,signature;slots=["ReceiptTransition"])
+        isnothing(table.completion_ref) && error("Transient query lost its aligned source domain")
+        groups=Dict{Tuple{Int,Int},Vector{Pixel}}()
+        for (x,y,old,new) in keys(table.rows)
+            old!=new || error("Transient source did not change at the declared phase")
+            push!(get!(Vector{Pixel},groups,(old,new)),(x,y))
+        end
+        obs=before.observation
+        for ((old,new),cells) in sort!(collect(groups);by=first)
+            body=(;game=obs.game_id,level=obs.levels_completed,shape=size(final),available=sort(obs.available_actions),
+                action=result.action,before_ref=pattern.before,event=pattern.event,window="indexed",phase=i-1,
+                blob=after.event["response_blob"],old,new,points=sort!(cells))
+            push!(output,merge(body,(;id=semantic_hash(body))))
+        end
+    end
+    return output
+end
+
 """Read surviving, source-independent observations of previously proposed residual queries.
 
 Legacy prefixes have no frozen residual contract. They still provide their
@@ -464,6 +505,9 @@ function recorded_residual_sources(store,pairs)
             notes=get(something(get(source_check,"public_relation_feedback",nothing),Dict()),"residual_questions",())
             isempty(notes) && continue
             question=only(p for p in notes if p["id"]==r["problem"])
+            # Effect programs below describe final outputs. Indexed evidence is
+            # consumed by its own endpoint and cannot validate a final effect.
+            question["window"]=="final" || continue
             semantic_hash(Dict(k=>v for (k,v) in question if k!="id"))==r["problem"] &&
                 question["points"]==r["points"] && question["blob"]==source["response_blob"] &&
                 question["event"]==source["event_id"] && question["before_ref"]==source["before_ref"] &&

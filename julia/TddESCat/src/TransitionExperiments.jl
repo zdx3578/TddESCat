@@ -802,7 +802,8 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             for id in sort!(collect(get(memory.residual_claims,key,())))
                 r=memory.residual_problems[id]
                 r.game==obs.game_id && r.level==obs.levels_completed && r.action==action &&
-                    r.shape==size(view.frame) && r.available==available || continue
+                    r.shape==size(view.frame) && r.available==available &&
+                    (candidate.phase==0 ? r.window=="final" && r.phase==-1 : r.window=="indexed" && r.phase==candidate.phase-1) || continue
                 # A held-out frame may bind a smaller support. Such a trial
                 # still tests the rule but cannot settle the original region.
                 r.old==rule.input_color && r.new==rule.query_color && issubset(r.points,claimed) || continue
@@ -1080,7 +1081,7 @@ function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     for id in trial.residual_origins
         p=memory.residual_problems[id]
         coords=Set(p.points)
-        queries=[q.query_ref for q in declarations if q.window==:final && first(q.operand)=="pixel" &&
+        queries=[q.query_ref for q in declarations if string(q.window)==p.window && q.phase==p.phase && first(q.operand)=="pixel" &&
             q.operand[4]==1 && q.expected==p.new && (q.operand[2],q.operand[3]) in coords]
         length(queries)==length(coords) && !isnothing(before_ref) || continue
         push!(contracts,(;problem=id,event=p.event,source_before=p.before_ref,p.points,p.old,p.new,queries,
@@ -1269,7 +1270,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     function endpoint_window(trial,window,phase)
         access=query_window(boundary,window,phase)
-        if access.readable && hasproperty(trial,:support_relation) &&
+        if access.readable && (hasproperty(trial,:support_relation) || !isempty(get(trial,:residual_contracts,()))) &&
                 any(!=(boundary.before_size),@view(boundary.sizes[1:access.index+1]))
             return merge(access,(readable=false,reason=:changed_global_extent))
         end
@@ -1442,7 +1443,8 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         edits = isnothing(endpoint_edits) ? nothing : endpoint_edits[phase==0 ? length(endpoint_edits) : phase]
         aligned = isnothing(endpoint_edits) ? size(before.frame)==size(target.frame) : !isnothing(edits)
         queue_supports!(memory,before,target,trigger,phase,binding.origin,event,before_ref,context;
-            residuals=iszero(phase) ? residuals : (),condition_before=condition_before(),edits,aligned)
+            residuals=filter(r->phase==0 ? r.window=="final" : r.window=="indexed" && r.phase==phase-1,residuals),
+            condition_before=condition_before(),edits,aligned)
         aligned && target.frame!=left || continue
         push!(get!(Set{PublicActionKey},memory.actions,prev.levels_completed),action_key(next.action))
         for example in endpoint_examples(before,target,binding.origin)

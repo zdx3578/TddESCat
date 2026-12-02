@@ -1583,7 +1583,7 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
             if !isnothing(m.output_relation)]
         atomic_json(observation_path,Dict("scope_complete"=>corpus.complete,
             "events"=>public_effect_record.(corpus.observed),"bindings"=>corpus.bindings,
-            "dispositions"=>corpus.dispositions,"construction_head"=>head.ref,"activated"=>activated,
+            "dispositions"=>corpus.dispositions,"indexed_questions"=>corpus.indexed_questions,"construction_head"=>head.ref,"activated"=>activated,
             "open_relations"=>open_relations,"scope"=>motion_guard_limits(config)))
     end
     if isempty(corpus.programs)

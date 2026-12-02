@@ -3485,6 +3485,33 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     return result
 
 
+def checked_transient_questions(event, prior, response, reported):
+    """Reconstruct every pre-action change whose indexed value differs from the final read."""
+    before = prior["frame"][-1]
+    frames = response["frame"]
+    shape = [len(before), len(before[0])]
+    expected = []
+    if (len(frames) > 1 and receipt_boundary(event, prior, response) == "continuous"
+            and all(len(f) == shape[0] and all(len(row) == shape[1] for row in f) for f in frames)):
+        for phase, frame in enumerate(frames[:-1]):
+            groups = defaultdict(list)
+            for x in range(shape[1]):
+                for y in range(shape[0]):
+                    old, value = before[y][x], frame[y][x]
+                    if old != value and value != frames[-1][y][x]:
+                        groups[old, value].append([x, y])
+            for (old, new), points in sorted(groups.items()):
+                body = dict(game=prior["game_id"], level=prior["levels_completed"], shape=shape,
+                            available=sorted(prior["available_actions"]), action=event["action"],
+                            before_ref=event["before_ref"], event=event["event_id"], window="indexed",
+                            phase=phase, blob=event["response_blob"], old=old, new=new, points=points)
+                expected.append(dict(body, id=semantic_digest(body)))
+    actual = [q for q in reported if q["window"] != "final"]
+    if actual != expected:
+        raise ValueError("Indexed construction questions differ from the original ordered response")
+    return len(expected)
+
+
 def audit_receipt_semantics(event, response, previous, source):
     """Reconstruct the finite screen relation from the immutable frame sequence."""
     prior = previous[1] if previous else None
@@ -3728,6 +3755,9 @@ def audit_game(public, game):
             attempted.add(binding_key)
             decision = json.loads((public / "decisions" / (command + ".json")).read_bytes())
             check = json.loads((public / "checks" / (command + ".json")).read_bytes())
+            if closure_session.get("indexed_residual_version", 0) >= 1 and not closure_session["frozen"]:
+                source_semantics["indexed_construction_questions"] += checked_transient_questions(
+                    event, prior, response, check["public_relation_feedback"]["residual_questions"])
             assert check["event_ref"] == ref and decision["before_ref"] == previous[0]["event_id"]
             assert decision["action"] == action == check["action"]
             sources[(decision.get("task_arbitration") or {}).get("choice", {}).get("source", decision.get("reason", "unknown"))] += 1

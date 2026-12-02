@@ -654,55 +654,85 @@ function verify_receipt_window(window::ReceiptWindow,before,after)
     return (changed=length(edits) ÷ 4,held=length(after)-length(edits) ÷ 4)
 end
 
-"""A typed point query of a confirmed source. The before binding and the
-sparse edits supply the result in an aligned window. An unaligned window
-retains separate phase observations without making a transition claim.
+"""Read a finite set of screen addresses in one original receipt window.
+
+A transition uses either the previous frame or the pre-action frame. When
+continuity breaks the after colors are still observations, while the requested
+transition has an open domain. The finite-domain witness is local to the
+requested addresses and phase.
 """
-function receipt_pixel_query(pattern::ReceiptPattern,index,prior,entry,x,y)
-    window = pattern.windows[index+1]
-    left = index>0 ? entry.observation.frames[index] :
-        isnothing(prior) ? nothing : prior.observation.frames[pattern.before_phase+1]
-    right = entry.observation.frames[index+1]
+function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,points;from_before=false,signature=nothing)
+    frames = entry.observation.frames
     entry.event["event_id"]==pattern.event && entry.event["before_ref"]==pattern.before &&
-        (isnothing(prior) ? isnothing(pattern.before) : prior.event["event_id"]==pattern.before) ||
-        error("Receipt query requires its original sources")
-    checkbounds(right,y+1,x+1)
-    aligned = window.alignment == :aligned
-    name,columns,rows = if aligned
-        old = left[y+1,x+1]
-        new = old
-        for i in 1:4:length(window.edits)
-            (x,y) == (window.edits[i],window.edits[i+1]) || continue
-            new = window.edits[i+3]
-            break
-        end
-        ("screen_transition",[("Integer","timeless"),("Integer","timeless"),("Color","before"),("Color","after")],
-            [(x,y,Int(old),Int(new))])
-    else
-        ("screen_read",[("Integer","timeless"),("Integer","timeless"),("Color","after")],
-            [(x,y,Int(right[y+1,x+1]))])
-    end
-    phase = aligned ? "transition" : "after"
-    scope = RelationScope(entry.observation.guid,pattern.event,string(index),"receipt-source",phase)
+        (isnothing(prior) || prior.event["event_id"]==pattern.before) &&
+        length(frames)==length(pattern.windows) || error("Receipt query requires its original sources")
+    checkbounds(frames,index+1)
+    right = frames[index+1]
     sequence = Dict(pattern.event=>entry.event["sequence"])
-    if index==0 && !isnothing(prior) && aligned
-        sequence[pattern.before] = prior.event["sequence"]
+    read_prior = from_before || index==0
+    left = if read_prior
+        isnothing(prior) ? nothing : last(prior.observation.frames)
+    else
+        frames[index]
     end
-    evaluation = RelationEvaluation(scope,sequence,entry.event["sequence"]+1)
-    # This is a point observation, so other addresses are outside the finite
-    # extent of this particular atom. The pattern owns the complete rectangle.
-    name *= "-$x-$y"
-    observe_relation!(evaluation,name,columns,rows;event_reads=keys(sequence),domain_complete=true)
-    # The exact point atom is already typed and phase-bound. Its range read
-    # does not need expression decoding or a per-pixel signature.
-    table = read_relation_range!(evaluation,name,ntuple(_->nothing,length(columns)))
-    row = only(keys(table.rows))
-    return (;row,read=only(values(evaluation.reads)),sources=sort!(collect(keys(sequence))))
+    first_window = from_before ? 1 : index+1
+    prior_obs=isnothing(prior) ? nothing : prior.observation
+    boundary=receipt_source_boundary(prior_obs,entry.observation)
+    pattern.boundary==boundary && pattern.before_phase==(isnothing(prior_obs) ? nothing : length(prior_obs.frames)-1) ||
+        error("Receipt query changed its original boundary")
+    reason=:aligned
+    for i in first_window:index+1
+        previous_size=i>1 ? size(frames[i-1]) : isnothing(prior_obs) ? nothing : size(last(prior_obs.frames))
+        w=pattern.windows[i]
+        alignment=i==1 && boundary!=:continuous ? boundary : previous_size==size(frames[i]) ? :aligned : :changed_global_extent
+        (w.before_size,w.after_size,w.alignment)==(previous_size,size(frames[i]),alignment) ||
+            error("Receipt query changed its window domain")
+        reason==:aligned && (reason=alignment)
+    end
+    aligned = reason==:aligned
+    aligned && (isnothing(left) || size(left)!=size(right)) && error("Aligned screen read lost its input")
+    reads = copy(sequence)
+    if aligned && read_prior
+        reads[pattern.before] = prior.event["sequence"]
+    end
+    addresses = sort!(unique!(collect(Pixel,points)))
+    isempty(addresses) && throw(ArgumentError("Receipt query needs a declared pixel domain"))
+    for (x,y) in addresses
+        checkbounds(right,y+1,x+1)
+    end
+    # Stable legacy names for ordinary single-address reads. A larger requested
+    # range and a net read have distinct identities even on identical frames.
+    suffix = length(addresses)==1 ? join(only(addresses),"-") : semantic_hash(addresses)
+    scope_key = from_before ? "pre-action-to-$index" : string(index)
+    isnothing(signature) || (scope_key *= "-"*suffix)
+    scope(phase) = RelationScope(entry.observation.guid,pattern.event,scope_key,"receipt-source",phase)
+    columns = [("Integer","timeless"),("Integer","timeless"),("Color","before"),("Color","after")]
+    name = isnothing(signature) ? "screen_transition-"*suffix : "screen_transition"
+    transition = RelationEvaluation(scope("transition"),reads,entry.event["sequence"]+1)
+    rows = aligned ? [(x,y,Int(left[y+1,x+1]),Int(right[y+1,x+1])) for (x,y) in addresses] : Tuple[]
+    observe_relation!(transition,name,columns,rows;event_reads=keys(reads),domain_complete=aligned,enumerated=aligned)
+    table = read_relation_range!(transition,name,(nothing,nothing,nothing,nothing))
+    expression = isnothing(signature) ? nothing : relation_atom!(signature,name,columns;phase="transition")
+    binding=(;evaluation=transition,expression,transition=table)
+    if aligned
+        return (;binding...,observed=table,read=only(values(transition.reads)),sources=sort!(collect(keys(reads))),reason)
+    end
+    after = RelationEvaluation(scope("after"),sequence,entry.event["sequence"]+1)
+    name = "screen_read-"*suffix
+    observe_relation!(after,name,columns[[1,2,4]],[(x,y,Int(right[y+1,x+1])) for (x,y) in addresses];
+        event_reads=keys(sequence),domain_complete=true)
+    observed = read_relation_range!(after,name,(nothing,nothing,nothing))
+    return (;binding...,observed,read=only(values(after.reads)),sources=[pattern.event],reason)
+end
+
+function receipt_pixel_query(pattern::ReceiptPattern,index,prior,entry,x,y)
+    material=receipt_relation_material(pattern,index,prior,entry,[(x,y)])
+    return (;row=only(keys(material.observed.rows)),material.read,material.sources)
 end
 
 function consume_receipt_pattern(pattern::ReceiptPattern,prior,entry)
     before = isnothing(prior) ? nothing : last(prior.observation.frames)
-    boundary = isnothing(prior) ? :reset : receipt_query_boundary(prior.observation,entry.observation).reason
+    boundary = receipt_source_boundary(isnothing(prior) ? nothing : prior.observation,entry.observation)
     before_phase = isnothing(prior) ? nothing : length(prior.observation.frames)-1
     length(pattern.windows)==length(entry.observation.frames) &&
         pattern.boundary==boundary && pattern.before_phase==before_phase &&

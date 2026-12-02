@@ -82,10 +82,12 @@ def verify_outcome(public,problem,trial,declared,event,*,source_residual):
            event["event_id"]==trial["consumer_event"],"Residual comparison lacks two confirmed public actions")
     b0,a0=frames(public,source); b1,a1=frames(public,event)
     points={tuple(p) for p in problem["points"]}; old=problem["old"];new=problem["new"]
+    phase,window=problem["phase"],problem["window"]
+    valid_window=(window=="final" and phase==-1) or (window=="indexed" and 0<=phase<len(a0["frame"])-1)
     verify(problem["id"]==trial["problem"]==digest({k:v for k,v in problem.items() if k!="id"})
            and trial["points"]==problem["points"] and len(points)==len(trial["points"]) and
            problem["action"]==source["action"]==event["action"] and (old,new)==(trial["old"],trial["new"]) and
-           old!=new and problem["window"]=="final" and problem["phase"]==-1,"Residual definition or public command differs")
+           old!=new and valid_window,"Residual definition or public command differs")
     verify(problem["level"]==b0["levels_completed"]==a0["levels_completed"]==b1["levels_completed"] and
            b0["guid"]==a0["guid"] and not a0.get("full_reset") and b0["state"]==b1["state"]=="NOT_FINISHED" and
            problem["game"]==b0["game_id"]==b1["game_id"]==a0["game_id"]==a1["game_id"] and
@@ -97,11 +99,21 @@ def verify_outcome(public,problem,trial,declared,event,*,source_residual):
            all(0<=x<w and 0<=y<h for x,y in points) and
            trial["context"]==digest([b1["levels_completed"],[h,w],frame_sha(current),sorted(b1["available_actions"])]),
            "Residual domain or conditioned public context changed")
-    from_raw={tuple(p) for p in source_residual if before[p[1]][p[0]]==old and after[p[1]][p[0]]==new}
+    if window=="indexed":
+        verify(all(len(f)==h and all(len(row)==w for row in f) for f in a0["frame"]),
+               "Indexed source crosses a frame boundary")
+        final=after
+        after=a0["frame"][phase]
+        held=a1["frame"][phase] if phase<len(a1["frame"]) and all(
+            len(f)==h and all(len(row)==w for row in f) for f in a1["frame"][:phase+1]) else None
+        from_raw={(x,y) for y in range(h) for x in range(w)
+                  if before[y][x]==old and after[y][x]==new and final[y][x]!=new}
+    else:
+        from_raw={tuple(p) for p in source_residual if before[p[1]][p[0]]==old and after[p[1]][p[0]]==new}
     verify(points==from_raw and points,"Original residual color-pair scope differs")
     syntax=trial["definition"]["syntax"];trigger=trial["definition"]["trigger"]
     verify(trigger[:2]==[problem["level"],source["action"]["id"]] and
-           trial["candidate"]==digest([trigger,0,"support-expression",syntax]),"Frozen executable support digest differs")
+           trial["candidate"]==digest([trigger,phase+1,"support-expression",syntax]),"Frozen executable support digest differs")
     x0=source["action"].get("x",0);y0=source["action"].get("y",0)
     source_cells=rows(before,source["action"],syntax,trigger[2])
     verify(source_cells and all(v is not None and after[y+y0][x+x0]==v for x,y,_,v in source_cells) and
@@ -118,13 +130,13 @@ def verify_outcome(public,problem,trial,declared,event,*,source_residual):
         operand=["pixel",x,y,1,new]
         key=digest(dict(definition_version=trial["version"],obligation=[trial["candidate"],operand,new],
                         binding=[trial["signature"],operand],before_ref=event["before_ref"],action=event["action"],
-                        context=trial["context"],window="final",phase=-1))
+                        context=trial["context"],window=window,phase=phase))
         q=actual.get(key,{})
-        verify(q.get("operand")==operand and q["expected"]==new and q["window"]=="final" and q["phase"]==-1 and
+        verify(q.get("operand")==operand and q["expected"]==new and q["window"]==window and q["phase"]==phase and
                q["independent"] and q["before_ref"]==event["before_ref"] and q["context"]==trial["context"] and
                q["semantic_digest"]==trial["candidate"] and q["definition_version"]==trial["version"],
                "Residual port was not frozen on that original input")
-        readable=(b1["guid"]==a1["guid"] and not a1.get("full_reset") and
+        readable=(held is not None and b1["guid"]==a1["guid"] and not a1.get("full_reset") and
                   b1["levels_completed"]==a1["levels_completed"] and y<len(held) and x<len(held[y]))
         want[key]=held[y][x]==new if readable else None
     expected="refuted" if False in want.values() else "supported" if all(v is True for v in want.values()) else "unknown"
@@ -154,7 +166,9 @@ def verify_published_source(public,source_event,gap,*,records=None):
     receipt=next(t for t in feedback["transition_checks"] if t["key"]==gap["candidate"] and t["version"]==gap["version"])
     verify({k:v for k,v in gap.items() if k!="port"} in receipt["residual_checks"],"Construction has no settled residual source")
     expected=verify_outcome(public,problem,gap,freeze["query_refs"],source_event,source_residual=old["evidence"]["residual"])
-    current=public_response(public,source_event)["frame"][-1]
+    frames_read=public_response(public,source_event)["frame"]
+    phase=problem["phase"]
+    current=frames_read[phase] if phase < len(frames_read) else None
     measured={q["query_ref"]:q for q in receipt["queries"] if q["query_ref"] in gap["queries"]}
     verify(set(measured)==set(gap["queries"]),"Missing measured residual port")
     for q in freeze["query_refs"]:
@@ -163,7 +177,7 @@ def verify_published_source(public,source_event,gap,*,records=None):
         r=measured[q["query_ref"]]
         _,x,y,_,new=q["operand"]
         if r["observable"]:
-            verify(r["raw_value"]==current[y][x] and
+            verify(current is not None and r["raw_value"]==current[y][x] and
                    r["agreement"]==("established" if current[y][x]==new else "refuted") and r["independent"],
                    "Residual check differs from public outcome")
         else:
