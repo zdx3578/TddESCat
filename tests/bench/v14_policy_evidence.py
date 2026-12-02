@@ -372,7 +372,7 @@ def macro_publications(public,sequence):
     return activations
 
 
-def macro_port_witness(domain,claim,before,after,pred,action):
+def macro_port_witness(domain,claim,before,after,pred,action,*,numeric_scope=None):
     from scripts.v14_public_validation import has_public_component
     from tests.bench.v14_numeric_process import components,scoped_read
     name=domain["effect"]; kind=name.split("-",1)[0]
@@ -395,10 +395,13 @@ def macro_port_witness(domain,claim,before,after,pred,action):
             return None
         return sorted(map(list,new))
     if kind in ("count","measurement") and isinstance(role,dict):
-        scopes=[v for k,v in pred["predicted_values"].items() if k.startswith("numeric-scope-") and
-                v["family"]==kind and v["instance"]==role["instance"]]
+        scopes = [numeric_scope] if numeric_scope is not None else [
+            v for k,v in pred["predicted_values"].items() if k.startswith("numeric-scope-") and
+            v["family"]==kind and v["instance"]==role["instance"]]
         if not scopes:
             return None
+        if (scopes[0]["family"],scopes[0]["instance"])!=(kind,role["instance"]):
+            raise ValueError("Macro output changed its verified numerical role")
         value,members=scoped_read(scopes[0],before,components(before))
         result,groups=scoped_read(scopes[0],after,components(after))
         field="count" if kind=="count" else "value"
@@ -414,10 +417,16 @@ def macro_port_witness(domain,claim,before,after,pred,action):
 def inspect_macros(public,sequence,state):
     from tests.bench.v14_program_process import read, verify
     from scripts.check_v13_process import public_response
+    from scripts.v14_public_validation import checked_program_numeric
+
+    def receipt(ref):
+        row=read(public/"events"/(ref+".json"))
+        return row,public_response(public,row)
+
     programs=macro_publications(public,sequence)
     if not programs:
         return
-    closures=defaultdict(dict); repairs={}; observations={}
+    closures=defaultdict(dict); repairs={}; observations={}; observed_steps={}
     for ref in sequence:
         event=read(public/"events"/(ref+".json"))
         if not event["action"]["id"]:
@@ -434,8 +443,11 @@ def inspect_macros(public,sequence,state):
         verify(all(settled.get(k)==call[k] for k in ("publication","definition","index","training_events"))
                and event["action"]==dec["action"],"Confirmed program refers to another application")
         proof={"publication":identity[0],"definition":identity[1],"event":ref,"input_sha256":input_sha}
-        for tag in ("corpus","published","adopted"):
+        experimental_numeric = bool(call.get("numeric_step"))
+        for tag in ("corpus","published"):
             state.record("P36",tag,proof)
+        if not experimental_numeric:
+            state.record("P36","adopted",proof)
         if native:
             state.record("P36","native_search",proof)
         params=call.get("parameter_binding"); binding=settled.get("confirmed_bindings")
@@ -460,9 +472,35 @@ def inspect_macros(public,sequence,state):
                        sequence[row["event"]]<sequence[ref],"A local output escaped its confirmed invocation")
         if previous and any(row.get("kind")=="step_output" for row in params["inputs"].values()):
             state.record("P36","local_variable",dict(proof,invocation=invocation))
-        before=public_response(public,read(public/"events"/(event["before_ref"]+".json")))["frame"][-1]
-        after=public_response(public,event)["frame"][-1]
+        _, prior=receipt(event["before_ref"])
+        response=public_response(public,event)
+        before,after=prior["frame"][-1],response["frame"][-1]
         pred=read(public/"predictions"/name)
+        if shared := params.get("shared_inputs"):
+            previous_step=observed_steps.get((invocation,stage-1))
+            verify(stage>1 and previous_step is not None,"Shared input has no preceding program receipt")
+            predecessor,outputs=previous_step
+            domains={d["port"]:d for d in params["domains"]}
+            expected=[]
+            for source,target in contract["shared"][stage-2]:
+                domain=domains.get(target+1)
+                if domain is None:
+                    continue
+                family=domain["effect"].split("-",1)[0]
+                value=outputs.get(source+1)
+                if family in ("count","measurement") and value is not None and value==domain["role"]:
+                    expected.append(dict(event=predecessor,step=stage-1,source_port=source+1,target_port=target+1,
+                                         family=family,value=value))
+            verify(shared==expected and predecessor in pred["event_reads"] and sequence[predecessor]<sequence[ref],
+                   "Program changed its confirmed shared numeric input")
+            state.record("P36","local_variable",dict(proof,invocation=invocation,producer=predecessor))
+            state.record("P36","qualified_output",dict(proof,event=predecessor,consumer=ref))
+        numeric_ports={}
+        if experimental_numeric:
+            declarations=[c for c in dec["question_contracts"] if "program_numeric" in c]
+            verify(len(declarations)==1,"A dispatched numerical program needs one original observation contract")
+            checked_program_numeric(declarations[0],dec,check,pred,event,prior,response,receipt)
+            numeric_ports={p["query"]:p["raw"] for p in declarations[0]["program_numeric"]["ports"]}
         claims={c["port"]:c for c in settled["query_judgments"]}
         known={}; contradictions=set(); fresh=set()
         verify(set(claims)=={d["port"] for d in params["domains"]},"A program port disappeared in feedback")
@@ -471,7 +509,7 @@ def inspect_macros(public,sequence,state):
             verify(claim["before"]==binding["before"] and claim["event"]==ref and
                    (claim["query"]==domain["effect"] or claim["query"].endswith("-"+domain["effect"])),
                    "Program port ceased to refer to its scoped query")
-            raw=macro_port_witness(domain,claim,before,after,pred,cmd)
+            raw=macro_port_witness(domain,claim,before,after,pred,cmd,numeric_scope=numeric_ports.get(claim["query"]))
             syntax=paramspec["ports"][n-1]
             for token,value in zip(syntax,domain["reading"],strict=True):
                 var=token["variable"]; bound=(params["inputs"]|params["outputs"]).get(var)
@@ -486,7 +524,8 @@ def inspect_macros(public,sequence,state):
                 contradictions.add(claim["query"])
         if known:
             state.record("P36","binding",proof)
-            state.record("P36","step_control",proof)
+            if not experimental_numeric:
+                state.record("P36","step_control",proof)
         for var,row in binding["substitution"].items():
             if row.get("kind")=="step_output" and row["event"]==ref:
                 port=row["port"]
@@ -501,6 +540,9 @@ def inspect_macros(public,sequence,state):
                     verify(row["value"]==known[port],"Assigned role differs from its public output")
                 fresh.add(var)
         closures[invocation]=dict(binding["substitution"])
+        if settled.get("feedback")=="advance":
+            outputs={n:raw for n,raw in known.items() if binding["verified_outputs"].get(str(n))==raw}
+            observed_steps[invocation,stage]=(ref,outputs)
         if fresh:
             state.record("P36","qualified_output",proof)
         evidence=observations.setdefault(identity[:2],set())

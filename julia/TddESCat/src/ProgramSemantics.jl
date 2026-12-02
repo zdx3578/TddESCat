@@ -861,6 +861,28 @@ function legacy_program_interfaces(program,stage,action,roles,conditions)
     return sort!(scopes)
 end
 
+function program_shared_numeric_inputs(cursor,item,ports)
+    stage=cursor.next_step
+    stage==1 && return ()
+    receipts=[r for r in values(cursor.receipts) if r.step==stage-1 && r.response=="advance"]
+    length(receipts)==1 || return ()
+    prior=only(receipts)
+    outputs=get(prior,:verified_outputs,Dict())
+    fragments=program_choice(item).fragments
+    inputs=NamedTuple[]
+    for (source,target) in cursor.program.shared[stage-1]
+        target+=1
+        checkbounds(Bool,ports,target) || continue
+        fragment=fragments[ports[target]]
+        fragment.family in (:count,:measurement) || continue
+        value=get(outputs,source+1,nothing)
+        !isnothing(value) && value==program_input(fragment) || continue
+        push!(inputs,(;event=prior.event,step=prior.step,source_port=source+1,target_port=target,
+            family=fragment.family,value))
+    end
+    return unique!(inputs)
+end
+
 # This is a read-only preview. Output variables become available to a real
 # successor only after their own confirmed and readable public port settles.
 function program_application(cursor,item,ports;interface_cache=nothing)
@@ -929,7 +951,9 @@ function program_application(cursor,item,ports;interface_cache=nothing)
         domain = isnothing(command) ? nothing : command.contract
         get!(interface_versions,interface_cache,(cursor.program,stage,action,role_domains,conditions,domain,numeric_inputs))
     end
-    return (;stage,inputs=input,outputs,output_roles,domains,versions...)
+    application=(;stage,inputs=input,outputs,output_roles,domains,versions...)
+    shared=program_shared_numeric_inputs(cursor,item,ports)
+    return isempty(shared) ? application : merge(application,(;shared_inputs=shared))
 end
 
 function program_output_substitution(application,verified,event)

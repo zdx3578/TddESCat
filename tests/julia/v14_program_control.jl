@@ -1,6 +1,22 @@
 using Test, TddESCat
 const V14Control = TddESCat
 
+@testset "Program inputs retain the exact confirmed scalar output they read" begin
+    T=V14Control
+    port=(;family=:measurement,instance="meter",basis=49)
+    value=T.program_input(port)
+    previous=(;event="previous",step=1,response="advance",verified_outputs=Dict(1=>value))
+    cursor=(;next_step=2,receipts=Dict("previous"=>previous),program=(;shared=[[(0,0),(0,1)]]))
+    choice=(;fragments=[port])
+    item=(;chosen=choice)
+    @test only(T.program_shared_numeric_inputs(cursor,item,[1]))==
+        (;event="previous",step=1,source_port=1,target_port=1,family=:measurement,value)
+    wrong=merge(item,(;chosen=(;fragments=[merge(port,(basis=48,))])))
+    @test isempty(T.program_shared_numeric_inputs(cursor,wrong,[1]))
+    pending=merge(cursor,(;receipts=Dict("previous"=>merge(previous,(response="effect_query_unknown",)))))
+    @test isempty(T.program_shared_numeric_inputs(pending,item,[1]))
+end
+
 @testset "A numeric program experiment shares only the measured command" begin
     T=V14Control
     action=Dict("id"=>6,"x"=>11,"y"=>12)

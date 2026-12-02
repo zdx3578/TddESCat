@@ -825,7 +825,12 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
                 and len({p["source"] for p in ready})>=3 and contracts[choice["question"]].get("action")==action):
             state.record("P23","competing_ready",point)
         answers=settled.get("questions",[])
-        verified=checked_question_outcomes(dec,check,event,prior,response,endpoint_windows,facts)
+        def receipt(ref):
+            row=read(public/"events"/(ref+".json"))
+            return row,public_response(public,row)
+        program_observations=any("program_binding" in c or "program_numeric" in c for c in contracts.values())
+        verified=checked_question_outcomes(dec,check,event,prior,response,endpoint_windows,facts,
+            receipt=receipt if program_observations else None,prediction=pred)
         if len(contracts)>1 and set(contracts)==set(verified):
             state.record("P23","shared_settlement",point)
         if any(q.get("reason")=="distinguished_predictions" and len(q.get("queries",[]))>=2 for q in answers):

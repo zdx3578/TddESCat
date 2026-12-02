@@ -3058,6 +3058,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             program = program_cursor.program
             append!(plan_reads,program.sources)
             isnothing(program.available_after) || push!(plan_reads,program.available_after)
+            application = something(get(item,:program_application,nothing),(;))
+            append!(plan_reads,(r.event for r in get(application,:shared_inputs,())))
             numeric_program_step = get(program_note,"numeric_step",nothing)
             if !isnothing(numeric_program_step)
                 append!(plan_reads,numeric_program_step.reads)
