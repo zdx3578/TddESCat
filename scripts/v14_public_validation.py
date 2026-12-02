@@ -186,6 +186,19 @@ def independently_read_port(q, row, before, after):
     return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
 
 
+def directly_read_recolor(operand,before,after):
+    old={tuple(c) for c in operand}
+    if not has_public_component(before,old) or len(before)!=len(after) or any(
+            len(a)!=len(b) for a,b in zip(before,after)):
+        return None
+    x,y,previous=min(old)
+    color=after[y][x]
+    if color==previous or not has_public_component(after,{(u,v,color) for u,v,_ in old}):
+        return None
+    changed={(x,y) for y,(a,b) in enumerate(zip(before,after)) for x,(i,j) in enumerate(zip(a,b)) if i!=j}
+    return color if changed=={(x,y) for x,y,_ in old} else None
+
+
 def read_open_effect_value(expression,operand,before,cache):
     from tests.bench.v14_numeric_process import components
 
@@ -1702,6 +1715,9 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                         original=open_work_roots(required_open_refutations(public,cut,decision,check))
                         complete=work.get("completed_open",[])
                         scoped=original==work.get("required_open") and complete==[d["parent"] for d in original[:len(complete)]] and len(complete)<len(original)
+                    if session["cognitive_closure_version"]>=12 and deadline.get("timing_scope")=="required_program_optimization":
+                        original=required_program_condition(public,cut,decision,check)
+                        scoped=original is not None and original==work.get("required_program") and work.get("completed_program") is None
                     if (not scoped or type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1
                             or deadline["limit_seconds"]!=bound):
                         raise ValueError("Timeout did not measure the original required cognitive optimizer")
@@ -1799,6 +1815,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
                 or expiration["reason"]!="required_cognition_deadline"
                 or expiration["limit_seconds"]!=deadline
                 or [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[])
+                or work.get("required_program") is not None and work.get("completed_program") is None
                 or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
             raise ValueError("Independent action did not isolate a measured timeout scope")
         event=json.loads((public/"events"/(ref+".json")).read_bytes())
@@ -1999,17 +2016,9 @@ def required_open_refutations(public, event, decision, check):
         # A recoloring that changes only this bound component has a raw answer
         # even if the settlement omits the measured value.
         if q["expression"]["kind"]=="unique_before_role_color":
-            support={(x,y) for x,y,_ in q["operand"]}
-            x,y=min(support)
-            if len(before_frame)==len(after_frame) and all(
-                    len(a)==len(b) for a,b in zip(before_frame,after_frame)):
-                color=after_frame[y][x]
-                recolored={(u,v,color) for u,v in support}
-                if color!=q["value"] and color!=before_frame[y][x] and has_public_component(after_frame,recolored):
-                    changed={(u,v) for v,(a,b) in enumerate(zip(before_frame,after_frame))
-                             for u,(i,j) in enumerate(zip(a,b)) if i!=j}
-                    if changed==support and row.get("raw_value")!=color:
-                        raise ValueError("A directly observable open-output counterexample was omitted")
+            color=directly_read_recolor(q["operand"],before_frame,after_frame)
+            if color is not None and color!=q["value"] and row.get("raw_value")!=color:
+                raise ValueError("A directly observable open-output counterexample was omitted")
         if row.get("raw_value") is None or row["raw_value"]==q["value"]:
             continue
         if independently_read_port(q,row,before_frame,after_frame) is None:
@@ -2074,6 +2083,236 @@ def checked_open_effect_fits(public, event, decision, check, proof, opening):
             raise ValueError("Open-output repair omitted a supporting scope or misreported its missing evidence")
 
 
+def read_public_program_input(public, ref):
+    from tests.bench.v14_construction_process import components
+    from tests.bench.v14_numeric_process import shape
+
+    event=json.loads(read_public_file(public,Path("events")/(ref+".json"))[0])
+    before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+    frame=public_response(public,before)["frame"][-1]
+    owners,groups,_=components(frame,False)
+    names=[semantic_digest(shape(color,cells)) for color,cells in groups]
+    adjacent={tuple(sorted((names[i],names[j]))) for (x,y),i in owners.items()
+              for cell in ((x+1,y),(x,y+1)) if (j:=owners.get(cell)) is not None and i!=j}
+    return event,dict(counts=dict(Counter(names)),adjacent=sorted(map(list,adjacent)),
+                      previous_action=before["action"]["id"])
+
+
+def required_program_condition(public, event, decision, check):
+    from tests.bench.v14_policy_evidence import macro_control_channels, macro_port_witness
+
+    call=decision.get("program") or {}
+    channels=macro_control_channels(decision,call)
+    uses={p["query_ref"] for p in decision["adopted_proofs"] if p.get("channel") in channels}
+    if not uses:
+        return None
+    before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+    prior,actual=public_response(public,before),public_response(public,event)
+    if not transition_condition_continuous(event,prior,actual):
+        return None
+    frames=prior["frame"][-1],actual["frame"][-1]
+    params=call.get("parameter_binding") or {}
+    domain={p["effect"]:p for p in params.get("domains",())}
+    rows={r["query_ref"]:r for r in check["effect_query_checks"]}
+    prediction=None
+    counterexamples=[]
+    for q in decision["effect_declarations"]:
+        if q["query_ref"] not in uses:
+            continue
+        row=rows[q["query_ref"]]
+        family=q["channel"].split("-",1)[0]
+        if family=="pigment":
+            color=directly_read_recolor(q["operand"],*frames)
+            if color is not None and color!=q["value"] and row.get("raw_value")!=color:
+                raise ValueError("A directly observable adopted program counterexample was omitted")
+        if row.get("raw_value") is None or row["raw_value"]==q["value"]:
+            continue
+        if family in ("measurement","count"):
+            if prediction is None:
+                prediction=json.loads(read_public_file(public,Path("predictions")/(event["command_ref"]+".json"))[0])
+            witness=macro_port_witness(domain[q["channel"]],dict(row,binding="observed",result="refuted"),
+                *frames,prediction,event["action"])
+        elif family=="selection":
+            witness=original_selected_role(frames[1],row["raw_value"])
+        else:
+            witness=independently_read_port(q,row,*frames)
+        if not witness:
+            if row["status"]=="refuted":
+                raise ValueError("Adopted program refutation lacks its original measured port")
+            continue
+        if row["status"]!="refuted" or row["event"]!=event["event_id"] or row["applicability"]!="applicable":
+            raise ValueError("An adopted program counterexample was omitted")
+        counterexamples.append(dict(query_ref=q["query_ref"],channel=q["channel"]))
+    if not counterexamples:
+        return None
+    if not params.get("interface") or call["index"]!=params["stage"] or not 1<=call["index"]<=len(call["training_events"]):
+        raise ValueError("An adopted counterexample lost the original program step interface")
+    return dict(event=event["event_id"],program=call["definition"],publication=call["publication"],
+                step=call["index"],interface=params["interface"],use_scope=call["use_scope"],
+                training_event=call["training_events"][call["index"]-1],
+                queries=sorted(counterexamples,key=lambda r:r["query_ref"]))
+
+
+def original_selected_role(frame, actual):
+    from tests.bench.v14_numeric_process import components
+
+    groups=[cells for _,cells in components(frame)]
+    selected=[]
+    for outline in groups:
+        x,y=min(a for a,_ in outline),min(b for _,b in outline)
+        u,v=max(a for a,_ in outline),max(b for _,b in outline)
+        width,height=u-x+1,v-y+1
+        if min(width,height)<3:
+            continue
+        center=(x+u)//2
+        band=next((b-y for b in range(y,v+1) if (center,b) not in outline),0)
+        if not 0<2*band<min(width,height):
+            continue
+        if len(outline)!=width*height-(width-2*band)*(height-2*band) or any(
+                min(a-x,u-a,b-y,v-b)>=band for a,b in outline):
+            continue
+        selected.extend([min(a for a,_ in cells),min(b for _,b in cells)] for cells in groups
+                        if all(x+band<=a<=u-band and y+band<=b<=v-band for a,b in cells))
+    return selected==[actual]
+
+
+def program_guard_truth(atom, facts):
+    if atom["kind"]=="template_membership":
+        return (atom["template"] in facts["counts"])==atom["present"]
+    query=atom["query"]
+    kind=query["kind"]
+    if kind=="template_membership":
+        value=query["template"] in facts["counts"]
+    elif kind=="component_count":
+        value=facts["counts"].get(query["template"],0)==query["count"]
+    elif kind=="adjacent_4":
+        value=[query["left"],query["right"]] in facts["adjacent"]
+    elif kind=="previous_public_action":
+        value=facts["previous_action"]==query["action"]
+    elif kind=="history_cell":
+        history=facts.get("history")
+        if not history or history["definition"]!=query["definition"]:
+            return None
+        value=history["value"]==query["value"]
+    else:
+        raise ValueError("Unverifiable program interface guard")
+    return value==atom["present"]
+
+
+def public_program_guards(inputs,positive,negative,legacy):
+    if legacy:
+        supports=[set(inputs[r]["counts"]) for r in positive]
+        refutations=[set(inputs[r]["counts"]) for r in negative]
+        yes=set.intersection(*supports)-set.intersection(*refutations)
+        no=set.union(*refutations)-set.union(*supports)
+        return [dict(kind="template_membership",template=t,present=p) for names,p in ((yes,True),(no,False)) for t in names]
+    queries={}
+    for facts in inputs.values():
+        forms=[dict(kind="template_membership",template=t) for t in facts["counts"]]
+        forms.extend(dict(kind="component_count",domain="all-visible-components",template=t,count=n)
+                     for t,n in facts["counts"].items())
+        forms.extend(dict(kind="adjacent_4",left=a,right=b) for a,b in facts["adjacent"])
+        forms.append(dict(kind="previous_public_action",action=facts["previous_action"]))
+        if h:=facts.get("history"):
+            forms.append(dict(kind="history_cell",definition=h["definition"],value=h["value"]))
+        queries.update({semantic_digest(q):q for q in forms})
+    guards=[]
+    for query in queries.values():
+        for present in (True,False):
+            atom=dict(kind="interface_query",query=query,present=present)
+            if (all(program_guard_truth(atom,inputs[r]) is True for r in positive) and
+                    any(program_guard_truth(atom,inputs[r]) is False for r in negative)):
+                guards.append(atom)
+    return guards
+
+
+def checked_program_condition(public,event,decision,check,proof,opening):
+    from tests.bench.v14_construction_process import valid_groups
+
+    required=None if proof["frozen"] else required_program_condition(public,event,decision,check)
+    fit=proof.get("program_condition")
+    settled=check.get("program") or {}
+    if (required!=opening.get("required_program") or fit!=opening.get("completed_program") or
+            required!=settled.get("interface_refutation") or
+            required!=(fit or {}).get("root")):
+        raise ValueError("Event verdict omitted a required adopted program interface repair")
+    if required is None:
+        return None
+    path=Path("learning/program-condition-proofs")/(event["event_id"]+".json")
+    raw,_=read_public_file(public,path)
+    record=json.loads(raw)
+    if hashlib.sha256(raw).hexdigest()!=fit["certificate"] or record["root"]!=required:
+        raise ValueError("Program condition certificate changed its original responsibility")
+    revision=record["revision"]
+    ref=event["event_id"]
+    call=decision["program"]
+    if (settled["feedback"]!="effect_refuted" or revision["step"]!=required["step"] or
+            revision["interface"]!=required["interface"] or revision["version"]!=fit["version"] or
+            revision["origin"]!=dict(event=ref,publication=required["publication"],definition=required["program"]) or
+            ref not in revision["failures"] or not {ref,event["before_ref"],required["training_event"]}<=set(revision["reads"]) or
+            not {q["channel"] for q in required["queries"]}<=set(revision["rejected_queries"]) or
+            revision["version"]==(call.get("interface_read") or {}).get("version")):
+        raise ValueError("Program condition revised another interface or left its used version intact")
+    if len(record["branches"])!=1:
+        raise ValueError("Program repair lacks a finished finite guard computation")
+    branch,=record["branches"]
+    base=Path("learning/guard-proofs")/branch["scope"]
+    inputs=json.loads(read_public_file(public,base/"input.json")[0])
+    result=json.loads(read_public_file(public,base/(branch["proof"]+".json"))[0])
+    ids=inputs["events"]
+    positive=[ids[i-1] for i in inputs["positive"]]
+    negative=[ids[i-1] for i in inputs["negative"]]
+    if (inputs["query_scope"]!=dict(required,kind="program_interface_condition") or result["scope"]!=branch["scope"] or
+            semantic_digest(result)!=branch["proof"] or result["complete"] is not True or
+            result["pending"] or result["deferred"] or result["max_atoms"] is not None or len(set(ids))!=len(ids) or
+            required["training_event"] not in positive or set(negative)!=set(revision["failures"]) or
+            set(positive)!=set(revision["source_publications"]) or set(inputs["positive"]+inputs["negative"])!=set(range(1,len(ids)+1))):
+        raise ValueError("Program condition fitting left executable work or substituted its original input scope")
+    readings,source_inputs={},{}
+    for source,frozen in zip(ids,inputs["operands"],strict=True):
+        observed,actual=read_public_program_input(public,source)
+        if observed["sequence"]>event["sequence"] or (
+                (source in positive) and observed["sequence"]==event["sequence"]):
+            raise ValueError("Program repair used evidence before it was available")
+        if isinstance(frozen,list):
+            if sorted(frozen)!=sorted(actual["counts"]):
+                raise ValueError("Legacy interface templates changed their original pre-frame")
+        elif any(frozen[k]!=value for k,value in actual.items()):
+            raise ValueError("Program repair input differs from its original public frame")
+        elif frozen.get("history"):
+            h=frozen["history"]
+            if not set(h["reads"])<=set(revision["reads"]):
+                raise ValueError("Program guard history lacks its original reads")
+            actual["history"]=h
+        source_inputs[source]=actual
+        readings[source]=[program_guard_truth(a,actual) for a in inputs["atoms"]]
+        if source in positive and not all(v is True for v in readings[source]):
+            raise ValueError("Program guard is not supported by all its declared source inputs")
+    clauses=[[i for i,value in enumerate(readings[source],1) if value is False] for source in negative]
+    if inputs["false_literals"]!=clauses:
+        raise ValueError("Independent program predicates disagree with the exclusion certificate")
+    if [json.loads(literal) for literal in inputs["literals"]]!=inputs["atoms"]:
+        raise ValueError("Program guard changed its declared predicate identity")
+    candidate_atoms=public_program_guards(source_inputs,positive,negative,
+                                          any(isinstance(x,list) for x in inputs["operands"]))
+    if set(map(semantic_digest,candidate_atoms))!=set(map(semantic_digest,inputs["atoms"])):
+        raise ValueError("Program repair omitted an executable public predicate")
+    expected=valid_groups(clauses,len(inputs["atoms"]))
+    alternatives={frozenset(semantic_digest(inputs["atoms"][i-1]) for i in group) for group in expected}
+    if (set(map(frozenset,result["solutions"]))!=expected or
+            {frozenset(semantic_digest(a) for a in terms) for terms in revision["alternatives"]}!=alternatives):
+        raise ValueError("Program interface omitted a minimal precondition conjunction")
+    current=inputs["operands"][ids.index(ref)]
+    cell=[]
+    for terms in revision["alternatives"]:
+        values=[program_guard_truth(a,current) for a in terms]
+        cell.append("disproven" if False in values else "unknown_truth" if None in values else "proven")
+    consumer=dict(kind="program_interface_view",version=revision["version"],cell=cell,ready=False,qualified=False)
+    if "proven" in cell or fit["consumer"]!=consumer or record["consumer"]!=consumer:
+        raise ValueError("Ordinary program interface still permits its measured counterexample")
+    return fit
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None):
     ref=event["event_id"]
@@ -2132,6 +2371,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
     if session["cognitive_closure_version"] >= 11:
         checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+    program_condition=None
+    if session["cognitive_closure_version"] >= 12:
+        program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
     history_learned=False
     if session["cognitive_closure_version"] >= 5:
         expected_history = None if not history_input or frozen else {
@@ -2169,7 +2411,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    learning=learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
+    learning=learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain or program_condition
     verdict="R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
@@ -2189,6 +2431,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["changed_context_learning"]=context_gain is not None
     if session["cognitive_closure_version"] >= 9:
         result["frontier_binding_learning"]=binding_gain is not None
+    if program_condition is not None:
+        result["program_condition"]=program_condition
     return result
 
 

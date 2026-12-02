@@ -63,6 +63,8 @@ function independent_of_endpoint_fit(work,action)
     work.stage==:event_fit && intervention_work_status(work)=="T" || return false
     get(work.failure,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" || return false
     length(get(get(work,:fit,(;)),:required_open,()))==length(get(work,:completed_open_repairs,())) || return false
+    isnothing(get(get(work,:fit,(;)),:required_program,nothing)) ||
+        !isnothing(get(work,:completed_program_condition,nothing)) || return false
     scopes=get(work,:required_endpoints,())
     isempty(scopes) && return true
     isolated=get(work,:endpoint_fit_memory,nothing)
@@ -303,6 +305,69 @@ function required_open_effect_repairs(forecasts,checks,proofs,choice,contracts,e
     return sort!(duties;by=d->d.parent)
 end
 
+function adopted_program_counterexamples(checks,proofs,choice,event)
+    choice.source==:program && choice.control || return NamedTuple[]
+    measured=Set(q.query_ref for q in checks if q.event==event && q.status==:refuted &&
+        q.applicability==:applicable && q.observable && q.raw_effect===false)
+    return sort!([(;p.query_ref,p.channel) for p in proofs if p.kind==:effect &&
+        p.consumer==:program && p.question==choice.question && p.query_ref in measured];by=p->p.query_ref)
+end
+
+function finish_required_program_condition!(store,state,duty,work,limits;advance,optimize,remember)
+    (;root,cursor,judgment,original,application,state_history)=duty
+    original.event==root.event==work.event && original.before==work.before &&
+        original.decision_sha256==work.ticket.decision_sha256 && original.response==work.response ||
+        error("Program condition fitting moved to a different frozen intervention")
+    source=frozen_step_entry(store,original.before,original.before_response)
+    isnothing(source) && error("Required program interface has no original public predecessor")
+    step=cursor.program.steps[root.step]
+    cursor.program.definition==root.program && cursor.program.publication==root.publication &&
+        step["event_ref"]==root.training_event && judgment.interface==application.interface==root.interface ||
+        error("Required program interface changed its published step")
+    frontier=get(work,:program_condition_frontier,nothing)
+    branches=NamedTuple[]
+    certificate=(;store,branches)
+    query_scope=(;kind="program_interface_condition",root...)
+    function fit(positive,negative)
+        function search(refs,good,bad,pool,evaluate)
+            rows=[haskey(positive,r) ? positive[r] : negative[r] for r in refs]
+            test=cached_predicate_values(evaluate)
+            while true
+                empty!(branches)
+                result=optimize(()->search_guard_branches(refs,good,bad,pool,test;
+                    max_atoms=nothing,max_work=get(limits,:guard_work,nothing),local_scopes=false,frontier,
+                    keep_frontier=false,query_scope,groundings=()->rows,certificate))
+                result.complete && return result
+                result.visited>0 && !isnothing(result.frontier) ||
+                    error("Required program fitting did not advance its scoped finite inputs")
+                frontier=result.frontier
+                remember((program_condition_frontier=frontier,))
+                advance()
+            end
+        end
+        return program_interface_guards(positive,negative;search)
+    end
+    obs=source.observation
+    gap=reopen_program_interface!(cursor,obs,judgment,root.use_scope;
+        programs=state.knowledge.programs,state_history,fit_guards=fit)
+    isnothing(gap) && error("A refuted adopted program port has no completed interface condition")
+    length(branches)==1 || error("Required interface fitting lacks its finite source certificate")
+    comparison=program_interface_view(cursor,application,(;public_observation=obs),(;state_history))
+    !isnothing(comparison) && comparison.revision.version==gap.version && !comparison.ready && !comparison.qualified ||
+        error("The ordinary program interface still licenses its measured counterexample")
+    queries=sort!([q.query for q in judgment.checks if q.result=="refuted"])
+    state.program_refutations[root.use_scope] = if gap.scope==root.use_scope
+        (;event=root.event,queries,suspended=cursor)
+    else
+        (;event=root.event,queries,revision_scope=gap.scope)
+    end
+    record=(;root,revision=gap,branches,consumer=(;kind="program_interface_view",version=gap.version,
+        cell=string.(comparison.cell),comparison.ready,comparison.qualified))
+    path=store_path(store,"learning","program-condition-proofs",root.event*".json")
+    digest=atomic_json(path,record;digest=true)
+    return (;root,version=gap.version,certificate=digest,consumer=record.consumer)
+end
+
 function endpoint_scope_learning(transitions,endpoints,event)
     gains = NamedTuple[]
     for row in endpoints
@@ -403,7 +468,7 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
 end
 
 function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),
-        optimize_open=run->run(),remember=_->nothing)
+        optimize_open=run->run(),optimize_program=run->run(),remember=_->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -417,6 +482,15 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         error("Completed repairs do not match the original endpoint order")
     remaining=endpoints[length(repairs)+1:end]
     required_open=get(fit,:required_open,())
+    program_condition=get(work,:completed_program_condition,nothing)
+    program_duty=get(fit,:required_program,nothing)
+    if !isnothing(program_duty) && isnothing(program_condition)
+        advance()
+        program_condition=finish_required_program_condition!(store,state,program_duty,work,fit.open_limits;
+            advance,optimize=optimize_program,remember)
+        remember((completed_program_condition=program_condition,program_condition_frontier=nothing))
+        advance()
+    end
     open_repairs=NamedTuple[get(work,:completed_open_repairs,())...]
     length(open_repairs)<=length(required_open) &&
         getproperty.(open_repairs,:parent)==[r.parent for r in required_open[1:length(open_repairs)]] ||
@@ -460,7 +534,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     context_gain = get(fit,:context_gain,nothing)
     binding_gain = get(fit,:binding_gain,nothing)
     learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
-        !isnothing(binding_gain) ||
+        !isnothing(binding_gain) || !isnothing(program_condition) ||
         any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
@@ -468,6 +542,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
     isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))
+    isnothing(program_condition) || (proof=merge(proof,(;program_condition)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

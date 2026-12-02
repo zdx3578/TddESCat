@@ -1238,7 +1238,10 @@ def observe(public, *, audited=None):
     from tests.bench.v14_policy_evidence import inspect_programs,inspect_plans,inspect_macros
     inspect_programs(public,seq,state)
     inspect_plans(public,seq,state)
-    inspect_macros(public,seq,state)
+    program_conditions={r["event"]:r["program_condition"]
+                        for r in (report.get("cognitive_closure") or {}).get("verdicts",())
+                        if "program_condition" in r}
+    inspect_macros(public,seq,state,program_conditions)
     build_evidence(public,state)
     from tests.bench.v14_numeric_process import observe as numeric_read
     numbers=numeric_read(public)

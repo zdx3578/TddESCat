@@ -332,6 +332,8 @@ def guard_evidence(public,events,*,source=None):
     certs=[]
     for path in (public/"learning"/"guard-proofs").glob("*/input.json"):
         inputs=load(path)
+        if isinstance(inputs.get("query_scope"),dict) and inputs["query_scope"].get("kind")=="program_interface_condition":
+            continue  # The program closure audit reads these interface predicates and their original scopes.
         ids=inputs["events"]
         if any(i not in events for i in ids) or len(ids)!=len(set(ids)):
             continue

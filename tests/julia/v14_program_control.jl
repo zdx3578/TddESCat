@@ -297,6 +297,87 @@ end
     @test !T.program_repair_ready(fresh,blocked)
 end
 
+@testset "Adopted program conditions resume against the original public predecessor" begin
+    T=V14Control
+    good=zeros(UInt8,12,12)
+    good[4:5,4:5].=3
+    good[8:9,9:10].=7
+    bad=copy(good)
+    bad[8:9,9:10].=6
+    success=copy(good)
+    success[4:5,4:5].=5
+    failure=copy(bad)
+    failure[4:5,4:5].=4
+    mktempdir() do temp
+        store=T.RunStore(temp)
+        function recorded(sequence,id,frame,before)
+            action=Dict("id"=>id)
+            packet=Dict("game_id"=>"program-fixture","guid"=>"original-guid","state"=>"NOT_FINISHED",
+                "levels_completed"=>0,"win_levels"=>1,"action_input"=>action,"available_actions"=>[1,2],
+                "frame"=>[[collect(row) for row in eachrow(frame)]])
+            raw=codeunits(T.JSON.json(packet))
+            response=T.write_blob(store,raw)
+            command=Dict{String,Any}("command_id"=>T.command_id(sequence),"sequence"=>sequence,
+                "path"=>"/api/cmd/ACTION"*string(id),"request_body"=>"{}","request_sha256"=>T.content_hash("{}"),
+                "before_ref"=>before,"kind"=>"action","prediction_ref"=>T.command_id(sequence),
+                "response_blob"=>response,"expected_game_id"=>packet["game_id"],"expected_guid"=>packet["guid"],"http_status"=>200)
+            observation=T.decode_receipt(command,raw)
+            event=T.finalize_receipt(store,command,observation)
+            return (;event,observation)
+        end
+        pre=recorded(1,1,good,nothing)
+        train=recorded(2,2,success,pre.event["event_id"])
+        before=recorded(3,1,bad,train.event["event_id"])
+        after=recorded(4,2,failure,before.event["event_id"])
+        id=after.event["event_id"]
+        step=Dict{String,Any}("action"=>Dict("id"=>2),"before_ref"=>pre.event["event_id"],
+            "event_ref"=>train.event["event_id"],"effects"=>[],
+            "interface_inputs"=>T.program_shape_facts(good),
+            "interface_observation"=>T.program_interface_snapshot(good;previous_action=1))
+        program=T.LearnedProgram("original-publication","program",1,[step["event_ref"]],[step],
+            Vector{Tuple{Int,Int}}[],nothing)
+        cursor=T.ProgramCursor(program,1,Any[])
+        application=(;interface="original-interface")
+        observed=T.observed_effects(before,after)
+        counterexample=only(e for e in observed.effects if e.family==:pigment && first(e.values)==3)
+        @test T.local_query_observation(observed,counterexample)==4
+        proof=(;query_ref="original-port",channel="pigment-3-3",kind=:effect,consumer=:program,question="execute")
+        choice=(;source=:program,control=true,question="execute")
+        checks=[(;proof.query_ref,event=id,status=:refuted,applicability=:applicable,observable=true,raw_effect=false)]
+        adopted=T.adopted_program_counterexamples(checks,[proof],choice,id)
+        judgment=(;response="effect_refuted",step=1,before=before.event["event_id"],event=id,application.interface,
+            checks=[(query=proof.channel,result="refuted",raw_effect=false)])
+        root=(;event=id,program=program.definition,publication=program.publication,step=1,application.interface,
+            use_scope="original-scope",training_event=step["event_ref"],queries=adopted)
+        original=(;event=id,before=before.event["event_id"],response=after.event["response_blob"],
+            before_response=before.event["response_blob"],decision_sha256="original-decision")
+        required_program=(;root,cursor,judgment,original,application,state_history=nothing)
+        state=(knowledge=T.OnlineKnowledge(),intervention_closure=T.InterventionClosure(),
+            relations=(;transitions=T.TransitionMemory()),program_refutations=Dict{String,NamedTuple}())
+        push!(state.knowledge.programs,program)
+        fit=(;roots=(),check="check",control=String[],required_endpoints=String[],required_program,open_limits=(;guard_work=1))
+        work=(;fit,event=id,original.before,original.response,fit.required_endpoints,source=(;learned=false),frozen=false,
+            ticket=(;original.decision_sha256))
+        state.intervention_closure.unfinished[id]=work
+        function remember(change)
+            work=merge(work,change)
+            state.intervention_closure.unfinished[id]=work
+        end
+        optimize_program=T.required_endpoint_optimizer(id,1e-12;timing_scope="required_program_optimization")
+        @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(
+            store,state,after.event,work;optimize_program,remember)
+        @test hasproperty(work,:program_condition_frontier) && isempty(state.intervention_closure.verdicts)
+        @test isempty(program.interfaces) && length(T.records(store,"commands"))==4
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
+        saved=restored.intervention_closure.unfinished[id]
+        fit=T.adjudicate_intervention!(store,restored,after.event,saved)
+        @test fit.verdict=="L" && fit.program_condition.root==root
+        @test !fit.program_condition.consumer.ready && !fit.program_condition.consumer.qualified
+        @test restored.program_refutations[root.use_scope].suspended.repair.version==fit.program_condition.version
+        @test length(T.records(store,"commands"))==4
+    end
+end
+
 @testset "Several calibrated measurements can acquire distinct movement-use evidence" begin
     T = V14Control
     ctrl = T.VisualControl()

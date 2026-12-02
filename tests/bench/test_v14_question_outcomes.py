@@ -6,8 +6,9 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import (
-    checked_open_effect_fits, checked_query_contracts, checked_question_outcomes, checked_revised_endpoint_fits,
-    open_work_roots, required_endpoint_revisions, required_open_refutations, semantic_digest,
+    checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
+    checked_revised_endpoint_fits, open_work_roots, required_endpoint_revisions, required_open_refutations,
+    required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -209,3 +210,41 @@ class QuestionEvidenceTest(unittest.TestCase):
                 missing=[1],branches=[])])
             with self.assertRaisesRegex(ValueError,"unwitnessed missing"):
                 checked_open_effect_fits(public,event,decision,check,proof,opening)
+
+    def test_chosen_program_postcondition_requires_a_scoped_completion(self):
+        event=dict(self.event,command_ref="c000000004",sequence=4)
+        q=dict(query_ref="port",channel="pigment-1-0",holds=True,guard="proven",window="final",
+               operand=[[1,0,1]],value=5)
+        call=dict(definition="program",publication="release",purpose="execute_program",index=1,
+                  training_events=["training"],use_scope="old-use",
+                  parameter_binding=dict(stage=1,interface="stage-interface",domains=[]))
+        adopted=dict(kind="effect",consumer="program",question="chosen",query_ref=q["query_ref"],channel=q["channel"])
+        choice=dict(source="program",action=self.action,control=True,question=adopted["question"])
+        decision=dict(action=self.action,program=call,task_arbitration=dict(choice=choice),
+                      effect_declarations=[q],adopted_proofs=[adopted],
+                      question_contracts=[dict(source="program",question=choice["question"],action=self.action,
+                                               queries=[q["query_ref"]])])
+        receipt=dict(query_ref=q["query_ref"],observable=True,raw_value=2,status="refuted",
+                     event=event["event_id"],applicability="applicable")
+        check=dict(effect_query_checks=[receipt])
+        with TemporaryDirectory() as folder:
+            public=Path(folder)
+            (public/"events").mkdir()
+            (public/"blobs").mkdir()
+            for target,frame in (("previous",[[0,1,0,4,4]]),("observed",[[0,2,0,4,4]])):
+                raw=json.dumps(dict(self.prior,frame=[frame])).encode()
+                digest=hashlib.sha256(raw).hexdigest()
+                (public/"blobs"/digest).write_bytes(raw)
+                if target=="previous":
+                    (public/"events/previous.json").write_text(json.dumps(dict(event_id=target,response_blob=digest)))
+                else:
+                    event["response_blob"]=digest
+            required=required_program_condition(public,event,decision,check)
+            self.assertEqual(required["queries"],[dict(query_ref="port",channel="pigment-1-0")])
+            self.assertEqual(required["training_event"],"training")
+            with self.assertRaisesRegex(ValueError,"omitted a required adopted program"):
+                checked_program_condition(public,event,decision,check,dict(frozen=False),
+                                          dict(required_program=required))
+            receipt.update(observable=False,raw_value=None,status="unknown")
+            with self.assertRaisesRegex(ValueError,"observable adopted program counterexample was omitted"):
+                required_program_condition(public,event,decision,check)

@@ -1700,12 +1700,12 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
     end
     assignments=isnothing(application) ? Dict{String,NamedTuple}() :
         program_output_substitution(application,verified_outputs,event)
-    response = if isnothing(assignments)
-        "output_binding_unproved"
-    elseif item.action["id"] == 6 && (isnothing(command) || command.action != observed.action)
+    response = if item.action["id"] == 6 && (isnothing(command) || command.action != observed.action)
         "effect_query_unknown"
     elseif any(c->c.result == "refuted",checks)
         "effect_refuted"
+    elseif isnothing(assignments)
+        "output_binding_unproved"
     elseif isempty(checks) || any(c->c.result != "supported",checks)
         "effect_query_unknown"
     elseif any(c->c.binding == :unknown,checks)
@@ -1754,7 +1754,8 @@ evaluate_predicate(p::ProgramTemplateMembership,frame,binding,delta,history,part
 program_repair_guards(repair) = hasproperty(repair,:alternatives) ? repair.alternatives : [[c] for c in repair.conditions]
 
 """Use independent successful and failed inputs to derive every minimal interface conjunction."""
-function program_interface_guards(positive,negative)
+function program_interface_guards(positive,negative;
+        search=(refs,good,bad,pool,evaluate)->search_guards(refs,good,bad,pool,evaluate;local_scopes=false))
     isdisjoint(keys(positive),keys(negative)) || return Vector{NamedTuple}[]
     refs = [sort!(collect(keys(positive)));sort!(collect(keys(negative)))]
     rows=[haskey(positive,id) ? positive[id] : negative[id] for id in refs]
@@ -1769,8 +1770,8 @@ function program_interface_guards(positive,negative)
                 push!(candidates,ProgramInterfacePredicate(q,target==proven))
             end
         end
-        result=search_guards(refs,1:length(positive),length(positive)+1:length(refs),candidates,
-            (p,i)->program_condition_value(membership_query(p),rows[i]);local_scopes=false)
+        result=search(refs,1:length(positive),length(positive)+1:length(refs),candidates,
+            (p,i)->program_condition_value(membership_query(p),rows[i]))
         return result.feasible ? [membership_query.(terms) for terms in guard_alternatives(result.atoms)] : Vector{NamedTuple}[]
     end
     facts = [Set(r isa AbstractDict ? keys(r["counts"]) : r) for r in rows]
@@ -1781,8 +1782,7 @@ function program_interface_guards(positive,negative)
     # Literals shared by every failed input cannot distinguish a counterexample.
     candidates = [ProgramTemplateMembership(t,true) for t in setdiff(common,reduce(intersect,view(facts,bad)))]
     append!(candidates,[ProgramTemplateMembership(t,false) for t in absent])
-    result = search_guards(refs,good,bad,candidates,(p,i)->template_holds(p,facts[i]) ? proven : disproven;
-        local_scopes=false)
+    result = search(refs,good,bad,candidates,(p,i)->template_holds(p,facts[i]) ? proven : disproven)
     return result.feasible ? [membership_query.(terms) for terms in guard_alternatives(result.atoms)] :
         Vector{NamedTuple}[]
 end
@@ -1797,7 +1797,8 @@ function publish_program_interface!(program,programs,revision)
 end
 
 """A failed local prediction reopens only the interface at this step."""
-function reopen_program_interface!(cursor,obs,judgment,scope;programs=(),state_history=nothing)
+function reopen_program_interface!(cursor,obs,judgment,scope;
+        programs=(),state_history=nothing,fit_guards=program_interface_guards)
     judgment.response == "effect_refuted" || return nothing
     any(c->c.result=="refuted" && get(c,:raw_effect,nothing)===false,judgment.checks) || return nothing
     stage_key=get(judgment,:interface,nothing)
@@ -1847,7 +1848,7 @@ function reopen_program_interface!(cursor,obs,judgment,scope;programs=(),state_h
     end
     failures = isnothing(earlier) ? Dict{String,Any}() : Dict{String,Any}(earlier.failure_inputs)
     failures[judgment.event] = failure
-    guards = program_interface_guards(positive,failures)
+    guards = fit_guards(positive,failures)
     conditions = [only(terms) for terms in guards if length(terms)==1]
     old_reads = isnothing(earlier) ? String[] : earlier.reads
     old_queries = isnothing(earlier) ? String[] : earlier.rejected_queries

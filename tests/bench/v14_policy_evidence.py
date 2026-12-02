@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from functools import cache
 from hashlib import sha256
 import json
+from pathlib import Path
 
 from scripts.v14_public_validation import semantic_digest
 
@@ -377,7 +378,8 @@ def macro_port_witness(domain,claim,before,after,pred,action,*,numeric_scope=Non
     from tests.bench.v14_numeric_process import components,scoped_read
     name=domain["effect"]; kind=name.split("-",1)[0]
     raw=claim["raw_value"]
-    if raw is None or claim["binding"]!="observed" or claim["result"] not in ("supported","refuted"):
+    if raw is None or claim["result"] not in ("supported","refuted") or (
+            claim["result"]=="supported" and claim["binding"]!="observed"):
         return None
     role=domain["role"]
     if kind in ("translation","pigment") and isinstance(role,list):
@@ -428,7 +430,7 @@ def macro_control_channels(decision, call):
             p["consumer"]=="program" and p["question"]==question and declared.get(p["query_ref"])==p["channel"]}
 
 
-def inspect_macros(public,sequence,state):
+def inspect_macros(public,sequence,state,program_conditions=None):
     from tests.bench.v14_program_process import read, verify
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import checked_program_numeric
@@ -575,6 +577,12 @@ def inspect_macros(public,sequence,state):
                 if native and "qualified" in evidence and previous and fresh:
                     state.record("P36","same_program_chain",dict(proof,revision=key_[2],invocation=invocation))
         gap=settled.get("interface_revision")
+        if program_conditions and (fit:=program_conditions.get(ref)):
+            from scripts.v14_public_prefix import read_public_file
+            raw=read_public_file(public,Path("learning/program-condition-proofs")/(ref+".json"))[0]
+            verify(sha256(raw).hexdigest()==fit["certificate"],
+                   "Program revision changed after the independent closure audit")
+            gap=json.loads(raw)["revision"]
         if gap and contradictions and set(gap["rejected_queries"])>=contradictions and ref in gap["failures"]:
             verify(gap["step"]==stage and ref in gap["reads"],"Revised interface lacks its original failed outcome")
             if control_channels and any(p["effect"] in control_channels and claims[p["port"]]["query"] in contradictions

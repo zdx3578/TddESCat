@@ -78,6 +78,10 @@ def audit_program(public):
         decision = load(public / "decisions" / (event["command_ref"] + ".json"))
         feedback = load(public / "checks" / (event["command_ref"] + ".json")).get("program") or {}
         revision = feedback.get("interface_revision")
+        if refutation := feedback.get("interface_refutation"):
+            closed = load(public / "learning" / "program-condition-proofs" / (ref + ".json"))
+            assert closed["root"] == refutation and not closed["consumer"]["ready"]
+            revision = closed["revision"]
         if not revision or event["action"]["id"] != 2:
             continue
         before = trace[event["before_ref"]][1]["frame"][-1]

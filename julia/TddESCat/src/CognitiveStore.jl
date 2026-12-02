@@ -495,6 +495,11 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 root["required_open"]=[(;d.parent,queries=getproperty.(d.queries,:query_ref)) for d in required_open]
                 root["completed_open"]=getproperty.(get(next,:completed_open_repairs,NamedTuple[]),:parent)
             end
+            required_program=get(get(next,:fit,(;)),:required_program,nothing)
+            if !isnothing(required_program)
+                root["required_program"]=required_program.root
+                root["completed_program"]=get(next,:completed_program_condition,nothing)
+            end
             if hasproperty(next,:endpoint_fit_memory)
                 root["isolated_endpoint_fits"]=sort!(collect(keys(next.endpoint_fit_memory.candidates)))
             end

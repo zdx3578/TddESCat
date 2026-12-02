@@ -2001,6 +2001,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             local_feedback,limits.history_lengths;frozen,previous=obs,next=resulting.observation)
     end
     settled_cursor = program_selected ? program_cursor : nothing
+    required_program = nothing
     if program_selected
         use_scope = program_note["use_scope"]
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
@@ -2077,18 +2078,36 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             response = "goal_projection_refuted"
         end
         program_note["feedback"] = response
+        adopted=frozen ? NamedTuple[] : adopted_program_counterexamples(
+            query_checks,decision_record["adopted_proofs"],arbitration.choice,sample.event_id)
+        isempty(adopted) || response=="effect_refuted" ||
+            error("A refuted adopted program postcondition was graded as an unresolved binding")
         if response != "advance"
             if response == "effect_refuted"
                 queries = sort!([c.query for c in settled.checks if c.result == "refuted"])
                 program_refutations[use_scope] = (;event=sample.event_id,queries)
-                gap = reopen_program_interface!(program_cursor,obs,settled,use_scope;programs=knowledge.programs,state_history=get(item,:state_history,nothing))
-                if !isnothing(gap)
-                    program_note["interface_revision"] = gap
-                    if gap.scope == use_scope
-                        program_refutations[use_scope] = (;event=sample.event_id,queries,suspended=program_cursor)
-                    else
-                        program_refutations[use_scope] = (;event=sample.event_id,queries,revision_scope=gap.scope)
+                if isempty(adopted)
+                    gap = reopen_program_interface!(program_cursor,obs,settled,use_scope;
+                        programs=knowledge.programs,state_history=get(item,:state_history,nothing))
+                    if !isnothing(gap)
+                        program_note["interface_revision"] = gap
+                        if gap.scope == use_scope
+                            program_refutations[use_scope] = (;event=sample.event_id,queries,suspended=program_cursor)
+                        else
+                            program_refutations[use_scope] = (;event=sample.event_id,queries,revision_scope=gap.scope)
+                        end
                     end
+                else
+                    all(p->p.channel in queries,adopted) ||
+                        error("A refuted program postcondition did not reach its original step")
+                    application=item.program_application
+                    step=program_cursor.program.steps[settled.step]
+                    root=(;event=sample.event_id,program=program_cursor.program.definition,
+                        publication=program_cursor.program.publication,settled.step,settled.interface,use_scope,
+                        training_event=step["event_ref"],queries=adopted)
+                    required_program=(;root,cursor=program_cursor,judgment=settled,original=confirmed_step,
+                        application,state_history=qualified_history_read(get(item,:state_history,nothing)))
+                    program_note["interface_refutation"] = root
                 end
             elseif response in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved")
                 program_note["observation_obligation"] = (;scope=use_scope,event=sample.event_id,reason=response,
@@ -2102,7 +2121,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             else
                 remember_program_prefix!(program_frontier,program_cursor)
             end
-            isnothing(program_cursor.repair) && (program_cursor = nothing)
+            (isnothing(program_cursor.repair) || !isnothing(required_program)) && (program_cursor = nothing)
         else
             remember_program_prefix!(program_frontier,program_cursor)
         end
@@ -2284,7 +2303,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
-        (;results...,check=check_digest,required_open,open_limits=limits)
+        (;results...,check=check_digest,required_open,required_program,open_limits=limits)
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
@@ -2329,7 +2348,9 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     end
     try
         optimize_open=required_endpoint_optimizer(work.event,limit;timing_scope="required_open_effect_optimization")
-        complete_intervention_stage!(store,before,resulting,state,work,commit;advance,optimize,optimize_open,remember)
+        optimize_program=required_endpoint_optimizer(work.event,limit;timing_scope="required_program_optimization")
+        complete_intervention_stage!(store,before,resulting,state,work,commit;
+            advance,optimize,optimize_open,optimize_program,remember)
     catch ex
         if ex isa RequiredCognitionTimeout
             failure=required_timeout_failure(ex)
@@ -2351,13 +2372,13 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
 end
 
 function complete_intervention_stage!(store,before,resulting,state,work,commit;
-        advance=()->nothing,optimize=run->run(),optimize_open=run->run(),remember=_->nothing)
+        advance=()->nothing,optimize=run->run(),optimize_open=run->run(),optimize_program=run->run(),remember=_->nothing)
     try
         if work.stage==:source_semantics
             publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
             return record_minimum_pattern!(store,state,resulting.event,work)
         else
-            adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,optimize_open,remember)
+            adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,optimize_open,optimize_program,remember)
         end
     catch ex
         ex isa Union{InterruptException,RequiredCognitionTimeout} && rethrow()
