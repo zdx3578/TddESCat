@@ -13,7 +13,8 @@ from scripts.v14_public_validation import (
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_computation_process import (
-    checked_circuit_weight_read, checked_output_abstraction, checked_output_revision, digest, information,
+    checked_circuit_weight_read, checked_controlled_history_read, checked_output_abstraction, checked_output_revision,
+    digest, historical_output, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
@@ -78,6 +79,49 @@ class QuestionEvidenceTest(unittest.TestCase):
                                                    logs,weights,options,values),dict(event="earlier",applied=True))
         with self.assertRaisesRegex(ValueError,"omitted or changed"):
             checked_output_abstraction(dict(later,output_abstraction=None),{},[1],logs,weights,options,values)
+
+    def test_controlled_history_reads_the_qualified_anchor_once_and_withdraws_refuted_use(self):
+        def row(eid, before, action, sequence):
+            return dict(event_id=eid,before_ref=before,action={"id":action},sequence=sequence),self.prior
+        ledger = {"train":row("train","root",1,2),"heldout":row("heldout","root",1,3),
+                  "root":row("root",None,0,1),"prefix":row("prefix","root",3,4),
+                  "observed":row("observed","prefix",5,5)}
+        origin = response_context(self.prior)
+        outcome = historical_output(ledger,"prefix",{})
+        before = digest([digest(["controlled-history-prefix",origin]),"3:-1:-1",outcome])
+        scope = digest(dict(origin=origin,scopes={},projection="all_declared_action_prefixes"))
+        action = "5:-1:-1"
+        steps = [[action,outcome],["2:-1:-1",outcome]]
+        query = dict(status="qualified",prefix=before,steps=steps,later_tickets=["validation"],
+                     state=[1.],termination=[1.],
+                     operators=[dict(test=[action,outcome],matrix=[[0.7]]),
+                                dict(test=[action,"different"],matrix=[[0.3]])])
+        block = dict(scope=scope,queries=[query],training_tickets=["training"])
+        def protocol(ticket,event):
+            return dict(ticket=ticket,origin=origin,scopes={},receipts=[dict(event=event,applied=True)])
+        records = [protocol("training","train"),protocol("validation","heldout")]
+        model = dict(snapshot="heldout",episodes=[dict(steps=[dict(event="train"),dict(event="heldout")])],
+                     spectral=dict(prospective_identification=dict(blocks=[block])),prospective_tests=records)
+        query_id=digest([scope,before,steps])
+        key=digest(["model",query_id,before,action])
+        evidence=dict(key=key,model_ref="model",scope=scope,query=query_id,anchor=before,prefix=before,
+                      suffix=[],reads=["heldout","train"])
+        ticket=dict(controlled=evidence,reads=["prefix"],origin=origin,scopes={},spectral_ref="model",
+                    distribution={outcome:0.7,"different":0.3},provenance="live_decision")
+        qualified=dict(qualified_queries=[dict(scope=scope,prefix=before,steps=steps,later_tickets=["validation"])])
+        feedback=dict(actual=outcome,controlled=dict(evidence=evidence,status="scored"),log_probability=math.log(0.7))
+        withdrawn=set()
+        result=checked_controlled_history_read(ledger,"observed",ticket,feedback,model,qualified,withdrawn)
+        self.assertEqual((result["status"],result["suffix"],result["later_tickets"]),("scored",[],["validation"]))
+        bad=dict(ticket,controlled=dict(evidence,suffix=["prefix"]))
+        with self.assertRaisesRegex(ValueError,"unrelated prefix"):
+            checked_controlled_history_read(ledger,"observed",bad,feedback,model,qualified,withdrawn)
+        refuted=dict(actual="outside",controlled=dict(evidence=evidence,status="outside_observed_outputs"),
+                     log_probability=None)
+        checked_controlled_history_read(ledger,"observed",ticket,refuted,model,qualified,withdrawn)
+        self.assertEqual(withdrawn,{key})
+        with self.assertRaisesRegex(ValueError,"withdrawn query"):
+            checked_controlled_history_read(ledger,"observed",ticket,feedback,model,qualified,withdrawn)
 
     def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
         event = dict(self.event,command_ref="c000000002",sequence=2)

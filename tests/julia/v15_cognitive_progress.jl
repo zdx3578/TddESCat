@@ -129,6 +129,84 @@ end
     @test structural.information_target=="structure" && structural.parameter_gain===nothing && structural.gain≈structure
 end
 
+@testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
+    T=V15Progress
+    memory,agenda=T.ResponseLearning(),T.RelationAgenda()
+    visible=zeros(UInt8,4,4)
+    changed=copy(visible)
+    changed[1,1]=1
+    function readback(id,before,action,frame)
+        choice=Dict("id"=>action)
+        event=Dict("event_id"=>id,"before_ref"=>before,"command_ref"=>"command-"*id,"action"=>choice)
+        observation=T.PublicObservation("game","run",[frame],"NOT_FINISHED",0,1,choice,[1,2,3],false)
+        return (;event,observation)
+    end
+    function confirm(before,after)
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
+    end
+    reset=readback("reset",nothing,0,visible)
+    first=readback("prefix","reset",3,visible)
+    confirm(reset,first)
+    T.observe_response!(memory,agenda)
+    context=T.relation_context(first.observation)
+    prefix=T.recorded_history_prefix(agenda,context)
+    outcome=only(prefix.steps).output
+    anchor=foldl((parent,s)->T.response_digest([parent,s.input,s.output]),prefix.steps;
+        init=T.response_digest(["controlled-history-prefix",prefix.origin]))
+    scopes=Dict{String,Any}()
+    scope=T.response_digest((;prefix.origin,scopes,projection="all_declared_action_prefixes"))
+    steps=[["1:-1:-1",outcome],["2:-1:-1",outcome]]
+    operator(action,value,probability)=Dict("test"=>[action,value],"matrix"=>[[probability]])
+    query=Dict("status"=>"qualified","prefix"=>anchor,"steps"=>steps,"later_tickets"=>["test"],
+        "blocked_later_tickets"=>[],"termination"=>[1.0],"state"=>[1.0],
+        "operators"=>[operator(steps[1][1],outcome,0.75),operator(steps[1][1],"alternative",0.25),
+            operator(steps[2][1],outcome,1.0)])
+    block=Dict("origin"=>prefix.origin,"scope"=>scope,"training_tickets"=>["train"],
+        "validation_tickets"=>["test"],"queries"=>[query])
+    spec=Dict("method"=>"prospective-empirical-hankel-svd","scope"=>"preregistered_action_prefixes",
+        "overlapping_tickets"=>[],"blocks"=>[block])
+    protocol(ticket)=Dict("ticket"=>ticket,"origin"=>prefix.origin,"scopes"=>scopes,"prefix"=>anchor,
+        "projection"=>"all_declared_action_prefixes","steps"=>steps,"status"=>"completed",
+        "receipts"=>[Dict("event"=>"evidence-"*ticket,"applied"=>true)])
+    spectral=Dict("origin"=>"other-passive-origin","prospective_identification"=>spec)
+    record=(;format="response-history/v3",spectral,scopes,prospective_tests=[protocol("train"),protocol("test")],episodes=[])
+    mktempdir() do path
+        store=T.RunStore(path)
+        memory.spectral_ref=T.save_circuit_blob(store,record)
+        memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
+        current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")
+        @test current.edges[steps[1][1]][outcome]≈0.75 && !haskey(current.edges,steps[2][1])
+        @test current.reads==["evidence-test","evidence-train"]
+        second=readback("second","prefix",1,visible)
+        p=T.freeze_history_prediction(memory,agenda,context,second.event["action"],"prefix","command-second")
+        @test p.controlled.anchor==anchor && isempty(p.controlled.suffix) && p.reads==["prefix"]
+        @test p.distribution[outcome]≈0.75
+        confirm(first,second)
+        agenda.history_scopes[context]=T.RelationHistoryScope(2,true)
+        feedback=T.settle_history_prediction!(memory,store,p,agenda;event=second.event)
+        @test feedback.controlled.status=="scored" && exp(feedback.log_probability)≈0.75
+        delete!(agenda.history_scopes,context)
+        extended=T.recorded_history_prefix(agenda,context)
+        next=T.controlled_history_state(memory.spectral,memory.spectral_ref,extended,scopes)
+        @test collect(keys(next))==[steps[2][1]] && next[steps[2][1]].evidence.suffix==["second"]
+        third=readback("third","second",2,changed)
+        p=T.freeze_history_prediction(memory,agenda,context,third.event["action"],"second","command-third")
+        @test p.controlled.suffix==["second"] && p.distribution[outcome]==1
+        T.atomic_json(T.store_path(store,"events","third.json"),third.event)
+        T.atomic_json(T.store_path(store,"decisions","command-third.json"),(;history_prediction=p))
+        confirm(second,third)
+        failed=T.settle_history_prediction!(memory,store,p,agenda;event=third.event)
+        @test failed.controlled.status=="outside_observed_outputs" && failed.log_probability===nothing
+        @test T.settle_history_prediction!(memory,store,p,agenda;event=third.event)==failed
+        @test isempty(T.controlled_history_state(memory.spectral,memory.spectral_ref,extended,scopes,
+            memory.history.controlled_refutations))
+        refs=T.response_artifact_refs(memory)
+        recovered=T.ResponseLearning()
+        T.restore_response_artifacts!(recovered,store,agenda,nothing;refs)
+        @test recovered.history.controlled_refutations==Dict(p.controlled.key=>"third")
+    end
+end
+
 @testset "Confirmed holds close a queried binding once per history" begin
     T=V15Progress
     agenda, search = T.RelationAgenda(), T.PublicFrontier()

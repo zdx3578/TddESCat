@@ -1255,7 +1255,8 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
                 history_active=!isnothing(history_model),rows=[(;row.action,row.rank,priority=priority(row),
                     unseen=unseen(row),information=information(row)) for row in rows])
         end
-        prefix_reads = isnothing(history_model) ? String[] : [s.event for s in recorded_history_prefix(agenda,context).steps]
+        prefix_reads = isnothing(history_model) ? String[] : unique!([
+            [s.event for s in recorded_history_prefix(agenda,context).steps];get(history_model,:reads,String[])])
         for row in sort(rows;by=r->r.action!=preferred.action,alg=Base.Sort.MergeSort)
             history = if unseen(row)
                 (;scope=history_model.scope,state=history_model.state,answer="unknown",changed_action=row.action != circuit.action)

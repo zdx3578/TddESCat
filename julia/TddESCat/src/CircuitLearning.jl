@@ -9,9 +9,10 @@ mutable struct HistoryLearning
     future_tests::Dict{String,Any}
     protocols::Dict{String,Any}
     test_sources::Dict{String,NamedTuple}
+    controlled_refutations::Dict{String,String}
 end
 
-HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict(),Dict(),Dict())
+HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict(),Dict(),Dict(),Dict())
 
 response_digest(value) = compute_digest(parse_json(JSON.json(value)))
 
@@ -2033,7 +2034,7 @@ function history_walk(model,steps)
     return (;status=:supported,state,event=nothing)
 end
 
-function recorded_history_prefix(agenda,context)
+function recorded_history_prefix(agenda,context;scopes=nothing)
     prior = Int[]
     index = agenda.previous
     while index != 0
@@ -2044,7 +2045,12 @@ function recorded_history_prefix(agenda,context)
     end
     reverse!(prior)
     origin = isempty(prior) ? context : agenda.samples[first(prior)].context
-    return (;origin,steps=[history_step(agenda,i) for i in prior])
+    steps=map(prior) do i
+        isnothing(scopes) && return history_step(agenda,i)
+        row=agenda.samples[i]
+        return (;input=history_action(row.effects.action),output=history_test_output(agenda,i,scopes),event=relation_ref(row))
+    end
+    return (;origin,steps)
 end
 
 function current_history_state(model,agenda,context)
@@ -2074,6 +2080,106 @@ function compatible_history_scopes(model,scopes)
             response_field(scope,:receipts)==response_field(current,:receipts) || return nothing
     end
     return recorded
+end
+
+function controlled_history_domains(spectral,protocols)
+    spec=get(spectral,"prospective_identification",nothing)
+    isnothing(spec) && return NamedTuple[]
+    spec["method"]=="prospective-empirical-hankel-svd" && spec["scope"]=="preregistered_action_prefixes" ||
+        error("Unknown controlled history operator scope")
+    records=Dict(ticket["ticket"]=>ticket for ticket in protocols)
+    domains=NamedTuple[]
+    for block in spec["blocks"], query in block["queries"]
+        query["status"]=="qualified" || continue
+        training=block["training_tickets"]
+        later=query["later_tickets"]
+        !isempty(training) && !isempty(later) && isempty(query["blocked_later_tickets"]) &&
+            isempty(intersect(training,later)) && all(in(block["validation_tickets"]),later) &&
+            all(t->t ∉ spec["overlapping_tickets"],later) || error("Controlled state has no independent later protocol")
+        source=records[first(training)]
+        scopes,origin=source["scopes"],source["origin"]
+        all(t->records[t]["origin"]==origin && records[t]["scopes"]==scopes &&
+            records[t]["projection"]=="all_declared_action_prefixes", [training;later]) &&
+            block["origin"]==origin && block["scope"]==response_digest((;origin,scopes,
+                projection="all_declared_action_prefixes")) || error("Controlled state changed its measured carrier")
+        any(t->records[t]["prefix"]==query["prefix"] && records[t]["steps"]==query["steps"],training) &&
+            all(t->records[t]["status"]=="completed" && records[t]["prefix"]==query["prefix"] &&
+                records[t]["steps"]==query["steps"],later) || error("Controlled state lost its source prefix or test")
+        reads=sort!(unique!([receipt["event"] for t in [training;later]
+            for receipt in records[t]["receipts"] if receipt["applied"]]))
+        scope=block["scope"]
+        id=response_digest([scope,query["prefix"],query["steps"]])
+        push!(domains,(;origin,scope,scopes,id,query,reads))
+    end
+    return domains
+end
+
+function controlled_history_step(operators,omega,current,action)
+    states=Dict(symbol=>transpose(op)*current for ((a,symbol),op) in operators if a==action)
+    masses=Dict(symbol=>sum(value.*omega) for (symbol,value) in states)
+    isempty(masses) && return nothing
+    all(v->isfinite(v) && -1e-8<=v<=1+1e-8,values(masses)) &&
+        isapprox(sum(values(masses)),1;atol=1e-8,rtol=0) || return nothing
+    weights=Dict(symbol=>max(0.0,v) for (symbol,v) in masses)
+    total=sum(values(weights))
+    return (;states,masses,distribution=Dict(k=>w/total for (k,w) in weights))
+end
+
+function controlled_history_state(model,model_ref,prefix,scopes,refutations=Dict();settling=nothing)
+    (isnothing(model) || isnothing(model_ref)) && return Dict{String,NamedTuple}()
+    domains=get(model,"controlled_models",())
+    isempty(domains) && return Dict{String,NamedTuple}()
+    chain=[response_digest(["controlled-history-prefix",prefix.origin])]
+    for step in prefix.steps
+        push!(chain,response_digest([last(chain),step.input,step.output]))
+    end
+    available=NamedTuple[]
+    for domain in domains
+        prefix.origin==domain.origin && !isnothing(compatible_history_scopes(
+            Dict("output_scopes"=>domain.scopes),scopes)) || continue
+        q=domain.query
+        anchor=findfirst(==(q["prefix"]),chain)
+        isnothing(anchor) && continue
+        suffix=prefix.steps[anchor:end]
+        protocol=q["steps"]
+        length(suffix)<length(protocol) && all(suffix[i].input==protocol[i][1] for i in eachindex(suffix)) ||
+            continue
+        action=protocol[length(suffix)+1][1]
+        key=response_digest([model_ref,domain.id,last(chain),action])
+        get(refutations,key,settling)==settling || continue
+        omega=Float64.(q["termination"])
+        state=Float64.(q["state"])
+        operators=Dict(Tuple(r["test"])=>reduce(vcat,permutedims(Float64.(v)) for v in r["matrix"])
+            for r in q["operators"])
+        valid=true
+        for s in suffix
+            measured=controlled_history_step(operators,omega,state,s.input)
+            mass=isnothing(measured) ? 0.0 : get(measured.masses,s.output,0.0)
+            if mass<=0
+                valid=false
+                break
+            end
+            state=measured.states[s.output]./mass
+        end
+        valid || continue
+        result=controlled_history_step(operators,omega,state,action)
+        isnothing(result) && continue
+        evidence=(;key,model_ref,domain.scope,query=domain.id,anchor=q["prefix"],prefix=last(chain),
+            suffix=[s.event for s in suffix],domain.reads)
+        push!(available,(;action,depth=anchor,distribution=result.distribution,evidence))
+    end
+    outputs=Dict{String,NamedTuple}()
+    for action in unique(getproperty.(available,:action))
+        matched=filter(r->r.action==action,available)
+        depth=maximum(getproperty.(matched,:depth))
+        nearest=filter(r->r.depth==depth,matched)
+        picked=first(nearest)
+        all(r->keys(r.distribution)==keys(picked.distribution) &&
+            all(isapprox(v,picked.distribution[k];rtol=0,atol=1e-8) for (k,v) in r.distribution),nearest) ||
+            continue
+        outputs[action]=picked
+    end
+    return outputs
 end
 
 function spectral_history_state(model,prefix;scopes=nothing)
@@ -2221,8 +2327,14 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
         end
     end
     scopes=Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
+    controlled=get(controlled_history_state(memory.spectral,memory.spectral_ref,prefix,scopes,
+        fit.controlled_refutations),symbol,nothing)
     spectral=spectral_history_state(memory.spectral,prefix;scopes)
-    distribution=isnothing(spectral) || spectral.kind!="observed_predictive_state" ? nothing : get(spectral.edges,symbol,nothing)
+    distribution=if !isnothing(controlled)
+        controlled.distribution
+    elseif !isnothing(spectral) && spectral.kind=="observed_predictive_state"
+        get(spectral.edges,symbol,nothing)
+    end
     tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
     if !isnothing(selected_ticket)
@@ -2234,6 +2346,7 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
     isnothing(point) && isnothing(distribution) && isempty(tests) && return nothing
     body=(;format="history-prediction/v3",command,before_ref,action,origin=prefix.origin,model_ref=isnothing(point) ? nothing : memory.history_ref,
         spectral_ref=isnothing(distribution) ? nothing : memory.spectral_ref,point,distribution,scopes,reads=[s.event for s in prefix.steps],provenance)
+    isnothing(controlled) || (body=merge(body,(controlled=controlled.evidence,)))
     isempty(tests) || (body=merge(body,(future_tests=tests,)))
     isnothing(selected_ticket) || (body=merge(body,(prospective_dispatch=(;selected_ticket...,
         context,level=memory.level,history=prefix.steps),)))
@@ -2246,16 +2359,20 @@ function history_test_output(agenda,index,scopes)
     return history_step(agenda,index;scope).output
 end
 
-function history_spectral_record(record)
-    spectral=record["spectral"]
-    scopes=get(record,"scopes",nothing)
-    if !isnothing(spectral) && haskey(spectral,"output_scopes")
-        spectral["output_scopes"]==scopes && spectral["output_scope_digest"]==response_digest(scopes) ||
+function history_spectral_record(record;load_controlled=true)
+    spectral=response_field(record,:spectral)
+    isnothing(spectral) && return nothing
+    scopes=response_field(record,:scopes)
+    if haskey(spectral,"output_scopes")
+        response_digest(spectral["output_scopes"])==response_digest(scopes)==spectral["output_scope_digest"] ||
             error("History record changed its output scope reads")
-        return spectral
+    elseif !haskey(spectral,"output_scope_digest") && !isnothing(scopes)
+        spectral=merge(spectral,Dict("output_scope_digest"=>response_digest(scopes)))
     end
-    (isnothing(spectral) || haskey(spectral,"output_scope_digest") || isnothing(scopes)) && return spectral
-    return merge(spectral,Dict("output_scope_digest"=>response_digest(scopes)))
+    load_controlled && haskey(spectral,"prospective_identification") || return spectral
+    protocols=response_field(record,:prospective_tests,())
+    domains=controlled_history_domains(spectral,protocols)
+    return isempty(domains) ? spectral : merge(spectral,Dict("controlled_models"=>domains))
 end
 
 function open_history_protocol(ticket,p,prediction,source)
@@ -2264,7 +2381,7 @@ function open_history_protocol(ticket,p,prediction,source)
     p["provenance"]=="live_decision" && selected["ticket"]==ticket["id"] &&
         ticket["start"]==p["before_ref"] && isempty(ticket["events"]) &&
         p["reads"]==[s["event"] for s in history] || error("Unknown initial history protocol dispatch")
-    get(history_spectral_record(source),"output_scope_digest",nothing)==response_digest(ticket["scopes"]) ||
+    get(history_spectral_record(source;load_controlled=false),"output_scope_digest",nothing)==response_digest(ticket["scopes"]) ||
         error("Prospective history dispatch has no matching original output definition")
     prefix=foldl((h,s)->response_digest([h,s["input"],s["output"]]),history;
         init=response_digest(["controlled-history-prefix",p["origin"]]))
@@ -2362,6 +2479,20 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     verdict=isnothing(point) ? "unknown" : point["output"]==measured ? "supported" : "refuted"
     dist=p["distribution"]
     weight=isnothing(dist) ? nothing : get(dist,measured,nothing)
+    controlled=get(p,"controlled",nothing)
+    if !isnothing(controlled)
+        record=circuit_blob(store,p["spectral_ref"])
+        prior=(;agenda.samples,previous=row.preceding,agenda.history_scopes)
+        prefix=recorded_history_prefix(prior,row.context;scopes=p["scopes"])
+        prefix.origin==p["origin"] && [s.event for s in prefix.steps]==p["reads"] ||
+            error("Controlled history forecast read a different public prefix")
+        read=get(controlled_history_state(history_spectral_record(record),p["spectral_ref"],prefix,p["scopes"],
+            memory.history.controlled_refutations;settling=id),history_action(p["action"]),nothing)
+        !isnothing(read) && parse_json(JSON.json(read.evidence))==controlled &&
+            !isnothing(dist) && keys(read.distribution)==keys(dist) &&
+            all(isapprox(v,dist[k];atol=1e-10,rtol=0) for (k,v) in read.distribution) ||
+            error("Controlled history forecast changed its anchored state")
+    end
     tested=NamedTuple[]
     continuing=Dict{String,Any}()
     models=Dict{String,Any}()
@@ -2406,11 +2537,18 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     isempty(prospective) || (feedback=merge(feedback,(protocols=prospective,)))
     spectral_status=isnothing(dist) ? nothing : isnothing(weight) ? "outside_observed_outputs" : weight==0 ? "zero_observed_mass" : "scored"
     isnothing(spectral_status) || (feedback=merge(feedback,(;spectral_status)))
+    if !isnothing(controlled)
+        feedback=merge(feedback,(controlled=(;evidence=controlled,status=spectral_status),))
+    end
     path=store_path(store,"learning","history-feedback",id*".json")
     if isfile(path)
         read_json(path)==parse_json(JSON.json(feedback)) || error("Conflicting history feedback for a single event")
     else
         store_response_record(store,"history-feedback",feedback)
+    end
+    if !isnothing(controlled) && spectral_status in ("outside_observed_outputs","zero_observed_mass")
+        get!(memory.history.controlled_refutations,controlled["key"],id)==id ||
+            error("A withdrawn controlled history forecast was used again")
     end
     if !isempty(protocol_updates)
         merge!(memory.history.protocols,protocol_updates)
@@ -2499,7 +2637,7 @@ function collect_history_model!(memory,store,agenda)
         memory.history_ref = ref
     end
     if same_sources && !isnothing(spectral)
-        memory.spectral = spectral
+        memory.spectral = history_spectral_record(record)
         memory.spectral_ref=ref
         source=history_test_source(spectral)
         isnothing(source) || (fit.test_sources[ref]=source)
@@ -2513,6 +2651,8 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     prefix=recorded_history_prefix(agenda,context)
     scopes=Dict(k=>(;v.width,v.receipts) for (k,v) in agenda.history_scopes)
     spectral=spectral_history_state(memory.spectral,prefix;scopes)
+    controlled=controlled_history_state(memory.spectral,memory.spectral_ref,prefix,scopes,fit.controlled_refutations)
+    reads=sort!(unique!([event for result in values(controlled) for event in result.evidence.reads]))
     tickets=isnothing(before_ref) ? () : frozen_future_tests(memory,prefix,nothing,before_ref,scopes)
     next_tests=NamedTuple[]
     for ticket in tickets
@@ -2529,23 +2669,30 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
         if binding.status==:supported
-            edges=copy(fit.model["edges"][string(binding.state)])
+            edges=Dict{String,Any}(fit.model["edges"][string(binding.state)])
             if !isnothing(spectral)
                 for action in spectral.obligations
                     delete!(edges,action)
                 end
             end
-            return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),edges,next_tests)
+            for (action,result) in controlled
+                edges[action]=result.distribution
+            end
+            return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),
+                edges,next_tests,reads)
         end
     end
-    isnothing(spectral) && isempty(next_tests) && return nothing
-    edges=isnothing(spectral) ? Dict() : copy(spectral.edges)
+    isnothing(spectral) && isempty(next_tests) && isempty(controlled) && return nothing
+    edges=isnothing(spectral) ? Dict{String,Any}() : Dict{String,Any}(spectral.edges)
     if !isnothing(spectral)
         for action in spectral.obligations
             delete!(edges,action)
         end
     end
-    return (;scope=memory.spectral_ref,state=spectral,edges,next_tests)
+    for (action,result) in controlled
+        edges[action]=result.distribution
+    end
+    return (;scope=memory.spectral_ref,state=spectral,edges,next_tests,reads)
 end
 
 function history_test_proposals(model,decision,available_actions)
@@ -2575,6 +2722,7 @@ function response_artifact_refs(memory)
         history_counterexamples=sort!(collect(memory.history.counterexamples)),history_future_tests=copy(memory.history.future_tests),
         history_protocols=Dict(ticket=>saved.ref for (ticket,saved) in memory.history.protocols),
         history_test_models=sort!(collect(keys(memory.history.test_sources))),
+        controlled_history_refutations=copy(memory.history.controlled_refutations),
         evaluation_refs=copy(memory.evaluation_refs),revision_jobs=copy(memory.revision_jobs),unfinished=copy(memory.unfinished),
         submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
 end
@@ -2681,6 +2829,18 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     memory.unfinished = String.(response_field(refs,:unfinished,[]))
     observed = Set(relation_ref.(agenda.samples))
     restore_history_protocols!(memory.history,store,agenda,refs)
+    for (scope,event) in pairs(response_field(refs,:controlled_history_refutations,Dict()))
+        event in observed || error("A controlled history withdrawal lost its confirmed event")
+        feedback=read_json(store_path(store,"learning","history-feedback",event*".json"))
+        rejected=feedback["controlled"]
+        record=read_json(store_path(store,"events",event*".json"))
+        decision=read_json(store_path(store,"decisions",record["command_ref"]*".json"))["history_prediction"]
+        feedback["snapshot"]==event && feedback["prediction"]==decision["digest"] &&
+            decision["controlled"]==rejected["evidence"] && rejected["evidence"]["key"]==scope &&
+            rejected["status"] in ("outside_observed_outputs","zero_observed_mass") ||
+            error("Saved controlled history withdrawal lost its frozen forecast")
+        memory.history.controlled_refutations[scope]=event
+    end
     continuations=response_field(refs,:history_future_tests,Dict())
     indices=isempty(continuations) ? Dict() : Dict(relation_ref(r)=>i for (i,r) in enumerate(agenda.samples))
     for (id,test) in pairs(continuations)

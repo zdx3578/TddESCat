@@ -2118,8 +2118,90 @@ def check_prospective_history(public, ledger, blob, values, model):
     return {"tickets":len(records),"overlapping":sorted(overlap),"qualified_queries":qualified}
 
 
+def checked_controlled_history_read(ledger, eid, ticket, feedback, model, qualification, withdrawn):
+    import numpy as np
+
+    binding = ticket["controlled"]
+    record, _ = ledger[eid]
+    action = ":".join(map(str,action_key(record["action"])))
+    refs = []
+    predecessor = record["before_ref"]
+    while predecessor in ledger:
+        row, current = ledger[predecessor]
+        if not row["action"]["id"] or current["levels_completed"] > ledger[row["before_ref"]][1]["levels_completed"]:
+            break
+        refs.append(predecessor)
+        predecessor = row["before_ref"]
+    refs.reverse()
+    origin = response_context(ledger[predecessor][1])
+    insist(ticket["reads"]==refs and origin==ticket["origin"] and ticket["spectral_ref"]==binding["model_ref"]
+           and ledger[model["snapshot"]][0]["sequence"]<record["sequence"]
+           and all(ledger[s["event"]][0]["sequence"]<record["sequence"] for ep in model["episodes"] for s in ep["steps"]),
+           "Controlled history read an unrelated or future public prefix")
+    block, = (b for b in model["spectral"]["prospective_identification"]["blocks"] if b["scope"]==binding["scope"])
+    query, = (q for q in block["queries"] if q["status"]=="qualified" and
+              digest([block["scope"],q["prefix"],q["steps"]])==binding["query"])
+    insist(any(q["scope"]==block["scope"] and q["prefix"]==query["prefix"] and q["steps"]==query["steps"]
+               and q["later_tickets"]==query["later_tickets"] for q in qualification["qualified_queries"]),
+           "Ordinary history query acquired an unverified operator")
+    records={r["ticket"]:r for r in model["prospective_tests"]}
+    protocols=[records[t] for t in block["training_tickets"]+query["later_tickets"]]
+    reads=sorted({r["event"] for protocol in protocols for r in protocol["receipts"] if r["applied"]})
+    insist(all(protocol["origin"]==origin and
+               all(ticket["scopes"].get(ctx,{"width":1,"receipts":False})==scope for ctx,scope in protocol["scopes"].items())
+               for protocol in protocols) and all(ledger[e][0]["sequence"]<record["sequence"] for e in reads),
+           "Controlled history forecast changed the observed response definition")
+    symbols=[(":".join(map(str,action_key(ledger[e][0]["action"]))),historical_output(ledger,e,ticket["scopes"])) for e in refs]
+    prefix=[digest(["controlled-history-prefix",origin])]
+    for a,value in symbols:
+        prefix.append(digest([prefix[-1],a,value]))
+    insist(query["prefix"] in prefix,"Controlled state was not anchored in the measured history")
+    anchor=prefix.index(query["prefix"])
+    suffix=symbols[anchor:]
+    steps=query["steps"]
+    key=digest([ticket["spectral_ref"],binding["query"],prefix[-1],action])
+    insist(len(suffix)<len(steps) and [a for a,_ in suffix]==[a for a,_ in steps[:len(suffix)]]
+           and steps[len(suffix)][0]==action and key not in withdrawn and
+           (binding["anchor"],binding["prefix"],binding["suffix"],binding["reads"],binding["key"])==
+           (query["prefix"],prefix[-1],refs[anchor:],reads,key),
+           "Controlled forecast replayed an unrelated prefix or a withdrawn query")
+    state=np.asarray(query["state"])
+    omega=np.asarray(query["termination"])
+    operators={tuple(o["test"]):np.asarray(o["matrix"]) for o in query["operators"]}
+
+    def transition(state, action):
+        branches={value:state@op for (a,value),op in operators.items() if a==action}
+        probabilities={value:float(projected@omega) for value,projected in branches.items()}
+        insist(probabilities and all(math.isfinite(p) and -1e-8<=p<=1+1e-8 for p in probabilities.values())
+               and math.isclose(sum(probabilities.values()),1.,rel_tol=0.,abs_tol=1e-8),
+               "Controlled history forecast changed the normalized operator domain")
+        return branches,probabilities
+
+    for a,value in suffix:
+        branches,probabilities=transition(state,a)
+        insist(probabilities.get(value,0.)>0.,"Controlled history advanced through an unsupported response")
+        state=branches[value]/probabilities[value]
+    _, probabilities=transition(state,action)
+    total=sum(max(0.,p) for p in probabilities.values())
+    distribution=ticket["distribution"]
+    insist(distribution.keys()==probabilities.keys() and
+           all(close(distribution[k],max(0.,p)/total) for k,p in probabilities.items()),
+           "Ordinary controlled history distribution differs from the anchored state")
+    score=distribution.get(feedback["actual"])
+    status=("outside_observed_outputs" if score is None else "zero_observed_mass" if score==0. else "scored")
+    insist(feedback["controlled"]=={"evidence":binding,"status":status} and
+           (close(feedback["log_probability"],math.log(score)) if score else feedback["log_probability"] is None),
+           "Controlled history feedback did not use the frozen prediction")
+    if not score:
+        withdrawn.add(key)
+    return dict(event=eid,model=ticket["spectral_ref"],scope=binding["scope"],query=binding["query"],
+                anchor=binding["anchor"],suffix=binding["suffix"],status=status,live=ticket["provenance"]=="live_decision",
+                later_tickets=query["later_tickets"])
+
+
 def history_checks(public, ledger, blob, values):
     artifacts, frozen, probes, contrasts, future = {}, [], [], defaultdict(list), []
+    controlled_reads, qualified_models, withdrawn = [], {}, set()
     for path in sorted((public/"learning/histories").glob("*.json")):
         model=load(path)
         if model.get("format")!="response-history/v3":
@@ -2194,6 +2276,14 @@ def history_checks(public, ledger, blob, values):
                "History prediction does not bind to the current intervention")
         actual=historical_output(ledger,eid,hist["scopes"])
         insist(actual==fb["actual"],"History forecast used a different real response")
+        if hist.get("controlled"):
+            ref=hist["spectral_ref"]
+            model=blob(ref)
+            if ref not in qualified_models:
+                qualified_models[ref]=check_prospective_history(public,ledger,blob,values,model)
+            insist(qualified_models[ref],"Controlled history consumer has no qualified model")
+            controlled_reads.append(checked_controlled_history_read(
+                ledger,eid,hist,fb,model,qualified_models[ref],withdrawn))
         future.extend(check_frozen_future_tests(ledger,eid,hist,fb,blob,lambda k:values(k)[0]["history_prediction"]))
         model=blob(hist["model_ref"]) if hist["model_ref"] else None
         if not model or not hist["point"] or hist["provenance"]!="live_decision":
@@ -2214,7 +2304,7 @@ def history_checks(public, ledger, blob, values):
         contrasts[(response_context(before),before["state"],tuple(action_key(e["action"])))].append((actual,r))
     pairs=[(x,y) for rows in contrasts.values() for (a,x),(b,y) in itertools.combinations(rows,2)
            if a!=b and x["model"]==y["model"] and x["history_symbols"]!=y["history_symbols"] and x["state"]!=y["state"] and y["consumer"]]
-    return artifacts,frozen,pairs,probes,future
+    return artifacts,frozen,pairs,probes,future,controlled_reads
 
 
 def numerical_journal(public, blob, ledger):
@@ -2484,7 +2574,7 @@ def observe(public):
     missing=any(None in s["values"] for job in jobs for p in (public/"learning/circuit-jobs").glob(job["id"]+".json")
                 for s in blob(load(p)["ref"])["job"]["samples"])
     posterior=[r for r in live if r["posterior"]]
-    histories,hist_preds,pairs,probes,future_tests=history_checks(public,ledger,blob,values)
+    histories,hist_preds,pairs,probes,future_tests,controlled_reads=history_checks(public,ledger,blob,values)
     exact=[h for h in histories.values() if h["source_cells"]]
     experiments=[r for r in hist_preds if r["consumer"]]
     continued=numerical_journal(public,blob,ledger)
@@ -2538,7 +2628,8 @@ def observe(public):
     posterior_evidence={"members":list(circuits.values()),"jobs":jobs,"later_member_conflict":later_conflict,
                         "reencoded_schemas":sorted(scopes),"unknown_variable_encoders":sorted({v for j in jobs for v in j["unknown_encoders"]})}
     history_evidence={"artifacts":histories,"frozen_feedback":hist_preds,"distinguishing_pairs":pairs,
-                      "confirmed_missing_edge_probes":probes,"future_test_feedback":future_tests}
+                      "confirmed_missing_edge_probes":probes,"future_test_feedback":future_tests,
+                      "controlled_prediction_reads":controlled_reads}
     search_evidence={"jobs":stitch,"library_lineage":[x["job"] for x in lineage],"stale_inputs":[x["job"] for x in stale],
                      "independent_proof_replays":proofs,"reopened_after_public_counterexample":reopened}
     interactions=[r for j in jobs for r in j["interactions"]]
@@ -2549,9 +2640,15 @@ def observe(public):
     consumed_families={j["member_families"][m] for j in jobs for r in live if j["id"]==r["model"] for m in r["verified"]}
     qualified_later_tickets={ticket for h in histories.values() if h["source_cells"] and (x:=h["prospective_identification"])
                              for q in x["qualified_queries"] for ticket in q["later_tickets"]}
-    refined_future=any(t["qualification"]=="live_decision" and t["status"] in ("matched","mismatched")
+    refined_tickets={t["ticket"] for t in future_tests
+                       if t["qualification"]=="live_decision" and t["status"] in ("matched","mismatched")
                        and t["selection"]=="frozen_history_conflict" and t["witness"] in history_refuted
-                       and t["ticket"] in qualified_later_tickets for t in future_tests)
+                       and t["ticket"] in qualified_later_tickets}
+    session=public/"learning/session.json"
+    version=load(session).get("cognitive_closure_version",0) if session.is_file() else 0
+    refined_future=bool(refined_tickets) and (version<16 or any(
+        r["live"] and r["status"]=="scored" and refined_tickets.intersection(r["later_tickets"])
+        for r in controlled_reads))
     identified=any(r["event"] in choices and r["posterior"] and any(j["id"]==r["model"] and "public_history" in j["variables"] for j in jobs) for r in live)
     return {
         "P28":(bool(joint and independent and rare),posterior_evidence),
