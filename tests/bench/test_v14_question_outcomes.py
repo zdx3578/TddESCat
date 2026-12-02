@@ -15,7 +15,7 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
-    checked_history_fit_discrepancy, checked_history_preparation, checked_later_history_counterexample,
+    checked_effect_projection, checked_history_fit_discrepancy, checked_history_preparation, checked_later_history_counterexample,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -238,6 +238,38 @@ class QuestionEvidenceTest(unittest.TestCase):
         evidence["events"]=events[:2]
         with self.assertRaisesRegex(ValueError,"original measured cell"):
             history_test_definition(model,0,requirement)
+
+    def test_effect_projection_reads_an_observed_distinction_on_the_same_parent(self):
+        targets = [dict(kind="effect",id="output-role",domain=["left","right"]),
+                   dict(kind="response",id="public-action-response",domain=[0,1])]
+        forecasts = [dict(positions=indices,status="supported",parameter_information=0.0) for indices in ([1],[0,1])]
+        members = [dict(id=name,weight_status="supported",forecast=dict(projections=forecasts)) for name in ("first","second")]
+        weights = [0.5,0.5]
+        marginals = {(1,):[([1.,0.],0.),([1.,0.],0.)],(0,1):[([1.,0.,0.,0.],0.),([0.,0.,1.,0.],0.)]}
+        logs = dict(first=[0.,-math.inf,-math.inf,-math.inf],second=[-math.inf,-math.inf,0.,-math.inf])
+        structure = math.log(2.)
+        loss = dict(positions=[2],domain=[2,2],structure_retained=0.,structure_lost=structure,parameter_retained=0.,
+                    parameter_lost=0.,joint_lost=structure,unit="nats",target="structure_and_finite_posterior_draws")
+        fine = dict(loss,positions=[1,2],structure_retained=structure,structure_lost=0.,joint_lost=0.)
+        distinction = dict(position=1,parent=[2],refined=fine,structure_gain=structure,parameter_gain=0.,gain=structure,
+                           witnesses=[dict(parent_value=0,values=[0,1],mass=[0.5,0.5])])
+        prediction = dict(effect_projection_contract=1,targets=targets,output_loss=loss,structure_information=structure,
+                          parameter_information=0.,members=members,weight_events=[],effect_refinement_tests=[distinction],
+                          provenance="live_decision",unresolved=[],scope="scope",stratum="stratum")
+        earlier = dict(event="confirmed",prediction="frozen",scope="scope",stratum="stratum",effect_refinement=distinction)
+        sources = {"confirmed":(None,dict(circuit_prediction_feedback=earlier))}
+        verify = lambda p, f, raw: checked_effect_projection(p,f,raw,logs,weights,marginals,sources.__getitem__)
+        self.assertEqual(verify(prediction,earlier,["left",0]),dict(event="confirmed",applied=False))
+        self.assertIsNone(verify(prediction,dict(event="ambiguous"),[None,0]))
+        with self.assertRaisesRegex(ValueError,"originally declared observation"):
+            verify(prediction,earlier,["left",1])
+        later = dict(prediction,weight_events=["confirmed"],effect_refinement_tests=[],effect_abstraction=dict(
+            event="confirmed",forecast="frozen",positions=[1,2],log_probabilities=[-structure,None,-structure,None]))
+        feedback = dict(effect_observation=dict(source="confirmed",result=2,log_probability=-structure,status="finite_posterior_estimate"))
+        self.assertEqual(verify(later,feedback,["right",0]),dict(event="confirmed",applied=True))
+        feedback["effect_observation"]["result"]=0
+        with self.assertRaisesRegex(ValueError,"frozen projection"):
+            verify(later,feedback,["right",0])
 
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}

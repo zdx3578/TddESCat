@@ -434,8 +434,18 @@ def scalar_chain_error(samples, policy):
     return error,status
 
 
+def coordinate_fibres(shape, positions):
+    fibres = [[] for _ in range(math.prod(shape[i] for i in positions))]
+    for i, row in enumerate(itertools.product(*(range(d) for d in shape))):
+        group = 0
+        for pos in positions:
+            group = group * shape[pos] + row[pos]
+        fibres[group].append(i)
+    return fibres
+
+
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
-               alternative_quotients=(), event_cells=None):
+               alternative_quotients=(), coordinate_projections=(), event_cells=None):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -494,16 +504,21 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     norm=log_sum(log_weights)
     logs=[log_sum(w+row[i] for w,row in zip(log_weights,log_means,strict=True))-norm for i in range(len(supported))]
     weights=[math.exp(w-norm) for w in log_weights]
+    def integrate(fibres):
+        return ([math.exp(log_sum(logs[i] for i in f)) for f in fibres],
+            information(weights, [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]))
+
     def project(mapping):
         position, classes = mapping
         fibres = [[i for i, outcome in enumerate(itertools.product(*(range(d) for d in shape)))
                    if classes[outcome[position]] == k] for k in range(max(classes) + 1)]
-        return ([math.exp(log_sum(logs[i] for i in f)) for f in fibres],
-            information(weights, [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]))
+        return integrate(fibres)
     projected = ((project(quotient), {q:project(q) for q in alternative_quotients}) if alternative_quotients else
                  None if quotient is None else project(quotient))
     result=([math.exp(v) for v in logs],information(weights,[[math.exp(v) for v in row] for row in log_means]),
             norm-math.log(len(weights)),logs,supported,projected)
+    if coordinate_projections:
+        result=(*result,{key:integrate(coordinate_fibres(shape,key)) for key in coordinate_projections})
     if event_cells is None:
         return result
     event_logs=[log_sum(draw[i] for i in event_cells) for draw in log_means]
@@ -525,7 +540,7 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     return (*result,(expected,max(0.0,integrated-expected),len(draws),error,status))
 
 
-def checked_quotient_information(prediction, loss, weights, projections):
+def checked_projected_information(prediction, loss, weights, projections):
     probabilities = [v[0] for v in projections]
     structural = information(weights, probabilities)
     insist(loss["unit"] == "nats" and loss["target"] == "structure_and_finite_posterior_draws"
@@ -534,8 +549,8 @@ def checked_quotient_information(prediction, loss, weights, projections):
            and close(loss["structure_lost"], max(0., prediction["structure_information"] - structural)),
            "Quotient changed the frozen structure-information comparison")
     fitted = [m for m in prediction["members"] if m["weight_status"] == "supported"]
-    projected_parameters = [next(r for r in m["forecast"]["projections"]
-                                 if r.get("quotient") == loss["quotient"]) for m in fitted]
+    key, code = ("quotient",loss["quotient"]) if "quotient" in loss else ("positions",[i-1 for i in loss["positions"]])
+    projected_parameters = [next(r for r in m["forecast"]["projections"] if r.get(key)==code) for m in fitted]
     if any(r["status"] != "supported" for r in projected_parameters):
         insist(all(loss[k] is None for k in ("parameter_retained","parameter_lost","joint_lost")),
                "Unqualified projected draws received a joint information score")
@@ -615,11 +630,113 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
                and (selected["parameter_gain"] is None if param_gain is None else close(selected["parameter_gain"],param_gain))
                and close(selected["gain"],gain),
                "A qualified observable split did not preserve its finite-draw distinction")
-        checked_quotient_information(p,selected["refined"],weights,projected)
+        checked_projected_information(p,selected["refined"],weights,projected)
     insist([test["values"] for test in tests]==expected, "Frozen output refinements changed their observable carrier")
     applied = next((test for test in tests if raw in test["values"]),None) if p["provenance"]=="live_decision" else None
     insist(feedback.get("output_refinement")==applied,
            "Output refinement was published without its declared observed fibre")
+    return {"event":feedback["event"],"applied":False} if applied else None
+
+
+def effect_projection_columns(targets):
+    parent = tuple(i for i,t in enumerate(targets) if t["kind"]=="response")
+    children = {i:tuple(sorted((*parent,i))) for i,t in enumerate(targets)
+                if t["kind"]=="effect" and len(t["domain"])>1}
+    return parent,children
+
+
+def checked_effect_projection(p, feedback, actual, member_logs, weights, projections, values):
+    targets = p["targets"]
+    parent, children = effect_projection_columns(targets)
+    domains = [t["domain"] for t in targets]
+    shape = list(map(len,domains))
+    column = lambda key:[i+1 for i in key]
+    live = p["provenance"]=="live_decision"
+    fitted = [m for m in p["members"] if m["weight_status"]=="supported"]
+    insist(children and p["effect_projection_contract"]==1 and not p["unresolved"] and close(sum(weights),1.),
+           "Effect projection omitted a declared member or output")
+    loss = p["output_loss"]
+    insist(loss["positions"]==column(parent),"Effect projection changed its parent response")
+    checked_projected_information(p,loss,weights,projections[parent])
+    mixture = [log_sum(math.log(w)+member_logs[m["id"]][i] for w,m in zip(weights,fitted,strict=True))
+               for i in range(math.prod(shape))]
+
+    def observed(positions):
+        result = 0
+        for i in positions:
+            if actual[i] not in domains[i]:
+                return None
+            result = result*shape[i]+domains[i].index(actual[i])
+        return result
+
+    for eid in p["weight_events"]:
+        prior = values(eid)[1].get("circuit_prediction_feedback") or {}
+        distinction = prior.get("effect_refinement")
+        if not distinction:
+            continue
+        positions = children.get(distinction["position"]-1)
+        if positions is None or distinction["parent"]!=column(parent) or distinction["refined"]["positions"]!=column(positions):
+            continue
+        frozen = p.get("effect_abstraction")
+        logs = [log_sum(mixture[i] for i in cells) for cells in coordinate_fibres(shape,positions)]
+        insist(frozen and not p.get("effect_refinement_tests") and
+               (prior["scope"],prior["stratum"])==(p["scope"],p["stratum"]) and
+               (frozen["event"],frozen["forecast"],frozen["positions"])==(eid,prior["prediction"],column(positions)) and
+               all(q is None if r==-math.inf else close(r,q) for r,q in zip(logs,frozen["log_probabilities"],strict=True)),
+               "Ordinary circuit changed a published effect projection")
+        result = observed(positions)
+        received = feedback.get("effect_observation")
+        if live and result is not None:
+            logp = logs[result]
+            status = ("structural_zero" if logp==-math.inf else "numeric_underflow" if math.exp(logp)==0 else
+                      "finite_posterior_estimate")
+            insist(received and (received["source"],received["result"],received["status"])==(eid,result,status) and
+                   (received["log_probability"] is None if logp==-math.inf else close(logp,received["log_probability"])),
+                   "Raw effect outcome did not settle its frozen projection")
+        else:
+            insist(received is None,"An unread effect received a projection score")
+        insist(feedback.get("effect_refinement") is None,"A previously published effect was credited twice")
+        return {"event":eid,"applied":True}
+
+    insist(p.get("effect_abstraction") is None and feedback.get("effect_observation") is None,
+           "An effect projection was used before its defining observation")
+    tests = p.get("effect_refinement_tests",[])
+    qualified = []
+    for effect, positions in children.items():
+        records = projections[positions]
+        structural_gain=max(0.,information(weights,[x[0] for x in records])-loss["structure_retained"])
+        parameters=[next(r for r in m["forecast"]["projections"] if r.get("positions")==list(positions)) for m in fitted]
+        parameter_gain = (None if loss["parameter_retained"] is None or any(r["status"]!="supported" for r in parameters)
+                          else max(0.,sum(w*x[1] for w,x in zip(weights,records,strict=True))-loss["parameter_retained"]))
+        gain = structural_gain+(parameter_gain or 0.)
+        if gain<=1e-8:
+            continue
+        observations = []
+        stride = math.prod(shape[i] for i in positions if i>effect)
+        fine = [math.exp(log_sum(mixture[i] for i in cells)) for cells in coordinate_fibres(shape,positions)]
+        for row in range(math.prod(shape[i] for i in parent)):
+            group, suffix = divmod(row,stride)
+            mass = [fine[(group*shape[effect]+value)*stride+suffix] for value in range(shape[effect])]
+            values_at = [i for i,v in enumerate(mass) if v>0]
+            if len(values_at)>1:
+                observations.append(dict(parent_value=row,values=values_at,mass=[mass[i] for i in values_at]))
+        if not observations:
+            continue
+        selected = next((test for test in tests if test["position"]==effect+1),None)
+        insist(selected and selected["refined"]["positions"]==column(positions) and selected["parent"]==column(parent) and
+               close(selected["gain"],gain) and close(selected["structure_gain"],structural_gain) and
+               (selected["parameter_gain"] is None if parameter_gain is None else close(selected["parameter_gain"],parameter_gain)) and
+               all((a["parent_value"],a["values"])==(b["parent_value"],b["values"]) and
+                   all(close(x,y) for x,y in zip(a["mass"],b["mass"],strict=True))
+                   for a,b in zip(selected["witnesses"],observations,strict=True)),
+               "Effect distinction does not refine its original observed response")
+        checked_projected_information(p,selected["refined"],weights,records)
+        qualified.append(selected)
+    insist(tests==sorted(qualified,key=lambda t:(-t["gain"],t["position"])),"Effect distinction omitted a qualified test")
+    coarse=observed(parent)
+    applied = next((t for t in tests if any(w["parent_value"]==coarse and observed((t["position"]-1,)) in w["values"]
+                                           for w in t["witnesses"])),None) if live else None
+    insist(feedback.get("effect_refinement")==applied,"Effect distinction lacked its originally declared observation")
     return {"event":feedback["event"],"applied":False} if applied else None
 
 
@@ -1040,6 +1157,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     projected=[]
     alternative=()
     reduced={}
+    parent,effect_children=effect_projection_columns(p["targets"])
+    coordinate_projections=(parent,*effect_children.values()) if p.get("effect_projection_contract") is not None else ()
+    effect_marginals={k:[] for k in coordinate_projections}
+    insist(coordinate_projections or all(v is None for v in (p.get("effect_abstraction"),p.get("effect_refinement_tests"),
+           feedback.get("effect_refinement"),feedback.get("effect_observation"))),
+           "Effect abstraction has no frozen projection contract")
     quotient_loss=p.get("public_outcome_loss")
     quotient=None
     if quotient_loss is not None:
@@ -1149,11 +1272,13 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             checksum=hashlib.sha256(json.dumps(legacy,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
             insist(post["status"]=="qualified" and post["sample_events"]==stored["events"] and post["target"]==checksum,
                    "Historical artifact changed its original posterior target")
-        key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]),quotient,alternative)
+        key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]),quotient,
+               alternative,coordinate_projections)
         if key not in cache:
             normalization=("normalized",*key[:2])
             cache[key] = enumerated(stored["artifact"],post,evidence,targets,p["random"],
-                                    verify_full_mass=normalization not in cache,quotient=quotient,alternative_quotients=alternative)
+                                    verify_full_mass=normalization not in cache,quotient=quotient,
+                                    alternative_quotients=alternative,coordinate_projections=coordinate_projections)
             cache[normalization]=True
         base = cache[key]
         insist(base is not None and all(close(x,y) for x,y in zip(base[0],forecast["probabilities"],strict=True)),
@@ -1195,6 +1320,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                         reduced[q].append(refinements[q])
                 else:
                     projected.append(base[5])
+            for positions in coordinate_projections:
+                effect_marginals[positions].append(base[6][positions])
         verified.append(member["id"])
     if all("weight_status" in m for m in p["members"]):
         loss={s["identity"]:s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
@@ -1272,9 +1399,11 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     live = p["provenance"]=="live_decision" and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention"
     if quotient_loss is not None:
         insist(not p["unresolved"] and close(sum(w),1.), "Unfinished structure masses were projected and normalized away")
-        checked_quotient_information(p,quotient_loss,w,projected)
+        checked_projected_information(p,quotient_loss,w,projected)
     output_abstraction = (checked_output_abstraction(p,feedback,actual,enumerated_members,w,reduced,values)
                           if alternative else None)
+    effect_abstraction = (checked_effect_projection(p,feedback,actual,enumerated_members,w,effect_marginals,values)
+                          if coordinate_projections else None)
     decision, check, *_ = values(eid)
     if "independent_response_feedback" in check:
         checked_independent_response(p,decision,check,event,actual,enumerated_members)
@@ -1291,6 +1420,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,
             "output_abstraction":output_abstraction,
+            "effect_abstraction":effect_abstraction,
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}

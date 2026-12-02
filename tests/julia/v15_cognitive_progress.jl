@@ -129,6 +129,50 @@ end
     @test structural.information_target=="structure" && structural.parameter_gain===nothing && structural.gain≈structure
 end
 
+@testset "A measured effect further distinguishes the same public outcome" begin
+    T=V15Progress
+    targets=[Dict("kind"=>"effect","id"=>"observed-effect","domain"=>["left","right"]),
+        Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1])]
+    weights=[0.5,0.5]
+    rows=[[1.0,0.0,0.0,0.0],[0.0,0.0,1.0,0.0]]
+    function forecast(values,parameter=0.0)
+        return Dict("status"=>"supported","probabilities"=>values,"structural_support"=>values.>0,
+            "log_probabilities"=>[p>0 ? log(p) : nothing for p in values],"projections"=>[
+                Dict("positions"=>[1],"status"=>"supported","parameter_information"=>0.0),
+                Dict("positions"=>[0,1],"status"=>"supported","parameter_information"=>parameter)])
+    end
+    forecasts=forecast.(rows)
+    structure=T.model_information(weights,rows)
+    coarse=T.output_information_loss(weights,forecasts,targets,[2];structure,parameter=0.0)
+    option=only(T.effect_projection_tests(weights,forecasts,targets,coarse;structure,parameter=0.0))
+    @test option.position==1 && option.refined.positions==[1,2] && option.structure_gain≈log(2)
+    @test option.witnesses==[(;parent_value=0,values=[0,1],mass=[0.5,0.5])]
+    wire(x)=T.parse_json(T.JSON.json(x))
+    prediction=wire((;provenance="live_decision",effect_projection_contract=1,targets,structure_information=structure,
+        parameter_information=0.0,weight_events=String[],effect_refinement_tests=[option],
+        members=[(;weight,weight_status="supported",forecast=f) for (weight,f) in zip(weights,forecasts)]))
+    memory=T.ResponseLearning()
+    @test isnothing(T.confirm_effect_projection(memory,prediction,[nothing,0]).refinement)
+    @test isnothing(T.confirm_effect_projection(memory,prediction,["left",1]).refinement)
+    measured=T.confirm_effect_projection(memory,prediction,["left",0])
+    @test measured.refinement==only(prediction["effect_refinement_tests"])
+    memory.evaluations["first"]=Dict("prediction"=>"frozen-first","effect_refinement"=>measured.refinement)
+    projection=T.published_effect_projection(memory,["first"],targets,weights,forecasts,[2])
+    delete!(prediction,"effect_refinement_tests")
+    prediction["effect_abstraction"]=wire(projection)
+    prediction["weight_events"]=["first"]
+    observed=T.confirm_effect_projection(memory,prediction,["right",0]).observation
+    @test observed.source=="first" && observed.result==2 && exp(observed.log_probability)≈0.5
+    @test T.confirm_effect_projection(memory,prediction,["right",1]).observation.status=="structural_zero"
+    prediction["effect_abstraction"]["positions"]=[2]
+    @test_throws ErrorException T.confirm_effect_projection(memory,prediction,["right",0])
+
+    draws=[forecast([0.5,0.0,0.5,0.0],log(2))]
+    parent=T.output_information_loss([1.0],draws,targets,[2];structure=0.0,parameter=log(2))
+    parameter=only(T.effect_projection_tests([1.0],draws,targets,parent;structure=0.0,parameter=log(2)))
+    @test parameter.structure_gain==0.0 && parameter.parameter_gain≈log(2)
+end
+
 @testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
     T=V15Progress
     memory,agenda=T.ResponseLearning(),T.RelationAgenda()

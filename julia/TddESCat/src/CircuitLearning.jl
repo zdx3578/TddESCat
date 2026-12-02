@@ -1013,19 +1013,22 @@ function model_information(prior,predictions)
         for j in eachindex(p) if w>0 && p[j]>0;init=0.0))
 end
 
+function output_projection_index(sizes,positions,at)
+    offset = 0
+    stride = 1
+    for j in reverse(eachindex(sizes))
+        at,index = divrem(at,sizes[j])
+        j in positions || continue
+        offset += stride*index
+        stride *= sizes[j]
+    end
+    return offset
+end
+
 function project_output(probabilities,sizes,positions)
     projected = zeros(Float64,prod(sizes[positions];init=1))
     for (i,mass) in enumerate(probabilities)
-        offset = 0
-        stride = 1
-        at = i-1
-        for j in reverse(eachindex(sizes))
-            at,index = divrem(at,sizes[j])
-            j in positions || continue
-            offset += stride*index
-            stride *= sizes[j]
-        end
-        projected[offset+1] += mass
+        projected[output_projection_index(sizes,positions,i-1)+1] += mass
     end
     return projected
 end
@@ -1130,6 +1133,110 @@ function qualified_output_splits(weights,forecasts,targets,coarse,splits;structu
             parameter_gain,information_target,gain))
     end
     return tests
+end
+
+effect_projection_positions(targets,parent) = [(;position=i,positions=sort!([parent;i]))
+    for i in eachindex(targets) if i ∉ parent && targets[i]["kind"]=="effect" && length(targets[i]["domain"])>1]
+
+function effect_projection_tests(weights,forecasts,targets,parent;structure,parameter)
+    tests=NamedTuple[]
+    mixture=sum(w.*f["probabilities"] for (w,f) in zip(weights,forecasts))
+    for child in effect_projection_positions(targets,parent.positions)
+        refined=output_information_loss(weights,forecasts,targets,child.positions;structure,parameter)
+        structure_gain=parent.structure_lost-refined.structure_lost
+        parameter_gain=isnothing(parent.parameter_lost) || isnothing(refined.parameter_lost) ? nothing :
+            parent.parameter_lost-refined.parameter_lost
+        min(structure_gain,something(parameter_gain,0.0)) >= -1e-8 || error("Effect projection changed its measure")
+        gain=max(0.0,structure_gain)+max(0.0,something(parameter_gain,0.0))
+        gain>1e-8 || continue
+        fine=project_output(mixture,parent.domain,child.positions)
+        child_sizes=parent.domain[child.positions]
+        at=findfirst(==(child.position),child.positions)
+        stride=prod(child_sizes[at+1:end];init=1)
+        groups=zeros(Float64,child_sizes[at],prod(parent.domain[parent.positions];init=1))
+        for (i,probability) in enumerate(fine)
+            row,index=divrem(i-1,stride*child_sizes[at])
+            value,suffix=divrem(index,stride)
+            groups[value+1,row*stride+suffix+1]=probability
+        end
+        witnesses=NamedTuple[]
+        for row in axes(groups,2)
+            observed=findall(>(0),@view(groups[:,row]))
+            length(observed)>1 || continue
+            push!(witnesses,(;parent_value=row-1,values=observed.-1,mass=groups[observed,row]))
+        end
+        isempty(witnesses) && continue
+        push!(tests,(;child.position,refined,parent=parent.positions,witnesses,structure_gain=max(0.0,structure_gain),
+            parameter_gain=isnothing(parameter_gain) ? nothing : max(0.0,parameter_gain),gain))
+    end
+    return sort!(tests;by=t->(-t.gain,t.position))
+end
+
+function published_effect_projection(memory,events,targets,weights,forecasts,parent)
+    for event in events
+        feedback=memory.evaluations[event]
+        source=get(feedback,"effect_refinement",nothing)
+        isnothing(source) && continue
+        positions=source["refined"]["positions"]
+        source["parent"]==parent && any(c->c.position==source["position"] && c.positions==positions,
+            effect_projection_positions(targets,parent)) || continue
+        sizes=length.(getindex.(targets,"domain"))
+        width=prod(sizes)
+        bins=[Float64[] for _ in 1:prod(sizes[positions])]
+        log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
+        for (i,probability) in enumerate(log_fine)
+            isnothing(probability) || push!(bins[output_projection_index(sizes,positions,i-1)+1],probability)
+        end
+        return (;event,forecast=feedback["prediction"],positions,log_probabilities=circuit_logsumexp.(bins))
+    end
+    return nothing
+end
+
+function observed_output_projection(targets,actual,positions)
+    value=0
+    for position in positions
+        domain=targets[position]["domain"]
+        cell=findfirst(isequal(actual[position]),domain)
+        isnothing(cell) && return nothing
+        value=value*length(domain)+cell-1
+    end
+    return value
+end
+
+function confirm_effect_projection(memory,p,actual)
+    get(p,"effect_projection_contract",nothing)==1 && p["provenance"]=="live_decision" ||
+        return (;refinement=nothing,observation=nothing)
+    active=[m for m in p["members"] if m["weight_status"]!="excluded"]
+    !isempty(active) && all(m->m["weight_status"]=="supported" && m["forecast"]["status"]=="supported",active) ||
+        error("Unqualified member supplied an effect projection")
+    weights=Float64[m["weight"] for m in active]
+    weights./=sum(weights)
+    forecasts=[m["forecast"] for m in active]
+    targets=p["targets"]
+    parent=findall(t->t["kind"]=="response",targets)
+    published=published_effect_projection(memory,p["weight_events"],targets,weights,forecasts,parent)
+    get(p,"effect_abstraction",nothing)==parse_json(JSON.json(published)) ||
+        error("Effect abstraction lost its original confirmed distinction")
+    if isnothing(published)
+        structure,parameter=p["structure_information"],p["parameter_information"]
+        coarse=output_information_loss(weights,forecasts,targets,parent;structure,parameter)
+        tests=effect_projection_tests(weights,forecasts,targets,coarse;structure,parameter)
+        candidates=p["effect_refinement_tests"]
+        candidates==parse_json(JSON.json(tests)) || error("Effect projection changed its frozen distinction")
+        result=observed_output_projection(targets,actual,parent)
+        for test in candidates
+            value=observed_output_projection(targets,actual,[test["position"]])
+            any(w->w["parent_value"]==result && value in w["values"],test["witnesses"]) || continue
+            return (;refinement=test,observation=nothing)
+        end
+        return (;refinement=nothing,observation=nothing)
+    end
+    result=observed_output_projection(targets,actual,published.positions)
+    isnothing(result) && return (;refinement=nothing,observation=nothing)
+    log_probability=published.log_probabilities[result+1]
+    status=isnothing(log_probability) ? "structural_zero" :
+        iszero(exp(log_probability)) ? "numeric_underflow" : "finite_posterior_estimate"
+    return (;refinement=nothing,observation=(;source=published.event,result,log_probability,status))
 end
 
 function published_output_projection(memory,prior_events,targets,weights,forecasts)
@@ -1599,6 +1706,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     projection = findall(v->v["kind"]=="response",target_definitions)
     projections=Any[]
     length(projection)<length(targets) && push!(projections,projection.-1)
+    effect_projections=effect_projection_positions(target_definitions,projection)
+    append!(projections,[child.positions.-1 for child in effect_projections])
     outcome_quotient=public_response_quotient(target_definitions)
     isnothing(outcome_quotient) || push!(projections,outcome_quotient)
     output_splits=public_response_splits(outcome_quotient)
@@ -1695,6 +1804,13 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             else
                 results[key]=merge(results[key],(output_abstraction=abstraction,))
             end
+        end
+        if !isnothing(output_loss) && !isempty(effect_projections) &&
+                all(f->!any(s && isnothing(p) for (s,p) in zip(f["structural_support"],f["log_probabilities"])),forecasts)
+            abstraction=published_effect_projection(memory,prior_events,target_definitions,relative,forecasts,projection)
+            view=isnothing(abstraction) ? (;effect_refinement_tests=effect_projection_tests(relative,forecasts,
+                target_definitions,output_loss;structure=info,parameter=parameter_information)) : (;effect_abstraction=abstraction)
+            results[key]=merge(results[key],(;effect_projection_contract=1),view)
         end
     end
     # A temporary backend error must remain a retryable debt, not a permanently cached answer.
@@ -1976,6 +2092,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     output=confirm_output_projection(memory,p,actual)
     isnothing(output.refinement) || (row=merge(row,(output_refinement=output.refinement,)))
     isnothing(output.observation) || (row=merge(row,(output_observation=output.observation,)))
+    projected_effect=confirm_effect_projection(memory,p,actual)
+    isnothing(projected_effect.refinement) || (row=merge(row,(effect_refinement=projected_effect.refinement,)))
+    isnothing(projected_effect.observation) || (row=merge(row,(effect_observation=projected_effect.observation,)))
     ref = store_response_record(store,"circuit-feedback",row)
     memory.evaluations[id] = parse_json(JSON.json(row))
     memory.evaluation_refs[id] = ref
