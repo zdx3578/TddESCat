@@ -15,7 +15,7 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
-    checked_history_preparation,
+    checked_history_preparation, checked_later_history_counterexample,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -134,6 +134,42 @@ class QuestionEvidenceTest(unittest.TestCase):
         witness["first_event"] = "wrong-receipt"
         with self.assertRaisesRegex(ValueError,"original confirmed successor"):
             history_test_definition(record,0,requirement)
+
+    def test_later_history_refutation_uses_the_measured_fit_and_exact_response(self):
+        a = "1:-1:-1"
+        one = [[a,"same"]]
+        word = one*2
+        actual = [one[0],[a,"different"]]
+        prefix = "same-prefix"
+
+        def cell(h,steps):
+            return dict(probability=1.0 if h==prefix and [list(s) for s in steps] in (one,word) else None)
+
+        scale = math.sqrt(0.5)
+        fit = dict(basis=[one],basis_prefixes=[prefix],fit=dict(rank=1,observation_basis=[[scale,scale]]),
+                   state=[2*scale],termination=[scale],operators=[dict(test=one[0],matrix=[[1.0]])],
+                   shifted_cells=[dict(prefix=prefix,symbol=one[0],cells=[cell(prefix,one),cell(prefix,word)])])
+        first, later = "train", "holdout"
+        events = ["later-first","later-last"]
+        later_rows=[dict(event=e,input=s[0],output=s[1],applied=True) for e,s in zip(events,actual)]
+        witness=dict(ticket=later,events=events,likelihood=None)
+        query=dict(reason="unpredicted_later_protocol_output",prefix=prefix,steps=word,later_tickets=[later],
+                   blocked_later_tickets=[],later_counterexample=witness,counterexample_fit=fit,
+                   required_cells=[dict(prefix=prefix,steps=actual)])
+        block=dict(scope="scope",tests=[one,word],matrix=[dict(prefix=prefix)],
+                   training_tickets=[first],validation_tickets=[later],queries=[query])
+        records=[dict(ticket=t,origin="origin",status="completed",scopes={},prefix=prefix,steps=word,receipts=rows)
+                 for t,rows in ((first,[dict(event="training",applied=True)]),(later,later_rows))]
+        model=dict(spectral=dict(prospective_identification=dict(blocks=[block])),prospective_tests=records)
+        checked_later_history_counterexample(query,block,cell,records[1:],{later:later_rows},[])
+        requirement=dict(reason=query["reason"],scope="scope",prefix=prefix,query=word,later_counterexample=witness)
+        self.assertEqual(history_test_definition(model,0,requirement)["source"],"later-last")
+        with self.assertRaisesRegex(ValueError,"actual later response"):
+            checked_later_history_counterexample(dict(query,required_cells=[dict(prefix=prefix,steps=word)]),
+                                                 block,cell,records[1:],{later:later_rows},[])
+        with self.assertRaisesRegex(ValueError,"omitted a measured basis or output"):
+            checked_later_history_counterexample(dict(query,counterexample_fit=dict(fit,operators=[])),
+                                                 block,cell,records[1:],{later:later_rows},[])
 
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}

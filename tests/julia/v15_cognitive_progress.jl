@@ -268,6 +268,37 @@ end
             extension["first_event"]="unrelated"
             @test_throws ErrorException T.controlled_history_requirements(need_spectral,[parent_protocol])
         end
+        @testset "An independent later counterexample supplies the next ordinary history test" begin
+            actual=[steps[1],[steps[2][1],"unmodeled"]]
+            later_rows=[Dict("event"=>"later-"*string(i),"input"=>pair[1],"output"=>pair[2],"applied"=>true)
+                        for (i,pair) in enumerate(actual)]
+            later=merge(protocol("test"),Dict("receipts"=>later_rows))
+            counterexample=Dict("ticket"=>"test","events"=>["later-1","later-2"],"likelihood"=>nothing)
+            rejected=Dict("status"=>"unknown","reason"=>"unpredicted_later_protocol_output","prefix"=>anchor,
+                "steps"=>steps,"later_counterexample"=>counterexample,
+                "required_cells"=>[Dict("prefix"=>anchor,"steps"=>actual)])
+            need_block=merge(block,Dict("queries"=>[rejected]))
+            need_spectral=merge(spectral,Dict("prospective_identification"=>merge(spec,Dict("blocks"=>[need_block]))))
+            need_record=merge(record,(;spectral=need_spectral,prospective_tests=[protocol("train"),later]))
+            learner=T.ResponseLearning()
+            learner.level=0
+            learner.spectral_ref=T.save_circuit_blob(store,need_record)
+            learner.spectral=T.history_spectral_record(T.circuit_blob(store,learner.spectral_ref))
+            work=T.history_experiment(learner,agenda,context,0;before_ref="prefix")
+            candidate=only(work.next_tests)
+            @test candidate.source=="later-2" && candidate.requirement.later_counterexample==counterexample
+            @test isempty(work.edges)
+            preferred=(;action=Dict("id"=>2),reason="test",rank=1)
+            proposals=T.history_test_proposals(work,(;ranked=[preferred]),[1,2,3])
+            choice=T.task_arbitration(preferred,nothing,nothing,proposals,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false)
+            @test choice.choice.action==Dict("id"=>1)
+            plan=T.freeze_history_prediction(learner,agenda,context,choice.choice.action,"prefix","revision-command";
+                selected_ticket=T.history_dispatch_ticket(choice))
+            @test only(plan.future_tests).steps==actual && isnothing(plan.distribution)
+            counterexample["events"]=["later-1"]
+            @test_throws ErrorException T.controlled_history_requirements(need_spectral,[protocol("train"),later])
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

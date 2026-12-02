@@ -180,6 +180,18 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertGreater(query["fit"]["shifted_support"][0]["closure_residual"],0)
         self.assertNotIn("operators",query)
 
+    def test_independent_later_response_requests_a_new_observed_output(self):
+        first, second, later = [self.opportunity(output=o) for o in ("same","same","different")]
+        block, _ = self.block([first,second,later])
+        query, = block["queries"]
+        self.assertEqual(query["reason"],"unpredicted_later_protocol_output")
+        events = [r["event"] for r in later["receipts"]]
+        actual = [[r["input"],r["output"]] for r in later["receipts"]]
+        self.assertEqual(query["later_counterexample"],dict(ticket=later["ticket"],events=events,likelihood=None))
+        self.assertEqual(query["required_cells"],[dict(prefix=later["prefix"],steps=actual)])
+        self.assertIn("operators",query["counterexample_fit"])
+        self.assertNotIn("operators",query)
+
 
 if __name__ == "__main__":
     unittest.main()

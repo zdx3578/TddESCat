@@ -235,18 +235,25 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
         return {"status": "unknown", "reason": "inconsistent_controlled_response", "fit": fit}
     if not validation:
         return required_protocols("missing_later_same_protocol", [query])
+    certificate = {
+        "basis": [[list(pair) for pair in q] for q in eligible],
+        "basis_prefixes": basis,
+        "shifted_cells": [{"prefix": h, "symbol": list(pair), "cells": cells} for (h, pair), cells in shifted.items()],
+        "fit": fit, "state": initial.tolist(), "termination": termination.tolist(),
+        "operators": [{"test": list(pair), "matrix": op.tolist()} for pair, op in operators.items()],
+    }
     losses = []
     for later in validation:
         actual = tuple((r["input"], r["output"]) for r in later["applied"])
         likelihood = trace_probability(initial, actual, operators, termination)
         if likelihood is None or likelihood <= 0:
-            return {"status": "unknown", "reason": "unpredicted_later_protocol_output"}
+            counterexample = {"ticket": later["ticket"], "events": [r["event"] for r in later["applied"]],
+                              "likelihood": likelihood}
+            return required_observations("unpredicted_later_protocol_output", [(prefix, actual)],
+                                         later_counterexample=counterexample, counterexample_fit=certificate)
         losses.append(-np.log(likelihood))
     return {"status": "qualified", "probability": projected, "heldout_log_loss": float(np.mean(losses)),
-            "basis": [[list(pair) for pair in q] for q in eligible], "basis_prefixes": basis,
-            "shifted_cells": [{"prefix": h, "symbol": list(pair), "cells": cells} for (h, pair), cells in shifted.items()],
-            "fit": fit, "state": initial.tolist(), "termination": termination.tolist(),
-            "operators": [{"test": list(pair), "matrix": op.tolist()} for pair, op in operators.items()]}
+            **certificate}
 
 
 def prospective_history(episodes, records, fit_history_operators):
@@ -300,4 +307,4 @@ def prospective_history(episodes, records, fit_history_operators):
                                           "completed_prefix": [step["event"] for step in r["applied"]]} for r in ordered],
                        "queries": results})
     return {"method": "prospective-empirical-hankel-svd", "scope": "preregistered_action_prefixes",
-            "overlapping_tickets": sorted(overlapping), "required_cell_version": 2, "blocks": blocks}
+            "overlapping_tickets": sorted(overlapping), "required_cell_version": 3, "blocks": blocks}

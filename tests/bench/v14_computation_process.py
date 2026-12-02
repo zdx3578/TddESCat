@@ -1931,7 +1931,18 @@ def history_test_definition(model, column, requirement):
             origin, scopes = basis["origin"], basis["scopes"]
             for prefix,steps in protocols:
                 expansion = query.get("basis_extension")
-                if expansion:
+                counterexample = query.get("later_counterexample")
+                if counterexample:
+                    origin_record = records[counterexample["ticket"]]
+                    applied = [r for r in origin_record["receipts"] if r["applied"]]
+                    insist(counterexample["ticket"] in block["validation_tickets"] and
+                           query["reason"]=="unpredicted_later_protocol_output" and origin_record["status"]=="completed" and
+                           origin_record["prefix"]==prefix==query["prefix"] and origin_record["steps"]==query["steps"] and
+                           [r["event"] for r in applied]==counterexample["events"] and
+                           [[r["input"],r["output"]] for r in applied]==steps,
+                           "Controlled revision moved away from the independent later response")
+                    source=applied[-1]["event"]
+                elif expansion:
                     origin_record = records[expansion["ticket"]]
                     start = origin_record["receipts"][0]
                     continued = [r["event"] for r in origin_record["receipts"][1:] if r["applied"]]
@@ -1957,6 +1968,8 @@ def history_test_definition(model, column, requirement):
                     expected["query_prefix"]=query["prefix"]
                 if expansion:
                     expected["basis_extension"]=expansion
+                if counterexample:
+                    expected["later_counterexample"]=counterexample
                 insist(requirement==expected,
                        "Controlled protocol changed its original missing test")
                 return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
@@ -2312,6 +2325,104 @@ def check_required_history_cells(query, block, cell, *, successor_basis=False):
            for h,steps in sorted(set(expected))], "Controlled experiment changed the missing prefix or test")
 
 
+def checked_controlled_forecast(q, block, cell, *, complete_basis=False):
+    import numpy as np
+
+    def probability(prefix,trace):
+        return cell(prefix,trace)["probability"]
+
+    fit = q["fit"]
+    basis, prefixes = q["basis"], q["basis_prefixes"]
+    measured_basis = [[1.0,*[probability(h,test) for test in basis]] for h in prefixes]
+    insist(measured_basis and all(None not in row for row in measured_basis) and q["prefix"] in prefixes,
+           "Controlled operator lacks its measured basis rows")
+    hankel = np.asarray(measured_basis)
+    rank = int(np.linalg.matrix_rank(hankel))
+    vectors = np.asarray(fit["observation_basis"])
+    insist(rank==fit["rank"] and vectors.shape==(rank,hankel.shape[1]) and np.allclose(vectors@vectors.T,np.eye(rank))
+           and np.allclose(hankel@vectors.T@vectors,hankel),"Controlled test basis changed its measured row space")
+    coordinates=hankel@vectors.T
+    index=prefixes.index(q["prefix"])
+    insist(np.allclose(coordinates[index],q["state"]) and np.allclose(vectors[:,0],q["termination"]),
+           "Controlled state has a different measured normalization")
+    ops = {tuple(d["test"]):np.asarray(d["matrix"]) for d in q["operators"]}
+    insist(len(ops)==len(q["operators"]) and all(op.shape==(rank,rank) for op in ops.values()),
+           "Controlled symbols do not have unique operators in the measured basis")
+    if complete_basis:
+        actions = {a for a,_ in q["steps"]}
+        singles = [test[0] for test in block["tests"] if len(test)==1 and test[0][0] in actions]
+        expected = [test for test in block["tests"] if all(a in actions for a,_ in test) and
+                    probability(q["prefix"],test) is not None and
+                    all(probability(q["prefix"],[pair,*test]) is not None for pair in singles)]
+        insist(basis==expected and prefixes==[r["prefix"] for r in block["matrix"]
+                   if all(probability(r["prefix"],test) is not None for test in expected)] and
+               set(ops)==set(map(tuple,singles)),"Controlled operator omitted a measured basis or output symbol")
+    shifts = {(h,pair) for h in prefixes for pair in ops}
+    insist({(r["prefix"],tuple(r["symbol"])) for r in q["shifted_cells"]}==shifts and
+           len(q["shifted_cells"])==len(shifts),"Lost a registered controlled shift")
+    shifted_rank=defaultdict(list)
+    for row in q["shifted_cells"]:
+        h, pair = row["prefix"], row["symbol"]
+        expected=[cell(h,[pair]),*[cell(h,[pair,*test]) for test in basis]]
+        insist(row["cells"]==expected,"Controlled shift was inferred from an unregistered action window")
+        measured=[x["probability"] for x in expected]
+        if None not in measured:
+            state=coordinates[prefixes.index(h)]
+            key=tuple(pair)
+            shifted_rank[key].append(state)
+            insist(np.allclose(state@ops[key]@vectors,measured,atol=1e-8,rtol=1e-8),
+                   "Controlled shift is outside the recorded closed test space")
+    insist(all(shifted_rank[pair] and np.linalg.matrix_rank(shifted_rank[pair])==rank for pair in ops),
+           "Controlled operator lacks a measured full-rank shift")
+
+    def mass(trace, state=None):
+        if state is None:
+            state=np.asarray(q["state"])
+        weight=1.0
+        for action, output in trace:
+            distribution={o:float(state@op@q["termination"]) for (a,o),op in ops.items() if a==action}
+            if (output not in distribution or not np.isclose(sum(distribution.values()),1,atol=1e-8,rtol=0)
+                    or not all(np.isfinite(v) and -1e-8<=v<=1+1e-8 for v in distribution.values())):
+                return None
+            p=distribution[output]
+            if p<=0:
+                return 0.0
+            weight*=min(1.0,p)
+            state=state@ops[action,output]/p
+        return weight
+
+    if complete_basis:
+        for prefix,state in zip(prefixes,coordinates,strict=True):
+            for test in basis:
+                value=mass(test,state)
+                insist(value is not None and np.isclose(value,probability(prefix,test),atol=1e-8,rtol=0),
+                       "Controlled fit cannot reproduce its own measured test")
+    return mass,rank
+
+
+def checked_later_history_counterexample(q, block, cell, starts, applied, blocked):
+    import numpy as np
+
+    insist(starts and not blocked and not q["blocked_later_tickets"] and
+           q["later_tickets"]==[r["ticket"] for r in starts],"Controlled counterexample lacks its independent later protocol")
+    evidence=dict(q["counterexample_fit"],prefix=q["prefix"],steps=q["steps"])
+    mass,_=checked_controlled_forecast(evidence,block,cell,complete_basis=True)
+    expected=cell(q["prefix"],q["steps"])["probability"]
+    measured=mass(q["steps"])
+    insist(expected is not None and measured is not None and np.isclose(expected,measured,atol=1e-8,rtol=0),
+           "Controlled counterexample did not start from the measured original prediction")
+    for record in starts:
+        ticket=record["ticket"]
+        expected_steps=[[r["input"],r["output"]] for r in applied[ticket]]
+        value=mass(expected_steps)
+        if value is None or value<=0:
+            witness=dict(ticket=ticket,events=[r["event"] for r in applied[ticket]],likelihood=value)
+            insist(q["later_counterexample"]==witness and q["required_cells"]==[dict(prefix=q["prefix"],steps=expected_steps)],
+                   "Controlled revision changed the actual later response or its required experiment")
+            return
+    raise ValueError("Controlled revision has no counterexample to the measured prediction")
+
+
 def check_prospective_history(public, ledger, blob, values, model):
     import numpy as np
 
@@ -2335,6 +2446,7 @@ def check_prospective_history(public, ledger, blob, values, model):
     for r in records:
         scopes[digest({k:r[k] for k in ("origin","scopes","projection")})].append(r)
     insist({b["scope"] for b in spec["blocks"]} == set(scopes), "Prospective research lost a declared scope")
+    version=spec.get("required_cell_version")
     qualified = []
     for block in spec["blocks"]:
         ordered = sorted(scopes[block["scope"]],key=lambda r: (ledger[r["receipts"][0]["event"]][0]["sequence"],r["ticket"]))
@@ -2342,6 +2454,12 @@ def check_prospective_history(public, ledger, blob, values, model):
         train, later = ordered[:cut], ordered[cut:]
         insist([r["ticket"] for r in train] == block["training_tickets"] and [r["ticket"] for r in later] == block["validation_tickets"],
                "Prospective holdout is not a later frozen opportunity")
+        if version==3:
+            declared=[tuple(map(tuple,r["steps"])) for r in train]
+            measured=[tuple((s["input"],s["output"]) for s in applied[r["ticket"]]) for r in train if r["ticket"] not in overlap]
+            columns=sorted({trace[:n] for trace in [*declared,*measured] for n in range(1,len(trace)+1)})
+            insist(block["tests"]==[[list(pair) for pair in test] for test in columns],
+                   "Controlled response vocabulary omitted a confirmed outcome or original test")
 
         def cell(prefix, query, *, head_only=False):
             word, expected = tuple(zip(*query))
@@ -2381,11 +2499,12 @@ def check_prospective_history(public, ledger, blob, values, model):
                            ledger[r["receipts"][0]["event"]][0]["sequence"]<=cutoff or
                            not train_events.isdisjoint(s["event"] for s in r["receipts"])]
                 check_required_history_protocols(q,block,train,later,cell,blocked)
-                version = spec.get("required_cell_version")
-                if "required_cells" in q or version in (1,2) and q["reason"] in (
+                if "later_counterexample" in q or version==3 and q["reason"]=="unpredicted_later_protocol_output":
+                    checked_later_history_counterexample(q,block,cell,starts,applied,blocked)
+                elif "required_cells" in q or version in (1,2,3) and q["reason"] in (
                         "missing_controlled_basis_marginal","inconsistent_controlled_shift_marginal",
                         "inconsistent_independent_successor","unclosed_controlled_operator"):
-                    check_required_history_cells(q,block,cell,successor_basis=version==2)
+                    check_required_history_cells(q,block,cell,successor_basis=version in (2,3))
                 continue
             insist("required_protocols" not in q and "required_cells" not in q,
                    "Qualified protocol reported an unmeasured requirement")
@@ -2399,47 +2518,15 @@ def check_prospective_history(public, ledger, blob, values, model):
             insist(tuple(a for a,_ in q["steps"]) in words
                    and any(r["prefix"] == q["prefix"] and r["steps"] == q["steps"] for r in train)
                    and cell(q["prefix"],q["steps"])["probability"] is not None, "Qualified a missing controlled response")
-            fit = q["fit"]
-            hankel = np.array([[1.0,*[cell(h,t)["probability"] for t in q["basis"]]] for h in q["basis_prefixes"]])
-            vectors = np.array(fit["observation_basis"])
-            coordinates = hankel @ vectors.T
-            index = q["basis_prefixes"].index(q["prefix"])
-            insist(np.linalg.matrix_rank(hankel) == fit["rank"] and np.allclose(coordinates[index],q["state"])
-                   and np.allclose(vectors[:,0],q["termination"]),"Controlled state has a different measured rank or normalization")
-            ops = {tuple(d["test"]):np.array(d["matrix"]) for d in q["operators"]}
-            expected_shifts = {(h,pair) for h in q["basis_prefixes"] for pair in ops}
-            insist({(r["prefix"],tuple(r["symbol"])) for r in q["shifted_cells"]} == expected_shifts
-                   and len(q["shifted_cells"]) == len(expected_shifts), "Lost a registered controlled shift")
-            for row in q["shifted_cells"]:
-                h, pair = row["prefix"], row["symbol"]
-                expected = [cell(h,[pair]),*[cell(h,[pair,*t]) for t in q["basis"]]]
-                insist(row["cells"] == expected, "Controlled shift was inferred from an unregistered action window")
-                measured = [x["probability"] for x in expected]
-                if all(v is not None for v in measured):
-                    state = coordinates[q["basis_prefixes"].index(h)]
-                    insist(np.allclose(state@ops[tuple(pair)]@vectors,measured,atol=1e-8,rtol=1e-8),
-                           "Controlled shift is outside the recorded closed test space")
-
-            def mass(trace):
-                state, weight = np.array(q["state"]), 1.0
-                for action, output in trace:
-                    distribution = {o:float(state@op@q["termination"]) for (a,o),op in ops.items() if a == action}
-                    insist(output in distribution and np.isclose(sum(distribution.values()),1,atol=1e-8,rtol=0)
-                           and all(-1e-8 <= v <= 1+1e-8 for v in distribution.values()), "Invalid controlled conditional distribution")
-                    p = distribution[output]
-                    if p <= 0:
-                        return 0.0
-                    weight *= min(1.0,p)
-                    state = state@ops[action,output]/p
-                return weight
-
+            mass,rank = checked_controlled_forecast(q,block,cell,complete_basis=version==3)
             later_mass = [mass([(r["input"],r["output"]) for r in applied[t["ticket"]]]) for t in starts]
-            insist(all(p > 0 for p in later_mass) and np.isclose(-np.log(later_mass).mean(),q["heldout_log_loss"],atol=1e-8,rtol=0)
-                   and np.isclose(mass(q["steps"]),q["probability"],atol=1e-8,rtol=0)
+            original=mass(q["steps"])
+            insist(all(p is not None and p>0 for p in later_mass) and np.isclose(-np.log(later_mass).mean(),q["heldout_log_loss"],atol=1e-8,rtol=0)
+                   and original is not None and np.isclose(original,q["probability"],atol=1e-8,rtol=0)
                    and np.isclose(cell(q["prefix"],q["steps"])["probability"],q["probability"],atol=1e-8,rtol=0),
                    "Controlled query score differs from the measured and later responses")
             qualified.append({"scope":block["scope"],"prefix":q["prefix"],"steps":q["steps"],
-                              "later_tickets":q["later_tickets"],"later_events":sorted(later_events),"rank":fit["rank"]})
+                              "later_tickets":q["later_tickets"],"later_events":sorted(later_events),"rank":rank})
     return {"tickets":len(records),"overlapping":sorted(overlap),"qualified_queries":qualified}
 
 

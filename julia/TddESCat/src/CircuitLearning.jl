@@ -2295,7 +2295,20 @@ function controlled_history_requirements(spectral,protocols)
             !isempty(steps) && all(s->length(s)==2 && all(x->x isa String,s),steps) ||
                 error("Invalid controlled response protocol")
             expansion=get(query,"basis_extension",nothing)
-            source_record=if !isnothing(expansion)
+            counterexample=get(query,"later_counterexample",nothing)
+            source_record=if !isnothing(counterexample)
+                ticket=counterexample["ticket"]
+                ticket in block["validation_tickets"] && prefix==query["prefix"] &&
+                    query["reason"]=="unpredicted_later_protocol_output" ||
+                    error("Controlled response revision lost its independent later protocol")
+                later=records[ticket]
+                measured=filter(r->r["applied"],later["receipts"])
+                later["prefix"]==prefix && later["steps"]==query["steps"] && later["status"]=="completed" &&
+                    getindex.(measured,"event")==counterexample["events"] &&
+                    [[r["input"],r["output"]] for r in measured]==steps ||
+                    error("Controlled response revision changed its original counterexample")
+                later
+            elseif !isnothing(expansion)
                 ticket=expansion["ticket"]
                 ticket in block["training_tickets"] && prefix==expansion["prefix"] ||
                     error("Successor basis request left its measured history")
@@ -2329,6 +2342,7 @@ function controlled_history_requirements(spectral,protocols)
             requirement=(;scope=block["scope"],reason=query["reason"],query=query["steps"],prefix)
             prefix==query["prefix"] || (requirement=merge(requirement,(query_prefix=query["prefix"],)))
             isnothing(expansion) || (requirement=merge(requirement,(basis_extension=expansion,)))
+            isnothing(counterexample) || (requirement=merge(requirement,(later_counterexample=counterexample,)))
             push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
                 root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
         end
