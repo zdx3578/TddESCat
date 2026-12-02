@@ -863,7 +863,7 @@ end
 
 # This is a read-only preview. Output variables become available to a real
 # successor only after their own confirmed and readable public port settles.
-function program_application(cursor,item,ports)
+function program_application(cursor,item,ports;interface_cache=nothing)
     stage=cursor.next_step
     syntax=cursor.program.parameters[stage]
     choice=program_choice(item)
@@ -916,10 +916,20 @@ function program_application(cursor,item,ports)
     # The versioned domain excludes the current cursor, event and whole screen.
     # Other coordinates remain independent when a fixed binding is part of the model.
     conditions=choice.model.condition.atoms
-    interface=program_step_interface(cursor.program,stage,item.action["id"],role_domains,conditions,command;numeric_inputs)
-    legacy_interfaces=haskey(cursor.program.interfaces,interface) ? String[] :
-        legacy_program_interfaces(cursor.program,stage,item.action["id"],role_domains,conditions)
-    return (;stage,inputs=input,outputs,output_roles,domains,interface,legacy_interfaces)
+    action=item.action["id"]
+    function interface_versions()
+        interface=program_step_interface(cursor.program,stage,action,role_domains,conditions,command;numeric_inputs)
+        legacy_interfaces=haskey(cursor.program.interfaces,interface) ? String[] :
+            legacy_program_interfaces(cursor.program,stage,action,role_domains,conditions)
+        return (;interface,legacy_interfaces)
+    end
+    versions = if isnothing(interface_cache)
+        interface_versions()
+    else
+        domain = isnothing(command) ? nothing : command.contract
+        get!(interface_versions,interface_cache,(cursor.program,stage,action,role_domains,conditions,domain,numeric_inputs))
+    end
+    return (;stage,inputs=input,outputs,output_roles,domains,versions...)
 end
 
 function program_output_substitution(application,verified,event)
@@ -950,7 +960,7 @@ end
 
 # Bind the witnessed slice against live ports jointly. A remote output is
 # irrelevant unless the program reads it. Ambiguous local bindings stay open.
-function program_port_maps(cursor,item)
+function program_port_maps(cursor,item;applications=nothing,interface_cache=nothing)
     step = cursor.program.steps[cursor.next_step]
     raw = step["effects"]
     command = get(item,:program_command,nothing)
@@ -969,7 +979,8 @@ function program_port_maps(cursor,item)
     function extend!(mapping)
         length(answers) >= 2 && return
         if length(mapping) == length(domains)
-            isnothing(program_application(cursor,item,mapping)) && return
+            application = program_application(cursor,item,mapping;interface_cache)
+            isnothing(application) && return
             inputs = program_input.(choice.fragments[mapping])
             if cursor.next_step > 1
                 pairs = cursor.program.shared[cursor.next_step-1]
@@ -979,6 +990,7 @@ function program_port_maps(cursor,item)
                 match_command_interface(pairs,cursor.outputs,support,length(raw)) || return
             end
             push!(answers,copy(mapping))
+            isnothing(applications) || push!(applications,application)
             return
         end
         for port in domains[length(mapping)+1]
@@ -1125,6 +1137,85 @@ function program_interface_probe(cursor,decision,knowledge)
     return selected
 end
 
+"""Bind a published scalar step to each eligible public command experiment.
+The program supplies the role and source step, and the fitted mechanism
+supplies the predictions on the current calibrated readings."""
+function program_numeric_probes(cursor,decision,knowledge,meters;
+                                source=nothing,transients=nothing,components=nothing)
+    isnothing(cursor.binding_gap) || return NamedTuple[]
+    stage = cursor.next_step
+    stage <= length(cursor.program.steps) || return NamedTuple[]
+    step = cursor.program.steps[stage]
+    step["action"]["id"] == 6 && !isempty(step["effects"]) &&
+        all(e->e["family"]=="measurement",step["effects"]) || return NamedTuple[]
+    get(step,"before_ref",nothing) isa AbstractString || return NamedTuple[]
+    observation = get(decision,:public_observation,nothing)
+    observation isa PublicObservation && 6 in observation.available_actions || return NamedTuple[]
+    training = cursor.program.sources[stage]
+    models = [m for m in knowledge.active if m.rule.training_event==training &&
+        m.rule.action_id==6 && m.condition.feasible && !isempty(m.rule.effects) &&
+        all(e->e.family==:measurement,m.rule.effects)]
+    isempty(models) && return NamedTuple[]
+    groups = decision.groups
+    hits = Dict{Pixel,Vector{NamedTuple}}()
+    for hit in program_click_bindings(step,groups;cursor)
+        push!(get!(Vector{NamedTuple},hits,(hit.action["x"],hit.action["y"])),hit)
+    end
+    isempty(hits) && return NamedTuple[]
+    frame,history = last(observation.frames),decision.public_history
+    enclosure = enclosure_pairs(groups)
+    probe = semantic_hash([cursor.program.definition,stage,training,"numeric_program_step"])
+    scopes = [(;publication=cursor.program.publication,definition=cursor.program.definition,
+        stage,training,version=active_id(model)) for model in models]
+    numeric_cache = IdDict{ScalarFrontier,Dict{Any,NamedTuple}}()
+    interfaces = Dict{Any,NamedTuple}()
+    offers = NamedTuple[]
+    for row in decision.ranked
+        action = row.action
+        action["id"]==6 && program_accepts_action(cursor,6) || continue
+        bindings = get(hits,(action["x"],action["y"]),())
+        length(bindings)==1 || continue
+        command = only(bindings)
+        offered = NamedTuple[]
+        for (model,numeric) in zip(models,scopes)
+            fragments = [result_model(e,frame,groups,enclosure,action;meters,history,numeric_cache) for e in model.rule.effects]
+            any(isnothing,fragments) && continue
+            truth = effect_condition_truth(model.condition.atoms,fragments,frame,history;source,transients,components)
+            truth == disproven && continue
+            candidate = merge(row,(;program_command=command,program_choice=(;model,fragments),
+                program_probe=probe,program_numeric_probe=numeric,reason="test_program_numeric_step"))
+            applications = NamedTuple[]
+            maps = program_port_maps(cursor,candidate;applications,interface_cache=interfaces)
+            length(maps)==1 || continue
+            ports = only(maps)
+            all(i->!isnothing(fragments[i].expected),ports) || continue
+            allunique(fragments[i].instance for i in ports) || continue
+            application = only(applications)
+            interface = program_interface_view(cursor,application,decision,candidate)
+            !isnothing(interface) && !interface.ready && continue
+            push!(offered,merge(candidate,(;program_ports=ports,program_application=application,program_interface=interface)))
+        end
+        length(offered)==1 && push!(offers,only(offered))
+    end
+    return offers
+end
+
+function program_numeric_contract(item,before)
+    scope = item.program_numeric_probe
+    choice = program_choice(item)
+    command = item.program_command
+    training_before = command.source_before
+    ports = map(item.program_ports) do i
+        model,part = choice.model.rule.effects[i],choice.fragments[i]
+        raw = numeric_read_contract(model,part)
+        return (;query=program_query(item,part),window=:final,phase=-1,expected=part.expected,raw,part.images)
+    end
+    reads = unique([before;scope.training;training_before;
+        [ref for p in ports for ref in (p.raw.source.binding.face.source,p.raw.source.binding.calibrated_at)];
+        [ref for p in ports for im in p.images for ref in im.reads]])
+    return (;scope...,before,training_before,item.action,command=command.contract,support=semantic_hash(command.support),ports,reads)
+end
+
 """Ask for public evidence about a required program input, including a
 newly bound command role whose effect interface has no local proof."""
 function program_binding_offers(cursor,decision)
@@ -1223,6 +1314,17 @@ end
 function measure_program_probe(item,after,effects,groups;boundary=nothing)
     choice = program_choice(item)
     parts = program_fragments(item)
+    if hasproperty(item,:program_numeric_probe)
+        covered = isnothing(boundary) ? !any(k->haskey(effects.public_delta,k),("object_boundary","levels_completed")) :
+            query_window(boundary,:final,-1).readable
+        actual = Dict(program_query(item,p)=>(covered && p.instance ∉ effects.uncertain_meters &&
+            any(m->meter_identity(m)==p.instance,effects.live_meters) ? read_meter(after,p.binding) : nothing) for p in parts)
+        assessments = Dict(program_query(item,p)=>begin
+            value = actual[program_query(item,p)]
+            isnothing(value) ? "unknown" : value==p.expected ? "supported" : "refuted"
+        end for p in parts)
+        return (;actual,assessments)
+    end
     local_result = measure_joint((model=(effects=choice.model.rule.effects[item.program_ports],),fragments=parts),
         after;effects,groups,boundary)
     return (actual=Dict(program_query(item,p)=>local_result.actual[scope_key(p)] for p in parts),
@@ -1424,11 +1526,12 @@ end
 
 function program_use_scope(cursor,item,obs,history,width)
     model = program_choice(item).model
+    version = hasproperty(item,:program_numeric_probe) ? item.program_numeric_probe.version : active_id(model)
     state = get(item,:state_history,nothing)
     learned_history = history_read_binding(state)
     material = Any[cursor.program.definition,cursor.program.publication,cursor.next_step,
         program_execution_ref(cursor),obs.game_id,obs.guid,obs.levels_completed,frame_key(last(obs.frames)),sort(obs.available_actions),
-        last(history,min(length(history),width)),learned_history,action_key(item.action),active_id(model),
+        last(history,min(length(history),width)),learned_history,action_key(item.action),version,
         [(scope_key(f),program_input(f),f.expected) for f in program_fragments(item)]]
     application=get(item,:program_application,nothing)
     revision=get(item,:program_interface,nothing)
@@ -1442,7 +1545,9 @@ end
 function program_receipt_use_ref(item)
     application=get(item,:program_application,nothing)
     interface=get(item,:program_interface,nothing)
-    return content_hash(JSON.json((application,isnothing(interface) ? nothing : interface.revision.version)))
+    scope=(application,isnothing(interface) ? nothing : interface.revision.version)
+    numeric=get(item,:program_numeric_probe,nothing)
+    return content_hash(JSON.json(isnothing(numeric) ? scope : (scope...,numeric.version)))
 end
 
 function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_scope=nothing)
@@ -1476,9 +1581,15 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
         query = program_query(item,fragment)
         expected = fragment.expected
         result = get(assessment.assessments,query,"unknown")
+        raw_value=get(assessment.actual,query,nothing)
         matched = filter(e->e.family == fragment.family &&
             observed_port(e,false) == program_input(fragment),observed.effects)
-        binding = if length(matched) != 1
+        binding = if hasproperty(item,:program_numeric_probe) && !isnothing(raw_value)
+            output = (instance=fragment.instance,value=raw_value)
+            push!(outputs,output)
+            result=="supported" && (verified_outputs[port]=output)
+            :observed
+        elseif length(matched) != 1
             :unknown
         elseif !local_output_observed(observed,only(matched))
             :unobserved
@@ -1491,7 +1602,6 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
             end
             :observed
         end
-        raw_value=get(assessment.actual,query,nothing)
         raw_effect=isnothing(raw_value) || isnothing(expected) ? nothing : raw_value==expected
         push!(checks,(;query,expected,result,binding,raw_value,raw_effect,
             contract_kind=:sufficient,applicability=hasproperty(item,:program_probe) ? :experimental : :applicable,

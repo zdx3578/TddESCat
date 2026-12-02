@@ -1073,8 +1073,26 @@ def checked_sequential_repeat(contract, decision, check, event, receipt):
     return ("resolved","repeat_question_answered") if status == "completed" else ("pending","needs_observation")
 
 
+def program_command_support(frame, action, window):
+    from tests.bench.v14_computation_process import clicked_component
+
+    if action["id"] != 6:
+        return None
+    component = clicked_component(frame, action)
+    if component is None:
+        return None
+    cells, (left, top), unit = component
+    normalized = sorted({((x-left)//unit, (y-top)//unit, color) for x, y, color in cells})
+    offset = [(action["x"]-left)*window["denominator"], (action["y"]-top)*window["denominator"]]
+    if (window["geometry"] == semantic_digest([(x,y) for x,y,_ in normalized]) and
+            (window["appearance"] is None or window["appearance"] == semantic_digest(normalized)) and
+            offset == [v*unit for v in window["offset"]]):
+        return semantic_digest(cells)
+    return None
+
+
 def checked_program_binding(contract, observed, event, prior, receipt):
-    from tests.bench.v14_computation_process import clicked_component, frame_identity
+    from tests.bench.v14_computation_process import frame_identity
 
     binding=contract["program_binding"]
     query=binding["query"]
@@ -1093,24 +1111,11 @@ def checked_program_binding(contract, observed, event, prior, receipt):
                            sorted(prior["available_actions"]),frame_identity(prior["frame"][-1])[1]])
     if query["scope"] != wanted or query["point"] != point or query["scene"] != scene:
         raise ValueError("Program role was not declared for this exact command and public predecessor")
-    def role(frame, clicked):
-        component=clicked_component(frame,clicked)
-        if component is None:
-            return None
-        cells,(left,top),unit=component
-        normalized=sorted({((x-left)//unit,(y-top)//unit,color) for x,y,color in cells})
-        expected=[(clicked["x"]-left)*window["denominator"],(clicked["y"]-top)*window["denominator"]]
-        if (window["geometry"]==semantic_digest([(x,y) for x,y,_ in normalized]) and
-                (window["appearance"] is None or window["appearance"]==semantic_digest(normalized)) and
-                expected==[v*unit for v in window["offset"]]):
-            return semantic_digest(cells)
-        return None
-
     _, source_frame=receipt(source)
     training=[receipt(ref)[0] for ref in binding["reads"] if receipt(ref)[0]["before_ref"]==source]
-    if not any(role(source_frame["frame"][-1], past["action"]) is not None for past in training):
+    if not any(program_command_support(source_frame["frame"][-1], past["action"], window) is not None for past in training):
         raise ValueError("Program role does not reconstruct an original training binding")
-    proved=role(prior["frame"][-1],action)==query["support"]
+    proved=program_command_support(prior["frame"][-1],action,window)==query["support"]
     raw=observed["receipt"]
     feedback=observed["result"]
     expected_status="command_role_observed" if proved else "unknown"
@@ -1126,8 +1131,96 @@ def checked_program_binding(contract, observed, event, prior, receipt):
     return ("resolved","command_role_observed") if proved else ("pending","needs_observation")
 
 
+def checked_program_numeric(contract, decision, check, prediction, event, prior, response, receipt):
+    from tests.bench.v14_numeric_process import binding_read, components, integer_program, read_state
+    from tests.bench import measurement_audit as meter
+
+    numeric = contract["program_numeric"]
+    action = event["action"]
+    published, measured = decision["program"], check["program"]
+    frozen = prediction["predicted_values"]
+    ports = numeric["ports"]
+    stage = numeric["stage"]
+    training, _ = receipt(numeric["training"])
+    _, original = receipt(numeric["training_before"])
+    predecessor, _ = receipt(event["before_ref"])
+    reads = set(numeric["reads"])
+    candidates = [p for p in decision["task_arbitration"]["candidates"] if p["question"] == contract["question"]]
+    if (contract["source"] != "program" or contract["reason"] != "test_program_numeric_step" or
+            not candidates or any(p["control"] for p in candidates) or published["purpose"] != "test_program_interface" or
+            action["id"] != 6 or 6 not in prior["available_actions"] or
+            numeric["action"] != action or numeric["before"] != event["before_ref"] or
+            numeric != published["numeric_step"] or numeric != measured["numeric_step"] or
+            numeric != frozen["program-numeric-step"] or not ports or
+            set(contract["queries"]) != {p["query"] for p in ports} or len(ports) != len(contract["queries"]) or
+            (numeric["publication"], numeric["definition"], stage) !=
+            (published["publication"], published["definition"], published["index"]) or
+            not 1 <= stage <= len(published["training_events"]) or
+            numeric["training"] != published["training_events"][stage-1] or
+            training["before_ref"] != numeric["training_before"] or
+            not {event["before_ref"], numeric["training"], numeric["training_before"]} <= reads or
+            not reads <= set(prediction["event_reads"]) or
+            any(receipt(ref)[0]["sequence"] >= event["sequence"] for ref in reads) or
+            program_command_support(original["frame"][-1], training["action"], numeric["command"]) is None or
+            program_command_support(prior["frame"][-1], action, numeric["command"]) != numeric["support"]):
+        raise ValueError("Program numeric experiment differs from its frozen source and command binding")
+    checks = {p["query"]:p for p in measured["query_judgments"]}
+    if len(checks) != len(ports) or set(checks) != set(contract["queries"]):
+        raise ValueError("Program receipt changed its required numeric ports")
+    before = prior["frame"][-1]
+    frames = response["frame"]
+    groups = components(before)
+    continuous = (transition_condition_continuous(event, prior, response) and
+                  (len(before), len(before[0])) == (len(frames[-1]), len(frames[-1][0])))
+    known = True
+    for index, port in enumerate(ports, 1):
+        scope = port["raw"]
+        binding = scope["source"]["binding"]
+        face = binding["face"]
+        source, calibration = face["source"], binding["calibrated_at"]
+        if scope["family"] != "measurement" or {source, calibration} - reads:
+            raise ValueError("Program numeric port lost its calibrated domain")
+        _, initial = receipt(source)
+        calibration_event, calibration_packet = receipt(calibration)
+        _, calibration_before = receipt(calibration_event["before_ref"])
+        box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
+        profiles = [meter.read_colors(frame, box, face["rim"])
+                    for frame in [calibration_before["frame"][-1], *calibration_packet["frame"]]]
+        directions = [end for end in (False, True)
+                      if all(meter.value(profile, face["fill"], binding["blank"], end) is not None for profile in profiles)]
+        if ((box, face["fill"], face["rim"]) not in meter.full_faces(initial["frame"][-1]) or
+                binding["blank"] == face["rim"] or directions != [binding["from_end"]] or
+                not transition_condition_continuous(calibration_event, calibration_before, calibration_packet) or
+                not all(calibration_packet[k] == prior[k] for k in ("guid", "game_id", "levels_completed"))):
+            raise ValueError("Program numeric port lacks independent public calibration")
+        value, state = read_state(scope, before, groups, action, predecessor["action"]["id"])
+        expected = port["expected"]
+        query = "program-" + semantic_digest([numeric["definition"],stage,numeric["training"],"numeric_program_step"])
+        query += "-measurement-" + scope["instance"]
+        if (port["query"] != query or (port["window"],port["phase"]) != ("final",-1) or
+                frozen[query] != expected or not port["images"] or not 0 <= expected <= scope["capacity"]):
+            raise ValueError("Program prediction changed its frozen scalar output")
+        for image in port["images"]:
+            expr = image["expression"]
+            if (image["applicable"] != "proven" or image["value"] != expected or set(image["reads"]) - reads or
+                    not all(state["features"].get(k) == v for k,v in expr["guard"]) or
+                    integer_program(int(expr["code"]), iter(expr["ports"]), value, state["slots"]) != expected):
+                raise ValueError("Program arithmetic does not predict the declared output from its original input")
+        readings = [binding_read(binding, frame)[2] for frame in frames] if continuous else []
+        actual = readings[-1] if readings and None not in readings else None
+        agreement = "unknown" if actual is None else "supported" if actual == expected else "refuted"
+        row = checks[query]
+        if ((row["before"],row["event"],row["port"],row["expected"],row["applicability"]) !=
+                (event["before_ref"],event["event_id"],index,expected,"experimental") or
+                (row["raw_value"],row["result"],row["prediction_agreement"],row["raw_effect"]) !=
+                (actual,agreement,agreement,None if actual is None else actual == expected)):
+            raise ValueError("Program numeric verdict disagrees with the original ordered observation")
+        known &= actual is not None
+    return ("resolved","checked_program_numeric_prediction") if known else ("pending","needs_observation")
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
-                              receipt=None, comparisons=None, first_binding=None, binding_visits=None):
+                              receipt=None, comparisons=None, first_binding=None, binding_visits=None, prediction=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1177,6 +1270,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "no_competing_outcome")
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
+        elif c.get("program_numeric") and receipt is not None and prediction is not None:
+            expected = checked_program_numeric(c,decision,check,prediction,event,prior,response,receipt)
         elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
             if receipt is not None and comparisons is not None and first_binding is not None:
                 required = "shared_context_questions" in decision.get("task_arbitration", {})
@@ -1944,7 +2039,8 @@ def audit_game(public, game):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
-                    receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits)
+                    receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
+                    prediction=prediction)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

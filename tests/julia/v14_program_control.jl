@@ -1,6 +1,45 @@
 using Test, TddESCat
 const V14Control = TddESCat
 
+@testset "A numeric program experiment shares only the measured command" begin
+    T=V14Control
+    action=Dict("id"=>6,"x"=>11,"y"=>12)
+    base=(;action,reason="uncovered",chosen=nothing,unvisited=true)
+    candidate=merge(base,(;reason="test_program_numeric_step",program_ports=[1],program_numeric_probe=(;),
+        program_choice=(;fragments=[(;family=:measurement,instance="meter",basis=50,expected=49)])))
+    offer=(;item=candidate,cursor=(;next_step=1,repair=nothing),forecast=nothing,
+        note=Dict("purpose"=>"test_program_interface","use_scope"=>"measurement"))
+    service=T.ServiceRound()
+    propose(offers=())=T.task_arbitration(base,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,program_offers=offers,service)
+    original=propose()
+    push!(service.remaining,original.choice.question)
+    ticket=propose([offer])
+    @test ticket.choice==original.choice && ticket.program_offer===offer
+    other=merge(offer,(;item=merge(candidate,(;action=Dict("id"=>6,"x"=>10,"y"=>12)))))
+    @test isnothing(propose([other]).program_offer)
+    competing=merge(offer,(;item=merge(base,(;reason="revalidated_learned_program",)),
+        note=Dict("purpose"=>"execute_program","use_scope"=>"control")))
+    control=T.task_arbitration(base,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,program_offers=[competing])
+    control_question=only(p.question for p in control.candidates if p.source==:program)
+    push!(service.remaining,control_question)
+    @test propose([offer,competing]).program_offer===competing
+    numeric=(;ports=[(;query="meter-49")])
+    contracts=T.freeze_question_contracts(ticket,candidate,"before",(),nothing;program_numeric=numeric)
+    contract=only(c for c in contracts if hasproperty(c,:program_numeric))
+    @test contract.queries==["meter-49"]
+    @test all(!p.control for p in ticket.candidates if p.question==contract.question)
+    event=Dict("action"=>action,"event_id"=>"receipt","before_ref"=>"before","completion"=>"confirmed")
+    row=(;query="meter-49",before="before",event="receipt",applicability=:experimental,result="refuted")
+    @test T.question_result(contract,Dict(),(;program_numeric=[merge(row,(;event="other"))]);event="receipt") ==
+        (:pending,:needs_observation)
+    feedback=T.settle_service!(service,merge(ticket,(;contracts)),event;
+        observations=(;program_numeric=[row]))
+    observed=only(r for r in feedback.questions if r.question==contract.question)
+    @test observed.status==:resolved && observed.reason==:checked_program_numeric_prediction
+end
+
 @testset "Ordinary public history and prospective tickets keep distinct arbitration identities" begin
     T=V14Control
     action=Dict("id"=>1)

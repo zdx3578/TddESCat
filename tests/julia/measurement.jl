@@ -61,16 +61,30 @@ end
 
     models = [TC.EffectModel(:measurement,TC.MotionShape(),nothing,e.values,TC.MotionShape(),false,
         e.context.binding) for e in meter]
-    rule = TC.JointMechanism("meter-rule",5,models,["meter-definition"],"receipt-2",
+    rule_for(effects) = TC.JointMechanism("meter-rule",5,effects,["meter-definition"],"receipt-2",
         TC.Pixel[],TC.Pixel[],UInt8[],nothing,nothing)
     registry = [e.context.binding for e in meter]
     groups = TC.public_components(a)
+    unfitted = TC.evaluate_joint_rule(rule_for(models),a,groups,[],Dict("id"=>5);meters=registry)
+    @test unfitted.truth == TC.unknown_truth
+    @test all(p->isnothing(p.expected),unfitted.fragments)
+
+    fitting = TC.replay_effects!(Dict{String,TC.PublicEffects}(),
+        [[snapshot(1,0,[full]),snapshot(2,5,[a]),snapshot(3,5,[frames_at(4,4)])]])
+    trained = map(meter) do source
+        readings = [(before=e.context.before_value,after=e.context.after_value,event=ref)
+            for ref in ("receipt-2","receipt-3") for e in fitting[ref].effects
+            if e.family==:measurement && e.context.instance==source.context.instance]
+        TC.EffectModel(:measurement,TC.MotionShape(),nothing,source.values,TC.MotionShape(),false,
+            source.context.binding,TC.CountDomain(),readings)
+    end
+    rule = rule_for(trained)
     prediction = TC.evaluate_joint_rule(rule,a,groups,[],Dict("id"=>5);meters=registry)
     @test prediction.truth == TC.proven
     @test length(TC.plan_channels(prediction.fragments)) == 2
     @test all(==("supported"),values(TC.measure_joint((model=rule,fragments=prediction.fragments),frames_at(4,4)).assessments))
-    @test TC.evaluate_joint_rule(rule,c,TC.public_components(c),[],Dict("id"=>5);meters=registry).reason ==
-        "resource_precondition"
+    depleted = TC.evaluate_joint_rule(rule,c,TC.public_components(c),[],Dict("id"=>5);meters=registry)
+    @test depleted.truth == TC.unknown_truth && isnothing(first(depleted.fragments).expected)
     @test isnothing(TC.match_meter(first(registry),[TC.MeterBinding(
         TC.MeterFace(first(registry).face.box,0x0a,0x08,"other"),0x06,false,"calibration"),
         TC.MeterBinding(TC.MeterFace(first(registry).face.box,0x09,0x08,"another"),0x06,false,"other-calibration")]))

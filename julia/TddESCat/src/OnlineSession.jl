@@ -1679,7 +1679,7 @@ end
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
 function receipt_action_item(item)
     fields = (:state_history,:program_choice,:program_ports,:program_probe,
-              :program_application,:program_interface,:program_command)
+              :program_application,:program_interface,:program_command,:program_numeric_probe)
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
     forecasts = map(item.forecasts) do group
         claims = map(group.claims) do q
@@ -2160,7 +2160,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
-            program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing)))
+            program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
+            program_numeric=isnothing(program_note) ? () : get(program_note,"query_judgments",())))
     check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
             "read_events"=>hasproperty(ticket,:read_events) ? ticket.read_events :
@@ -2743,7 +2744,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 scope = program_use_scope(cursor,next,obs,history,maximum(history_widths))
                 haskey(program_refutations,scope) && return
                 p = cursor.program
-                revision = isnothing(next.projection_contract) ? active_id(program_choice(next).model) : next.projection_contract.version
+                revision = if hasproperty(next,:program_numeric_probe)
+                    next.program_numeric_probe.version
+                elseif isnothing(next.projection_contract)
+                    active_id(program_choice(next).model)
+                else
+                    next.projection_contract.version
+                end
                 contract = semantic_hash([p.definition,p.publication,cursor.next_step,scope])
                 applied=get(next,:program_application,nothing)
                 inherited=get(next,:program_interface,nothing)
@@ -2806,6 +2813,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     probe = program_interface_probe(cursor,decision,knowledge)
                     if isnothing(probe)
                         append!(goal_offers,program_binding_offers(cursor,decision))
+                        for numeric in program_numeric_probes(cursor,decision,knowledge,meters;
+                                source=guard_source,transients=knowledge.receipt.transients,
+                                components=last(knowledge.receipt.frames))
+                            offer(cursor,nothing,numeric;experimental=true)
+                        end
                     else
                         offer(cursor,nothing,probe;experimental=true)
                     end
@@ -2953,6 +2965,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         if program_selected
             p = arbitration.program_offer
             item,program_note,program_cursor,program_forecast,program_attempt = p.item,p.note,p.cursor,p.forecast,p.attempt
+            if hasproperty(item,:program_numeric_probe)
+                program_note["numeric_step"] = program_numeric_contract(item,rec.before_ref)
+            end
             if !isnothing(program_forecast)
                 hasproperty(program_forecast,:contact_target) && (spatial_choice = nothing)
                 if !goal_selected
@@ -3042,6 +3057,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             program = program_cursor.program
             append!(plan_reads,program.sources)
             isnothing(program.available_after) || push!(plan_reads,program.available_after)
+            numeric_program_step = get(program_note,"numeric_step",nothing)
+            if !isnothing(numeric_program_step)
+                append!(plan_reads,numeric_program_step.reads)
+            end
             if !isnothing(program_forecast)
                 if hasproperty(program_forecast,:regression)
                     append!(plan_reads,program_forecast.regression.reads)
@@ -3077,6 +3096,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         prediction = predict_public(rec,item;plan_reads,intervention_goal)
         if program_selected && hasproperty(item,:program_probe)
             prediction = freeze_program_probe(rec,item,plan_reads,prediction)
+            if haskey(program_note,"numeric_step")
+                prediction.payload["predicted_values"]["program-numeric-step"] = program_note["numeric_step"]
+                push!(prediction.payload["query_scope"],"program-numeric-step")
+                sort!(prediction.payload["query_scope"])
+            end
         end
         if !isempty(claims)
             if isnothing(prediction)
@@ -3179,7 +3203,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
-            circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing))
+            circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
+            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing))
         if length(contracts)!=length(arbitration.served)
             served=sort!([c.question for c in contracts])
             selected.question in served || error("The selected endpoint question lost its required frozen observations")

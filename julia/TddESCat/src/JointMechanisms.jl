@@ -644,7 +644,7 @@ function model_count(model, frame, groups; visibility=model.visibility,meters=()
 end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
-                      position=nothing,shift=nothing,role_index=nothing,history=nothing)
+                      position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing)
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
@@ -656,12 +656,20 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         isnothing(operand) && return nothing
         n = operand.value
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
-        images = numeric_images(model.numeric,state,n;upper=operand.capacity)
-        expected = numeric_consensus(images)
-        reads = sort!(unique!([r for image in images for r in image.reads]))
-        common = (;family=model.family,basis=n,expected,value=n,operand,images,reads,operand.instance,
-            numeric_state=state,live_meters=meters,
-            numeric_obligations=numeric_obligations(model.numeric))
+        function evaluated()
+            images = numeric_images(model.numeric,state,n;upper=operand.capacity)
+            expected = numeric_consensus(images)
+            reads = sort!(unique!([r for image in images for r in image.reads]))
+            return (;images,expected,reads,numeric_obligations=numeric_obligations(model.numeric))
+        end
+        result = if isnothing(numeric_cache)
+            evaluated()
+        else
+            profiles = get!(Dict{Any,NamedTuple},numeric_cache,model.numeric)
+            get!(evaluated,profiles,(state,n,operand.capacity))
+        end
+        common = (;family=model.family,basis=n,result.expected,value=n,operand,result.images,result.reads,operand.instance,
+            numeric_state=state,live_meters=meters,result.numeric_obligations)
         if model.family==:count
             support = sort!(reduce(vcat,operand.members;init=ColorCell[]))
             return merge(common,(;token_support=support,visibility,meters=collect(meters)))

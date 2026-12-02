@@ -1372,7 +1372,8 @@ function public_relation_question(proposal)
     return nothing
 end
 
-function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing)
+function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
+                                   program_numeric=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
         if hasproperty(q,:variable) && q.before_ref==before_ref)
@@ -1399,7 +1400,10 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             endpoint_question_observation(obligation,claims)
         end
         !isnothing(obligation) && hasproperty(obligation,:endpoint_variable) && isnothing(observation) && continue
-        references = if !isnothing(observation)
+        numeric = p.source==:program && p.reason=="test_program_numeric_step" ? program_numeric : nothing
+        references = if !isnothing(numeric)
+            [port.query for port in numeric.ports]
+        elseif !isnothing(observation)
             [q.query_ref for q in observation.predictions]
         elseif p.source == :effect_discrimination
             definitions = Set(p.subject)
@@ -1423,6 +1427,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         end
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
+        isnothing(numeric) || (record=merge(record,(;program_numeric=numeric)))
         push!(result,record)
     end
     return result
@@ -1572,6 +1577,12 @@ function question_result(contract,checks,observations;event=nothing)
                 return (:resolved,g.query_status)
             end
         end
+    elseif source == :program && hasproperty(contract,:program_numeric)
+        ports = get(observations,:program_numeric,())
+        measured = Set(r.query for r in ports if r.before==contract.before_ref && r.event==event &&
+            r.applicability==:experimental && r.result in ("supported","refuted"))
+        return Set(contract.queries) ⊆ measured ? (:resolved,:checked_program_numeric_prediction) :
+            (:pending,:needs_observation)
     elseif source == :program && observations.program in ("completed","advance") &&
             !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
         return (:resolved,:required_step_outputs_observed)
@@ -1691,12 +1702,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for p in program_offers
         purpose = isnothing(p.forecast) ? nothing : (p.forecast.contract,p.forecast.target)
         use = (get(p.note,"service_question",p.note["use_scope"]),purpose)
+        numeric = hasproperty(p.item,:program_numeric_probe)
+        identity = numeric ? (use,action_key(p.item.action),
+            [(f.instance,f.basis,f.expected) for f in program_fragments(p.item)]) : use
         if !qualified_use(p.item;ports=get(p.item,:program_ports,nothing))
-            add(:program_observation,p.item.action,"observe_required_program_proof",use)
+            add(:program_observation,p.item.action,"observe_required_program_proof",use;identity)
             continue
         end
         experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
-        add(:program,p.item.action,p.item.reason,use;control=!experimental,contrast=experimental)
+        add(:program,p.item.action,p.item.reason,use;identity,control=!experimental,contrast=experimental)
         tickets[ticket_key(last(proposals))] = p
     end
     for g in goal_offers
@@ -1865,6 +1879,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         options = filter(p->p.source == source && p.question in round_ready &&
             !haskey(program_bindings,p.question) && haskey(tickets,ticket_key(p)),group)
         isempty(options) && return nothing
+        if source == :program && any(p->p.reason!="test_program_numeric_step",options)
+            filter!(p->p.reason!="test_program_numeric_step",options)
+        end
         # A cursor only commits the selected prefix. Other programs sharing
         # the command remain ready until their own interface is served.
         return argmax(options) do p
@@ -1875,6 +1892,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
+    if isnothing(program_ticket)
+        eligible_numeric = filter(p->p.source==:program && p.reason=="test_program_numeric_step" &&
+            haskey(tickets,ticket_key(p)),group)
+        if !isempty(eligible_numeric)
+            program_ticket = argmax(p->tickets[ticket_key(p)].cursor.next_step,eligible_numeric)
+            push!(ready,program_ticket.question)
+            program_ticket.question in served || push!(served,program_ticket.question)
+            sort!(served)
+        end
+    end
     selected_tickets = Set{String}(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
     union!(selected_tickets,keys(program_bindings))
     filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
