@@ -2240,12 +2240,13 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             values, votes = set(), set()
             for p in predictions:
                 q = readings[p["query_ref"]]
-                if (q["variable"] != observation["variable"] or q["predicted"] != p["value"] or
+                view=q.get("support_observation",{}) if observation["variable"][0]=="support" else q
+                if (view.get("variable") != observation["variable"] or view.get("predicted") != p["value"] or
                         q["context"] != observation["context"] or q["key"] != p["definition"] or q["version"] != p["version"]):
                     raise ValueError("Scientific question compared different endpoint variables")
-                if q["applicable"] and q["independent"] and q["observable"] and q["measured"] is not None:
-                    values.add(q["measured"])
-                    votes.add(q["measured"] == p["value"])
+                if q["applicable"] and q["independent"] and q["observable"] and view["measured"] is not None:
+                    values.add(view["measured"])
+                    votes.add(view["measured"] == p["value"])
             if len(values) > 1 or row.get("observed_value") != next(iter(values), None):
                 raise ValueError("Scientific answer disagrees with the raw endpoint measurement")
             if not values:

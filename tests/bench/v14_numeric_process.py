@@ -392,10 +392,15 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
         return boxes[index]
 
     checked = []
+    projected = {p["query_ref"] for c in decision.get("question_contracts", ())
+                 if (observation := c.get("observation")) and observation["variable"][:1] == ["support"]
+                 for p in observation["predictions"]}
     for trial in trials:
         identity = (trial["key"], trial["version"])
         claim = trial["expected"]
-        support = support_questions and claim["kind"] in ("support_transform", "joint_support")
+        support = claim["kind"] in ("support_transform", "joint_support") and (
+            support_questions or bool(projected) and any(q["query_ref"] in projected for q in trial.get("query_refs", ()))
+        )
         known = bool(claim.get("known"))
         if not trial.get("query_refs") or not trial["reads"] or set(trial["reads"]) - earlier or not (known or support):
             continue
@@ -465,10 +470,20 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                 question_vote = "unresolved"
             if question_vote is not None and agreement != question_vote:
                 raise ValueError("Endpoint support settlement differs from its original observation")
+            observation = None
+            if ref in projected:
+                if not support or op[0]!="pixel" or expected is None or window=="recovery" or not q["independent"]:
+                    raise ValueError("Support observation lacks an independently declared pixel predicate")
+                _,x,y,positive,query_color=op
+                color=query_color if positive==1 else expected
+                observation=dict(variable=["support",x,y,color,window,phase],
+                                 predicted=positive==1 and expected==color,
+                                 measured=None if raw is None else raw==color)
             checked.append(dict(query=ref,key=trial["key"],version=trial["version"],window=window,phase=phase,stage=stage,
                 kind=op[0],variable=q.get("variable"),measured=measured,predicted=q.get("predicted_value"),
                 context=q["context"],source=trial["reads"],outcome=agreement,observable=r.get("observable") is True,
                 applicable=applicable,independent=r.get("independent") is True,
+                **({"support_observation": observation} if observation is not None else {}),
                 **({"support_vote": question_vote, "operand": operand} if question_vote is not None else {}),
                 first_frame_unchanged=continuous and bool(frames) and frames[0] == before,
                 later_effect=window == "indexed" and continuous and stage > 0 and stage < len(frames) and frames[stage] != before))

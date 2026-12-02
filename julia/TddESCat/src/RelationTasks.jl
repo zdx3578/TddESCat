@@ -1413,8 +1413,23 @@ end
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
                                    program_numeric=nothing,spatial_probe=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
-    claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
+    claims=Dict{Tuple,Tuple}((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
         if hasproperty(q,:variable) && q.before_ref==before_ref)
+    supports=Set{Tuple}()
+    served=Set(arbitration.served)
+    for p in arbitration.candidates
+        p.source==:endpoint && p.action==item.action && p.question in served || continue
+        variable=get(something(p.subject[5],(;)),:endpoint_variable,())
+        !isempty(variable) && first(variable)=="support" && push!(supports,variable)
+    end
+    if !isempty(supports)
+        for t in endpoints, q in get(t,:query_refs,())
+            q.before_ref==before_ref && q.independent && q.window!=:recovery || continue
+            view=support_observation(q.operand,q.expected,q.phase)
+            !isnothing(view) && view.variable in supports || continue
+            claims[(view.variable,t.key,t.version)]=(merge(view,(;q.query_ref)),t)
+        end
+    end
     bindings=Dict(b.question=>b.note for b in get(arbitration,:program_binding_offers,()))
     result = NamedTuple[]
     for id in arbitration.served
@@ -1512,19 +1527,23 @@ function endpoint_question_feedback(observation,checks,event)
     actual=nothing
     supported=false
     refuted=false
+    projected=first(observation.variable)=="support"
     for prediction in observation.predictions
         row=get(checks,prediction.query_ref,nothing)
         isnothing(row) && continue
-        row.variable==observation.variable && row.predicted_value==prediction.value && row.definition_version==prediction.version &&
+        view=projected ? support_observation(row.operand,row.expected,row.phase) : row
+        !isnothing(view) && view.variable==observation.variable && view.predicted_value==prediction.value && row.definition_version==prediction.version &&
             row.semantic_digest==prediction.definition && (isnothing(event) || row.event==event) ||
             error("Endpoint question settled with a different frozen answer")
-        row.applicability==:applicable && row.independent && row.observable && !isnothing(row.observed_value) || continue
-        if !isnothing(actual) && actual!=row.observed_value
+        row.applicability==:applicable && row.independent && row.observable || continue
+        observed=projected ? (isnothing(row.raw_value) ? nothing : row.raw_value==observation.variable[4]) : row.observed_value
+        isnothing(observed) && continue
+        if !isnothing(actual) && actual!=observed
             error("One endpoint variable produced inconsistent readings from one receipt")
         end
-        actual=row.observed_value
+        actual=observed
         agrees=prediction.value==actual
-        row.agreement==(agrees ? :established : :refuted) ||
+        (projected || row.agreement==(agrees ? :established : :refuted)) ||
             error("Endpoint verdict disagrees with its measured value")
         supported|=agrees
         refuted|=!agrees

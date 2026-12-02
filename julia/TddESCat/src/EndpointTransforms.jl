@@ -116,6 +116,19 @@ end
 
 pixel_variable(x,y,phase) = ("pixel_color",x,y,phase<0 ? "final" : "indexed",phase)
 
+support_variable(x,y,color,phase) = ("support",x,y,color,phase<0 ? "final" : "indexed",phase)
+
+function support_observation(operand,expected,phase)
+    isnothing(expected) && return nothing
+    local_operand=first(operand)=="part" ? operand[3] : operand
+    first(local_operand)=="pixel" || return nothing
+    _,x,y,positive,query_color=local_operand
+    # A copied color implies membership in the queried support only if it
+    # equals its color. An omission rules out only the declared color.
+    color=positive==1 ? query_color : expected
+    return (;variable=support_variable(x,y,color,phase),predicted_value=positive==1 && expected==color)
+end
+
 function read_endpoint_variable(variable,before,after)
     if first(variable)=="slot"
         _,source,target=variable

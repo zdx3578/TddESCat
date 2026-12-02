@@ -879,13 +879,19 @@ function endpoint_comparisons(trials,measurements=())
                 claim!(pixel_variable(x,y,phase),trial.key,trial.version,color)
             end
         elseif get(p,:kind,nothing) in (:support_transform,:joint_support)
-            for part in (hasproperty(p,:claims) ? p.claims : (p,))
+            joint=p.kind==:joint_support
+            parts=joint ? p.claims : (p,)
+            for (i,part) in enumerate(parts)
+                unbound_peer=joint && any(j->i!=j && parts[j].unbound &&
+                    parts[j].source_color==part.source_color,eachindex(parts))
                 for (x,y,positive,value) in part.cells
-                    answer=positive==1 ? value==part.query_color : false
-                    claim!(("support",x,y,part.query_color,phase),trial.key,trial.version,conflict ? nothing : answer)
+                    observation=support_observation(("pixel",x,y,positive,part.query_color),value,phase)
+                    independent=!unbound_peer && (!joint || (x,y) ∉ p.overlap)
+                    claim!(observation.variable,trial.key,trial.version,
+                        conflict || !independent ? nothing : observation.predicted_value)
                 end
                 for (x,y) in get(part,:missing,())
-                    claim!(("support",x,y,part.query_color,phase),trial.key,trial.version,nothing)
+                    claim!(support_variable(x,y,part.query_color,phase),trial.key,trial.version,nothing)
                 end
             end
         elseif hasproperty(p,:ports)
@@ -938,13 +944,15 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
         comparisons=endpoint_comparisons(trials,measurements)
         unresolved=any(m->hasproperty(m,:obligations) && !isempty(m.obligations.indistinguishable),measurements)
         contrasting=Set(t.key for t in trials if t.contrast)
+        support_checks=Set((p.definition,p.version) for c in comparisons if first(c.scope)=="support" && c.separation>0
+            for p in c.options if !isnothing(p.value))
         bound_readings=Set(m.id for m in measurements if hasproperty(m,:binding))
         offered=false
         other=NamedTuple[]
         for comparison in comparisons
             reading=first(comparison.scope)=="reading" &&
                 all(p->isnothing(p.value) || p.version in bound_readings,comparison.options)
-            if first(comparison.scope) ∉ ("edge","slot","pixel_color") && !reading
+            if first(comparison.scope) ∉ ("edge","slot","pixel_color","support") && !reading
                 push!(other,comparison)
                 continue
             end
@@ -967,9 +975,14 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
                     comparisons=[declared],reads,obligation,transitions=trials,measurements))
                 offered=true
             end
-            if comparison.separation>0 || any(p->p.definition in contrasting,known)
+            support=first(comparison.scope)=="support"
+            needs_check=any(p->p.definition in contrasting && (!support || (p.definition,p.version) ∉ support_checks),known)
+            if comparison.separation>0 || needs_check
                 predicate=comparison.separation>0 ? :distinguish : :check_prediction
                 offer_observation(known,predicate,comparison.separation,comparison)
+                # One scoped check serves each remaining contrast. Complete
+                # port feedback still reads every original window of the trial.
+                support && union!(support_checks,((p.definition,p.version) for p in known))
             end
             for previous in get(pending,(key,comparison.scope),())
                 ids=Set(p.definition for p in previous.predictions)

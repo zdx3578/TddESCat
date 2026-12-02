@@ -126,3 +126,41 @@ end
     @test blocked.note["status"]=="experimental"
     @test isempty(T.adopted_control_proofs(merge(chosen,(control=false,)),blocked.item,"initial",blocked.note,task))
 end
+
+@testset "Support membership observes its own phase without certifying a copied color" begin
+    agenda=T.RelationAgenda()
+    selector=T.support_selector("color")
+    for (name,operation) in (("paint",("paint",0,0)),("copy",("copy",1,0))), phase in (0,1)
+        key="$name-$phase"
+        rule=T.SupportTransform(3,7,[selector],operation,false)
+        agenda.transitions.candidates[key]=T.TransitionCandidate(rule,T.TransitionCondition(),phase,key,
+            ["training"],Dict(),Dict(),Dict(),Set(),false,Set(),false)
+        T.index_transition!(agenda.transitions,(0,3,"3"),key)
+    end
+    board(color)=UInt8[0 0 0 0; 0 color 5 0; 0 0 0 0]
+    observe(frames)=T.PublicObservation("support-game","session",frames,"NOT_FINISHED",0,1,ACTION,[3],false)
+    before=observe([board(3)])
+    single=T.RelationAgenda()
+    single.transitions.candidates["paint-0"]=agenda.transitions.candidates["paint-0"]
+    T.index_transition!(single.transitions,(0,3,"3"),"paint-0")
+    single_packet=dispatch(single,before,T.ServiceRound(),"single-before")
+    single_observation=only(c.observation for c in single_packet.contracts if hasproperty(c,:observation))
+    @test single_observation.predicate==:check_prediction && only(single_observation.predictions).value===true
+    service=T.ServiceRound()
+    packet=dispatch(agenda,before,service,"support-before")
+    contracts=Dict(c.observation.variable=>c for c in packet.contracts if hasproperty(c,:observation))
+    first_phase=T.support_variable(1,1,7,0)
+    final_phase=T.support_variable(1,1,7,-1)
+    @test Set(keys(contracts))==Set([first_phase,final_phase])
+    @test all(Set(p.value for p in c.observation.predictions)==Set([true,false]) for c in values(contracts))
+    @test isempty(intersect(contracts[first_phase].queries,contracts[final_phase].queries))
+    checked=feedback!(agenda,service,packet,before,"support-before",observe([board(6),board(7)]),"support-after")
+    by_question=Dict(r.question=>r for r in checked.settlement.questions)
+    @test by_question[contracts[first_phase].question].observed_value===false
+    @test by_question[contracts[final_phase].question].observed_value===true
+    @test all(by_question[c.question].reason==:distinguished_predictions for c in values(contracts))
+    @test all(q.raw_value==6 && q.agreement==:refuted for q in checked.checked if q.query_ref in contracts[first_phase].queries)
+    @test T.support_observation(("pixel",1,1,0,7),5,-1)==
+        (variable=T.support_variable(1,1,5,-1),predicted_value=false)
+    @test isnothing(T.support_observation(("pixel",1,1,1,7),nothing,-1))
+end

@@ -122,6 +122,53 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"original ordered frames"):
             checked_question_outcomes(*args,**kwargs)
 
+    def test_support_membership_reads_the_declared_phase_and_preserves_fine_refutations(self):
+        context = semantic_digest([0, [1, 4], hashlib.sha256(bytes([0, 2, 0, 0])).hexdigest(), [5]])
+        response = dict(self.response, frame=[[[0, 6, 0, 0]], [[0, 7, 0, 0]]])
+        decision = dict(action=self.action, before_ref="previous", public_relation_task=dict(transitions=[]))
+        checks = []
+        predictions = []
+        frozen = {}
+        for value in (5, 7):
+            key, version = f"support-{value}", f"v{value}"
+            claim = dict(kind="support_transform", cells=[[1, 0, 1, value]], missing=[], unbound=False,
+                         query_color=7, source_color=2, known=1, total=1, frame_index=0)
+            operand = ["pixel", 1, 0, 1, 7]
+            ref = semantic_digest(dict(definition_version=version, obligation=[key, operand, value],
+                binding=["input", operand], before_ref="previous", action=self.action, context=context,
+                window="indexed", phase=0))
+            port = dict(query_ref=ref, operand=operand, expected=value, window="indexed", phase=0,
+                        context=context, before_ref="previous", definition_version=version, semantic_digest=key,
+                        independent=True)
+            trial = dict(key=key, version=version, signature="input", expected=claim, query_refs=[port], reads=["witness"])
+            decision["public_relation_task"]["transitions"].append(trial)
+            frozen[f"endpoint-{key}"] = claim
+            checks.append(dict(key=key, version=version, queries=[dict(port, event="observed", raw_value=6,
+                raw_effect=False, applicability="applicable", agreement="refuted", observable=True)]))
+            predictions.append(dict(query_ref=ref, definition=key, version=version, value=value == 7))
+        variable = ["support", 1, 0, 7, "indexed", 0]
+        observation = dict(variable=variable, predicate="distinguish", context=context, predictions=predictions)
+        contract = dict(question="membership", source="endpoint", reason="test_endpoint_transform",
+                        before_ref="previous", action=self.action, queries=[p["query_ref"] for p in predictions],
+                        observation=observation, subject=["test_endpoint_transform", [5, -1, -1]])
+        row = dict(contract, event="observed", attempted=True, status="resolved", reason="distinguished_predictions",
+                   observed_value=False)
+        decision["question_contracts"] = [contract]
+        check = dict(event_ref="observed", question_settlement=dict(questions=[row]),
+                     public_relation_feedback=dict(feedback=dict(transition_checks=checks)))
+        windows = checked_endpoint_windows(decision, check, dict(predicted_values=frozen), self.event,
+                                           self.prior, response, self.earlier)
+        self.assertEqual([q["outcome"] for q in windows], ["refuted", "refuted"])
+        args = (decision, check, self.event, self.prior, response, windows, [])
+        self.assertEqual(checked_question_outcomes(*args), {"membership": ("resolved", "distinguished_predictions")})
+        row["observed_value"] = True
+        with self.assertRaisesRegex(ValueError, "raw endpoint measurement"):
+            checked_question_outcomes(*args)
+        row["observed_value"] = False
+        observation["variable"] = ["support", 1, 0, 7, "final", -1]
+        with self.assertRaisesRegex(ValueError, "different endpoint variables"):
+            checked_question_outcomes(*args)
+
     def test_measured_history_probe_requires_the_original_pair_and_equal_public_scene(self):
         action = self.action
         ledger = {
