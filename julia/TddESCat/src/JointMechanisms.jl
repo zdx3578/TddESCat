@@ -723,8 +723,17 @@ end
 
 click_role_signature(binding,point) = merge(binding,(;click=relative_click(point,binding.origin,binding.unit)))
 
+function same_calibrated_measurements(rule,meters)
+    return !isempty(rule.effects) && all(rule.effects) do effect
+        effect.family==:measurement && !isnothing(effect.measurement) || return false
+        binding=match_meter(effect.measurement,meters)
+        return !isnothing(binding) && meter_identity(binding)==meter_identity(effect.measurement)
+    end
+end
+
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
-                             observed_click=nothing, trained_click=nothing,role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing)
+                             measurement_transfer=false,observed_click=nothing, trained_click=nothing,
+                             role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing)
     clicked = nothing
     support = nothing
     relative = false
@@ -740,9 +749,13 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
                 expected = isnothing(trained_click) ?
                     click_role_signature(click_support_signature(scope.support),scope.point) : trained_click
                 relative = relative_effect_roles(scope)
-                matches = actual.geometry == expected.geometry && actual.click == expected.click &&
-                    (scope.local_pigment || actual.origin == expected.origin || relative && relative_transfer) &&
-                    (!relative || scope.local_pigment || actual.template == expected.template)
+                same_template=actual.template==expected.template
+                if actual.geometry==expected.geometry && actual.click==expected.click
+                    same_measurement=measurement_transfer && !relative && same_template &&
+                        actual.origin!=expected.origin && same_calibrated_measurements(rule,meters)
+                    matches=(scope.local_pigment || actual.origin==expected.origin || relative && relative_transfer || same_measurement) &&
+                        (!relative || scope.local_pigment || same_template)
+                end
                 matches && scope.local_pigment && (clicked = support)
                 matches && relative && (shift = actual.origin .- expected.origin)
             end

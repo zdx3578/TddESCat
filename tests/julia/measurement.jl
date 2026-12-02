@@ -83,6 +83,21 @@ end
     @test prediction.truth == TC.proven
     @test length(TC.plan_channels(prediction.fragments)) == 2
     @test all(==("supported"),values(TC.measure_joint((model=rule,fragments=prediction.fragments),frames_at(4,4)).assessments))
+    clicked=only(s for s in groups if first(s)[3]==0x03)
+    meter_click=TC.JointMechanism("meter-click",6,trained,rule.references,rule.training_event,
+        TC.Pixel[],TC.Pixel[],UInt8[],nothing,nothing,TC.ClickBinding(clicked,(2,11),false))
+    relocated=frames_at(6,6,5)
+    action=TC.click_action((4,11))
+    read_click(frame,meters;measurement_transfer=false)=TC.evaluate_joint_rule(meter_click,frame,
+        TC.public_components(frame),[],action;meters,measurement_transfer)
+    @test read_click(relocated,registry).reason=="click_role_unproved"
+    @test read_click(relocated,registry;measurement_transfer=true).truth==TC.proven
+    later_calibration=[TC.MeterBinding(TC.MeterFace(b.face.box,b.face.fill,b.face.rim,"new-face"),
+        b.blank,b.from_end,"new-calibration") for b in registry]
+    @test read_click(relocated,later_calibration;measurement_transfer=true).reason=="click_role_unproved"
+    different_role=copy(relocated)
+    different_role[12:13,5:6].=0x04
+    @test read_click(different_role,registry;measurement_transfer=true).reason=="click_role_unproved"
     depleted = TC.evaluate_joint_rule(rule,c,TC.public_components(c),[],Dict("id"=>5);meters=registry)
     @test depleted.truth == TC.unknown_truth && isnothing(first(depleted.fragments).expected)
     @test isnothing(TC.match_meter(first(registry),[TC.MeterBinding(

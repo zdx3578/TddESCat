@@ -131,7 +131,7 @@ function evaluate_joint_trial(rule, trial)
         groups = public_components(row.before)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
-            meters,relative_transfer=true,history=row.previous_actions)
+            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions)
         assessable_binding(evaluation) || return nothing
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
         verdict = joint_query_truth(assessed.assessments)
