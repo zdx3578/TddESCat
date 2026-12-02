@@ -412,6 +412,15 @@ function compile_support_transfer(ink,selector,operation,sources,phase,registry)
     return (;rule,expression=(;body=render_term(transfer),sorts=solved.sorts,inputs))
 end
 
+function compile_support_offer(offer,registry)
+    (;ink,selector,operation,proof,refinement,trigger,source)=offer
+    seeds=isnothing(refinement) ? proof.reads[1:2] : proof.reads
+    compiled=compile_support_transfer(ink,selector,operation,Tuple(seeds),proof.phase,registry)
+    proof=merge(proof,(;compiled.expression))
+    isnothing(refinement) || (proof=merge(proof,(;refinement)))
+    return (;compiled.rule,trigger,source,proof)
+end
+
 function support_source_extent(frame,reads)
     points=first.(reads)
     lo_x,hi_x=extrema(first.(points))
@@ -470,14 +479,11 @@ function factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,
         (;event,before_ref=row.previous,origin=row.origin,context=row.context,
             digest=isnothing(output) ? nothing : semantic_hash(output))
     end
-    registry=support_transfer_signature()
     for offset in candidates
-        compiled=compile_support_transfer(ink,selector,operations[offset],Tuple(reads[1:seeds]),phase,registry)
         cells=[string(get(incidence,(e,offset),unknown_truth)) for e in events]
         proof=(;phase,offset,reads,cells,extent=concept.extent,possible=concept.possible,
-            rank=cut.factor.rank,pivots,expression=compiled.expression)
-        isnothing(refinement) || (proof=merge(proof,(;refinement)))
-        push!(offers,(;rule=compiled.rule,proof))
+            rank=cut.factor.rank,pivots)
+        push!(offers,(;ink,selector,operation=operations[offset],proof,refinement))
     end
 end
 

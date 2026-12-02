@@ -342,6 +342,7 @@ end
 
         counter=experience((0x03,0x02),"lookup-counter";observed=(0x05,0x06))
         counter.before[1,1]=counter.middle[1,1]=0x08
+        counter.before[2,4]=counter.middle[2,4]=0x08
         counter.before[4,4]=counter.middle[4,4]=0x08
         ticket=dispatch(counter,lookup_agenda,lookup_key).frozen
         revised=only(r for r in observe(lookup_memory,counter,ticket).checks if r.key==lookup_key)
@@ -352,6 +353,16 @@ end
         @test pending.events==[left.event,right.event,counter.event]
         lookup_agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(lookup_agenda))))
         lookup_memory=lookup_agenda.transitions
+        staged(o)=!isnothing(get(o,:refinement,nothing)) && o.refinement.key==lookup_key
+        for _ in 1:8
+            T.expand_support_transitions!(lookup_memory,1)
+            any(staged,lookup_memory.support_relations.offers) && break
+        end
+        uncompiled=filter(staged,lookup_memory.support_relations.offers)
+        @test !isempty(uncompiled) && all(o->!hasproperty(o.proof,:expression),uncompiled)
+        lookup_agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(lookup_agenda))))
+        lookup_memory=lookup_agenda.transitions
+        @test filter(staged,lookup_memory.support_relations.offers)==uncompiled
         T.expand_support_transitions!(lookup_memory,256)
         replacement=("joint_lookup",4,0,(0,1),(2,0,4),(2,8,6),(3,0,5))
         new_key=only(k for (k,p) in lookup_memory.support_relations.proofs if p.phase==2 &&

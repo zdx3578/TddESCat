@@ -267,7 +267,7 @@ function next_support_relation!(memory,ground)
         language=isnothing(pair.definitions) ? memory.role_language :
             Dict(n=>memory.role_language[n] for n in pair.definitions)
         for candidate in support_transfer_factors(bank,events,ground;language,action_id=trigger[2],phase)
-            if isnothing(pair.definitions) || only(candidate.rule.selectors).kind=="definition"
+            if isnothing(pair.definitions) || candidate.selector.kind=="definition"
                 push!(search.offers,merge(candidate,(;trigger,source=sources[index])))
             end
         end
@@ -323,6 +323,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
     views = IdDict{Matrix{UInt8},EndpointView}()
     ground(frame) = get!(() -> EndpointView(frame,public_components(frame)),views,frame)
     search=memory.support_relations
+    registry=nothing
     for _ in 1:work
         proof=nothing
         search.turn=!search.turn
@@ -332,6 +333,10 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
         if relational
             next=next_support_relation!(memory,ground)
             isnothing(next) && continue
+            if !hasproperty(next,:rule)
+                isnothing(registry) && (registry=support_transfer_signature())
+                next=compile_support_offer(next,registry)
+            end
             (;rule,trigger,source,proof)=next
             phase=proof.phase
         elseif !isempty(memory.role_reopen) && (memory.role_turn || isempty(memory.support_queue) && isempty(memory.joint_frontier))
