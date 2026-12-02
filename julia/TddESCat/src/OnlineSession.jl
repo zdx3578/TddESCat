@@ -2254,6 +2254,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     contracts=get(arbitration,:contracts,())
+    if any(c->get(something(get(c,:public_query,nothing),(;)),:kind,nothing)==:delayed_response,contracts) &&
+            !isnothing(before_regions.pattern) && !isnothing(after_regions.pattern)
+        delayed_response=(;initial_action=obs.action,followup_action=resulting.observation.action,
+            initial=receipt_window_counts(before_regions.pattern),followup=receipt_window_counts(after_regions.pattern))
+        public_results=merge(public_results,(;delayed_response))
+    end
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
@@ -3406,6 +3412,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
+                public_query=get(c,:public_query,nothing)
+                if !isnothing(public_query) && public_query.kind==:delayed_response
+                    public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
+                    union!(prediction.payload["event_reads"],[public_query.prefix_before,public_query.prefix])
+                end
                 if hasproperty(c,:observation) && hasproperty(c.observation,:readings)
                     union!(prediction.payload["event_reads"],c.observation.reads)
                     for m in item.meter_predictions

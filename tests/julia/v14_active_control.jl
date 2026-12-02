@@ -129,6 +129,47 @@ end
     @test only(get_test(changed))==selected
 end
 
+@testset "A follow-up question observes the two consecutive response windows" begin
+    function entry(ref,parent,id,frames;level=0)
+        event=Dict("event_id"=>ref,"before_ref"=>parent,"action"=>Dict("id"=>id),"completion"=>"confirmed")
+        observation=T.PublicObservation("followup","session",frames,"NOT_FINISHED",level,2,event["action"],[1,2],false)
+        return (;event,observation)
+    end
+    start=fill(0x00,3,4)
+    altered=copy(start)
+    altered[2,2]=0x04
+    initial=entry("initial",nothing,0,[start])
+    hold=entry("hold","initial",1,[start])
+    next=entry("next","hold",2,[altered,start])
+    agenda=T.RelationAgenda()
+    T.observe_relations!(agenda,initial,hold,T.observed_effects(initial,hold),nothing,NamedTuple[],nothing)
+    item=(;action=next.event["action"],reason="ordinary",rank=(0,))
+    decision=(;ranked=[item],groups=T.public_components(start))
+    context=T.relation_context(hold.observation)
+    offer=only(t for t in T.relation_experiments(agenda,hold.observation,decision,nothing,context) if t.intent==:test_delayed_effect)
+    arb=T.task_arbitration(item,nothing,nothing,[offer],nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false)
+    contracts=T.freeze_question_contracts(arb,item,"hold",(),nothing)
+    query=only(c.public_query for c in contracts if c.source==:relation)
+    @test query.prefix_before=="initial" && query.prefix=="hold" && query.input==Dict("id"=>1)
+    function observed(followup)
+        return (;initial_action=hold.event["action"],followup_action=followup.event["action"],
+            initial=T.receipt_window_counts(T.receipt_pattern(initial,hold)),
+            followup=T.receipt_window_counts(T.receipt_pattern(hold,followup)))
+    end
+    receipt_data=(;event="next",window=:final,delayed_response=observed(next))
+    result=T.settle_service!(T.ServiceRound(),merge(arb,(;contracts)),next.event;observations=(;public=receipt_data))
+    row=only(r for r in result.questions if r.source==:relation)
+    @test row.status==:resolved && row.reason==:ordered_followup_observed
+    @test row.observed.initial.changes==[0] && row.observed.followup.changes==[1,1]
+    @test row.observed.followup.final_changes==0
+    boundary=observed(entry("next","hold",2,[altered];level=1))
+    result=T.public_relation_answer(query,merge(receipt_data,(;delayed_response=boundary)),"next")
+    @test result.status==:pending && result.observed.followup.boundary==:level_boundary
+    changed=merge(receipt_data,(;delayed_response=merge(receipt_data.delayed_response,(;initial_action=Dict("id"=>2)))))
+    @test_throws ErrorException T.public_relation_answer(query,changed,"next")
+end
+
 @testset "A completed measured probe is shared by compatible history publications" begin
     agenda=T.RelationAgenda()
     frame=fill(0x00,3,4)

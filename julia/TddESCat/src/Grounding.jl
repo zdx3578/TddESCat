@@ -202,6 +202,16 @@ function receipt_window(before,after,alignment)
     return ReceiptWindow(before_size,after_size,alignment,edits)
 end
 
+function receipt_window_counts(pattern::ReceiptPattern)
+    changes=[w.alignment==:aligned ? length(w.edits)÷4 : nothing for w in pattern.windows]
+    endpoint=last(receipt_endpoint_edits(pattern))
+    prior,current=pattern.public_before,pattern.public_after
+    same_context=!isnothing(prior) && all(k->getproperty(prior,k)==getproperty(current,k),
+        (:levels_completed,:state,:available_actions))
+    return (;pattern.event,pattern.before,pattern.boundary,changes,
+        final_changes=isnothing(endpoint) ? nothing : length(endpoint)÷4,same_context)
+end
+
 receipt_public_reads(obs) = (;obs.state,obs.levels_completed,obs.win_levels,
     available_actions=Tuple(obs.available_actions),obs.full_reset)
 

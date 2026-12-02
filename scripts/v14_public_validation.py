@@ -621,6 +621,22 @@ def transition_condition_continuous(event, prior, actual):
             all(prior[k] == actual[k] for k in ("game_id", "guid", "levels_completed")))
 
 
+def receipt_boundary(event, prior, response):
+    if prior and prior["game_id"] != response["game_id"]:
+        return "different_game"
+    if prior and prior["guid"] != response["guid"]:
+        return "different_session"
+    if not event["action"]["id"] or response.get("full_reset") is True:
+        return "reset"
+    if not prior:
+        return "missing_predecessor"
+    if prior["levels_completed"] != response["levels_completed"]:
+        return "level_boundary"
+    if prior["state"] != "NOT_FINISHED":
+        return "inactive_predecessor"
+    return "continuous"
+
+
 def support_condition_ports(rule, frame, scene):
     origin, forms, _ = scene
     selected = set()
@@ -1974,12 +1990,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
     _,start=spatial_role_binding(before,templates)
     if start!=q["binding"]:
         raise ValueError("Spatial probe lost its uniquely bound original predecessor")
-    reasons=((prior["game_id"]!=response["game_id"],"different_game"),
-             (prior["guid"]!=response["guid"],"different_session"),
-             (action["id"]==0 or response.get("full_reset") is True,"reset"),
-             (prior["levels_completed"]!=response["levels_completed"],"level_boundary"),
-             (prior["state"]!="NOT_FINISHED","inactive_predecessor"))
-    boundary=next((name for holds,name in reasons if holds),"continuous")
+    boundary=receipt_boundary(event,prior,response)
     readable=boundary=="continuous"
     phases=[]
     for phase,frame in enumerate(response["frame"]):
@@ -2053,6 +2064,49 @@ def checked_endpoint_readings(contract,prediction,event,prior,response,receipt):
         rows[ref]=dict(variable=variable,predicted=p["value"],context=observation["context"],key=p["definition"],
                        version=p["version"],applicable=True,independent=True,observable=value is not None,measured=value)
     return rows
+
+
+def receipt_window_counts(event,prior,response):
+    boundary=receipt_boundary(event,prior,response)
+    initial=prior["frame"][-1]
+
+    def changes(before,after):
+        if (len(before),len(before[0]))!=(len(after),len(after[0])):
+            return None
+        return sum(a!=b for row_a,row_b in zip(before,after) for a,b in zip(row_a,row_b))
+
+    frames=[initial,*response["frame"]]
+    counts=[changes(a,b) if phase or boundary=="continuous" else None
+            for phase,(a,b) in enumerate(zip(frames,frames[1:]))]
+    final=changes(initial,frames[-1]) if all(v is not None for v in counts) else None
+    same_context=all(prior[k]==response[k] for k in ("levels_completed","state","available_actions"))
+    return dict(event=event["event_id"],before=event["before_ref"],boundary=boundary,changes=counts,
+                final_changes=final,same_context=same_context)
+
+
+def checked_followup_response(contract,row,event,prior,response,receipt,prediction):
+    q=contract["public_query"]
+    original=contract["subject"][4]
+    prefix,reply=receipt(q["prefix"])
+    previous,before=receipt(q["prefix_before"])
+    if (contract["source"]!="relation" or contract["reason"]!="test_delayed_effect" or
+            q!=row.get("public_query") or q["window"]!="ordered_receipts" or
+            q["prefix"]!=original["prefix"] or q["prefix_before"]!=original["prefix_before"] or q["input"]!=original["action"] or
+            q["prefix"]!=event["before_ref"] or q["prefix_before"]!=prefix["before_ref"] or
+            q["input"]!=prefix["action"] or q["followup"]!=event["action"] or reply!=prior or
+            q["input"]["id"] not in before["available_actions"] or q["followup"]["id"] not in prior["available_actions"] or
+            prediction["predicted_values"].get("question-"+contract["question"])!=contract or
+            not previous["sequence"]<prefix["sequence"]<event["sequence"] or
+            not {q["prefix_before"],q["prefix"]}<=set(prediction["event_reads"])):
+        raise ValueError("Follow-up question changed the prior confirmed action or response window")
+    initial=receipt_window_counts(prefix,before,prior)
+    followup=receipt_window_counts(event,prior,response)
+    observed=dict(initial_action=prefix["action"],followup_action=event["action"],initial=initial,followup=followup)
+    if row.get("observed")!=observed:
+        raise ValueError("Follow-up answer disagrees with its original ordered frames")
+    if initial["same_context"] and all(n==0 for n in initial["changes"]) and followup["final_changes"] is not None:
+        return "resolved","ordered_followup_observed"
+    return "pending","followup_window_unresolved"
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
@@ -2163,6 +2217,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 required = "shared_context_questions" in decision.get("task_arbitration", {})
                 expected = checked_changed_context_response(c,row,event,prior,response,check,receipt,comparisons,first_binding,
                                                             required=required,binding_visits=binding_visits)
+        elif query and query["kind"] == "delayed_response":
+            if receipt is not None and prediction is not None:
+                expected=checked_followup_response(c,row,event,prior,response,receipt,prediction)
         elif query and query["kind"] == "visited_public_binding":
             if (source != "base" or c["reason"] != "uncovered" or row.get("public_query") != query
                     or query["window"] != "final" or query["action"] != action or not legal or row.get("observed") is not True):
@@ -3257,19 +3314,7 @@ def audit_receipt_semantics(event, response, previous, source):
     """Reconstruct the finite screen relation from the immutable frame sequence."""
     prior = previous[1] if previous else None
     prior_frame = prior["frame"][-1] if prior else None
-    boundary = "continuous"
-    if prior and prior["game_id"] != response["game_id"]:
-        boundary = "different_game"
-    elif prior and prior["guid"] != response["guid"]:
-        boundary = "different_session"
-    elif not event["action"]["id"] or response.get("full_reset") is True:
-        boundary = "reset"
-    elif not prior:
-        boundary = "missing_predecessor"
-    elif prior["levels_completed"] != response["levels_completed"]:
-        boundary = "level_boundary"
-    elif prior["state"] != "NOT_FINISHED":
-        boundary = "inactive_predecessor"
+    boundary = receipt_boundary(event,prior,response)
 
     def fields(raw):
         if raw is None:

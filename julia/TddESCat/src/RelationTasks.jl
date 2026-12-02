@@ -1266,7 +1266,8 @@ function relation_experiments(agenda,obs,decision,interventions,context;meters=(
             reads = relation_refs(prior)
             if prior.unchanged
                 push!(offers,(;action=row.action,intent=:test_delayed_effect,tests,reads,
-                    obligation=(prefix=relation_ref(prior),action=prior.effects.action,history=nothing,baseline=baseline.action)))
+                    obligation=(prefix=relation_ref(prior),prefix_before=prior.effects.before_id,
+                        action=prior.effects.action,history=nothing,baseline=baseline.action)))
             end
             if !isnothing(history)
                 # The model content address identifies a derived prediction. The
@@ -1388,6 +1389,11 @@ function public_relation_question(proposal)
         obligation=last(proposal.subject)
         return (;kind=:changed_context_response,window=:ordered_receipt,obligation.prior,obligation.previous_context,
             obligation.context,obligation.appearance,obligation.prior_confirmed_tests)
+    elseif reason=="test_delayed_effect"
+        obligation=last(proposal.subject)
+        hasproperty(something(obligation,(;)),:prefix_before) || return nothing
+        return (;kind=:delayed_response,window=:ordered_receipts,obligation.prefix,obligation.prefix_before,
+            input=obligation.action,followup=proposal.action)
     elseif reason=="prepare_public_outcome"
         obligation=last(proposal.subject)
         action=get(something(obligation,(;)),:action,nothing)
@@ -1537,6 +1543,18 @@ function public_relation_answer(query,receipt,event)
             return (;status=:pending,reason=:needs_context_comparison,observed=nothing)
         end
         return (;status=:resolved,reason=:context_response_observed,observed=comparison.response_changed)
+    elseif query.kind==:delayed_response
+        observed=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:delayed_response,nothing)
+        if !isnothing(observed)
+            a,b=observed.initial,observed.followup
+            a.event==query.prefix && a.before==query.prefix_before && b.before==a.event && b.event==event &&
+                observed.initial_action==query.input && observed.followup_action==query.followup ||
+                error("Follow-up response changed its original consecutive command windows")
+            if a.same_context && all(==(0),a.changes) && !isnothing(b.final_changes)
+                return (;status=:resolved,reason=:ordered_followup_observed,observed)
+            end
+        end
+        return (;status=:pending,reason=:followup_window_unresolved,observed)
     end
     if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
         return (;status=:pending,reason=:needs_public_receipt,observed=nothing)

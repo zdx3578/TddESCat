@@ -96,6 +96,32 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"original bound domain"):
             checked_question_outcomes(*args,**kwargs)
 
+    def test_followup_reads_the_original_hold_and_the_ordered_response(self):
+        start=dict(self.prior,available_actions=[1,5])
+        before=dict(start,frame=[start["frame"][-1],start["frame"][-1]])
+        after=dict(self.response,available_actions=[1,5],frame=[self.response["frame"][-1],start["frame"][-1]])
+        event=dict(self.event,sequence=3)
+        initial=dict(event_id="previous",sequence=2,before_ref="start",action={"id":1})
+        ledger={"previous":(initial,before),"start":(dict(sequence=1,action={"id":0}),start)}
+        query=dict(kind="delayed_response",window="ordered_receipts",prefix="previous",prefix_before="start",
+                   input=initial["action"],followup=self.action)
+        obligation=dict(prefix=query["prefix"],prefix_before=query["prefix_before"],action=query["input"])
+        contract=dict(question="followup",source="relation",reason="test_delayed_effect",before_ref="previous",
+                      action=self.action,queries=[],public_query=query,subject=["test_delayed_effect",[5,-1,-1],[],[],obligation])
+        observed=dict(initial_action=initial["action"],followup_action=self.action,
+                      initial=dict(event="previous",before="start",boundary="continuous",changes=[0,0],
+                                   final_changes=0,same_context=True),
+                      followup=dict(event=event["event_id"],before="previous",boundary="continuous",changes=[2,2],
+                                    final_changes=0,same_context=True))
+        row=dict(contract,event=event["event_id"],attempted=True,status="resolved",reason="ordered_followup_observed",observed=observed)
+        prediction=dict(predicted_values={"question-followup":contract},event_reads=["start","previous"])
+        args=(dict(question_contracts=[contract]),dict(question_settlement=dict(questions=[row])),event,before,after,(),())
+        kwargs=dict(receipt=ledger.__getitem__,prediction=prediction)
+        self.assertEqual(checked_question_outcomes(*args,**kwargs),{"followup":("resolved","ordered_followup_observed")})
+        observed["followup"]["changes"]=[0,0]
+        with self.assertRaisesRegex(ValueError,"original ordered frames"):
+            checked_question_outcomes(*args,**kwargs)
+
     def test_measured_history_probe_requires_the_original_pair_and_equal_public_scene(self):
         action = self.action
         ledger = {
