@@ -2356,13 +2356,16 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     catch ex
         if ex isa RequiredCognitionTimeout
             failure=required_timeout_failure(ex)
-            work=merge(work,(;failure))
+            work=record_intervention_failure(work,failure)
             obs=resulting.observation
+            action=event["action"]
             isolated=defer && ex.timing_scope=="required_endpoint_optimization" &&
-                obs.state=="NOT_FINISHED" && any(!=(event["action"]["id"]),obs.available_actions)
+                obs.state=="NOT_FINISHED" && (any(!=(action["id"]),obs.available_actions) ||
+                    action["id"]==6 && 6 in obs.available_actions)
             if isolated && !hasproperty(work,:endpoint_fit_memory)
                 memory=isolated_endpoint_fits(state.relations.transitions,work.required_endpoints)
-                work=merge(work,(endpoint_fit_memory=memory,))
+                binding=cognitive_click_binding(before.observation,action)
+                work=merge(work,(endpoint_fit_memory=memory,timeout_binding=binding))
             end
             save_intervention_work!(resulting,state,work,commit)
             isolated && return nothing
@@ -2549,11 +2552,13 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
     view=public_action_candidates(obs,coordinates)
-    independent=[a for a in view.actions if all(w->independent_of_endpoint_fit(w,a),
-        values(state.intervention_closure.unfinished))]
+    function independent_action(a)
+        binding=cognitive_click_binding(obs,a;groups=view.groups)
+        return all(w->independent_of_endpoint_fit(w,a,binding),values(state.intervention_closure.unfinished))
+    end
+    independent=filter(independent_action,view.actions)
     isempty(independent) && return nothing
-    i=findfirst(a->a!=obs.action,independent)
-    action=independent[something(i,1)]
+    action=argmin(a->(get(state.attempts,action_key(a),0),a==obs.action,action_key(a)),independent)
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
     ar=task_arbitration(item,nothing,nothing,nothing,offer;program=false,continuing_contact=false,conditional=false,
@@ -2736,7 +2741,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
                     spatial_origin,consumed_depth)=settled
                 limit=public_budget_available(rec) ? get(config.execution,"required_cognition_seconds",nothing) : nothing
-                resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"],limit)
+                resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;
+                    except=entry.event["event_id"],limit,interleave=public_budget_available(rec))
                 ready_at=time_ns()
                 continue
             end

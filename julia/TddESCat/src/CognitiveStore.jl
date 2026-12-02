@@ -487,6 +487,13 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 next.ticket.decision_sha256==root["decision"] || error("An unfinished intervention changed its original reads")
             status=intervention_work_status(next)
             root=merge(root,Dict("stage"=>String(next.stage),"status"=>status,"failure"=>next.failure))
+            if hasproperty(next,:first_timeout)
+                root["first_timeout"]=next.first_timeout
+            end
+            if hasproperty(next,:endpoint_timeout)
+                root["endpoint_timeout"]=next.endpoint_timeout
+                root["timeout_binding"]=get(next,:timeout_binding,nothing)
+            end
             if hasproperty(next,:required_endpoints)
                 root["required_endpoints"]=next.required_endpoints
             end
@@ -512,7 +519,8 @@ function cognitive_progress(event,phase,previous,parent,run,work)
         independent=get(run.ticket,:cognitive_independence,nothing)
         !isnothing(independent) && independent.before==ref && independent.decision==run.ticket.decision_sha256 &&
             independent.unfinished==sort!(collect(keys(pending))) &&
-            all(r->r["stage"]=="event_fit" && r["status"]=="T",values(pending)) ||
+            all(r->r["stage"]=="event_fit" && (r["status"]=="T" ||
+                r["status"]=="O" && !isnothing(get(r,"endpoint_timeout",nothing))),values(pending)) ||
             error("Dispatch would read unfinished intervention work")
     end
     totals["N"]==sum(totals[k] for k in ("L","R","T","F","O")) && all(>=(0),values(totals)) ||

@@ -158,6 +158,58 @@ end
     @test collect(keys(isolated.candidates["endpoint"].condition.rows))==["first"]
 end
 
+@testset "Measured timeout survives an ordinary slice and isolates a different click binding" begin
+    T=V15Progress
+    before=zeros(UInt8,8,8)
+    before[2,2:3].=1
+    before[6,6:7].=2
+    old=T.click_action((1,1))
+    new=T.click_action((5,5))
+    overlap=T.click_action((2,1))
+    obs=T.PublicObservation("original","session",[before],"NOT_FINISHED",0,1,old,[2,6],false)
+    origin=T.cognitive_click_binding(obs,old)
+    free=T.cognitive_click_binding(obs,new)
+    shared=T.cognitive_click_binding(obs,overlap)
+    memory=T.TransitionMemory()
+    candidate=T.TransitionCandidate(T.EdgeDisplacement(3,3,(0,0,0,2),1),
+        T.TransitionCondition(),0,"version",String[],Dict(),Dict(),Dict(),Set(),false,Set(),true)
+    memory.candidates["endpoint"]=candidate
+    ticket=(item=(action=old,),)
+    work=(;stage=:event_fit,ticket,failure=nothing,required_endpoints=["endpoint"],
+        endpoint_fit_memory=T.isolated_endpoint_fits(memory,["endpoint"]),timeout_binding=origin)
+    @test !T.independent_of_endpoint_fit(work,new,free)
+
+    optimize=T.required_endpoint_optimizer("original-event",1e-12)
+    optimize(()->T.frame_key(before))
+    expired=try
+        optimize(()->nothing)
+    catch error
+        T.required_timeout_failure(error)
+    end
+    timed=T.record_intervention_failure(work,expired)
+    running=merge(timed,(;failure=nothing))
+    @test T.intervention_work_status(running)=="O" && running.first_timeout==running.endpoint_timeout==expired
+    @test T.independent_of_endpoint_fit(running,new,free)
+    @test !T.independent_of_endpoint_fit(running,overlap,shared)
+    @test !T.independent_of_endpoint_fit(running,new,merge(free,(;guid="different-session")))
+    @test !T.independent_of_endpoint_fit(merge(running,(;failure=(;reason="implementation_error"))),new,free)
+    closure=T.InterventionClosure()
+    closure.unfinished["original-event"]=running
+    entry=(event=Dict("event_id"=>"latest"),observation=obs)
+    receipt=(;read_events=["latest"],decision_sha256="frozen")
+    choice=(;action=new,source=:experiment,control=false)
+    evidence=T.independent_action_scope(entry,closure,Dict(),receipt,choice,())
+    @test only(evidence.isolated).writes==["endpoint"] && evidence.binding==free
+    other=merge(choice,(;action=Dict("id"=>2)))
+    @test !isnothing(T.independent_action_scope(entry,closure,Dict(),receipt,other,()))
+    @test isnothing(T.independent_action_scope(entry,closure,Dict("definition_refs"=>["endpoint"]),receipt,other,()))
+    out_of_frame=merge(choice,(;action=T.click_action((9,9))))
+    @test isnothing(T.independent_action_scope(entry,closure,Dict(),receipt,out_of_frame,()))
+    step=T.required_endpoint_optimizer("original-event",nothing;slice_limit=1)
+    @test step(()->:safe)==:safe
+    @test_throws T.RequiredCognitionSlice step(()->:next)
+end
+
 @testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
     closure=V15Progress.InterventionClosure()
     state=(;intervention_closure=closure)
@@ -179,13 +231,23 @@ end
     closure.unfinished["first"]=first_work
     initial=commit(first,"source_semantics",epoch(reset,"dispatch",dispatch),first_work)
     @test initial.counts["N"]==initial.counts["O"]==1
-    failure=(;reason="required_cognition_deadline",elapsed_seconds=3.0,limit_seconds=1.0)
-    timeout=expected(first,:event_fit,failure)
+    failure=(;reason="required_cognition_deadline",timing_scope="required_endpoint_optimization",
+        elapsed_seconds=3.0,limit_seconds=1.0)
+    timeout=V15Progress.record_intervention_failure(expected(first,:event_fit),failure)
     closure.unfinished["first"]=timeout
     paused=commit(first,"cognitive_timeout",epoch(first,"source_semantics",initial),timeout)
     @test paused.completed=="reset" && paused.counts["T"]==1
     @test_throws ErrorException commit(first,"dispatch",epoch(first,"cognitive_timeout",paused);ticket=(;decision_sha256="next"))
     proof=(;before="first",unfinished=["first"],decision="next")
+    continued=merge(timeout,(;failure=nothing))
+    closure.unfinished["first"]=continued
+    slice=commit(first,"event_fit",epoch(first,"cognitive_timeout",paused),continued)
+    @test slice.counts["O"]==1 && slice.completed=="reset"
+    @test slice.open["first"]["first_timeout"]==failure
+    reopened=commit(first,"dispatch",epoch(first,"event_fit",slice);
+        ticket=(;decision_sha256="next",cognitive_independence=proof))
+    @test reopened.open["first"]["status"]=="O" && reopened.open["first"]["endpoint_timeout"]==failure
+    closure.unfinished["first"]=timeout
     allowed=commit(first,"dispatch",epoch(first,"cognitive_timeout",paused);
         ticket=(;decision_sha256="next",cognitive_independence=proof))
     second_work=expected(second,:source_semantics)

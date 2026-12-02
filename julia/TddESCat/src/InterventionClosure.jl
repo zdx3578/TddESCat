@@ -13,6 +13,8 @@ struct RequiredCognitionTimeout <: Exception
     timing_scope::String
 end
 
+struct RequiredCognitionSlice <: Exception end
+
 function Base.showerror(io::IO,error::RequiredCognitionTimeout)
     print(io,"Required cognition deadline reached for ",error.event," (",error.elapsed_seconds,
         " seconds measured, ",error.limit_seconds," seconds allowed)")
@@ -22,14 +24,15 @@ required_timeout_failure(ex::RequiredCognitionTimeout) =
     (;owner="event_fit",ex.timing_scope,ex.elapsed_seconds,
         ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
 
-function required_endpoint_optimizer(event,limit;timing_scope="required_endpoint_optimization")
-    isnothing(limit) && return run->run()
+function required_endpoint_optimizer(event,limit;timing_scope="required_endpoint_optimization",slice_limit=nothing)
+    isnothing(limit) && isnothing(slice_limit) && return run->run()
     elapsed_ns=UInt64(0)
     completed_slices=0
     function optimize(run)
         elapsed_seconds=elapsed_ns/1e9
-        elapsed_seconds>=limit &&
+        !isnothing(limit) && elapsed_seconds>=limit &&
             throw(RequiredCognitionTimeout(event,elapsed_seconds,Float64(limit),completed_slices,timing_scope))
+        completed_slices==slice_limit && throw(RequiredCognitionSlice())
         started=time_ns()
         result=run()
         elapsed_ns+=time_ns()-started
@@ -37,6 +40,16 @@ function required_endpoint_optimizer(event,limit;timing_scope="required_endpoint
         return result
     end
     return optimize
+end
+
+function record_intervention_failure(work,failure)
+    updated=merge(work,(;failure))
+    get(failure,:reason,nothing)=="required_cognition_deadline" || return updated
+    first=get(work,:first_timeout,failure)
+    if failure.timing_scope=="required_endpoint_optimization"
+        return merge(updated,(first_timeout=first,endpoint_timeout=get(work,:endpoint_timeout,failure)))
+    end
+    return merge(updated,(first_timeout=first,))
 end
 
 function intervention_work_status(work)
@@ -59,22 +72,40 @@ function isolated_endpoint_fits(memory,scopes)
     return isolated
 end
 
-function independent_of_endpoint_fit(work,action)
-    work.stage==:event_fit && intervention_work_status(work)=="T" || return false
-    get(work.failure,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" || return false
+function cognitive_click_binding(observation,action;groups=nothing)
+    action["id"]==6 || return nothing
+    x,y=action["x"],action["y"]
+    frame=last(observation.frames)
+    checkbounds(Bool,frame,y+1,x+1) || return nothing
+    isnothing(groups) && (groups=public_components(frame))
+    support=findfirst(g->any(c->c[1]==x && c[2]==y,g),groups)
+    isnothing(support) && return nothing
+    return (;point=(x,y),support=groups[support],shape=size(frame),game=observation.game_id,
+        observation.guid,level=observation.levels_completed)
+end
+
+function independent_of_endpoint_fit(work,action,binding=nothing)
+    work.stage==:event_fit && intervention_work_status(work)!="F" || return false
+    current=intervention_work_status(work)=="T" ? work.failure : nothing
+    elapsed=get(work,:endpoint_timeout,current)
+    !isnothing(elapsed) && get(elapsed,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" || return false
     length(get(get(work,:fit,(;)),:required_open,()))==length(get(work,:completed_open_repairs,())) || return false
     isnothing(get(get(work,:fit,(;)),:required_program,nothing)) ||
         !isnothing(get(work,:completed_program_condition,nothing)) || return false
     scopes=get(work,:required_endpoints,())
     isempty(scopes) && return true
     isolated=get(work,:endpoint_fit_memory,nothing)
-    return !isnothing(isolated) && Set(scopes)==Set(keys(isolated.candidates)) &&
-        action["id"]!=work.ticket.item.action["id"]
+    !isnothing(isolated) && Set(scopes)==Set(keys(isolated.candidates)) || return false
+    action["id"]!=work.ticket.item.action["id"] && return true
+    source=get(work,:timeout_binding,nothing)
+    !isnothing(source) && !isnothing(binding) &&
+        (source.shape,source.game,source.guid,source.level)==(binding.shape,binding.game,binding.guid,binding.level) ||
+        return false
+    return source.point!=binding.point && isdisjoint(effect_points(source.support),effect_points(binding.support))
 end
 
 function independent_action_scope(entry,closure,decision,receipt,choice,contracts)
     isempty(closure.unfinished) && return nothing
-    all(w->independent_of_endpoint_fit(w,choice.action),values(closure.unfinished)) || return nothing
     choice.control && return nothing
     choice.source in RAW_INTERVENTION_SOURCES && all(c->c.source in RAW_INTERVENTION_SOURCES && isempty(c.queries),contracts) ||
         return nothing
@@ -84,8 +115,15 @@ function independent_action_scope(entry,closure,decision,receipt,choice,contract
     all(unread,COGNITIVE_DISPATCH_READS) || return nothing
     before=entry.event["event_id"]
     receipt.read_events==[before] && choice.action["id"] in entry.observation.available_actions || return nothing
-    return (;before,decision=receipt.decision_sha256,unfinished=sort!(collect(keys(closure.unfinished))),
-        source=choice.source,action=choice.action,reads=[(;event=before,kind="public_legal_actions_and_binding")])
+    binding=cognitive_click_binding(entry.observation,choice.action)
+    choice.action["id"]==6 && isnothing(binding) && return nothing
+    all(w->independent_of_endpoint_fit(w,choice.action,binding),values(closure.unfinished)) || return nothing
+    refs=sort!(collect(keys(closure.unfinished)))
+    isolated=[(;event=ref,writes=get(closure.unfinished[ref],:required_endpoints,String[]),
+        endpoint_timeout=get(closure.unfinished[ref],:endpoint_timeout,closure.unfinished[ref].failure)) for ref in refs]
+    return (;before,decision=receipt.decision_sha256,unfinished=refs,
+        source=choice.source,action=choice.action,reads=[(;event=before,kind="public_legal_actions_and_binding")],
+        binding,isolated)
 end
 
 function verify_intervention_work_origin(store,work,manifest)
@@ -108,7 +146,7 @@ function verify_intervention_work_origin(store,work,manifest)
     return nothing
 end
 
-function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limit=nothing)
+function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limit=nothing,interleave=false)
     closure=state.intervention_closure
     refs=filter(!=(except),collect(keys(closure.unfinished)))
     completed=String[]
@@ -134,14 +172,17 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limi
             closure.unfinished[ref]=work
             advance()
         end
-        optimize=required_endpoint_optimizer(ref,hasproperty(work,:endpoint_fit_memory) ? limit : nothing)
+        isolated=hasproperty(work,:endpoint_fit_memory)
+        optimize=required_endpoint_optimizer(ref,isolated ? limit : nothing;
+            slice_limit=isolated && interleave ? 1 : nothing)
         try
             adjudicate_intervention!(store,state,event,work;advance,remember,optimize)
         catch ex
             ex isa InterruptException && rethrow()
+            ex isa RequiredCognitionSlice && continue
             timed=ex isa RequiredCognitionTimeout
             failure = timed ? required_timeout_failure(ex) : (;owner="event_fit",error=sprint(showerror,ex))
-            work=merge(work,(;failure))
+            work=record_intervention_failure(work,failure)
             closure.unfinished[ref]=work
             advance()
             timed && continue

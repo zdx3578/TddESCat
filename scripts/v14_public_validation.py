@@ -1782,6 +1782,34 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
     return result
 
 
+def raw_click_binding(receipt,action):
+    from tests.bench.v14_numeric_process import components
+
+    if action["id"]!=6:
+        return None
+    x,y=action["x"],action["y"]
+    frame=receipt["frame"][-1]
+    if not 0<=y<len(frame) or not 0<=x<len(frame[y]):
+        return None
+    color,cells=next((c,s) for c,s in components(frame) if (x,y) in s)
+    return dict(point=[x,y],support=sorted([u,v,color] for u,v in cells),
+                shape=[len(frame),len(frame[0])],game=receipt["game_id"],
+                guid=receipt["guid"],level=receipt["levels_completed"])
+
+
+def earlier_cognitive_timeout(public,dispatch,ref,sequence,expiration):
+    parent=dispatch["parent"]
+    while parent is not None:
+        epoch=json.loads(public_blob(public,parent))
+        if epoch["sequence"]<sequence:
+            return False
+        root=(epoch.get("cognitive_progress") or {}).get("open",{}).get(ref)
+        if root and root["status"]=="T" and root["failure"]==expiration:
+            return epoch["build"]==dispatch["build"]
+        parent=epoch["parent"]
+    return False
+
+
 def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     p=dispatch["cognitive_progress"]
     if p["completed"]==dispatch["event"]:
@@ -1808,10 +1836,17 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     receipt=json.loads(public_blob(public,dispatch["response"]))
     if receipt["state"]!="NOT_FINISHED" or decision["action"]["id"] not in receipt["available_actions"]:
         raise ValueError("Independent action was outside the confirmed public action domain")
+    session=json.loads(read_public_file(public,Path("learning/session.json"))[0])
+    persisted=session["cognitive_closure_version"]>=14
+    binding=raw_click_binding(receipt,decision["action"]) if persisted else None
+    if persisted and (independent.get("binding")!=binding or decision["action"]["id"]==6 and binding is None):
+        raise ValueError("Independent click did not read its original visible binding")
+    expected_isolation=[]
     deadline=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
-    for ref,work in p["open"].items():
-        expiration=work["failure"]
-        if (work["status"]!="T" or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
+    for ref,work in sorted(p["open"].items()):
+        expiration=work.get("endpoint_timeout") if persisted else work["failure"]
+        if (not expiration or work["status"] not in (("O","T") if persisted else ("T",))
+                or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
                 or expiration["reason"]!="required_cognition_deadline"
                 or expiration["limit_seconds"]!=deadline
                 or [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[])
@@ -1819,6 +1854,11 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
                 or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
             raise ValueError("Independent action did not isolate a measured timeout scope")
         event=json.loads((public/"events"/(ref+".json")).read_bytes())
+        if persisted:
+            first=work.get("first_timeout")
+            if (not first or not earlier_cognitive_timeout(public,dispatch,ref,event["sequence"],expiration) or
+                    first!=expiration and not earlier_cognitive_timeout(public,dispatch,ref,event["sequence"],first)):
+                raise ValueError("Independent action lacks the older confirmed event's measured timeout")
         original=event["command_ref"]+".json"
         previous=json.loads((public/"decisions"/original).read_bytes())
         observed=json.loads((public/"checks"/original).read_bytes())
@@ -1828,9 +1868,20 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         if requested:
             if (work.get("isolated_endpoint_fits")!=requested or
                     expiration.get("timing_scope")!="required_endpoint_optimization" or
-                    type(expiration.get("completed_slices")) is not int or expiration["completed_slices"]<1 or
-                    event["action"]["id"]==choice["action"]["id"]):
+                    type(expiration.get("completed_slices")) is not int or expiration["completed_slices"]<1):
                 raise ValueError("Independent action shares the unfinished optimizer's intervention scope")
+            if event["action"]["id"]==choice["action"]["id"]:
+                if not persisted or binding is None:
+                    raise ValueError("Independent same-action experiment lacks separate measured role support")
+                before_event=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+                origin=raw_click_binding(public_response(public,before_event),event["action"])
+                if (not origin or work.get("timeout_binding")!=origin or origin["point"]==binding["point"] or
+                        any(origin[k]!=binding[k] for k in ("shape","game","guid","level")) or
+                        not {(x,y) for x,y,_ in origin["support"]}.isdisjoint((x,y) for x,y,_ in binding["support"])):
+                    raise ValueError("Independent same-action experiment overlaps the unfinished role binding")
+        expected_isolation.append(dict(event=ref,writes=requested,endpoint_timeout=expiration))
+    if persisted and independent.get("isolated")!=expected_isolation:
+        raise ValueError("Independent experiment did not preserve the pending optimizer's written scopes")
 
 
 def confirmed_condition_refutations(public, event, decision, active):
