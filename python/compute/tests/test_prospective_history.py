@@ -122,6 +122,48 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertEqual(by_action["6:6:8"]["status"], "qualified")
         self.assertEqual(by_action["6:6:9"]["reason"], "missing_controlled_response")
 
+    def test_marginal_disagreement_preserves_both_measured_protocols(self):
+        longer = self.opportunity()
+        single = self.opportunity()
+        single["steps"] = single["steps"][:1]
+        single["receipts"] = single["receipts"][:1]
+        single["controlled_requirement"] = {"reason":"missing_controlled_one_step_domain"}
+        single["receipts"][0]["output"] = "different"
+        self.episodes[-1]["steps"][0]["output"] = "different"
+        later = self.opportunity()
+        block, _ = self.block([longer,single,later])
+        query = next(q for q in block["queries"] if q["steps"] == longer["steps"])
+        self.assertEqual(query["reason"], "inconsistent_controlled_shift_marginal")
+        comparison = query["comparison"]
+        self.assertEqual((comparison["direct"],comparison["shifted"]),(0.5,0.0))
+        self.assertEqual(query["required_cells"], [dict(prefix=query["prefix"],steps=steps)
+                                                 for steps in (comparison["shift"][:1],comparison["shift"])])
+        self.assertNotIn("operators",query)
+
+    def test_operator_rank_requests_the_other_measured_prefix(self):
+        longer = self.opportunity()
+        single = self.opportunity()
+        single["steps"] = single["steps"][:1]
+        single["receipts"] = single["receipts"][:1]
+        single["controlled_requirement"] = {"reason":"missing_controlled_one_step_domain"}
+        single["receipts"][0]["output"] = "different"
+        self.episodes[-1]["steps"][0]["output"] = "different"
+        prefix_step = dict(input="2:-1:-1",output="anchor",event="original-prefix")
+        self.episodes[-1]["steps"].insert(0,prefix_step)
+        single["history"] = [prefix_step]
+        single["start"] = prefix_step["event"]
+        single["receipts"][0]["before"] = single["start"]
+        single["prefix"] = digest([longer["prefix"],prefix_step["input"],prefix_step["output"]])
+        single["ticket"] = digest(dict(model_ref=single["model_ref"],column=single["column"],before_ref=single["start"]))
+        later = self.opportunity()
+        block, _ = self.block([longer,single,later])
+        query = next(q for q in block["queries"] if q["steps"] == longer["steps"])
+        self.assertEqual(query["reason"], "unclosed_controlled_operator")
+        self.assertEqual(query["fit"]["rank"],2)
+        self.assertEqual({r["prefix"] for r in query["required_cells"]},{single["prefix"]})
+        self.assertEqual({len(r["steps"]) for r in query["required_cells"]},{2})
+        self.assertEqual(len(query["required_cells"]),4)
+
 
 if __name__ == "__main__":
     unittest.main()

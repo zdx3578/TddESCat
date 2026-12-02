@@ -126,6 +126,12 @@ def required_protocols(reason, queries):
             "required_protocols": [[list(pair) for pair in q] for q in sorted(set(queries))]}
 
 
+def required_observations(reason, cells, **details):
+    return {"status": "unknown", "reason": reason,
+            "required_cells": [{"prefix": prefix, "steps": [list(pair) for pair in query]}
+                               for prefix, query in sorted(set(cells))], **details}
+
+
 def identify_query(prefix, query, training, validation, columns, fit_history_operators):
     @cache
     def probability(h, q):
@@ -150,23 +156,41 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
     shifted = {}
     for h in basis:
         for action, output in singles:
-            marginal = probability(h, ((action, output),))
+            head = ((action, output),)
+            marginal = probability(h, head)
             for q in eligible:
                 word = (action,) + tuple(a for a, _ in q)
                 joint = training.measure_word(h, word, lambda actual: actual[0] == output)["probability"]
-                if joint is not None and (marginal is None or not np.isclose(joint, marginal, atol=1e-8, rtol=0)):
-                    return {"status": "unknown", "reason": "inconsistent_controlled_shift_marginal"}
+                shift = head + q
+                witness = {"prefix": h, "shift": [list(pair) for pair in shift]}
+                if joint is not None and marginal is None:
+                    return required_observations("missing_controlled_basis_marginal", [(h, head)],
+                                                 comparison={**witness, "direct": marginal, "shifted": joint})
+                if joint is not None and not np.isclose(joint, marginal, atol=1e-8, rtol=0):
+                    return required_observations("inconsistent_controlled_shift_marginal", [(h, head), (h, shift)],
+                                                 comparison={**witness, "direct": marginal, "shifted": joint})
                 child = digest([h, action, output])
                 direct = probability(child, q)
-                measured = probability(h, ((action, output),) + q)
+                measured = probability(h, shift)
                 if (direct is not None and measured is not None and marginal is not None
                         and not np.isclose(marginal * direct, measured, atol=1e-8, rtol=0)):
-                    return {"status": "unknown", "reason": "inconsistent_independent_successor"}
+                    return required_observations("inconsistent_independent_successor", [(h, shift), (child, q)],
+                                                 comparison={**witness, "successor": child, "direct": direct,
+                                                             "marginal": marginal, "shifted": measured})
         for pair in singles:
             shifted[h, pair] = [training.measure(h, (pair,)), *(training.measure(h, (pair,) + q) for q in eligible)]
     fit = {}
     coordinates, initial, termination, operators = fit_history_operators(fit, basis, prefix, eligible, singles, probability)
     if set(operators) != set(singles):
+        missing = []
+        for row in fit["shifted_support"]:
+            if row["rank"] >= fit["rank"]:
+                continue
+            head = (tuple(row["symbol"]),)
+            shifts = [head, *(head + subquery for subquery in eligible)]
+            missing.extend((r["prefix"], shifts[j]) for r in row["missing"] for j in r["missing"])
+        if missing:
+            return required_observations("unclosed_controlled_operator", missing, fit=fit)
         return {"status": "unknown", "reason": "unclosed_controlled_operator", "fit": fit}
     for h, state in zip(basis, coordinates):
         for q in eligible:
@@ -243,4 +267,4 @@ def prospective_history(episodes, records, fit_history_operators):
                                           "completed_prefix": [step["event"] for step in r["applied"]]} for r in ordered],
                        "queries": results})
     return {"method": "prospective-empirical-hankel-svd", "scope": "preregistered_action_prefixes",
-            "overlapping_tickets": sorted(overlapping), "blocks": blocks}
+            "overlapping_tickets": sorted(overlapping), "required_cell_version": 1, "blocks": blocks}

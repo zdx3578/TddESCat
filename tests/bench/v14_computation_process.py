@@ -1920,22 +1920,27 @@ def history_test_definition(model, column, requirement):
     for block in spec["prospective_identification"]["blocks"]:
         ids = block["training_tickets"]+block["validation_tickets"]
         for query in block["queries"]:
-            protocols = query.get("required_protocols",())
+            protocols = [(query["prefix"],steps) for steps in query.get("required_protocols",())]
+            protocols.extend((q["prefix"],q["steps"]) for q in query.get("required_cells",()))
             if not protocols:
                 continue
             basis = next(records[t] for t in ids if records[t]["prefix"]==query["prefix"] and
                          records[t]["steps"]==query["steps"])
             origin, scopes = basis["origin"], basis["scopes"]
-            source = [r["event"] for r in basis["receipts"] if r["applied"]][-1]
-            prefix = query["prefix"]
-            for steps in protocols:
+            for prefix,steps in protocols:
+                origin_record = (basis if prefix==query["prefix"] else next(
+                    records[t] for t in block["training_tickets"] if records[t]["prefix"]==prefix))
+                source = [r["event"] for r in origin_record["receipts"] if r["applied"]][-1]
                 identity = digest([block["scope"],prefix,steps])
                 if identity in seen:
                     continue
                 seen.add(identity)
                 if offset+len(seen)-1!=column:
                     continue
-                insist(requirement==dict(scope=block["scope"],reason=query["reason"],query=query["steps"],prefix=prefix),
+                expected=dict(scope=block["scope"],reason=query["reason"],query=query["steps"],prefix=prefix)
+                if prefix!=query["prefix"]:
+                    expected["query_prefix"]=query["prefix"]
+                insist(requirement==expected,
                        "Controlled protocol changed its original missing test")
                 return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
                             prefix=prefix,source=source,selection="controlled_missing_test",encoding=digest(scopes))
@@ -2133,6 +2138,65 @@ def check_required_history_protocols(query, block, train, later, cell, blocked):
            "Controlled history request changed the missing action protocol")
 
 
+def check_required_history_cells(query, block, cell):
+    import numpy as np
+
+    prefix, trace = query["prefix"], tuple(map(tuple,query["steps"]))
+    actions = {a for a,_ in trace}
+    columns = [tuple(map(tuple,q)) for q in block["tests"]]
+    singles = [q[0] for q in columns if len(q)==1 and q[0][0] in actions]
+    def measured(at, steps):
+        return cell(at,steps)["probability"]
+
+    eligible = [q for q in columns if all(a in actions for a,_ in q) and measured(prefix,q) is not None and
+                all(measured(prefix,(pair,)+q) is not None for pair in singles)]
+    basis = {r["prefix"]:[1,*[measured(r["prefix"],q) for q in eligible]] for r in block["matrix"]}
+    basis = {h:values for h,values in basis.items() if None not in values}
+    reason = query["reason"]
+    expected = []
+    if reason == "unclosed_controlled_operator":
+        insist(eligible and prefix in basis, "Missing operator has no measured predictive basis")
+        rank = np.linalg.matrix_rank(list(basis.values()))
+        insist(rank==query["fit"]["rank"], "Missing operator changed ranks of the original measured basis")
+        for pair in singles:
+            shifts = [(pair,), *((pair,)+q for q in eligible)]
+            missing = [(h,q) for h in basis for q in shifts if measured(h,q) is None]
+            observed = [values for h,values in basis.items() if all(measured(h,q) is not None for q in shifts)]
+            if not observed or np.linalg.matrix_rank(observed) < rank:
+                expected.extend(missing)
+    else:
+        comparison = query["comparison"]
+        h, shift = comparison["prefix"], tuple(map(tuple,comparison["shift"]))
+        insist(len(shift)>1,"Controlled discrepancy lost its shifted action sequence")
+        head, suffix = shift[:1], shift[1:]
+        insist(h in basis and head[0] in singles and suffix in eligible,
+               "Controlled discrepancy was detached from its measured basis")
+        marginal = measured(h,head)
+        report = dict(prefix=h, shift=[list(pair) for pair in shift])
+        if reason in ("missing_controlled_basis_marginal", "inconsistent_controlled_shift_marginal"):
+            observed = cell(h,shift,head_only=True)["probability"]
+            report.update(direct=marginal,shifted=observed)
+            if reason=="missing_controlled_basis_marginal":
+                insist(marginal is None and observed is not None, "Controlled marginal was already available")
+                expected = [(h,head)]
+            else:
+                insist(marginal is not None and observed is not None and not np.isclose(marginal,observed,atol=1e-8,rtol=0),
+                       "Controlled comparison has no measured marginal difference")
+                expected = [(h,head),(h,shift)]
+        elif reason=="inconsistent_independent_successor":
+            child = digest([h,*head[0]])
+            observed, direct = measured(h,shift), measured(child,suffix)
+            report.update(successor=child,direct=direct,marginal=marginal,shifted=observed)
+            insist(None not in (marginal,observed,direct) and not np.isclose(marginal*direct,observed,atol=1e-8,rtol=0),
+                   "Controlled comparison has no measured successor difference")
+            expected = [(h,shift),(child,suffix)]
+        else:
+            raise ValueError("Unknown controlled history cell request")
+        insist(report==comparison,"Controlled discrepancy changed its observed values")
+    insist(query.get("required_cells",[])==[dict(prefix=h,steps=[list(pair) for pair in steps])
+           for h,steps in sorted(set(expected))], "Controlled experiment changed the missing prefix or test")
+
+
 def check_prospective_history(public, ledger, blob, values, model):
     import numpy as np
 
@@ -2164,7 +2228,7 @@ def check_prospective_history(public, ledger, blob, values, model):
         insist([r["ticket"] for r in train] == block["training_tickets"] and [r["ticket"] for r in later] == block["validation_tickets"],
                "Prospective holdout is not a later frozen opportunity")
 
-        def cell(prefix, query):
+        def cell(prefix, query, *, head_only=False):
             word, expected = tuple(zip(*query))
             seen, missing = [], []
             for r in train:
@@ -2176,7 +2240,8 @@ def check_prospective_history(public, ledger, blob, values, model):
                 if ticket in overlap or len(receipts) != len(word):
                     missing.append({**row,"reason":"overlapping_receipts" if ticket in overlap else r["reason"] or r["status"]})
                 else:
-                    seen.append({**row,"matches":tuple(s["output"] for s in receipts) == expected})
+                    actual = tuple(s["output"] for s in receipts)
+                    seen.append({**row,"matches":actual[0] == expected[0] if head_only else actual == expected})
             matched = sum(s["matches"] for s in seen)
             return {"opportunities":len(seen)+len(missing),"observed":seen,"missing":missing,"matched":matched,
                     "probability":matched/len(seen) if seen and not missing else None}
@@ -2201,8 +2266,13 @@ def check_prospective_history(public, ledger, blob, values, model):
                            ledger[r["receipts"][0]["event"]][0]["sequence"]<=cutoff or
                            not train_events.isdisjoint(s["event"] for s in r["receipts"])]
                 check_required_history_protocols(q,block,train,later,cell,blocked)
+                if "required_cells" in q or spec.get("required_cell_version")==1 and q["reason"] in (
+                        "missing_controlled_basis_marginal","inconsistent_controlled_shift_marginal",
+                        "inconsistent_independent_successor","unclosed_controlled_operator"):
+                    check_required_history_cells(q,block,cell)
                 continue
-            insist("required_protocols" not in q,"Qualified protocol reported an unmeasured requirement")
+            insist("required_protocols" not in q and "required_cells" not in q,
+                   "Qualified protocol reported an unmeasured requirement")
             train_events = {s["event"] for r in train for s in r["receipts"]}
             later_events = {s["event"] for r in starts for s in r["receipts"]}
             insist(starts and q["later_tickets"] == [r["ticket"] for r in starts] and not q["blocked_later_tickets"]

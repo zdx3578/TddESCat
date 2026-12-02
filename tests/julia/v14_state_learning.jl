@@ -76,6 +76,72 @@ function current_designs(memory,agenda,worker,before,items)
     return StateLearn.evaluate_circuit_designs(memory,agenda,"origin",decision,worker;before_ref=before)
 end
 
+@testset "One continuous history conflict can nominate a later prospective experiment" begin
+    T=StateLearn
+    agenda,search,memory=T.RelationAgenda(),T.PublicFrontier(),T.ResponseLearning()
+    origin=zeros(UInt8,5,5)
+    visible=copy(origin)
+    visible[2,2]=0x03
+    left,right=copy(visible),copy(visible)
+    left[3,3],right[3,3]=0x04,0x07
+    function entry(event,before,frame,action,available)
+        observation=T.PublicObservation("history-fixture","guid",[frame],"NOT_FINISHED",0,1,
+            Dict("id"=>action),available,false)
+        return (;event=Dict("event_id"=>event,"before_ref"=>before),observation)
+    end
+    previous=entry("reset",nothing,origin,0,[1])
+    conflict=nothing
+    sequence=[(1,origin,[5]),(5,visible,[7]),(7,left,[4]),(4,origin,[5]),(5,visible,[7]),(7,right,[4])]
+    for (i,(action,frame,allowed)) in enumerate(sequence)
+        ref="known-$i"
+        next=entry(ref,previous.event["event_id"],frame,action,allowed)
+        T.observe_relations!(agenda,previous,next,T.observed_effects(previous,next),nothing,NamedTuple[],nothing)
+        conflict=T.frontier_observe!(search,agenda)
+        T.observe_response!(memory,agenda;refinement=conflict)
+        previous=next
+        if i<6
+            @test isnothing(T.response_history_task(agenda,0;counterexamples=memory.history.counterexamples))
+        end
+    end
+    @test conflict.evidence==["known-3","known-6"] && length(memory.history.counterexamples)==2
+    corpus=T.response_history_task(agenda,0;counterexamples=memory.history.counterexamples)
+    @test length(corpus.episodes)==1 && corpus.counterexamples==conflict.evidence
+
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            T.request_history_model!(memory,worker,agenda,"known-6",8;priority=true)
+            wait(memory.history.job)
+            T.collect_history_model!(memory,store,agenda)
+            @test isnothing(memory.history.model) && !isnothing(memory.spectral_ref)
+            @test memory.spectral["intervention_control"]=="unqualified"
+            sources=[test["source"]["counterexample"] for test in memory.spectral["tests"] if
+                haskey(test["source"],"counterexample")]
+            @test "known-3" in sources && "known-6" in sources
+            fresh=T.ResponseLearning()
+            result=T.restore_response_artifacts!(fresh,store,agenda,worker;refs=T.response_artifact_refs(memory))
+            @test result.history==:research_restored && fresh.spectral_ref==memory.spectral_ref
+            # An actual later start of the originally measured prefix has a different event identity.
+            T.begin_relation_attempt!(agenda,nothing;observation=entry("later-reset",nothing,origin,0,[1]).observation)
+            reset=entry("later-reset",nothing,origin,0,[1])
+            later=entry("later-1","later-reset",origin,1,[5])
+            T.observe_relations!(agenda,reset,later,T.observed_effects(reset,later),nothing,NamedTuple[],nothing)
+            context=T.relation_context(later.observation)
+            model=T.history_experiment(fresh,agenda,context,0;before_ref="later-1")
+            ranked=[(;action=Dict("id"=>5),reason="uncovered",rank=(0,))]
+            offers=T.history_test_proposals(model,(;ranked),later.observation.available_actions)
+            selected=only(o for o in offers if o.obligation.history.source=="known-3")
+            @test selected.action==Dict("id"=>5) && selected.obligation.history.window==2
+            test=only(t for t in model.next_tests if t.ticket==selected.obligation.history.ticket)
+            @test test.before_ref=="later-1" && isempty(test.events)
+            @test all(isnothing,values(model.edges))
+        end
+    finally
+        close(worker)
+    end
+end
+
 @testset "CirKit member checkpoints, independent designs and restoration" begin
     worker=response_worker()
     try

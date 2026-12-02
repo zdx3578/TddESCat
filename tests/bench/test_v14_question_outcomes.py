@@ -14,8 +14,8 @@ from scripts.v14_public_validation import (
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
-    check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
-    checked_output_abstraction, checked_output_revision, digest, historical_output, information, response_context,
+    check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
+    checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
@@ -28,6 +28,39 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_missing_controlled_rank_is_recomputed_at_the_other_basis_prefix(self):
+        symbols = [("1:-1:-1","different"),("1:-1:-1","same")]
+        word = [["1:-1:-1","same"]] * 2
+        block = dict(scope="original-scope",tests=[[list(x)] for x in symbols],
+                     matrix=[dict(prefix=p) for p in ("root","other")],training_tickets=["first","anchor"],validation_tickets=[])
+        def cell(prefix,steps):
+            visible = "same" if prefix=="root" else "different"
+            value = None if prefix=="other" and len(steps)>1 else float(all(o==visible for _,o in steps))
+            return dict(probability=value)
+
+        missing = [dict(prefix="other",steps=[list(x),list(y)]) for x in symbols for y in symbols]
+        query = dict(status="unknown",reason="unclosed_controlled_operator",prefix="root",steps=word,
+                     required_cells=missing,fit=dict(rank=2))
+        check_required_history_cells(query,block,cell)
+        with self.assertRaisesRegex(ValueError,"missing prefix or test"):
+            check_required_history_cells({k:v for k,v in query.items() if k!="required_cells"},block,cell)
+        relocated = dict(query,required_cells=[dict(row,prefix="root") for row in missing])
+        with self.assertRaisesRegex(ValueError,"missing prefix or test"):
+            check_required_history_cells(relocated,block,cell)
+        def source(ticket,prefix,steps,ref):
+            return dict(ticket=ticket,prefix=prefix,steps=steps,origin="public-origin",scopes={},
+                        receipts=[dict(event=ref, applied=True)])
+
+        block["queries"] = [query]
+        record = dict(spectral=dict(prospective_identification=dict(blocks=[block])),prospective_tests=[
+            source("first","root",word,"original-query-read"),source("anchor","other",word[:1],"target-prefix-read")])
+        requirement = dict(scope=block["scope"],reason=query["reason"],query=word,prefix="other",query_prefix="root")
+        target = history_test_definition(record,0,requirement)
+        self.assertEqual((target["prefix"],target["source"],target["steps"]),
+                         ("other","target-prefix-read",missing[0]["steps"]))
+        with self.assertRaisesRegex(ValueError,"original missing test"):
+            history_test_definition(record,0,dict(requirement,query_prefix="other"))
 
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}

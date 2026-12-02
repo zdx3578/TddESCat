@@ -205,6 +205,33 @@ end
             @test only(read.protocols).status=="completed" && only(read.future_tests).status=="matched"
             @test isempty(T.frozen_future_tests(learner,prefix,nothing,"prefix",scopes))
         end
+        @testset "An open operator asks at the measured target prefix" begin
+            root=T.response_digest(["controlled-history-prefix",prefix.origin])
+            missing=Dict("status"=>"unknown","reason"=>"unclosed_controlled_operator","prefix"=>anchor,
+                "steps"=>steps,"required_cells"=>[Dict("prefix"=>root,"steps"=>reverse(steps))])
+            need_spec=merge(spec,Dict("blocks"=>[merge(block,Dict("queries"=>[missing],"training_tickets"=>["train","target"]))]))
+            target_protocol=merge(protocol("target"),Dict("prefix"=>root,"steps"=>[last(steps)]))
+            need_record=merge(record,(;spectral=merge(spectral,Dict("prospective_identification"=>need_spec)),
+                prospective_tests=[record.prospective_tests;target_protocol]))
+            learner=T.ResponseLearning()
+            learner.level=0
+            learner.spectral_ref=T.save_circuit_blob(store,need_record)
+            learner.spectral=T.history_spectral_record(T.circuit_blob(store,learner.spectral_ref))
+            @test isempty(T.frozen_future_tests(learner,prefix,nothing,"wrong-root",scopes))
+            initial=T.RelationAgenda()
+            work=T.history_experiment(learner,initial,prefix.origin,0;before_ref="fresh-root")
+            offered=only(work.next_tests)
+            @test offered.prefix==root && offered.source=="evidence-target" && offered.requirement.query_prefix==anchor
+            @test offered.action=="2:-1:-1" && offered.window==2
+            baseline=(;action=Dict("id"=>1),reason="test",rank=1)
+            proposals=T.history_test_proposals(work,(;ranked=[baseline]),[1,2])
+            choice=T.task_arbitration(baseline,nothing,nothing,proposals,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false)
+            @test choice.choice.action==Dict("id"=>2)
+            plan=T.freeze_history_prediction(learner,initial,prefix.origin,choice.choice.action,"fresh-root","fresh-command";
+                selected_ticket=T.history_dispatch_ticket(choice))
+            @test only(plan.future_tests).controlled_requirement==offered.requirement
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

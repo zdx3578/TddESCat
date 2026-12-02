@@ -93,8 +93,9 @@ function response_history_task(agenda,level;counterexamples=(),protocols=Dict())
     refs = Set(s.event for ep in episodes for s in ep.steps)
     prospective_tests = sort!([x.record for x in values(protocols) if x.record["level"]==level &&
         x.record["origin"]==scope && first(x.record["receipts"])["event"] in refs];by=x->x["ticket"])
-    length(episodes)>=2 || !isempty(prospective_tests) || return nothing
-    corpus=(;episodes,counterexamples=sort!([e for e in counterexamples if e in refs]))
+    witnessed=sort!([e for e in counterexamples if e in refs])
+    length(episodes)>=2 || !isempty(prospective_tests) || !isempty(witnessed) || return nothing
+    corpus=(;episodes,counterexamples=witnessed)
     return isempty(prospective_tests) ? corpus : (;corpus...,prospective_tests)
 end
 
@@ -244,6 +245,21 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
     end
     memory.history.needed |= memory.history_feature || !isnothing(refinement) ||
         any(r->r.level==row.level && r.attempt!=row.attempt && r.context==row.context,agenda.samples)
+
+    if !isnothing(refinement)
+        evidence=response_field(refinement,:evidence,())
+        if !isempty(evidence)
+            length(evidence)==2 && last(evidence)==event && first(evidence)!=event ||
+                error("History conflict changed its original confirmed events")
+            reference=findfirst(s->relation_ref(s)==first(evidence),agenda.samples)
+            isnothing(reference) && error("History conflict lost its earlier source")
+            earlier=agenda.samples[reference]
+            earlier.context==row.context==response_field(refinement,:context) && earlier.level==row.level &&
+                earlier.effects.action==row.effects.action && frontier_outcome(earlier)!=frontier_outcome(row) ||
+                error("History conflict lacks different results for the same observable action")
+            union!(memory.history.counterexamples,evidence)
+        end
+    end
 
     if !isnothing(memory.history.model)
         model=memory.history.model
@@ -2261,7 +2277,8 @@ function controlled_history_requirements(spectral,protocols)
     seen=Set{String}()
     offset=length(get(spectral,"tests",()))
     for block in spec["blocks"], query in block["queries"]
-        requests=get(query,"required_protocols",())
+        requests=NamedTuple[(;prefix=query["prefix"],steps) for steps in get(query,"required_protocols",())]
+        append!(requests,[(;prefix=cell["prefix"],steps=cell["steps"]) for cell in get(query,"required_cells",())])
         isempty(requests) && continue
         query["status"]=="unknown" || error("A qualified controlled query cannot request a missing protocol")
         tickets=[block["training_tickets"];block["validation_tickets"]]
@@ -2273,18 +2290,25 @@ function controlled_history_requirements(spectral,protocols)
         projection="all_declared_action_prefixes"
         block["origin"]==origin && basis["projection"]==projection && block["scope"]==response_digest((;origin,scopes,projection)) ||
             error("Controlled history request changed the measured corpus")
-        applied=filter(r->r["applied"],basis["receipts"])
-        isempty(applied) && error("Controlled experiment request has no actual source receipt")
-        source=last(applied)["event"]
         occupied=Set(r["event"] for t in tickets for r in records[t]["receipts"] if r["applied"])
-        prefix=query["prefix"]
-        for steps in requests
+        for (;prefix,steps) in requests
             !isempty(steps) && all(s->length(s)==2 && all(x->x isa String,s),steps) ||
                 error("Invalid controlled response protocol")
+            source_record=if prefix==query["prefix"]
+                basis
+            else
+                targets=[records[t] for t in block["training_tickets"] if records[t]["prefix"]==prefix]
+                isempty(targets) && error("Controlled experiment request lost its target history")
+                first(targets)
+            end
+            applied=filter(r->r["applied"],source_record["receipts"])
+            isempty(applied) && error("Controlled experiment request has no actual source receipt")
+            source=last(applied)["event"]
             identity=response_digest([block["scope"],prefix,steps])
             identity in seen && continue
             push!(seen,identity)
             requirement=(;scope=block["scope"],reason=query["reason"],query=query["steps"],prefix)
+            prefix==query["prefix"] || (requirement=merge(requirement,(query_prefix=query["prefix"],)))
             push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
                 root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
         end
