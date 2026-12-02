@@ -9,7 +9,7 @@ import unittest
 from scripts.v14_public_validation import (
     checked_independent_dispatch, checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
-    required_program_condition, semantic_digest, support_preparation_ports,
+    receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
@@ -121,6 +121,59 @@ class QuestionEvidenceTest(unittest.TestCase):
         observed["followup"]["changes"]=[0,0]
         with self.assertRaisesRegex(ValueError,"original ordered frames"):
             checked_question_outcomes(*args,**kwargs)
+
+    def test_shared_prefix_comparison_reads_both_original_actions_and_histories(self):
+        frame=[[0,2,0,0]]
+        other_frame=[[0,0,2,0]]
+        available=[2,3,4,5]
+        before=dict(self.prior,frame=[frame],available_actions=available,full_reset=False)
+        baseline_reply=dict(before,frame=[other_frame,frame])
+        response=dict(before,frame=[other_frame])
+        event=dict(self.event,sequence=7)
+        baseline=dict(event_id="baseline",sequence=4,before_ref="source-four",action={"id":3})
+        def step(ref,sequence,previous,action):
+            return dict(event_id=ref,sequence=sequence,before_ref=previous,action={"id":action})
+        for typed in (False,True):
+            source_input=before if typed else dict(before,frame=[other_frame])
+            ledger={"start":(step("start",1,None,0),before),
+                    "source-two":(step("source-two",2,"start",2),before),
+                    "source-four":(step("source-four",3,"source-two",4),source_input),
+                    "baseline":(baseline,baseline_reply),
+                    "latest-two":(step("latest-two",5,"baseline",2),before),
+                    "previous":(step("previous",6,"latest-two",4),before)}
+            context=response_context(before)
+            scope=dict(kind="action_suffix",width=2)
+            prefix=[2,4]
+            if typed:
+                definition=semantic_digest(["public_pre_action_suffix",context,2,True])
+                scope=dict(kind="declared_history",width=2,receipts=True,definition=definition)
+                tag=semantic_digest([context,[]])
+                prefix=[definition,[[[i,-1,-1],tag] for i in (2,4)]]
+            subject=[["prefix_contrast",prefix,baseline["action"]],[5,-1,-1]]
+            question=semantic_digest(["experiment",subject])
+            query=dict(kind="prefix_contrast_response",window="ordered_receipts",question=question,
+                       before="previous",baseline_before="source-four",baseline_event="baseline",baseline=baseline["action"],
+                       action=self.action,prefix=prefix,level=0,available=available,context=context,
+                       baseline_context=response_context(source_input),history_scope=scope,
+                       baseline_history=["source-two","source-four"],current_history=["latest-two","previous"],
+                       reads=["baseline","source-four","previous","source-two","latest-two"])
+            contract=dict(question=question,source="experiment",reason="distinguish_public_experiment",
+                          before_ref="previous",action=self.action,queries=[],subject=subject,public_query=query)
+            answer=dict(contract,attempted=True,event="observed",status="resolved",reason="ordered_prefix_contrast_observed",
+                        observed=dict(baseline=receipt_window_counts(baseline,source_input,baseline_reply,include_edits=True),
+                                      response=receipt_window_counts(event,before,response,include_edits=True),same_public_input=typed))
+            decision=dict(question_contracts=[contract],experiment_obligation=dict(action=self.action,
+                duties=[dict(question=question,obligation=dict(prefix=prefix,baseline=baseline["action"],baseline_event="baseline"))]))
+            prediction=dict(predicted_values={"question-"+question:contract},event_reads=query["reads"])
+            args=(decision,dict(question_settlement=dict(questions=[answer])),event,before,response,(),())
+            kwargs=dict(receipt=ledger.__getitem__,prediction=prediction)
+            self.assertEqual(checked_question_outcomes(*args,**kwargs),{question:("resolved","ordered_prefix_contrast_observed")})
+            answer["observed"]["baseline"]["changes"][0]+=1
+            with self.assertRaisesRegex(ValueError,"original ordered frames"):
+                checked_question_outcomes(*args,**kwargs)
+            query["current_history"]=["source-two","previous"]
+            with self.assertRaisesRegex(ValueError,"original action history"):
+                checked_question_outcomes(*args,**kwargs)
 
     def test_support_membership_reads_the_declared_phase_and_preserves_fine_refutations(self):
         context = semantic_digest([0, [1, 4], hashlib.sha256(bytes([0, 2, 0, 0])).hexdigest(), [5]])

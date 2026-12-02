@@ -2262,6 +2262,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     rebound_responses=rebound_response_readings(relations,contracts,after_regions.pattern)
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
+    prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern)
+    isempty(prefix_responses) || (public_results=merge(public_results,(;prefix_responses)))
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
@@ -3392,9 +3394,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         spatial_probe=isnothing(spatial_offer) || item.action!=Dict("id"=>spatial_offer.id) ? nothing :
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
+        prefix_queries=freeze_prefix_responses(rec.store,relations,experiment,item,obs,rec.before_ref;cell=live_history)
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
-            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe)
+            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries)
         if length(contracts)!=length(arbitration.served)
             served=sort!([c.question for c in contracts])
             selected.question in served || error("The selected endpoint question lost its required frozen observations")
@@ -3418,8 +3421,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 if !isnothing(public_query) && public_query.kind==:delayed_response
                     public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
                     union!(prediction.payload["event_reads"],[public_query.prefix_before,public_query.prefix])
-                elseif !isnothing(public_query) && public_query.kind==:rebound_response
-                    public_query.before==rec.before_ref || error("Rebound question changed its original binding")
+                elseif !isnothing(public_query) && public_query.kind in (:rebound_response,:prefix_contrast_response)
+                    public_query.before==rec.before_ref || error("Paired question changed its original binding")
                     union!(prediction.payload["event_reads"],public_query.reads)
                 end
                 if hasproperty(c,:observation) && hasproperty(c.observation,:readings)

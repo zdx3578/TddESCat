@@ -194,6 +194,85 @@ end
 select_experiment!(schedule, store, ranked, available, before_ref;kwargs...) =
     first_offer(scheduled_experiments(schedule,ranked,available,before_ref;kwargs...))
 
+function experiment_event(store,ref)
+    event=read_json(store_path(store,"events",ref*".json"))
+    event["event_id"]==ref && event["completion"]=="confirmed" || error("Experiment lost a confirmed source")
+    return event
+end
+
+function experiment_entry(store,event)
+    observation=validate_response(read_blob(store,event["response_blob"]),event["version_refs"]["game"],
+        event["intervention_group"],event["action"])
+    return (;event,observation)
+end
+
+function primitive_experiment_history(store,before)
+    actions=Int[]
+    reads=String[]
+    for _ in 1:2
+        isnothing(before) && break
+        row=experiment_event(store,before)
+        id=row["action"]["id"]
+        pushfirst!(actions,id)
+        pushfirst!(reads,before)
+        id==0 && break
+        before=row["before_ref"]
+    end
+    return (;value=Tuple(actions),reads)
+end
+
+function freeze_prefix_responses(store,agenda,experiment,item,obs,before;cell=nothing)
+    queries=Dict{String,NamedTuple}()
+    isnothing(experiment) && return queries
+    state=qualified_history_read(cell)
+    for d in experiment.duties
+        purpose=get(d.proposal,:obligation,nothing)
+        isnothing(purpose) && continue
+        baseline=experiment_event(store,purpose.baseline_event)
+        baseline_before=baseline["before_ref"]
+        source=experiment_entry(store,experiment_event(store,baseline_before)).observation
+        level,available=obs.levels_completed,sort(obs.available_actions)
+        baseline["action"]==purpose.baseline && purpose.baseline!=item.action &&
+            obs.game_id==source.game_id && level==source.levels_completed && available==sort(source.available_actions) &&
+            purpose.baseline["id"] in available && item.action["id"] in available ||
+            error("Prefix experiment uses a different legal input domain")
+        baseline_context,context=relation_context(source),relation_context(obs)
+        left,right,history_scope=if isnothing(state)
+            primitive_experiment_history(store,baseline_before),primitive_experiment_history(store,before),
+                (;kind=:action_suffix,width=2)
+        else
+            index=findfirst(s->relation_ref(s)==purpose.baseline_event,agenda.samples)
+            isnothing(index) && error("Prefix experiment lost its original qualified history")
+            prior=public_history_cell(agenda,baseline_context,agenda.samples[index].preceding;scope=state.scope)
+            merge(prior,(value=(prior.definition,prior.value),)),merge(state,(value=(state.definition,state.value),)),
+                (;kind=:declared_history,state.definition,state.scope.width,state.scope.receipts)
+        end
+        left.value==purpose.prefix==right.value || error("Prefix experiment changed its frozen history")
+        reads=unique([purpose.baseline_event,baseline_before,before,left.reads...,right.reads...])
+        queries[d.question]=(;kind=:prefix_contrast_response,window=:ordered_receipts,question=d.question,
+            before,baseline_before,purpose.baseline_event,purpose.baseline,action=item.action,purpose.prefix,
+            level,available,context,baseline_context,history_scope,baseline_history=left.reads,current_history=right.reads,reads)
+    end
+    return queries
+end
+
+function prefix_response_readings(store,contracts,pattern)
+    answers=Dict{String,NamedTuple}()
+    for c in contracts
+        q=get(c,:public_query,nothing)
+        !isnothing(q) && q.kind==:prefix_contrast_response || continue
+        pattern.before==q.before && q.question==c.question && c.action==q.action ||
+            error("Prefix experiment settled a different intervention")
+        source=experiment_entry(store,experiment_event(store,q.baseline_event))
+        prior=experiment_entry(store,experiment_event(store,q.baseline_before))
+        source.event["action"]==q.baseline && source.event["before_ref"]==q.baseline_before &&
+            relation_context(prior.observation)==q.baseline_context || error("Prefix experiment changed its source receipt")
+        answers[q.question]=(;baseline=receipt_window_counts(receipt_pattern(prior,source);include_edits=true),
+            response=receipt_window_counts(pattern;include_edits=true),same_public_input=q.context==q.baseline_context)
+    end
+    return answers
+end
+
 function record_experiment_service!(schedule, store, item, event)
     event["action"] == item.action || error("Experiment receipt differs from the selected obligation")
     path = store_path(store,"experiments","service-" * event["event_id"] * ".json")

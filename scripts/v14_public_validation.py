@@ -2127,6 +2127,83 @@ def checked_followup_response(contract,row,event,prior,response,receipt,predicti
     return "pending","followup_window_unresolved"
 
 
+def checked_prefix_response(contract,row,decision,event,prior,response,receipt,prediction):
+    from tests.bench.v14_computation_process import action_key, frame_identity
+
+    q=contract["public_query"]
+    award=decision.get("experiment_obligation") or {}
+    purpose=next((d["obligation"] for d in award.get("duties", ()) if d["question"]==contract["question"]),None)
+    baseline,source=receipt(q["baseline_event"])
+    predecessor,source_input=receipt(q["baseline_before"])
+    before,latest=receipt(q["before"])
+    subject=[["prefix_contrast",q["prefix"],q["baseline"]],action_key(q["action"])]
+    if (contract["source"]!="experiment" or contract["reason"]!="distinguish_public_experiment" or
+            q!=row.get("public_query") or q["window"]!="ordered_receipts" or award.get("action")!=event["action"] or
+            not purpose or any(q[k]!=purpose[k] for k in ("prefix","baseline","baseline_event")) or
+            subject!=contract["subject"] or q["question"]!=contract["question"] or
+            q["question"]!=semantic_digest(["experiment",subject]) or
+            q["action"]!=event["action"] or q["baseline"]!=baseline["action"] or q["baseline"]==q["action"] or
+            any(not 1<=a["id"]<=5 for a in (q["baseline"],q["action"])) or
+            baseline["before_ref"]!=q["baseline_before"] or q["before"]!=event["before_ref"] or latest!=prior or
+            not predecessor["sequence"]<baseline["sequence"]<=before["sequence"]<event["sequence"] or
+            source_input["game_id"]!=prior["game_id"] or
+            not q["level"]==source_input["levels_completed"]==prior["levels_completed"] or
+            not q["available"]==sorted(source_input["available_actions"])==sorted(prior["available_actions"]) or
+            any(a["id"] not in q["available"] for a in (q["baseline"],q["action"])) or
+            q["baseline_context"]!=response_context(source_input) or q["context"]!=response_context(prior) or
+            prediction["predicted_values"].get("question-"+contract["question"])!=contract):
+        raise ValueError("Prefix comparison changed its original scheduled action or receipt")
+
+    scope=q["history_scope"]
+    declared=scope["kind"]=="declared_history"
+    if declared:
+        if type(scope["width"]) is not int or scope["width"]<1 or type(scope["receipts"]) is not bool:
+            raise ValueError("Prefix comparison uses an invalid declared history scope")
+        definition=semantic_digest(["public_pre_action_suffix",q["context"],scope["width"],scope["receipts"]])
+        if scope["definition"]!=definition or q["baseline_context"]!=q["context"]:
+            raise ValueError("Prefix comparison changed its qualified history definition")
+    elif scope!={"kind":"action_suffix","width":2}:
+        raise ValueError("Prefix comparison uses an invalid action suffix")
+
+    def history(ref):
+        values,reads=[],[]
+        for _ in range(scope["width"]):
+            if ref is None:
+                break
+            entry,raw=receipt(ref)
+            previous=entry["before_ref"]
+            action=entry["action"]
+            if declared and (not action["id"] or previous is None or
+                             not transition_condition_continuous(entry,receipt(previous)[1],raw)):
+                break
+            value=action_key(action) if declared else action["id"]
+            if declared and scope["receipts"]:
+                value=[value,semantic_digest([response_context(raw),[frame_identity(f) for f in raw["frame"][:-1]]])]
+            values.append(value)
+            reads.append(ref)
+            if not action["id"]:
+                break
+            ref=previous
+        value=values[::-1]
+        return ([scope["definition"],value] if declared else value),reads[::-1]
+
+    source_prefix,source_reads=history(q["baseline_before"])
+    current_prefix,current_reads=history(q["before"])
+    required={q["baseline_event"],q["baseline_before"],q["before"],*source_reads,*current_reads}
+    if (not source_prefix==q["prefix"]==current_prefix or source_reads!=q["baseline_history"] or
+            current_reads!=q["current_history"] or set(q["reads"])!=required or
+            not required<=set(prediction["event_reads"])):
+        raise ValueError("Prefix comparison changed its original action history or evidence reads")
+    observed=dict(baseline=receipt_window_counts(baseline,source_input,source,include_edits=True),
+                  response=receipt_window_counts(event,prior,response,include_edits=True),
+                  same_public_input=q["baseline_context"]==q["context"])
+    if row.get("observed")!=observed:
+        raise ValueError("Prefix comparison differs from its original ordered frames")
+    if all(observed[k]["final_changes"] is not None for k in ("baseline","response")):
+        return "resolved","ordered_prefix_contrast_observed"
+    return "pending","prefix_contrast_window_unresolved"
+
+
 def rebound_history(receipt,ref,width,include_receipts):
     from tests.bench.v14_computation_process import action_key
 
@@ -2312,6 +2389,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif query and query["kind"] == "delayed_response":
             if receipt is not None and prediction is not None:
                 expected=checked_followup_response(c,row,event,prior,response,receipt,prediction)
+        elif query and query["kind"] == "prefix_contrast_response":
+            if receipt is not None and prediction is not None:
+                expected=checked_prefix_response(c,row,decision,event,prior,response,receipt,prediction)
         elif query and query["kind"] == "rebound_response":
             if receipt is not None and prediction is not None:
                 expected=checked_rebound_response(c,row,event,prior,response,receipt,prediction)

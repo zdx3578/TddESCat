@@ -1411,7 +1411,7 @@ function public_relation_question(proposal)
 end
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
-                                   program_numeric=nothing,spatial_probe=nothing)
+                                   program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     claims=Dict{Tuple,Tuple}((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
         if hasproperty(q,:variable) && q.before_ref==before_ref)
@@ -1474,7 +1474,8 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         else
             [q.query_ref for q in proofs if q.question==id]
         end
-        public_query=public_relation_question(p)
+        public_query=isnothing(prefix_queries) ? public_relation_question(p) :
+            get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
         if haskey(bindings,id)
             note=bindings[id]
@@ -1588,6 +1589,13 @@ function public_relation_answer(query,receipt,event)
             return (;status=:resolved,reason=:rebound_windows_observed,observed)
         end
         return (;status=:pending,reason=:rebound_window_unresolved,observed)
+    elseif query.kind==:prefix_contrast_response
+        readings=isnothing(receipt) || receipt.event!=event ? nothing : get(receipt,:prefix_responses,nothing)
+        observed=isnothing(readings) ? nothing : get(readings,query.question,nothing)
+        if !isnothing(observed) && !isnothing(observed.baseline.final_changes) && !isnothing(observed.response.final_changes)
+            return (;status=:resolved,reason=:ordered_prefix_contrast_observed,observed)
+        end
+        return (;status=:pending,reason=:prefix_contrast_window_unresolved,observed)
     end
     if isnothing(receipt) || receipt.event!=event || receipt.window!=query.window
         return (;status=:pending,reason=:needs_public_receipt,observed=nothing)
