@@ -71,12 +71,14 @@ end
     motion = only(s for s in T.public_components(before) if first(s)[3] == 3)
     effect = T.EffectModel(:translation,T.shape_template(motion),nothing,[1,0],T.ColorCell[],false)
     rule = T.JointMechanism("test",1,[effect],String[],"e0",[T.anchor(motion)],[(0,0)],UInt8[0],nothing,nothing)
-    guards = T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["e0"],String[],String[],true,true,1)
-    active = T.ActiveMechanism(rule,guards,String[],String[])
+    guards = T.GuardSearch(T.MotionPredicate[T.RecentAction(2)],["e0"],["excluded"],["unobserved"],true,true,1)
+    active = T.ActiveMechanism(rule,guards,["excluded"],["unobserved"])
     selected = T.evaluate_joint_rule(rule,before,[motion],[],Dict("id"=>1))
     queries = T.frozen_effect_queries(active,selected,before,[3],"s",Dict();source=nothing,transients=nothing)
     @test only(q for q in queries if q.semantics == :sufficient).holds === nothing
     @test only(q for q in queries if q.semantics == :total).holds === false
+    @test all(q->q.reads==["e0","excluded"],queries)
+    @test T.guard_witnesses(guards,guards.atoms)==["e0"]
     choice = (;model=rule,fragments=selected.fragments)
     effects = T.PublicEffects("e1","e0",Dict("id"=>1),1,1,T.LocalEffect[],T.Pixel[],
         String[],Dict{String,Any}(),true,1,T.MeterBinding[],String[])

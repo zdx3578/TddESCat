@@ -621,7 +621,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     end
     for terms in guard_alternatives(active.condition.atoms)
         witnesses_for_guard=guard_witnesses(active.condition,terms)
-        reads_by_port=[unique([rule.training_event;witnesses_for_guard;p.reads;p.slice_reads]) for p in ports]
+        reads_by_port=[unique([rule.training_event;witnesses_for_guard;active.condition.excluded;p.reads;p.slice_reads])
+            for p in ports]
         for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
             guard_bytes=JSON.json(Vector{UInt8},branch.guard)
             predicate=content_hash(guard_bytes)
