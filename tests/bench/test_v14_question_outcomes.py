@@ -101,6 +101,40 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"original missing test"):
             history_test_definition(record,0,dict(requirement,query_prefix="other"))
 
+    def test_successor_basis_uses_a_real_shift_and_its_missing_cells(self):
+        head = ("1:-1:-1","observed")
+        shifted = (head,head)
+        parent = "root"
+        child = digest([parent,*head])
+        witness = dict(parent=parent,prefix=child,head=list(head),ticket="first",
+                       first_event="transition",source="continuation")
+        block = dict(tests=[[list(head)]],matrix=[dict(prefix=parent)],training_tickets=["first"],
+                     validation_tickets=[],scope="block")
+
+        def cell(prefix, steps, *, head_only=False):
+            probability = float(len(steps)==1 or head_only) if prefix==parent else None
+            return dict(probability=probability,
+                        observed=[dict(ticket="first",events=["transition","continuation"],matches=True)])
+
+        steps = [list(x) for x in shifted]
+        cells = [dict(prefix=child,steps=q) for q in (steps[:1],steps)]
+        query = dict(status="unknown",reason="unclosed_controlled_operator",prefix=parent,steps=steps,
+                     fit=dict(rank=1),required_cells=cells,basis_extension=witness)
+        check_required_history_cells(query,block,cell,successor_basis=True)
+        with self.assertRaisesRegex(ValueError,"observed successor"):
+            check_required_history_cells({k:v for k,v in query.items() if k!="basis_extension"},block,cell,
+                                         successor_basis=True)
+        block["queries"] = [query]
+        record = dict(spectral=dict(prospective_identification=dict(blocks=[block])),prospective_tests=[
+            dict(ticket="first",prefix=parent,steps=steps,origin="origin",scopes={},receipts=[
+                dict(event="transition",input=head[0],output=head[1],applied=True),dict(event="continuation",applied=True)])])
+        requirement = dict(scope="block",reason=query["reason"],query=steps,prefix=child,query_prefix=parent,
+                           basis_extension=witness)
+        self.assertEqual(history_test_definition(record,0,requirement)["source"],"continuation")
+        witness["first_event"] = "wrong-receipt"
+        with self.assertRaisesRegex(ValueError,"original confirmed successor"):
+            history_test_definition(record,0,requirement)
+
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}
         for i, (ink, observed) in enumerate(((2, 2), (3, 3), (5, 1))):

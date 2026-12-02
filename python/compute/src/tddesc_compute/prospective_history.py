@@ -132,6 +132,36 @@ def required_observations(reason, cells, **details):
                                for prefix, query in sorted(set(cells))], **details}
 
 
+def successor_basis_request(training, basis, eligible, singles, probability, fit):
+    coordinates = np.asarray(fit["observation_basis"])
+    for row in fit["shifted_support"]:
+        if row.get("closure_residual", 0) <= 1e-8:
+            continue
+        pair = tuple(row["symbol"])
+        head = (pair,)
+        shifts = [head + q for q in eligible]
+        for parent in row["prefixes"]:
+            marginal = probability(parent, head)
+            if marginal <= 0:
+                continue
+            measured = np.asarray([marginal, *[probability(parent, q) for q in shifts]])
+            if np.allclose(measured @ coordinates.T @ coordinates, measured, atol=1e-8, rtol=1e-8):
+                continue
+            child = digest([parent, *pair])
+            tests = [*eligible, *((symbol,) + q for symbol in singles for q in eligible)]
+            missing = [(child, test) for test in tests if probability(child, test) is None]
+            if not missing or child in basis:
+                continue
+            trace = shifts[0]
+            word = tuple(action for action, _ in trace)
+            observed = training.measure_word(parent, word, lambda output: output[0] == pair[1])["observed"]
+            source = next(r for r in observed if r["matches"])
+            witness = {"parent": parent, "prefix": child, "head": list(pair), "ticket": source["ticket"],
+                       "first_event": source["events"][0], "source": source["events"][-1]}
+            return required_observations("unclosed_controlled_operator", missing, fit=fit, basis_extension=witness)
+    return None
+
+
 def identify_query(prefix, query, training, validation, columns, fit_history_operators):
     @cache
     def probability(h, q):
@@ -191,6 +221,9 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
             missing.extend((r["prefix"], shifts[j]) for r in row["missing"] for j in r["missing"])
         if missing:
             return required_observations("unclosed_controlled_operator", missing, fit=fit)
+        extension = successor_basis_request(training, basis, eligible, singles, probability, fit)
+        if extension is not None:
+            return extension
         return {"status": "unknown", "reason": "unclosed_controlled_operator", "fit": fit}
     for h, state in zip(basis, coordinates):
         for q in eligible:
@@ -267,4 +300,4 @@ def prospective_history(episodes, records, fit_history_operators):
                                           "completed_prefix": [step["event"] for step in r["applied"]]} for r in ordered],
                        "queries": results})
     return {"method": "prospective-empirical-hankel-svd", "scope": "preregistered_action_prefixes",
-            "overlapping_tickets": sorted(overlapping), "required_cell_version": 1, "blocks": blocks}
+            "overlapping_tickets": sorted(overlapping), "required_cell_version": 2, "blocks": blocks}

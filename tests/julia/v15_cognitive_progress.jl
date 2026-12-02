@@ -232,6 +232,42 @@ end
                 selected_ticket=T.history_dispatch_ticket(choice))
             @test only(plan.future_tests).controlled_requirement==offered.requirement
         end
+        @testset "A witnessed shift can request a new independently measured basis row" begin
+            root=T.response_digest(["controlled-history-prefix",prefix.origin])
+            head=only(prefix.steps)
+            symbol=[head.input,head.output]
+            parent_protocol=merge(protocol("parent"),Dict("prefix"=>root,"steps"=>[symbol,steps[1]],
+                "receipts"=>[Dict("event"=>"basis-transition","input"=>head.input,"output"=>head.output,"applied"=>true),
+                    Dict("event"=>"basis-continuation","applied"=>true)]))
+            extension=Dict("parent"=>root,"prefix"=>anchor,"head"=>symbol,"ticket"=>"parent",
+                "first_event"=>"basis-transition","source"=>"basis-continuation")
+            missing=Dict("status"=>"unknown","reason"=>"unclosed_controlled_operator","prefix"=>root,
+                "steps"=>parent_protocol["steps"],"basis_extension"=>extension,
+                "required_cells"=>[Dict("prefix"=>anchor,"steps"=>[steps[1]])])
+            need_block=merge(block,Dict("queries"=>[missing],"training_tickets"=>["parent"],"validation_tickets"=>String[]))
+            need_spectral=merge(spectral,Dict("prospective_identification"=>merge(spec,Dict("blocks"=>[need_block]))))
+            need_record=merge(record,(;spectral=need_spectral,prospective_tests=[parent_protocol]))
+            learner=T.ResponseLearning()
+            learner.level=0
+            learner.spectral_ref=T.save_circuit_blob(store,need_record)
+            learner.spectral=T.history_spectral_record(T.circuit_blob(store,learner.spectral_ref))
+            work=T.history_experiment(learner,agenda,context,0;before_ref="prefix")
+            candidate=only(work.next_tests)
+            @test candidate.source=="basis-continuation" && candidate.prefix==anchor
+            @test candidate.requirement.basis_extension==extension && candidate.requirement.query_prefix==root
+            baseline=(;action=Dict("id"=>2),reason="test",rank=1)
+            proposals=T.history_test_proposals(work,(;ranked=[baseline]),[1,2,3])
+            choice=T.task_arbitration(baseline,nothing,nothing,proposals,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false)
+            @test choice.choice.action==Dict("id"=>1)
+            plan=T.freeze_history_prediction(learner,agenda,context,choice.choice.action,"prefix","basis-command";
+                selected_ticket=T.history_dispatch_ticket(choice))
+            wire=T.parse_json(T.JSON.json(only(plan.future_tests)))
+            @test T.checked_future_test(wire,T.circuit_blob(store,learner.spectral_ref),
+                Set(["basis-transition","basis-continuation"]))
+            extension["first_event"]="unrelated"
+            @test_throws ErrorException T.controlled_history_requirements(need_spectral,[parent_protocol])
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

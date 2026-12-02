@@ -164,6 +164,22 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertEqual({len(r["steps"]) for r in query["required_cells"]},{2})
         self.assertEqual(len(query["required_cells"]),4)
 
+    def test_unclosed_shift_requests_a_previously_executed_successor_prefix(self):
+        earlier = self.opportunity(output="different")
+        block, _ = self.block([earlier])
+        query, = block["queries"]
+        self.assertEqual(query["reason"],"unclosed_controlled_operator")
+        head = earlier["steps"][0]
+        parent = earlier["prefix"]
+        child = digest([parent,*head])
+        first, last = [r["event"] for r in earlier["receipts"]]
+        self.assertEqual(query["basis_extension"],dict(parent=parent,prefix=child,head=head,
+            ticket=earlier["ticket"],first_event=first,source=last))
+        self.assertEqual(query["required_cells"],[dict(prefix=child,steps=word)
+                                                 for word in ([head],earlier["steps"])])
+        self.assertGreater(query["fit"]["shifted_support"][0]["closure_residual"],0)
+        self.assertNotIn("operators",query)
+
 
 if __name__ == "__main__":
     unittest.main()

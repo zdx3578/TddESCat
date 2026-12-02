@@ -1930,9 +1930,22 @@ def history_test_definition(model, column, requirement):
                          records[t]["steps"]==query["steps"])
             origin, scopes = basis["origin"], basis["scopes"]
             for prefix,steps in protocols:
-                origin_record = (basis if prefix==query["prefix"] else next(
-                    records[t] for t in block["training_tickets"] if records[t]["prefix"]==prefix))
-                source = [r["event"] for r in origin_record["receipts"] if r["applied"]][-1]
+                expansion = query.get("basis_extension")
+                if expansion:
+                    origin_record = records[expansion["ticket"]]
+                    start = origin_record["receipts"][0]
+                    continued = [r["event"] for r in origin_record["receipts"][1:] if r["applied"]]
+                    insist(expansion["ticket"] in block["training_tickets"] and expansion["parent"]==origin_record["prefix"]
+                           and start["applied"] and expansion["first_event"]==start["event"]
+                           and expansion["head"]==[start["input"],start["output"]]
+                           and expansion["prefix"]==prefix==digest([expansion["parent"],*expansion["head"]])
+                           and expansion["source"] in continued,
+                           "Controlled basis expansion lost its original confirmed successor")
+                    source = expansion["source"]
+                else:
+                    origin_record = (basis if prefix==query["prefix"] else next(
+                        records[t] for t in block["training_tickets"] if records[t]["prefix"]==prefix))
+                    source = [r["event"] for r in origin_record["receipts"] if r["applied"]][-1]
                 identity = digest([block["scope"],prefix,steps])
                 if identity in seen:
                     continue
@@ -1942,6 +1955,8 @@ def history_test_definition(model, column, requirement):
                 expected=dict(scope=block["scope"],reason=query["reason"],query=query["steps"],prefix=prefix)
                 if prefix!=query["prefix"]:
                     expected["query_prefix"]=query["prefix"]
+                if expansion:
+                    expected["basis_extension"]=expansion
                 insist(requirement==expected,
                        "Controlled protocol changed its original missing test")
                 return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
@@ -2203,7 +2218,37 @@ def check_required_history_protocols(query, block, train, later, cell, blocked):
            "Controlled history request changed the missing action protocol")
 
 
-def check_required_history_cells(query, block, cell):
+def required_successor_basis(basis, eligible, singles, measured, cell):
+    import numpy as np
+
+    matrix = np.asarray(list(basis.values())).T
+    rank = np.linalg.matrix_rank(matrix)
+    for pair in singles:
+        head = (pair,)
+        shifts = [head + q for q in eligible]
+        rows = [(h,[measured(h,head),*[measured(h,q) for q in shifts]]) for h in basis]
+        rows = [(h,row) for h,row in rows if None not in row]
+        if not rows or np.linalg.matrix_rank([basis[h] for h,row in rows]) < rank:
+            continue
+        for h, row in rows:
+            if row[0]<=0:
+                continue
+            coeff = np.linalg.lstsq(matrix,row,rcond=None)[0]
+            if np.allclose(matrix@coeff,row,atol=1e-8,rtol=1e-8):
+                continue
+            child = digest([h,*pair])
+            tests = [*eligible,*((symbol,)+q for symbol in singles for q in eligible)]
+            missing = [(child,q) for q in tests if measured(child,q) is None]
+            if missing and child not in basis:
+                reads = cell(h,shifts[0],head_only=True)["observed"]
+                source = next(r for r in reads if r["matches"])
+                witness = dict(parent=h,prefix=child,head=list(pair),ticket=source["ticket"],
+                               first_event=source["events"][0],source=source["events"][-1])
+                return witness, missing
+    return None, []
+
+
+def check_required_history_cells(query, block, cell, *, successor_basis=False):
     import numpy as np
 
     prefix, trace = query["prefix"], tuple(map(tuple,query["steps"]))
@@ -2229,6 +2274,11 @@ def check_required_history_cells(query, block, cell):
             observed = [values for h,values in basis.items() if all(measured(h,q) is not None for q in shifts)]
             if not observed or np.linalg.matrix_rank(observed) < rank:
                 expected.extend(missing)
+        if successor_basis or "basis_extension" in query:
+            extension, extra = (None, []) if expected else required_successor_basis(basis,eligible,singles,measured,cell)
+            insist(query.get("basis_extension")==extension,
+                   "Controlled operator changed the observed successor that expands its basis")
+            expected.extend(extra)
     else:
         comparison = query["comparison"]
         h, shift = comparison["prefix"], tuple(map(tuple,comparison["shift"]))
@@ -2331,10 +2381,11 @@ def check_prospective_history(public, ledger, blob, values, model):
                            ledger[r["receipts"][0]["event"]][0]["sequence"]<=cutoff or
                            not train_events.isdisjoint(s["event"] for s in r["receipts"])]
                 check_required_history_protocols(q,block,train,later,cell,blocked)
-                if "required_cells" in q or spec.get("required_cell_version")==1 and q["reason"] in (
+                version = spec.get("required_cell_version")
+                if "required_cells" in q or version in (1,2) and q["reason"] in (
                         "missing_controlled_basis_marginal","inconsistent_controlled_shift_marginal",
                         "inconsistent_independent_successor","unclosed_controlled_operator"):
-                    check_required_history_cells(q,block,cell)
+                    check_required_history_cells(q,block,cell,successor_basis=version==2)
                 continue
             insist("required_protocols" not in q and "required_cells" not in q,
                    "Qualified protocol reported an unmeasured requirement")

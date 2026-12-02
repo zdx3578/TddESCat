@@ -2294,7 +2294,20 @@ function controlled_history_requirements(spectral,protocols)
         for (;prefix,steps) in requests
             !isempty(steps) && all(s->length(s)==2 && all(x->x isa String,s),steps) ||
                 error("Invalid controlled response protocol")
-            source_record=if prefix==query["prefix"]
+            expansion=get(query,"basis_extension",nothing)
+            source_record=if !isnothing(expansion)
+                ticket=expansion["ticket"]
+                ticket in block["training_tickets"] && prefix==expansion["prefix"] ||
+                    error("Successor basis request left its measured history")
+                parent=records[ticket]
+                first_receipt=first(parent["receipts"])
+                first_receipt["applied"] && first_receipt["event"]==expansion["first_event"] &&
+                    parent["prefix"]==expansion["parent"] &&
+                    [first_receipt["input"],first_receipt["output"]]==expansion["head"] &&
+                    response_digest([parent["prefix"],expansion["head"]...])==prefix ||
+                    error("Successor basis request lost its confirmed transition")
+                parent
+            elseif prefix==query["prefix"]
                 basis
             else
                 targets=[records[t] for t in block["training_tickets"] if records[t]["prefix"]==prefix]
@@ -2303,12 +2316,19 @@ function controlled_history_requirements(spectral,protocols)
             end
             applied=filter(r->r["applied"],source_record["receipts"])
             isempty(applied) && error("Controlled experiment request has no actual source receipt")
-            source=last(applied)["event"]
+            source=if isnothing(expansion)
+                last(applied)["event"]
+            else
+                expansion["source"] in getindex.(applied,"event")[2:end] ||
+                    error("Successor basis request has no original continuation")
+                expansion["source"]
+            end
             identity=response_digest([block["scope"],prefix,steps])
             identity in seen && continue
             push!(seen,identity)
             requirement=(;scope=block["scope"],reason=query["reason"],query=query["steps"],prefix)
             prefix==query["prefix"] || (requirement=merge(requirement,(query_prefix=query["prefix"],)))
+            isnothing(expansion) || (requirement=merge(requirement,(basis_extension=expansion,)))
             push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
                 root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
         end
