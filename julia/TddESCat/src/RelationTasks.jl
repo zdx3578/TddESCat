@@ -2120,6 +2120,8 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
         claim = trial.expected
         hasproperty(trial,:condition_proof) &&
             (values["transition-condition-" * trial.key]=trial.condition_proof)
+        hasproperty(trial,:support_relation) &&
+            (values["endpoint-relation-" * trial.key]=trial.support_relation)
         claim.known == 0 && continue
         values["endpoint-" * trial.key] = claim
         if hasproperty(trial,:domain_definition)

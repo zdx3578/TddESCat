@@ -114,6 +114,8 @@ function slot_variable(ports,destination,phase)
     return ("slot",ports[only(p.sources)].box,p.box,phase<0 ? "final" : "indexed",phase)
 end
 
+pixel_variable(x,y,phase) = ("pixel_color",x,y,phase<0 ? "final" : "indexed",phase)
+
 function read_endpoint_variable(variable,before,after)
     if first(variable)=="slot"
         _,source,target=variable
@@ -363,7 +365,7 @@ function endpoint_input(rule::SupportTransform,view,origin)
     for (x,y) in sort!(cohort)
         included = (x,y) in selected
         value = if included && operation=="copy"
-            checkbounds(Bool,view.frame,y+dy+1,x+dx+1) ? Int(view.frame[y+dy+1,x+dx+1]) : nothing
+            screen_color(view.frame,(x+dx,y+dy))
         else
             rule.query_color
         end
@@ -383,12 +385,13 @@ function endpoint_expectation(rule::SupportTransform,input,view,origin)
         source_color=rule.input_color,known=length(cells),total=length(cells)+length(missing)+Int(isnothing(input)))
 end
 
-function endpoint_agreement(rule::SupportTransform,claim,before,after)
+function endpoint_agreement(rule::SupportTransform,claim,before,after;phase=-1,typed_pixels=false)
     rows = NamedTuple[]; active=Set{Pixel}(); changed=false
     operand(x,y,positive)=("pixel",x,y,positive,rule.query_color)
     for (x,y,positive,color) in claim.cells
-        value=checkbounds(Bool,after.frame,y+1,x+1) ? Int(after.frame[y+1,x+1]) : nothing
+        value=screen_color(after.frame,(x,y))
         row=endpoint_read(operand(x,y,positive),color,value;negative=positive==0,reason=:pixel_outside_response)
+        typed_pixels && positive==1 && (row=merge(row,(;variable=pixel_variable(x,y,phase),observed_value=value)))
         push!(rows,row)
         if positive==1 && row.observable
             push!(active,(x,y))
@@ -396,7 +399,7 @@ function endpoint_agreement(rule::SupportTransform,claim,before,after)
         end
     end
     for (x,y) in claim.missing
-        value=checkbounds(Bool,after.frame,y+1,x+1) ? Int(after.frame[y+1,x+1]) : nothing
+        value=screen_color(after.frame,(x,y))
         push!(rows,endpoint_read(operand(x,y,1),nothing,value;independent=false,reason=:pixel_outside_response))
     end
     claim.unbound && push!(rows,endpoint_read(("role",rule.input_color),nothing,nothing;independent=false,reason=:unbound_role))

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import errno
+from fractions import Fraction
 from functools import lru_cache
 import gzip
 import hashlib
@@ -668,6 +669,159 @@ def independent_support_condition_ports(domain, frame, scene, signature):
                 continue
             operand = ("pixel", x, y, int(included), part["query_color"])
             yield (("part", i, operand) if joint else operand), ink
+
+
+def support_color(frame, x, y):
+    return frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
+
+
+def support_factor_columns(observations):
+    def complexity(displacement):
+        return sum(map(abs, displacement)), displacement
+
+    vocabulary = set()
+    for frame, outputs in observations[:2]:
+        counts = Counter(c for line in frame for c in line)
+        (x, y), ink = min(outputs, key=lambda row: counts[row[1]])
+        vocabulary.update((u-x, v-y) for v, line in enumerate(frame) for u, c in enumerate(line) if c == ink)
+
+    def read(frame, outputs, dx, dy):
+        if outputs is None:
+            return "unknown_truth"
+        values = [(support_color(frame, x+dx, y+dy), value) for (x, y), value in outputs]
+        if any(a is not None and a != b for a, b in values):
+            return "disproven"
+        return "unknown_truth" if any(a is None for a, _ in values) else "proven"
+
+    columns = {offset: tuple(read(frame, outputs, *offset) for frame, outputs in observations)
+               for offset in sorted(vocabulary, key=complexity)}
+    basis = {}
+    pivots = []
+    for offset, incidence in columns.items():
+        if "unknown_truth" in incidence:
+            continue
+        vector = [Fraction(truth == "proven") for truth in incidence]
+        for row, representative in basis.items():
+            vector = [value - vector[row] * prior for value, prior in zip(vector, representative)]
+        position = next((i for i, value in enumerate(vector) if value), None)
+        if position is not None:
+            basis[position] = [value / vector[position] for value in vector]
+            pivots.append(list(offset))
+    return columns, pivots
+
+
+def check_support_factor(proof, rule, dispatch, receipt):
+    from tests.bench.v14_computation_process import response_context
+    from tests.bench.v14_numeric_process import support_phase_aligned
+
+    events = [read["event"] for read in proof["reads"]]
+    dx, dy = proof["offset"]
+    selector, = rule["selectors"]
+    if (len(events) not in (2, 3) or len(set(events)) != len(events) or rule["total"] is not False or
+            rule["input_color"] != rule["query_color"] or rule["operation"] != ["copy", dx, dy] or
+            selector["kind"] not in ("clicked", "shape", "definition")):
+        raise ValueError("Support expression has no distinct typed factor sources")
+    observations = []
+    levels = set()
+    for source in proof["reads"]:
+        origin, response = receipt(source["event"])
+        before, prior = receipt(source["before_ref"])
+        action = origin["action"]
+        if (origin["completion"] != "confirmed" or origin["before_ref"] != before["event_id"] or
+                not before["sequence"] < origin["sequence"] < dispatch["sequence"] or
+                action["id"] != dispatch["action"]["id"] or not transition_condition_continuous(origin, prior, response) or
+                source["context"] != response_context(prior)):
+            raise ValueError("Support relation was fitted outside its original action scope")
+        plane = prior["frame"][-1]
+        chosen = len(response["frame"])-1 if proof["phase"] == 0 else proof["phase"]-1
+        scene = transition_condition_scene(plane, action)
+        if list(scene[0]) != source["origin"]:
+            raise ValueError("Support relation changed its original command binding")
+        levels.add(prior["levels_completed"])
+        outputs = None
+        if support_phase_aligned(plane, response["frame"], chosen):
+            outputs = [(point, support_color(response["frame"][chosen], *point))
+                       for point, _, _ in support_condition_ports(rule, plane, scene)] or None
+        if (None if outputs is None else semantic_digest(outputs)) != source["digest"]:
+            raise ValueError("Support factor input differs from the original phased read")
+        observations.append((plane, outputs))
+    if (len(levels) != 1 or any(outputs is None for _, outputs in observations[:2]) or
+            [v for _, v in observations[0][1]] == [v for _, v in observations[1][1]] or
+            not any(support_color(before, *point) != value
+                    for before, outputs in observations[:2] for point, value in outputs)):
+        raise ValueError("Support expression does not explain different measured outcomes")
+    columns, pivots = support_factor_columns(observations)
+    intent = [values for values in columns.values() if values[:2] == ("proven", "proven")]
+    extent = [event for i, event in enumerate(events) if all(values[i] == "proven" for values in intent)]
+    possible = [event for i, event in enumerate(events) if all(values[i] != "disproven" for values in intent)]
+    selected = columns.get((dx, dy))
+    if (selected not in intent or tuple(proof["cells"]) != selected or proof["extent"] != extent or
+            proof["possible"] != possible or proof["pivots"] != pivots or proof["rank"] != len(pivots)):
+        raise ValueError("Support factor changed its positive, refuted or unknown cell")
+    vector = f"(vec i{dx} i{dy})"
+    def expression(before, output):
+        role = f"(confirmed_before_role {before})"
+        return f"(support_color_transfer {role} (confirmed_output_role {output}) (relative_color_read {role} {vector}))"
+    inputs = []
+    for row in proof["reads"][:2]:
+        before = "before-role-" + semantic_digest([row["before_ref"], row["origin"], row["context"]])
+        output = "output-role-" + semantic_digest([row["event"], proof["phase"], row["digest"]])
+        inputs.append(dict(term=expression(before, output), arguments=[before, output]))
+    if proof["expression"] != dict(body=expression("?#0", "?#1"), sorts=["Atom", "Atom"], inputs=inputs):
+        raise ValueError("Support expression failed typed reconstruction of its sources")
+
+
+def checked_support_relations(decision, prediction, event, prior, earlier, receipt, verified):
+    from tests.bench.v14_numeric_process import endpoint_port_matches
+
+    trials = (decision.get("public_relation_task") or {}).get("transitions", ())
+    values = prediction["predicted_values"]
+    published = set()
+    prospective = set()
+    for trial in trials:
+        q = [row for row in trial.get("query_refs", ()) if (row.get("variable") or [None])[0] == "pixel_color"]
+        proof = trial.get("support_relation")
+        name = "endpoint-relation-" + trial["key"]
+        if proof is None:
+            if q or name in values:
+                raise ValueError("A constructed support prediction omitted its frozen factor")
+            continue
+        published.add(name)
+        domain = trial["domain_definition"]
+        reads = {ref for row in proof["reads"] for ref in (row["event"], row["before_ref"])}
+        if (values.get(name) != proof or proof["phase"] != domain["phase"] or
+                domain["rule_type"] != "SupportTransform" or domain["key"] != trial["key"] or
+                semantic_digest(domain) != trial["domain_ref"] or not reads <= earlier or
+                not reads <= set(trial["reads"]) & set(prediction["event_reads"])):
+            raise ValueError("Support prediction lost its pre-action definition or source reads")
+        identity = semantic_digest([event["action"]["id"], proof, domain["rule"]])
+        if identity not in verified:
+            check_support_factor(proof, domain["rule"], event, receipt)
+            verified.add(identity)
+        frame = prior["frame"][-1]
+        scene = transition_condition_scene(frame, event["action"])
+        rule = domain["rule"]
+        rows = list(support_condition_ports(rule, frame, scene))
+        x0, y0 = scene[0]
+        cells = [[x,y,int(included),value] for (x,y),included,value in rows if value is not None]
+        missing = [list(point) for point,_,value in rows if value is None]
+        signature = semantic_digest([(x-x0,y-y0,int(included),value) for (x,y),included,value in rows])
+        ports = {("pixel",x,y,sign,rule["query_color"]):value for x,y,sign,value in cells}
+        expected = {tuple(row["operand"]): row["expected"] for row in q}
+        claim = trial["expected"]
+        if (not rows or claim["kind"] != "support_transform" or claim["unbound"] is not False or
+                signature != trial["signature"] or claim["query_color"] != rule["query_color"] or
+                cells != claim["cells"] or missing != claim["missing"] or claim["known"] != len(cells) or
+                claim["total"] != len(rows) or claim["source_color"] != rule["input_color"] or
+                claim.get("frame_index",-1) != domain["phase"]-1):
+            raise ValueError("Support relation changed its frozen output extent or phase")
+        if (len(q) != len(expected) or ports != expected or any(not endpoint_port_matches(claim, row, 0) for row in q) or
+                (ports and values.get("endpoint-"+trial["key"]) != claim)):
+            raise ValueError("Support relation was not evaluated from the actual pre-action binding")
+        prospective.update(row["query_ref"] for row in q)
+    if published != {name for name in values if name.startswith("endpoint-relation-")}:
+        raise ValueError("Support prediction contains an unfrozen relation")
+    return prospective
 
 
 def transition_condition_effect(definition, event, prior, actual, scene):
@@ -1907,7 +2061,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
 
 
 def confirmed_condition_refutations(public, event, decision, active, *, require_frozen_domains=False):
-    from tests.bench.v14_numeric_process import endpoint_port_matches, read_endpoint_port
+    from tests.bench.v14_numeric_process import endpoint_port_matches, read_endpoint_port, support_phase_aligned
 
     trials = (decision.get("public_relation_task") or {}).get("transitions", ())
     pending = []
@@ -1983,6 +2137,8 @@ def confirmed_condition_refutations(public, event, decision, active, *, require_
                 if predicted is None:
                     continue
         if not 0<=index<len(actual["frame"]):
+            continue
+        if trial.get("support_relation") and not support_phase_aligned(frame, actual["frame"], index):
             continue
         raw,_=read_endpoint_port(q,frame,actual["frame"][index],scene(-1)[2],scene(index)[2])
         if raw is None:
@@ -2712,6 +2868,8 @@ def audit_game(public, game):
     numeric_versions = []
     used_versions = set()
     slot_history = {}
+    verified_support_relations = set()
+    support_prediction_uses = []
     preceding_pending = None
     ledger_events = {}
     unverified_questions = []
@@ -2871,6 +3029,8 @@ def audit_game(public, game):
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
+            support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,verified_support_relations)
+                               if closure_session.get("cognitive_closure_version",0) >= 17 else set())
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
@@ -2890,6 +3050,13 @@ def audit_game(public, game):
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
+                if support_queries:
+                    typed = [row for row in windows if row["query"] in support_queries]
+                    support_prediction_uses.append(dict(event=ref, domains=sorted({row["key"] for row in typed}),
+                        positive=sum(row["outcome"]=="established" for row in typed),
+                        negative=sum(row["outcome"]=="refuted" for row in typed),
+                        unresolved=len(support_queries)-sum(row["outcome"] in ("established","refuted") for row in typed),
+                        selected=sorted(support_queries & requested)))
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
@@ -2960,6 +3127,8 @@ def audit_game(public, game):
     return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
+        "verified_support_relations":len(verified_support_relations),
+        "support_prediction_uses":support_prediction_uses,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

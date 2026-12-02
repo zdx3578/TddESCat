@@ -8,7 +8,7 @@ import unittest
 
 from scripts.v14_public_validation import (
     checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
-    checked_revised_endpoint_fits, open_work_roots, required_endpoint_revisions, required_open_refutations,
+    checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
@@ -28,6 +28,59 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
+        reads, receipts = [], {}
+        for i, (ink, observed) in enumerate(((2, 2), (3, 3), (5, 1))):
+            previous, source = f"before-{i}", f"source-{i}"
+            other = ink if i == 0 else 0
+            frame = [[other, 1, 1, 0, 0, ink, 1, 0]]
+            prior = dict(self.prior, frame=[frame])
+            middle = [[other, observed, 1, 0, 0, ink, 1, 0]]
+            receipts[previous] = dict(event_id=previous, sequence=2*i), prior
+            receipts[source] = (dict(event_id=source, before_ref=previous, action=self.action,
+                                     completion="confirmed", sequence=2*i+1), dict(prior, frame=[frame, middle, frame]))
+            reads.append(dict(event=source, before_ref=previous, origin=[0, 0], context=response_context(prior),
+                              digest=semantic_digest([[[1, 0], observed], [[2, 0], 1]])))
+        def expression(before, after):
+            role = f"(confirmed_before_role {before})"
+            return f"(support_color_transfer {role} (confirmed_output_role {after}) (relative_color_read {role} (vec i4 i0)))"
+
+        originals = []
+        for source in reads[:2]:
+            role = "before-role-" + semantic_digest([source["before_ref"], source["origin"], source["context"]])
+            output = "output-role-" + semantic_digest([source["event"], 2, source["digest"]])
+            originals.append(dict(term=expression(role, output), arguments=[role, output]))
+        proof = dict(phase=2, offset=[4, 0], reads=reads, cells=["proven", "proven", "disproven"],
+                     extent=["source-0", "source-1"], possible=["source-0", "source-1"], rank=2,
+                     pivots=[[-1, 0], [4, 0]], expression=dict(body=expression("?#0", "?#1"),
+                                                              sorts=["Atom", "Atom"], inputs=originals))
+        rule = dict(input_color=1, query_color=1, operation=["copy", 4, 0], total=False,
+                    selectors=[dict(kind="shape", shape="[[0,0,1],[1,0,1]]", dx=0, dy=0)])
+        domain = dict(key="compiled", phase=2, rule_type="SupportTransform", rule=rule)
+        signature = semantic_digest([[1,0,1,4], [2,0,1,1]])
+        expected = dict(kind="support_transform", cells=[[1,0,1,4], [2,0,1,1]], missing=[], known=2, total=2,
+                        unbound=False, query_color=1, source_color=1, frame_index=1)
+        ports = [dict(operand=["pixel", x, 0, 1, 1], variable=["pixel_color", x, 0, "indexed", 1], expected=value,
+                      predicted_value=value, query_ref=f"port-{x}", phase=1, window="indexed")
+                 for x, value in ((1, 4), (2, 1))]
+        trial = dict(key="compiled", expected=expected, domain_definition=domain, domain_ref=semantic_digest(domain),
+                     query_refs=ports, support_relation=proof, signature=signature, reads=sorted(receipts))
+        decision = dict(public_relation_task=dict(transitions=[trial]))
+        prediction = dict(event_reads=sorted(receipts), predicted_values={"endpoint-relation-compiled": proof,
+                                                                         "endpoint-compiled": expected})
+        dispatch = dict(self.event, sequence=7)
+        before = dict(self.prior, frame=[[[0, 1, 1, 0, 0, 4, 1, 0]]])
+        verified = set()
+        checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
+        self.assertEqual(len(verified),1)
+        ports[0]["expected"] = 7
+        with self.assertRaisesRegex(ValueError,"actual pre-action binding"):
+            checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
+        ports[0]["expected"] = 4
+        proof["cells"][-1] = "unknown_truth"
+        with self.assertRaisesRegex(ValueError,"positive, refuted or unknown cell"):
+            checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
 
     def test_structure_learning_requires_actual_same_domain_use(self):
         prediction=dict(members=[dict(id=c,log_weight=math.log(0.5),weight_status="supported") for c in "ab"])

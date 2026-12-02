@@ -316,8 +316,10 @@ def endpoint_port_matches(claim, q, edge):
                  variable == [kind, claim["ports"][sources[0] - 1]["box"], target, window, phase])))
     if kind == "pixel":
         x, y, sign, color = operand[1:]
-        return claim["query_color"] == color and ([x, y, sign, expected] in claim["cells"] or
-                                                   expected is None and [x, y] in claim["missing"])
+        return (claim["query_color"] == color and
+                ([x, y, sign, expected] in claim["cells"] or expected is None and [x, y] in claim["missing"])
+                and (variable is None or (sign == 1 and expected is not None and
+                     variable == ["pixel_color", x, y, window, phase] and q["predicted_value"] == expected)))
     return kind == "role" and claim.get("unbound") is True and operand[1] == claim["source_color"] and expected is None
 
 
@@ -330,6 +332,8 @@ def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
     if kind in ("pixel", "color"):
         x, y = operand[1:3]
         raw = frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
+        if query.get("variable"):
+            measured = raw
     elif kind in ("slot", "rectangle"):
         raw = after_boxes.get(tuple(operand[2] if kind == "slot" else operand[1]))
         if variable := query.get("variable"):
@@ -353,6 +357,11 @@ def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
     else:
         raw = None
     return raw, measured
+
+
+def support_phase_aligned(plane, frames, stage):
+    return 0 <= stage < len(frames) and all(
+        len(frame) == len(plane) and len(frame[0]) == len(plane[0]) for frame in frames[:stage+1])
 
 
 def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier, *, support_questions=False):
@@ -416,7 +425,8 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
                     r.get("event") != event["event_id"]):
                 raise ValueError("Endpoint feedback differs from the dispatched query")
             applicable = r.get("applicability") == "applicable"
-            if continuous and 0 <= stage < len(frames):
+            aligned = not trial.get("support_relation") or support_phase_aligned(before, frames, stage)
+            if continuous and aligned and 0 <= stage < len(frames):
                 raw, measured = read_endpoint_port(q, before, frames[stage], at(-1), at(stage))
             else:
                 raw, measured = None, None

@@ -17,7 +17,7 @@ const COGNITIVE_TYPES = let
         EffectConfirmationState EffectSeries EffectComparisons ExperimentSchedule PublicFrontier
         RelationHistoryScope FrontierRoute InterventionMemory RelationSample RelationAgenda RelationProducer
         OutcomeRelationWitness RelationUseIndex TransitionMemory TransitionCandidate EndpointTransform
-        EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
+        EdgeTransform EdgeExpression SupportTransform JointSupportTransform SupportFrontier SupportRelationSearch EdgeDisplacement SlotTransfer TransitionCondition OutcomeIncidence
         ScalarEffect ScalarProgram ScalarFrontier ServiceRound InterventionClosure SpatialLearning ObservedMove MotionContext
         VisualControl VisualTransition VisualContact VisualStep VisualContinuation SceneMemory VisualField
         VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
@@ -292,8 +292,13 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             types[entry[2]]([unpack(v) for v in entry[3]])
         elseif kind == "struct"
             T = types[entry[2]]
-            length(entry[3]) == fieldcount(T) || error("Cognitive field schema changed for $T")
-            T((unpack(v) for v in entry[3])...)
+            fields=entry[3]
+            if T===TransitionMemory && length(fields)==fieldcount(T)-1
+                TransitionMemory((unpack(v) for v in fields)...,SupportRelationSearch())
+            else
+                length(fields)==fieldcount(T) || error("Cognitive field schema changed for $T")
+                T((unpack(v) for v in fields)...)
+            end
         else
             error("Unknown cognitive data tag")
         end

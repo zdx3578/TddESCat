@@ -263,6 +263,122 @@ function factor_incidence(view,object,attribute)
     return any(f->object in f.extent && attribute in f.intent,view.factors) ? proven : unknown_truth
 end
 
+function support_relation_roles(row,view,language)
+    edits=get(row,:edits,nothing)
+    changed = if isnothing(edits)
+        Set((p[2]-1,p[1]-1) for p in CartesianIndices(row.before) if row.before[p]!=row.after[p])
+    else
+        Set((Int(edits[i]),Int(edits[i+1])) for i in 1:4:length(edits))
+    end
+    roles=Set{Tuple{Int,NamedTuple}}()
+    for group in view.groups
+        any(c->(c[1],c[2]) in changed,group) || continue
+        ink=Int(first(group)[3])
+        shape=canonical_bytes(shape_template(group))
+        push!(roles,(ink,support_selector("shape";shape)))
+        for (ref,definition) in language
+            canonical_bytes(definition.template)==shape || continue
+            push!(roles,(ink,merge(support_selector("definition";shape),(;ref))))
+        end
+    end
+    return roles
+end
+
+function support_relation_read(row,view,ink,selector)
+    get(row,:aligned,size(row.before)==size(row.after)) || return nothing
+    role=SupportTransform(ink,ink,[selector],("copy",0,0),false)
+    selected,_=support_selection(role,view,row.origin)
+    isempty(selected) && return nothing
+    return [(point,screen_color(row.after,point)) for point in sort!(collect(selected))]
+end
+
+function support_relation_offsets(frame,outputs)
+    palette=zeros(Int,16)
+    for color in frame
+        palette[color+1]+=1
+    end
+    (x,y),color=argmin(r->palette[last(r)+1],outputs)
+    return Set((p[2]-1-x,p[1]-1-y) for p in CartesianIndices(frame) if frame[p]==color)
+end
+
+function support_transfer_term(offset,source,phase)
+    before="before-role-"*semantic_hash([source.before_ref,source.origin,source.context])
+    observed="output-role-"*semantic_hash([source.event,phase,source.digest])
+    role=Call("confirmed_before_role",Literal("Atom",before))
+    output=Call("confirmed_output_role",Literal("Atom",observed))
+    vector=Call("vec",(Literal("Integer",u) for u in offset)...)
+    return Call("support_color_transfer",role,output,Call("relative_color_read",role,vector))
+end
+
+function compile_support_transfer(ink,selector,offset,sources,phase)
+    terms=map(source->support_transfer_term(offset,source,phase),sources)
+    solved=anti_unify(terms...,evidence_signature())
+    transfer=solved.pattern
+    read=last(transfer.children)
+    transfer.name=="support_color_transfer" && read.name=="relative_color_read" &&
+        render_term(first(read.children))==render_term(first(transfer.children)) || error("Lost the shared source of a support read")
+    inputs=map(terms,(solved.left_args,solved.right_args)) do term,args
+        source=render_term(instantiate_term(transfer,args))
+        source==render_term(term) || error("Support transfer did not reconstruct its source")
+        (;term=source,arguments=render_term.(args))
+    end
+    dx,dy=(child.value for child in last(read.children).children)
+    rule=SupportTransform(ink,ink,[selector],("copy",dx,dy),false)
+    return (;rule,expression=(;body=render_term(transfer),sorts=solved.sorts,inputs))
+end
+
+function support_transfer_factors(bank,events,views;language,action_id,phase)
+    length(events) in (2,3) || error("A support factor needs two distinct source events")
+    allunique(events) || error("A support factor repeated a confirmed event")
+    rows=[bank[e] for e in events]
+    all(row->get(row,:aligned,size(row.before)==size(row.after)),rows[1:2]) || return NamedTuple[]
+    views=[views(row.before) for row in rows]
+    roles=union((support_relation_roles(row,view,language) for (row,view) in zip(rows[1:2],views[1:2]))...)
+    if action_id==6
+        ink=screen_color(rows[1].before,rows[1].origin)
+        isnothing(ink) || push!(roles,(ink,support_selector("clicked")))
+    end
+    offers=NamedTuple[]
+    for (ink,selector) in sort!(collect(roles);by=canonical_bytes)
+        outputs=[support_relation_read(row,view,ink,selector) for (row,view) in zip(rows,views)]
+        any(isnothing,outputs[1:2]) && continue
+        first_values,second_values=last.(outputs[1]),last.(outputs[2])
+        first_values==second_values && continue
+        changed(row,reads)=any(p->screen_color(row.before,first(p))!=last(p),reads)
+        any(changed(row,read) for (row,read) in zip(rows[1:2],outputs[1:2])) || continue
+        offsets=union((support_relation_offsets(row.before,read) for (row,read) in zip(rows[1:2],outputs[1:2]))...)
+        vocabulary=sort!(collect(offsets);by=d->(sum(abs,d),d))
+        incidence=Dict((event,d)=>support_relation_truth(row.before,read,d)
+            for (event,row,read) in zip(events,rows,outputs) if !isnothing(read) for d in vocabulary)
+        factors=relational_factors(events,vocabulary,incidence,[events[1:2]])
+        isempty(factors.concepts) && continue
+        concept=only(factors.concepts)
+        # Equal finite columns share rank work, while each executable
+        # expression remains an alternative on future bindings.
+        representatives=Dict{Tuple,Pixel}()
+        for d in vocabulary
+            truth=Tuple(get(incidence,(e,d),unknown_truth) for e in events)
+            all(!=(unknown_truth),truth) && get!(representatives,truth,d)
+        end
+        distinct=sort!(collect(values(representatives));by=d->(sum(abs,d),d))
+        cut=rational_cut([Int(incidence[(e,d)]==proven) for e in events,d in distinct])
+        pivots=distinct[cut.factor.columns]
+        candidates=sort!(copy(concept.intent);by=d->(d ∉ pivots,sum(abs,d),d))
+        reads=map(events,rows,outputs) do event,row,output
+            (;event,before_ref=row.previous,origin=row.origin,context=row.context,
+                digest=isnothing(output) ? nothing : semantic_hash(output))
+        end
+        for offset in candidates
+            compiled=compile_support_transfer(ink,selector,offset,Tuple(reads[1:2]),phase)
+            cells=[string(get(incidence,(e,offset),unknown_truth)) for e in events]
+            proof=(;phase,offset,reads,cells,extent=concept.extent,possible=concept.possible,
+                rank=cut.factor.rank,pivots,expression=compiled.expression)
+            push!(offers,(;rule=compiled.rule,proof))
+        end
+    end
+    return offers
+end
+
 struct RelationPredicate <: MotionPredicate
     candidates::Vector{String}
     programs::Vector{String}

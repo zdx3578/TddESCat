@@ -611,6 +611,23 @@ function relation_member(table, values)
     return table.enumerated && table.domain_complete ? disproven : unknown_truth
 end
 
+function screen_color(frame, (x,y))
+    return checkbounds(Bool,frame,y+1,x+1) ? Int(frame[y+1,x+1]) : nothing
+end
+
+function support_relation_truth(before, outputs, (dx,dy))
+    unread = false
+    for ((x,y),observed) in outputs
+        expected=screen_color(before,(x+dx,y+dy))
+        if isnothing(expected) || isnothing(observed)
+            unread=true
+        elseif expected!=observed
+            return disproven
+        end
+    end
+    return unread ? unknown_truth : proven
+end
+
 """Compare a compact observed relation with the entire read domain.
 
 Each edit stores x, y, old, new in column-major coordinate order. The read
