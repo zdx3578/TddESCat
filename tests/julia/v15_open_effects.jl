@@ -342,8 +342,41 @@ end
 
         counter=experience((0x03,0x02),"lookup-counter";observed=(0x05,0x06))
         counter.before[1,1]=counter.middle[1,1]=0x08
+        counter.before[4,4]=counter.middle[4,4]=0x08
         ticket=dispatch(counter,lookup_agenda,lookup_key).frozen
         revised=only(r for r in observe(lookup_memory,counter,ticket).checks if r.key==lookup_key)
         @test revised.status==:refuted && hasproperty(revised,:revision) && !lookup_memory.candidates[lookup_key].supported
+
+        pending=only(p for p in lookup_memory.support_relations.pairs if hasproperty(p,:refinement) && p.refinement.key==lookup_key)
+        @test pending.refinement.queries==revised.revision.refuted_queries
+        @test pending.events==[left.event,right.event,counter.event]
+        lookup_agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(lookup_agenda))))
+        lookup_memory=lookup_agenda.transitions
+        T.expand_support_transitions!(lookup_memory,256)
+        replacement=("joint_lookup",4,0,(0,1),(2,0,4),(2,8,6),(3,0,5))
+        new_key=only(k for (k,p) in lookup_memory.support_relations.proofs if p.phase==2 &&
+            lookup_memory.candidates[k].rule.operation==replacement && p.refinement.key==lookup_key)
+        proof=lookup_memory.support_relations.proofs[new_key]
+        @test proof.extent==pending.events && proof.cells==fill("proven",3)
+        @test length(proof.expression.inputs)==3
+        @test !lookup_memory.candidates[new_key].supported
+        rule=lookup_memory.candidates[new_key].rule
+
+        outside=experience((0x03,0x02),"joint-unmeasured";observed=(0x05,0x07))
+        outside.before[4,4]=outside.middle[4,4]=0x09
+        view=T.EndpointView(outside.before,T.public_components(outside.before))
+        values=T.endpoint_input(rule,view,(0,0))
+        joint=T.endpoint_expectation(T.JointSupportTransform([rule]),[values],view,(0,0))
+        @test joint.claims[1].cells==[(2,2,1,5)] && joint.claims[1].missing==[(3,2)]
+        @test Set([(7,2),(3,3)]) ⊆ Set(joint.read_set) && joint.pending==[1]
+
+        external=experience((0x03,0x02),"joint-external";observed=(0x05,0x06))
+        external.before[4,4]=external.middle[4,4]=0x08
+        external.before[1,1]=external.middle[1,1]=0x09
+        dispatched=dispatch(external,lookup_agenda,new_key)
+        @test dispatched.prediction.payload["predicted_values"]["endpoint-relation-"*new_key]==proof
+        feedback=only(r for r in observe(lookup_memory,external,dispatched.frozen).checks if r.key==new_key)
+        @test feedback.status==:established && lookup_memory.candidates[new_key].supported
+        @test [q.observed_value for q in feedback.queries if hasproperty(q,:variable)]==[5,6]
     end
 end

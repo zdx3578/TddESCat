@@ -644,20 +644,12 @@ def support_condition_ports(rule, frame, scene):
         else:
             raise ValueError("Unknown support condition role")
     cohort = set().union(*(cells for cells, _, _ in groups)) if rule["total"] else selected
-    operation, dx, dy, *pairs = rule["operation"]
-    mapping = None
-    if operation == "lookup":
-        mapping = dict(pairs)
-        if len(mapping) < 2 or sorted(map(list,mapping.items())) != pairs or any(
-                type(c) is not int or not 0 <= c <= 15 for pair in pairs for c in pair):
-            raise ValueError("Invalid finite support color relation")
-    elif operation not in ("constant","copy","paint") or pairs:
-        raise ValueError("Unknown support output expression")
+    offsets, mapping = support_operation_reads(rule["operation"])
     for x, y in sorted(cohort):
         included = (x, y) in selected
         ink = rule["query_color"]
-        if included and operation in ("copy","lookup"):
-            ink = support_output_color(frame,x+dx,y+dy,mapping)
+        if included and offsets:
+            ink = support_output_color(frame,(x,y),offsets,mapping)
         yield (x, y), included, ink
 
 
@@ -686,43 +678,82 @@ def support_color(frame, x, y):
     return frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
 
 
-def support_output_color(frame, x, y, mapping):
-    ink = support_color(frame,x,y)
-    return ink if mapping is None else mapping.get(ink)
+def support_operation_reads(operation):
+    kind, dx, dy, *rows = operation
+    offsets = ((dx,dy),)
+    if kind == "joint_lookup" and rows:
+        extra, *rows = rows
+        if not extra or len(extra) % 2 or any(type(value) is not int for value in extra):
+            raise ValueError("Invalid joint support read positions")
+        offsets += tuple(zip(extra[::2],extra[1::2]))
+    if kind in ("lookup","joint_lookup"):
+        if (len(set(offsets)) != len(offsets) or kind == "joint_lookup" and len(offsets) < 2 or
+                len(rows) < 2 or any(len(row) != len(offsets) + 1 or
+                                     any(type(c) is not int or not 0 <= c <= 15 for c in row)
+                                     for row in rows)):
+            raise ValueError("Invalid finite support color relation")
+        mapping = {tuple(row[:-1]):row[-1] for row in rows}
+        if [list(key)+[value] for key,value in sorted(mapping.items())] != rows:
+            raise ValueError("Noncanonical support color relation")
+        return offsets, mapping
+    if kind == "copy" and not rows:
+        return offsets, None
+    if kind in ("constant","paint") and not rows:
+        return (), None
+    raise ValueError("Unknown support output expression")
+
+
+def support_output_color(frame, point, offsets, mapping):
+    x,y = point
+    values = tuple(support_color(frame,x+dx,y+dy) for dx,dy in offsets)
+    return values[0] if mapping is None else mapping.get(values)
+
+
+def support_offset_domain(observations):
+    limits = []
+    for frame, reads in observations:
+        xs,ys = zip(*(point for point,_ in reads))
+        limits.append((-min(xs),len(frame[0])-1-max(xs),-min(ys),len(frame)-1-max(ys)))
+    return ((dx,dy) for dx in range(max(r[0] for r in limits),min(r[1] for r in limits)+1)
+                    for dy in range(max(r[2] for r in limits),min(r[3] for r in limits)+1))
+
+
+def measured_support_colors(observations, offsets):
+    mapping = {}
+    for frame, reads in observations:
+        for (x,y), output in reads:
+            values = tuple(support_color(frame,x+dx,y+dy) for dx,dy in offsets)
+            if None in values or mapping.setdefault(values,output) != output:
+                return None
+    return mapping
 
 
 def support_lookup_offsets(observations):
-    def table(frame, outputs, dx, dy):
-        mapping = {}
-        for (x,y), output in outputs:
-            ink = support_color(frame,x+dx,y+dy)
-            if ink is None or mapping.setdefault(ink,output) != output:
-                return None
-        return mapping
-
-    (first, first_reads), (second, second_reads) = observations[:2]
-    if any(len({value for _,value in reads}) < 2 for reads in (first_reads,second_reads)):
+    first, second = observations[:2]
+    if any(len({value for _,value in reads}) < 2 for _, reads in (first,second)):
         return {}
-    limits = []
-    for frame, reads in observations[:2]:
-        xs,ys = zip(*(point for point,_ in reads))
-        limits.append((-min(xs),len(frame[0])-1-max(xs),-min(ys),len(frame)-1-max(ys)))
-    left,right = limits
     bindings = {}
-    for dx in range(max(left[0],right[0]),min(left[1],right[1])+1):
-        for dy in range(max(left[2],right[2]),min(left[3],right[3])+1):
-            mapping = table(first,first_reads,dx,dy)
-            if mapping and any(a != b for a,b in mapping.items()) and mapping == table(second,second_reads,dx,dy):
-                bindings[dx,dy] = mapping
+    for offset in support_offset_domain((first,second)):
+        mapping = measured_support_colors((first,), (offset,))
+        if mapping and any(key[0] != value for key,value in mapping.items()) and mapping == measured_support_colors((second,), (offset,)):
+            bindings[offset] = mapping
     return bindings
 
 
-def support_factor_columns(observations, lookup):
+def support_factor_columns(observations, kind, prefix=()):
     def complexity(displacement):
         return sum(map(abs, displacement)), displacement
 
-    if lookup:
+    if kind == "lookup":
         vocabulary = support_lookup_offsets(observations)
+    elif kind == "joint_lookup":
+        vocabulary = {}
+        for offset in support_offset_domain(observations):
+            if offset in prefix:
+                continue
+            mapping = measured_support_colors(observations, (*prefix,offset))
+            if mapping:
+                vocabulary[offset] = mapping
     else:
         vocabulary = {}
         for frame, outputs in observations[:2]:
@@ -730,15 +761,15 @@ def support_factor_columns(observations, lookup):
             (x, y), ink = min(outputs, key=lambda row: counts[row[1]])
             vocabulary.update(((u-x,v-y),None) for v,line in enumerate(frame) for u,c in enumerate(line) if c == ink)
 
-    def read(frame, outputs, dx, dy):
+    def read(frame, outputs, offset):
         if outputs is None:
             return "unknown_truth"
-        values = [(support_output_color(frame,x+dx,y+dy,vocabulary[dx,dy]),value) for (x,y),value in outputs]
+        values = [(support_output_color(frame,point,(*prefix,offset),vocabulary[offset]),value) for point,value in outputs]
         if any(a is not None and a != b for a, b in values):
             return "disproven"
         return "unknown_truth" if any(a is None for a, _ in values) else "proven"
 
-    columns = {offset: tuple(read(frame, outputs, *offset) for frame, outputs in observations)
+    columns = {offset: tuple(read(frame, outputs, offset) for frame, outputs in observations)
                for offset in sorted(vocabulary, key=complexity)}
     basis = {}
     pivots = []
@@ -755,17 +786,76 @@ def support_factor_columns(observations, lookup):
     return columns, pivots, vocabulary
 
 
-def check_support_factor(proof, rule, dispatch, receipt):
+def check_support_refinement(proof, rule, observations, counter_event, prior, decision_at):
+    refinement = proof["refinement"]
+    event = counter_event["event_id"]
+    if refinement["event"] != event or decision_at is None:
+        raise ValueError("Support refinement has no original frozen counterexample")
+    parent, = [t for t in (decision_at(event).get("public_relation_task") or {}).get("transitions", ())
+               if (t["key"],t["version"]) == (refinement["key"],refinement["version"])]
+    original = parent["support_relation"]
+    domain = parent["domain_definition"]
+    source_rule = domain["rule"]
+    prefix,_ = support_operation_reads(source_rule["operation"])
+    offsets,_ = support_operation_reads(rule["operation"])
+    count = len(proof["reads"])-1
+    if (refinement["expression"] != semantic_digest(original) or original["reads"][:count] != proof["reads"][:count] or
+            domain["key"] != refinement["key"] or domain["rule_type"] != "SupportTransform" or
+            domain["phase"] != proof["phase"] or
+            semantic_digest(domain) != parent["domain_ref"] or parent["domain_ref"] != refinement["domain_ref"] or
+            parent["signature"] != refinement["signature"] or offsets[:-1] != prefix or
+            any(source_rule[k] != rule[k] for k in ("input_color","query_color","selectors","total")) or
+            source_rule["operation"][0] not in ("copy","lookup","joint_lookup") or
+            count != (len(original["reads"]) if "refinement" in original else 2)):
+        raise ValueError("Support refinement changed its original relation, phase or sources")
+    frame, actual = observations[-1]
+    action = counter_event["action"]
+    scene = transition_condition_scene(frame,action)
+    x0,y0 = scene[0]
+    ports = list(support_condition_ports(source_rule,frame,scene))
+    signature = semantic_digest([(x-x0,y-y0,int(active),value) for (x,y),active,value in ports])
+    if signature != parent["signature"]:
+        raise ValueError("Support refinement did not use the original predecessor binding")
+    received = dict(actual)
+    predictions = {("pixel",x,y,1,source_rule["query_color"]):value for (x,y),active,value in ports if active}
+    window,phase = ("indexed",proof["phase"]-1) if proof["phase"] else ("final",-1)
+    context = response_context(prior)
+    rejected = []
+    for q in parent["query_refs"]:
+        if q["window"]=="recovery" or not q.get("variable") or q["expected"] is None:
+            continue
+        op=tuple(q["operand"])
+        observed = received.get(op[1:3])
+        binding = dict(definition_version=parent["version"],obligation=[parent["key"],q["operand"],q["expected"]],
+                       binding=[signature,q["operand"]],before_ref=counter_event["before_ref"],action=action,
+                       context=context,window=window,phase=phase)
+        if (predictions.get(op) != q["expected"] or q["domain_ref"] != parent["domain_ref"] or
+                q["variable"] != ["pixel_color",*op[1:3],window,phase] or
+                any(q[k] != binding[k] for k in ("definition_version","before_ref","context","window","phase")) or
+                q["query_ref"] != semantic_digest(binding)):
+            raise ValueError("Support refinement was not routed from a frozen typed pixel")
+        if q["independent"] and observed is not None and observed != q["expected"]:
+            rejected.append(q["query_ref"])
+    if not rejected or sorted(rejected) != refinement["queries"]:
+        raise ValueError("Support refinement lacked an independent original counterexample")
+    return prefix
+
+
+def check_support_factor(proof, rule, dispatch, receipt, *, decision_at=None):
     from tests.bench.v14_numeric_process import support_phase_aligned
 
     events = [read["event"] for read in proof["reads"]]
     dx, dy = proof["offset"]
     selector, = rule["selectors"]
     operation = rule["operation"]
-    lookup = operation[0] == "lookup"
-    if (len(events) not in (2, 3) or len(set(events)) != len(events) or rule["total"] is not False or
+    kind = operation[0]
+    offsets,mapping = support_operation_reads(operation)
+    refined = kind == "joint_lookup"
+    if (len(set(events)) != len(events) or rule["total"] is not False or
             rule["input_color"] != rule["query_color"] or
-            (operation[:3] != ["lookup",dx,dy] if lookup else operation != ["copy",dx,dy]) or
+            not offsets or offsets[-1] != (dx,dy) or
+            refined != ("refinement" in proof) or
+            (len(events) != len(offsets)+1 if refined else len(events) not in (2,3)) or
             selector["kind"] not in ("clicked", "shape", "definition")):
         raise ValueError("Support expression has no distinct typed factor sources")
     observations = []
@@ -792,33 +882,48 @@ def check_support_factor(proof, rule, dispatch, receipt):
         if (None if outputs is None else semantic_digest(outputs)) != source["digest"]:
             raise ValueError("Support factor input differs from the original phased read")
         observations.append((plane, outputs))
-    if (len(levels) != 1 or any(outputs is None for _, outputs in observations[:2]) or
+    count = len(events) if refined else 2
+    if (len(levels) != 1 or any(outputs is None for _, outputs in observations[:count]) or
             [v for _, v in observations[0][1]] == [v for _, v in observations[1][1]] or
             not any(support_color(before, *point) != value
                     for before, outputs in observations[:2] for point, value in outputs)):
         raise ValueError("Support expression does not explain different measured outcomes")
-    columns, pivots, vocabulary = support_factor_columns(observations,lookup)
-    intent = [values for values in columns.values() if values[:2] == ("proven", "proven")]
+    prefix = check_support_refinement(proof,rule,observations,origin,prior,decision_at) if refined else ()
+    columns, pivots, vocabulary = support_factor_columns(observations,kind,prefix)
+    intent = [values for values in columns.values() if values[:count] == ("proven",)*count]
     extent = [event for i, event in enumerate(events) if all(values[i] == "proven" for values in intent)]
     possible = [event for i, event in enumerate(events) if all(values[i] != "disproven" for values in intent)]
     selected = columns.get((dx, dy))
     if (selected not in intent or tuple(proof["cells"]) != selected or proof["extent"] != extent or
             proof["possible"] != possible or proof["pivots"] != pivots or proof["rank"] != len(pivots)):
         raise ValueError("Support factor changed its positive, refuted or unknown cell")
-    if lookup and operation[3:] != sorted(map(list,vocabulary[dx,dy].items())):
+    if mapping is not None and mapping != vocabulary[dx,dy]:
         raise ValueError("Support expression changed the measured color relation")
-    vector = f"(vec i{dx} i{dy})"
     def expression(before, output):
         role = f"(confirmed_before_role {before})"
-        read = f"(relative_color_read {role} {vector})"
-        if lookup:
+        def relative(offset):
+            x,y = offset
+            return f"(relative_color_read {role} (vec i{x} i{y}))"
+        read = relative(offsets[0])
+        if kind == "lookup":
             table = "empty_color_relation"
             for a,b in reversed(operation[3:]):
                 table = f"(color_pair color{a} color{b} {table})"
             read = f"(color_lookup {read} {table})"
+        elif refined:
+            reads = "empty_color_reads"
+            for offset in offsets:
+                reads = f"(append_color_read {reads} {relative(offset)})"
+            table = "empty_color_cases"
+            for *values,result in reversed(operation[4:]):
+                key = "empty_color_key"
+                for value in values:
+                    key = f"(append_color_key {key} color{value})"
+                table = f"(color_case {key} color{result} {table})"
+            read = f"(joint_color_lookup {reads} {table})"
         return f"(support_color_transfer {role} (confirmed_output_role {output}) {read})"
     inputs = []
-    for row in proof["reads"][:2]:
+    for row in proof["reads"][:count]:
         before = "before-role-" + semantic_digest([row["before_ref"], row["origin"], row["context"]])
         output = "output-role-" + semantic_digest([row["event"], proof["phase"], row["digest"]])
         inputs.append(dict(term=expression(before, output), arguments=[before, output]))
@@ -826,7 +931,7 @@ def check_support_factor(proof, rule, dispatch, receipt):
         raise ValueError("Support expression failed typed reconstruction of its sources")
 
 
-def checked_support_relations(decision, prediction, event, prior, earlier, receipt, verified, confirmations=None):
+def checked_support_relations(decision, prediction, event, prior, earlier, receipt, verified, confirmations=None, *, decision_at=None):
     from tests.bench.v14_numeric_process import endpoint_port_matches
 
     trials = (decision.get("public_relation_task") or {}).get("transitions", ())
@@ -852,7 +957,7 @@ def checked_support_relations(decision, prediction, event, prior, earlier, recei
             raise ValueError("Support prediction lost its pre-action definition or source reads")
         identity = semantic_digest([event["action"]["id"], proof, domain["rule"]])
         if identity not in verified:
-            check_support_factor(proof, domain["rule"], event, receipt)
+            check_support_factor(proof, domain["rule"], event, receipt, decision_at=decision_at)
             verified.add(identity)
         if confirmation := trial.get("support_validation"):
             name = "endpoint-confirmation-" + trial["key"]
@@ -3303,7 +3408,7 @@ def audit_game(public, game):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
-                                                         verified_support_relations,confirmed_support)
+                                                         verified_support_relations,confirmed_support,decision_at=decision_at)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}

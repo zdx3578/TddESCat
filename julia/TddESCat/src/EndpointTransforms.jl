@@ -302,7 +302,7 @@ struct SupportTransform <: EndpointTransform
     input_color::Int
     query_color::Int
     selectors::Vector{NamedTuple}
-    operation::Tuple{String,Int,Int,Vararg{Tuple{Int,Int}}}
+    operation::Tuple{String,Int,Int,Vararg{Tuple{Vararg{Int}}}}
     total::Bool
 end
 
@@ -363,7 +363,7 @@ function endpoint_input(rule::SupportTransform,view,origin)
     rows = Tuple{Int,Int,Int,Union{Int,Nothing}}[]
     for (x,y) in sort!(cohort)
         included = (x,y) in selected
-        value = if included && first(rule.operation) in ("copy","lookup")
+        value = if included && first(rule.operation) in ("copy","lookup","joint_lookup")
             support_output_color(view.frame,rule.operation,(x,y))
         else
             rule.query_color
@@ -377,11 +377,26 @@ function support_output_color(frame,operation,(x,y))
     kind,dx,dy=operation
     value=screen_color(frame,(x+dx,y+dy))
     kind=="copy" && return value
+    if kind=="joint_lookup"
+        values=map(p->screen_color(frame,(x+p[1],y+p[2])),support_source_offsets(operation))
+        for row in Iterators.drop(operation,4)
+            values==Base.front(row) && return last(row)
+        end
+        return nothing
+    end
     kind=="lookup" || error("Unknown support output expression")
     for (input,output) in Iterators.drop(operation,3)
         value==input && return output
     end
     return nothing
+end
+
+function support_source_offsets(operation)
+    kind,dx,dy=operation
+    kind in ("copy","lookup") && return ((dx,dy),)
+    kind=="joint_lookup" || return ()
+    extra=operation[4]
+    return ((dx,dy),ntuple(i->(extra[2i-1],extra[2i]),length(extra)÷2)...)
 end
 
 function endpoint_expectation(rule::SupportTransform,input,view,origin)
@@ -604,18 +619,22 @@ function endpoint_expectation(rule::JointSupportTransform,inputs,view,origin)
         members=sort!([anchor(g) for g in groups if any(c->(c[1],c[2]) in selected,g)])
         push!(roles,(;definition=semantic_hash([part.input_color,part.selectors]),members))
         claim.unbound && push!(pending,i)
-        operation,dx,dy=part.operation
+        sources=support_source_offsets(part.operation)
         for (x,y,positive,v) in claim.cells
             mask=UInt16(1)<<v
             push!(get!(Vector{Tuple{Int,UInt16}},writers,(x,y)),(i,positive==0 ? ~mask : mask))
             push!(get!(Vector{Int},readers,(x,y)),i)
-            operation in ("copy","lookup") && positive==1 && push!(get!(Vector{Int},readers,(x+dx,y+dy)),i)
+            if positive==1
+                for offset in sources
+                    push!(get!(Vector{Int},readers,(x,y).+offset),i)
+                end
+            end
         end
         for p in claim.missing
             push!(get!(Vector{Tuple{Int,UInt16}},writers,p),(i,typemax(UInt16)))
-            source=p.+(dx,dy)
-            if operation=="lookup" && !isnothing(screen_color(view.frame,source))
-                push!(get!(Vector{Int},readers,source),i)
+            for offset in sources
+                source=p.+offset
+                isnothing(screen_color(view.frame,source)) || push!(get!(Vector{Int},readers,source),i)
             end
             push!(pending,i)
         end

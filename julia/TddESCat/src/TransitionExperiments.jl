@@ -233,9 +233,25 @@ end
 
 support_relation_pending(search) = !isempty(search.offers) || !isempty(search.pairs)
 
+function queue_support_refinement!(memory,trigger,phase,event,parent)
+    general=trigger[2]==6 ? (trigger[1],trigger[2],"public-role-intervention") : trigger
+    scope=(general,phase)
+    bank=get(memory.support_observations,scope,nothing)
+    isnothing(bank) && return
+    (;rule,events,refinement)=parent
+    allunique(events) && all(e->haskey(bank,e) && get(bank[e],:aligned,true),events) || return
+    pushfirst!(memory.support_relations.pairs,(;scope,events,rule,refinement,source=event))
+end
+
 function next_support_relation!(memory,ground)
     search=memory.support_relations
-    if isempty(search.offers)
+    if !isempty(search.pairs) && hasproperty(first(search.pairs),:refinement)
+        task=popfirst!(search.pairs)
+        trigger,phase=task.scope
+        bank=memory.support_observations[task.scope]
+        offers=refine_support_transfer(bank,task.events,task.rule,phase,ground,task.refinement)
+        prepend!(search.offers,[merge(offer,(;trigger,task.source)) for offer in offers])
+    elseif isempty(search.offers)
         pair=popfirst!(search.pairs)
         (;scope,index,partner)=pair
         sources=search.sources[scope]
@@ -1263,6 +1279,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
     end
     measured = Set{String}()
+    refinements = NamedTuple[]
     for trial in trials
         candidate = transition_candidate(memory,trial;confirmed=true)
         phase = candidate.phase
@@ -1376,6 +1393,16 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                     replacement_semantics=replacement_ref,replacement=replacement_ref,refuted_queries=rejected,
                     signature=trial.signature,context,withdrawn_ticket=trial.version)
                 settled=merge(settled,(;revision))
+                if candidate.rule isa SupportTransform && hasproperty(trial,:support_relation)
+                    proof=trial.support_relation
+                    frozen_pixels=sort!([q.query_ref for q in queries if q.query_ref in rejected && hasproperty(q,:variable)])
+                    if !isempty(frozen_pixels)
+                        seeds=hasproperty(proof,:refinement) ? proof.reads : proof.reads[1:2]
+                        refinement=(;event,trial.key,trial.version,trial.domain_ref,trial.signature,
+                            expression=semantic_hash(proof),queries=frozen_pixels)
+                        push!(refinements,(;phase,rule=candidate.rule,events=[getproperty.(seeds,:event);event],refinement))
+                    end
+                end
             end
         end
         push!(checks,settled)
@@ -1421,6 +1448,9 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                 end
             end
         end
+    end
+    for parent in refinements
+        queue_support_refinement!(memory,trigger,parent.phase,event,parent)
     end
     return (;checks,learned,witnessed)
 end

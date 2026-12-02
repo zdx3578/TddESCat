@@ -307,20 +307,33 @@ function support_transfer_term(operation,source,phase)
     role=Call("confirmed_before_role",Literal("Atom",before))
     output=Call("confirmed_output_role",Literal("Atom",observed))
     kind,dx,dy=operation
-    vector=Call("vec",Literal("Integer",dx),Literal("Integer",dy))
-    read=Call("relative_color_read",role,vector)
+    relative((x,y))=Call("relative_color_read",role,Call("vec",Literal("Integer",x),Literal("Integer",y)))
+    read=relative((dx,dy))
     if kind=="lookup"
         table=Call("empty_color_relation")
         for (input,value) in reverse(operation[4:end])
             table=Call("color_pair",Literal("Color",input),Literal("Color",value),table)
         end
         read=Call("color_lookup",read,table)
+    elseif kind=="joint_lookup"
+        reads=Call("empty_color_reads")
+        for offset in support_source_offsets(operation)
+            reads=Call("append_color_read",reads,relative(offset))
+        end
+        table=Call("empty_color_cases")
+        for row in reverse(operation[5:end])
+            key=Call("empty_color_key")
+            for input in Base.front(row)
+                key=Call("append_color_key",key,Literal("Color",input))
+            end
+            table=Call("color_case",key,Literal("Color",last(row)),table)
+        end
+        read=Call("joint_color_lookup",reads,table)
     end
     return Call("support_color_transfer",role,output,read)
 end
 
-function compile_support_transfer(ink,selector,operation,sources,phase)
-    terms=map(source->support_transfer_term(operation,source,phase),sources)
+function support_transfer_signature()
     registry=evidence_signature()
     registry["confirmed_before_role"]=primitive(("Atom",),"RoleBefore")
     registry["confirmed_output_role"]=primitive(("Atom",),"RoleAfter")
@@ -328,29 +341,72 @@ function compile_support_transfer(ink,selector,operation,sources,phase)
     registry["empty_color_relation"]=primitive((),"ColorRelation")
     registry["color_pair"]=primitive(("Color","Color","ColorRelation"),"ColorRelation")
     registry["color_lookup"]=primitive(("SupportRead","ColorRelation"),"SupportRead")
+    registry["empty_color_reads"]=primitive((),"ColorReads")
+    registry["append_color_read"]=primitive(("ColorReads","SupportRead"),"ColorReads")
+    registry["empty_color_key"]=primitive((),"ColorKey")
+    registry["append_color_key"]=primitive(("ColorKey","Color"),"ColorKey")
+    registry["empty_color_cases"]=primitive((),"ColorCases")
+    registry["color_case"]=primitive(("ColorKey","Color","ColorCases"),"ColorCases")
+    registry["joint_color_lookup"]=primitive(("ColorReads","ColorCases"),"SupportRead")
     registry["support_color_transfer"]=primitive(("RoleBefore","RoleAfter","SupportRead"),"Relation")
-    solved=anti_unify(terms...,registry)
-    transfer=solved.pattern
-    read=last(transfer.children)
-    mapping=Tuple{Int,Int}[]
-    lookup=read.name=="color_lookup"
-    if lookup
+    return registry
+end
+
+function support_relative_offset(read,role)
+    read.name=="relative_color_read" && render_term(first(read.children))==render_term(role) ||
+        error("Lost the shared source of a support read")
+    return Tuple(child.value for child in last(read.children).children)
+end
+
+function lower_support_transfer(transfer)
+    transfer.name=="support_color_transfer" || error("Unresolved support color transfer")
+    role,_,read=transfer.children
+    if read.name=="color_lookup"
         read,table=read.children
+        mapping=Tuple{Int,Int}[]
         while table.name=="color_pair"
             input,value,table=table.children
             push!(mapping,(input.value,value.value))
         end
         table.name=="empty_color_relation" || error("Unresolved support lookup table")
+        return ("lookup",support_relative_offset(read,role)...,mapping...)
+    elseif read.name=="joint_color_lookup"
+        reads,table=read.children
+        offsets=Pixel[]
+        while reads.name=="append_color_read"
+            reads,input=reads.children
+            pushfirst!(offsets,support_relative_offset(input,role))
+        end
+        reads.name=="empty_color_reads" && length(offsets)>1 || error("Unresolved joint support inputs")
+        cases=Tuple[]
+        while table.name=="color_case"
+            key,value,table=table.children
+            inputs=Int[]
+            while key.name=="append_color_key"
+                key,input=key.children
+                pushfirst!(inputs,input.value)
+            end
+            key.name=="empty_color_key" && length(inputs)==length(offsets) || error("Unresolved joint support key")
+            push!(cases,(inputs...,value.value))
+        end
+        table.name=="empty_color_cases" || error("Unresolved joint support lookup table")
+        return ("joint_lookup",first(offsets)...,Tuple(Iterators.flatten(offsets[2:end])),cases...)
     end
-    transfer.name=="support_color_transfer" && read.name=="relative_color_read" &&
-        render_term(first(read.children))==render_term(first(transfer.children)) || error("Lost the shared source of a support read")
-    inputs=map(terms,(solved.left_args,solved.right_args)) do term,args
+    return ("copy",support_relative_offset(read,role)...)
+end
+
+function compile_support_transfer(ink,selector,operation,sources,phase,registry)
+    terms=map(source->support_transfer_term(operation,source,phase),sources)
+    solved=anti_unify(terms[1],terms[2],registry)
+    transfer=solved.pattern
+    inputs=map(terms) do term
+        args=match_term(transfer,term,solved.sorts,registry)
+        isnothing(args) && error("Support transfer broke a repeated input binding")
         source=render_term(instantiate_term(transfer,args))
         source==render_term(term) || error("Support transfer did not reconstruct its source")
         (;term=source,arguments=render_term.(args))
     end
-    dx,dy=(child.value for child in last(read.children).children)
-    derived=(lookup ? "lookup" : "copy",dx,dy,mapping...)
+    derived=lower_support_transfer(transfer)
     derived==operation || error("Compiled support expression changed its measured column")
     rule=SupportTransform(ink,ink,[selector],derived,false)
     return (;rule,expression=(;body=render_term(transfer),sorts=solved.sorts,inputs))
@@ -392,11 +448,12 @@ function support_lookup_operations(rows,outputs)
     return operations
 end
 
-function factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,operations)
+function factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,operations;refinement=nothing)
+    seeds=isnothing(refinement) ? 2 : length(events)
     vocabulary=sort!(collect(keys(operations));by=d->(sum(abs,d),d))
     incidence=Dict((event,d)=>support_relation_truth(row.before,read,operations[d])
         for (event,row,read) in zip(events,rows,outputs) if !isnothing(read) for d in vocabulary)
-    factors=relational_factors(events,vocabulary,incidence,[events[1:2]])
+    factors=relational_factors(events,vocabulary,incidence,[events[1:seeds]])
     isempty(factors.concepts) && return
     concept=only(factors.concepts)
     # Measured equivalent columns share rank work and retain distinct expressions.
@@ -413,13 +470,57 @@ function factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,
         (;event,before_ref=row.previous,origin=row.origin,context=row.context,
             digest=isnothing(output) ? nothing : semantic_hash(output))
     end
+    registry=support_transfer_signature()
     for offset in candidates
-        compiled=compile_support_transfer(ink,selector,operations[offset],Tuple(reads[1:2]),phase)
+        compiled=compile_support_transfer(ink,selector,operations[offset],Tuple(reads[1:seeds]),phase,registry)
         cells=[string(get(incidence,(e,offset),unknown_truth)) for e in events]
         proof=(;phase,offset,reads,cells,extent=concept.extent,possible=concept.possible,
             rank=cut.factor.rank,pivots,expression=compiled.expression)
+        isnothing(refinement) || (proof=merge(proof,(;refinement)))
         push!(offers,(;rule=compiled.rule,proof))
     end
+end
+
+function refined_support_operations(rows,outputs,parent)
+    prefix=support_source_offsets(parent)
+    limits=[support_source_extent(row.before,read) for (row,read) in zip(rows,outputs)]
+    domain=[(row.before,point,output,map(d->screen_color(row.before,point.+d),prefix))
+        for (row,read) in zip(rows,outputs) for (point,output) in read]
+    any(r->any(isnothing,r[4]),domain) && return Dict{Pixel,Tuple}()
+    operations=Dict{Pixel,Tuple}()
+    for dx in maximum(l->l[1],limits):minimum(l->l[2],limits),
+        dy in maximum(l->l[3],limits):minimum(l->l[4],limits)
+        offset=(dx,dy)
+        offset in prefix && continue
+        table=Dict{Tuple,Int}()
+        consistent=true
+        for (frame,point,output,inputs) in domain
+            key=(inputs...,screen_color(frame,point.+offset))
+            if get!(table,key,output)!=output
+                consistent=false
+                break
+            end
+        end
+        consistent || continue
+        extra=Tuple(Iterators.flatten((Base.tail(prefix)...,offset)))
+        cases=sort!([(key...,output) for (key,output) in table])
+        operations[offset]=("joint_lookup",first(prefix)...,extra,cases...)
+    end
+    return operations
+end
+
+function refine_support_transfer(bank,events,rule,phase,ground,refinement)
+    rows=[bank[event] for event in events]
+    selector=only(rule.selectors)
+    ink=rule.input_color
+    outputs=[support_relation_read(row,ground(row.before),ink,selector) for row in rows]
+    any(isnothing,outputs) && return NamedTuple[]
+    support_relation_truth(last(rows).before,last(outputs),rule.operation)==disproven || return NamedTuple[]
+    operations=refined_support_operations(rows,outputs,rule.operation)
+    isempty(operations) && return NamedTuple[]
+    offers=NamedTuple[]
+    factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,operations;refinement)
+    return offers
 end
 
 function support_transfer_factors(bank,events,views;language,action_id,phase)

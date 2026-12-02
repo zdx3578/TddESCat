@@ -397,6 +397,60 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"changed the measured color relation"):
             check_support_factor(proof,dict(rule,operation=["lookup",4,0,[2,7],[3,5]]),dispatch,receipts.__getitem__)
 
+        before = [[0,1,1,8,0,3,2,0]]
+        middle = [[0,5,6,8,0,3,2,0]]
+        prior = dict(self.prior,frame=[before])
+        refs = [*reads[:2],dict(event="counter",before_ref="counter-before",origin=[0,0],context=response_context(prior),
+                               digest=semantic_digest([[[1,0],5],[[2,0],6]]))]
+        receipts["counter-before"] = dict(event_id="counter-before",sequence=6),prior
+        receipts["counter"] = (dict(event_id="counter",before_ref="counter-before",action=self.action,
+                                    completion="confirmed",sequence=7),dict(prior,frame=[before,middle,before]))
+        domain = dict(key="parent",rule_type="SupportTransform",rule=rule,phase=2)
+        original = dict(proof,reads=reads[:2])
+        signature = semantic_digest([(1,0,1,5),(2,0,1,4)])
+        columns = dict(definition_version="original",before_ref="counter-before",context=response_context(prior),
+                       window="indexed",phase=1)
+        queries = []
+        for x, prediction in ((1,5),(2,4)):
+            operand = ["pixel",x,0,1,1]
+            ref = semantic_digest(dict(columns,obligation=["parent",operand,prediction],
+                                       binding=[signature,operand],action=self.action))
+            queries.append(dict(columns,operand=operand,expected=prediction,domain_ref=semantic_digest(domain),
+                                variable=["pixel_color",x,0,"indexed",1],query_ref=ref,independent=True))
+        parent = dict(key="parent",version="original",domain_definition=domain,domain_ref=semantic_digest(domain),
+                      support_relation=original,signature=signature,query_refs=queries)
+        decisions = {"counter":dict(public_relation_task=dict(transitions=[parent]))}
+        refinement = dict(event="counter",key="parent",version="original",domain_ref=parent["domain_ref"],
+                          signature=signature,expression=semantic_digest(original),queries=[queries[1]["query_ref"]])
+        table = [
+            [2,0,4],[2,1,4],[2,8,6],[3,0,5],[3,1,5],
+        ]
+        refined_rule = dict(rule,operation=["joint_lookup",4,0,[1,0],*table])
+        def refined_expression(before, after):
+            role = f"(confirmed_before_role {before})"
+            left = f"(append_color_read empty_color_reads (relative_color_read {role} (vec i4 i0)))"
+            both = f"(append_color_read {left} (relative_color_read {role} (vec i1 i0)))"
+            cases = "empty_color_cases"
+            for left_color,right_color,output in reversed(table):
+                key = f"(append_color_key (append_color_key empty_color_key color{left_color}) color{right_color})"
+                cases = f"(color_case {key} color{output} {cases})"
+            return f"(support_color_transfer {role} (confirmed_output_role {after}) (joint_color_lookup {both} {cases}))"
+
+        inputs = []
+        for row in refs:
+            a = "before-role-" + semantic_digest([row["before_ref"],row["origin"],row["context"]])
+            b = "output-role-" + semantic_digest([row["event"],2,row["digest"]])
+            inputs.append(dict(term=refined_expression(a,b),arguments=[a,b]))
+        extent = [r["event"] for r in refs]
+        refined = dict(phase=2,offset=[1,0],reads=refs,cells=["proven"]*3,extent=extent,possible=extent,
+                       rank=1,pivots=[[1,0]],refinement=refinement,
+                       expression=dict(body=refined_expression("?#0","?#1"),sorts=["Atom","Atom"],inputs=inputs))
+        later = dict(dispatch,sequence=9)
+        check_support_factor(refined,refined_rule,later,receipts.__getitem__,decision_at=decisions.__getitem__)
+        with self.assertRaisesRegex(ValueError,"lacked an independent original counterexample"):
+            missing = dict(refined,refinement=dict(refinement,queries=[]))
+            check_support_factor(missing,refined_rule,later,receipts.__getitem__,decision_at=decisions.__getitem__)
+
     def test_goal_preparation_requires_its_complete_component_boundary_and_confirmed_outputs(self):
         operation = "repair_program_interface"
         goal = dict(definition="component-preparation",preparation=dict(kind="role_output",role=[[0,1,4]]))
