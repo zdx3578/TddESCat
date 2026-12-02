@@ -1,6 +1,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,7 @@ from scripts.v14_public_validation import (
     required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
+from tests.bench.v14_computation_process import checked_circuit_weight_read
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
@@ -22,6 +24,20 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_structure_learning_requires_actual_same_domain_use(self):
+        prediction=dict(members=[dict(id=c,log_weight=math.log(0.5),weight_status="supported") for c in "ab"])
+        likelihood=[dict(id=c,status="scored",log_probability=math.log(0.5)) for c in "ab"]
+        feedback=dict(qualification="frozen_forecast_on_confirmed_intervention",mass_status="supported",
+                      members=likelihood)
+        self.assertIsNone(checked_circuit_weight_read(prediction,feedback,None))
+        with self.assertRaisesRegex(ValueError,"unchanged model weights"):
+            checked_circuit_weight_read(prediction,feedback,dict(consumer="circuit_design_members"))
+        likelihood[1]["log_probability"]=math.log(0.1)
+        with self.assertRaisesRegex(ValueError,"did not reach the ordinary circuit design"):
+            checked_circuit_weight_read(prediction,feedback,None)
+        feedback["mass_status"]="unresolved"
+        self.assertIsNone(checked_circuit_weight_read(prediction,feedback,None))
 
     def test_negative_total_forecast_is_scored_for_discrimination(self):
         queries, results = [], []

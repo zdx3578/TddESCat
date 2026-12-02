@@ -1086,7 +1086,72 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 
-def circuit_question_verifier(public, receipt):
+def checked_circuit_weight_read(prediction,feedback,reported):
+    def absent():
+        insist(reported is None,"Unqualified or unchanged model weights were credited as learning")
+        return None
+
+    if (prediction is None or feedback is None or feedback["qualification"]!="frozen_forecast_on_confirmed_intervention"
+            or feedback["mass_status"] not in ("supported","numeric_underflow","structural_zero")):
+        return absent()
+    def log_sum(terms):
+        terms=list(terms)
+        if not terms:
+            return None
+        peak=max(terms)
+        return peak+math.log(math.fsum(math.exp(x-peak) for x in terms))
+
+    members=prediction["members"]
+    before=[dict(id=m["id"],log_weight=m["log_weight"],status=m["weight_status"]) for m in members]
+    if any(m["status"] not in ("supported","excluded") for m in before):
+        return absent()
+    scores={}
+    for m,o in zip(before,feedback["members"],strict=True):
+        insist(m["id"]==o["id"],"A receipt updated a different circuit member")
+        if m["status"]=="excluded" or o["status"]=="structural_conflict":
+            continue
+        insist(o["status"]=="scored" and math.isfinite(o["log_probability"]),
+               "A qualified event lacks an original member likelihood")
+        scores[m["id"]]=m["log_weight"]+o["log_probability"]
+    denominator=log_sum(scores.values())
+    after=[dict(id=m["id"],log_weight=scores[m["id"]]-denominator if m["id"] in scores else None,
+                status="supported" if m["id"] in scores else "excluded") for m in before]
+    if any(m["log_weight"] is not None and math.exp(m["log_weight"])==0 for m in after):
+        return absent()
+    if not any(a["status"]!=b["status"] or a["status"]=="supported" and
+               abs(a["log_weight"]-b["log_weight"])>1e-12 for a,b in zip(before,after,strict=True)):
+        return absent()
+    insist(reported is not None,"Observed structure update did not reach the ordinary circuit design")
+    weight_events=sorted([*prediction["weight_events"],feedback["event"]])
+    fixed=dict(event=feedback["event"],scope=prediction["scope"],stratum=prediction["stratum"],
+               model_ref=prediction["model_ref"],source_prediction=prediction["digest"],
+               before_version=prediction["weight_version"],weight_events=weight_events,
+               consumer="circuit_design_members")
+    insist(all(reported.get(k)==v for k,v in fixed.items()) and reported["before"]==before,
+           "Circuit learning changed its original forecast or conditioning scope")
+    def same_log(a,b):
+        return a is b or a is not None and b is not None and math.isclose(a,b,rel_tol=1e-10,abs_tol=1e-10)
+    insist(all(m["id"]==r["id"] and m["status"]==r["status"] and same_log(m["log_weight"],r["log_weight"])
+               for m,r in zip(after,reported["after"],strict=True)),
+           "Ordinary circuit design did not read the independently recomputed weights")
+    version=digest(dict(generation=prediction["scope"],
+                        weights=[[r["id"],r["log_weight"],r["status"]] for r in reported["after"]],
+                        prior_events=weight_events))
+    insist(reported["after_version"]==version,"Circuit design weight revision lost its original cutoff")
+    width=math.prod(len(t["domain"]) for t in prediction["targets"])
+    for log_weights,key in ((before,"prior_prediction"),(after,"current_prediction")):
+        active=[(w["log_weight"],m["forecast"]) for w,m in zip(log_weights,members,strict=True)
+                if w["status"]=="supported"]
+        expected=None if not active else [log_sum(w+f["log_probabilities"][i] for w,f in active
+                                              if f["structural_support"][i]) for i in range(width)]
+        written=reported[key]
+        insist(expected is written or expected is not None and written is not None and
+               all(same_log(a,b) for a,b in zip(expected,written,strict=True)),
+               "Ordinary circuit design did not use the revised predictive mixture")
+    return reported
+
+
+def circuit_question_verifier(public, receipt, *, include_weight_learning=False):
     from scripts.v14_public_prefix import public_blob
 
     class ConfirmedReceipts:
@@ -1146,6 +1211,16 @@ def circuit_question_verifier(public, receipt):
             return ("pending","likelihood_updated")
         return ("pending","needs_qualified_model_observation")
 
+    def check_weight_learning(decision,check,event):
+        prediction=decision.get("circuit_prediction")
+        feedback=check.get("circuit_prediction_feedback")
+        if prediction and not prediction["unresolved"]:
+            insist(feedback is not None,"Qualified circuit forecast lost its original receipt")
+            replay(event["event_id"])
+        return checked_circuit_weight_read(prediction,feedback,check.get("circuit_weight_gain"))
+
+    if include_weight_learning:
+        return check_answer,check_weight_learning
     return check_answer
 
 

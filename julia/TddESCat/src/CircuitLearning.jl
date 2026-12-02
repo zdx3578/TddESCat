@@ -1201,6 +1201,11 @@ function compared_log_distributions(before,after)
     return (;status="finite_estimate",kl=max(0.0,change),outside=dropped)
 end
 
+function circuit_predictive_logs(weights,forecasts,width)
+    return [circuit_logsumexp(Float64[w+f["log_probabilities"][i] for (w,f) in zip(weights,forecasts)
+        if !isnothing(w) && f["structural_support"][i]]) for i in 1:width]
+end
+
 """Measure the weight update used by the next circuit design at the same inputs."""
 function circuit_postdictive_update(active,targets,log_mass)
     isnothing(log_mass) && return nothing
@@ -1213,11 +1218,8 @@ function circuit_postdictive_update(active,targets,log_mass)
     width = prod(sizes)
     all(f->all(i->!f["structural_support"][i] || f["log_probabilities"][i] isa Real &&
         isfinite(f["log_probabilities"][i]),1:width),forecasts) || return nothing
-    function predictive_logs(weights)
-        return [circuit_logsumexp(Float64[w+f["log_probabilities"][i] for (w,f) in zip(weights,forecasts)
-            if !isnothing(w) && f["structural_support"][i]]) for i in 1:width]
-    end
-    frozen,updated = predictive_logs(prior),predictive_logs(after)
+    frozen=circuit_predictive_logs(prior,forecasts,width)
+    updated=circuit_predictive_logs(after,forecasts,width)
     prediction = compared_log_distributions(frozen,updated)
     quotient = public_response_quotient(targets)
     projection = if !isnothing(quotient)
@@ -1279,6 +1281,72 @@ function circuit_weight(log_weight)
     return (;log_weight=isfinite(log_weight) ? log_weight : nothing,weight=nothing,weight_status="numeric_unknown")
 end
 
+function circuit_design_members(read, memory, scope, stratum, models, random)
+    basis=circuit_member_weights(memory,scope,stratum,models)
+    members=map(models) do m
+        forecast=m.id in basis.excluded ? Dict("status"=>"revoked_in_scope") : read(m)
+        merge((;m.id,m.parameters,m.parameter_status,m.parameter_checkpoint,m.parameter_reason,m.posterior_ref,forecast),
+            circuit_weight(get(basis.logs,m.id,nothing)))
+    end
+    if !isempty(random)
+        resolved=all(m->m.weight_status=="excluded" || !isnothing(m.log_weight) &&
+            m.forecast["status"] in ("supported","excluded_by_evidence"),members)
+        if resolved
+            terms=Dict(m.id=>m.log_weight+m.forecast["log_evidence"] for m in members if
+                m.weight_status!="excluded" && m.forecast["status"]=="supported")
+            weighted=normalized_log_weights(terms)
+            members=[merge(m,circuit_weight(get(weighted,m.id,nothing))) for m in members]
+        else
+            members=[m.weight_status=="excluded" || m.forecast["status"]=="excluded_by_evidence" ?
+                merge(m,circuit_weight(nothing)) : merge(m,(prior_log_weight=m.log_weight,log_weight=nothing,
+                    weight=nothing,weight_status="conditioning_unknown")) for m in members]
+        end
+    end
+    version=response_digest((;generation=scope,weights=[(m.id,m.log_weight,m.weight_status) for m in members],
+        basis.prior_events))
+    return (;members,version,basis.prior_events)
+end
+
+function circuit_weight_learning(memory,ticket,feedback)
+    (isnothing(ticket) || isnothing(feedback)) && return nothing
+    feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
+        feedback["mass_status"] in ("supported","numeric_underflow","structural_zero") || return nothing
+    ensemble=memory.ensemble
+    scope,stratum=response_field(ticket,:scope),response_field(ticket,:stratum)
+    model_ref=response_field(ticket,:model_ref)
+    !isnothing(ensemble) && ensemble.read_scope==scope && memory.circuit_ref==model_ref ||
+        error("A confirmed structure update lost its published model")
+    original=response_field(ticket,:members)
+    forecasts=Dict(response_field(m,:id)=>response_field(m,:forecast) for m in original)
+    event=feedback["event"]
+    read=circuit_design_members(memory,scope,stratum,ensemble.models,response_field(ticket,:random)) do model
+        forecasts[model.id]
+    end
+    read.prior_events==sort!([response_field(ticket,:weight_events);event]) ||
+        error("The new circuit design did not use the original intervention exactly once")
+    function weights(rows)
+        return [(;id=response_field(m,:id),log_weight=response_field(m,:log_weight),
+            status=response_field(m,:weight_status)) for m in rows]
+    end
+    before,after=weights(original),weights(read.members)
+    getproperty.(before,:id)==getproperty.(after,:id) || error("The circuit update changed its model domain")
+    complete(rows)=all(m->m.status in ("supported","excluded"),rows)
+    complete(before) && complete(after) || return nothing
+    changed(a,b)=a.status!=b.status || a.status=="supported" &&
+        !isapprox(a.log_weight,b.log_weight;atol=1e-12,rtol=0)
+    any(changed(a,b) for (a,b) in zip(before,after)) || return nothing
+    width=prod(length(response_field(t,:domain)) for t in response_field(ticket,:targets))
+    function predictive(rows)
+        active=filter(m->m.status=="supported",rows)
+        isempty(active) && return nothing
+        return circuit_predictive_logs(getproperty.(active,:log_weight),[forecasts[m.id] for m in active],width)
+    end
+    return (;event,scope,stratum,model_ref,source_prediction=feedback["prediction"],
+        before_version=response_field(ticket,:weight_version),after_version=read.version,weight_events=read.prior_events,
+        before,after,prior_prediction=predictive(before),current_prediction=predictive(after),
+        consumer="circuit_design_members")
+end
+
 function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=())
     results = Dict{PublicActionKey,Any}()
     ensemble = memory.ensemble
@@ -1314,12 +1382,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     for inpt in inputs
         key = action_key(inpt.action)
         stratum = response_stratum(ensemble.read_scope,context,inpt.role,(inpt.conditions,inpt.random),targets)
-        basis = circuit_member_weights(memory,ensemble.read_scope,stratum,ensemble.models)
-        members = NamedTuple[]
-        for m in ensemble.models
-            forecast = if m.id in basis.excluded
-                Dict("status"=>"revoked_in_scope")
-            elseif isnothing(m.model)
+        read=circuit_design_members(memory,ensemble.read_scope,stratum,ensemble.models,inpt.random) do m
+            if isnothing(m.model)
                 Dict("status"=>"unknown","reason"=>"unfinished_point_fit")
             elseif isnothing(m.posterior)
                 Dict("status"=>"unknown","reason"=>"parameter_chains_unqualified")
@@ -1328,23 +1392,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             else
                 memory.design_cache[(ensemble.read_scope,m.id,(Tuple(inpt.conditions),Tuple(inpt.random)))]
             end
-            push!(members,merge((;m.id,m.parameters,m.parameter_status,m.parameter_checkpoint,m.parameter_reason,
-                m.posterior_ref,forecast),circuit_weight(get(basis.logs,m.id,nothing))))
         end
-        if !isempty(inpt.random)
-            resolved = all(m->m.weight_status=="excluded" || !isnothing(m.log_weight) &&
-                m.forecast["status"] in ("supported","excluded_by_evidence"),members)
-            if resolved
-                terms=Dict(m.id=>m.log_weight+m.forecast["log_evidence"] for m in members if
-                    m.weight_status!="excluded" && m.forecast["status"]=="supported")
-                weighted=normalized_log_weights(terms)
-                members=[merge(m,circuit_weight(get(weighted,m.id,nothing))) for m in members]
-            else
-                members=[m.weight_status=="excluded" || m.forecast["status"]=="excluded_by_evidence" ?
-                    merge(m,circuit_weight(nothing)) : merge(m,(prior_log_weight=m.log_weight,log_weight=nothing,
-                        weight=nothing,weight_status="conditioning_unknown")) for m in members]
-            end
-        end
+        (;members,prior_events)=read
         active = filter(m->m.weight_status!="excluded",members)
         available=filter(m->m.weight_status=="supported" && m.forecast["status"]=="supported",active)
         unresolved=[(;m.id,status=m.weight_status!="supported" ? m.weight_status : m.forecast["status"],
@@ -1372,11 +1421,11 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             frozen_forecast_statistics(relative,[m.forecast for m in available],job["baseline"])
         metric="structure_and_parameter_information"
         qualification=isnothing(info) ? "unresolved" : isempty(unresolved) ? "model_domain_estimate" : "supported_subset_with_unresolved_members"
-        weight_version=response_digest((;generation=ensemble.read_scope,weights=[(m.id,m.log_weight,m.weight_status) for m in members],basis.prior_events))
+        weight_version=read.version
         covered_members=[(;m.id,m.posterior_ref,weight=m.weight) for m in available]
         comparison_domain=isnothing(total) ? nothing :
             response_digest((;scope=ensemble.read_scope,metric,targets,covered_members))
-        prior_live=[memory.evaluations[event] for event in basis.prior_events if
+        prior_live=[memory.evaluations[event] for event in prior_events if
             memory.evaluations[event]["qualification"]=="frozen_forecast_on_confirmed_intervention"]
         same_weights=[r for r in prior_live if r["weight_version"]==weight_version]
         calibration=(;same_frozen_weights=[r["event"] for r in same_weights],
@@ -1384,7 +1433,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             selected_by="adaptive_public_policy",independent_sampling="unestablished",control="unqualified")
         question_scope=response_digest((;target_definitions=job["schema"][targets],structures=sort([m.id for m in ensemble.models]),
             input_definitions=[(v.kind,v.id) for v in memory.schema if v.phase=="before"]))
-        results[key] = (;inpt...,question_scope,calibration,before_ref,scope=ensemble.read_scope,stratum,weight_version,comparison_domain,weight_events=basis.prior_events,
+        results[key] = (;inpt...,question_scope,calibration,before_ref,scope=ensemble.read_scope,stratum,weight_version,comparison_domain,weight_events=prior_events,
             model_ref=memory.circuit_ref,construction_cutoff=job["snapshot"],schema_digest=job["schema_digest"],
             posterior_contract=job["posterior_contract"],targets=target_definitions,baseline=job["baseline"],
             members,construction_conflicts=ensemble.conflicts,structure_information=info,parameter_information,

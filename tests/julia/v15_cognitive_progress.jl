@@ -29,6 +29,46 @@ const V15Progress = TddESCat
     end
 end
 
+@testset "Confirmed circuit weights reach the ordinary design and preserve adopted control" begin
+    T=V15Progress
+    memory=T.ResponseLearning()
+    memory.circuit_ref="model"
+    models=[(;id,prior=0.5,parameters=id,parameter_status="qualified",parameter_checkpoint=nothing,
+        parameter_reason=nothing,posterior_ref=id) for id in ("first","second")]
+    memory.ensemble=(;read_scope="scope",models)
+    function forecast(probability,evidence)
+        return Dict("status"=>"supported","structural_support"=>[true,true],
+            "log_probabilities"=>log.([probability,1-probability]),"log_evidence"=>log(evidence))
+    end
+    forecasts=Dict("first"=>forecast(0.8,0.75),"second"=>forecast(0.2,0.25))
+    design=T.circuit_design_members(m->forecasts[m.id],memory,"scope","stratum",models,[1])
+    ticket=(;model_ref="model",scope="scope",stratum="stratum",design.members,weight_version=design.version,
+        weight_events=String[],random=[1],targets=[(;domain=[0,1])])
+    likelihoods=[Dict("id"=>id,"status"=>"scored","log_probability"=>log(p)) for (id,p) in zip(("first","second"),(0.8,0.2))]
+    feedback=Dict("event"=>"new","scope"=>"scope","stratum"=>"stratum","prediction"=>"original-dispatch",
+        "qualification"=>"frozen_forecast_on_confirmed_intervention","members"=>likelihoods,"mass_status"=>"supported")
+    memory.evaluations["new"]=feedback
+    gain=T.circuit_weight_learning(memory,ticket,feedback)
+    @test exp.(getproperty.(gain.before,:log_weight))≈[0.75,0.25]
+    @test exp.(getproperty.(gain.after,:log_weight))≈[12/13,1/13]
+    @test exp.(gain.current_prediction)≈[49/65,16/65]
+    @test gain.weight_events==["new"] && gain.before_version!=gain.after_version
+    next=T.circuit_design_members(m->forecasts[m.id],memory,"scope","stratum",models,[1])
+    @test next.version==gain.after_version
+    likelihoods[2]["log_probability"]=likelihoods[1]["log_probability"]
+    @test isnothing(T.circuit_weight_learning(memory,ticket,feedback))
+
+    mktempdir() do path
+        store=T.RunStore(path)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        fit=(;roots=(),check="original",control=["adopted"],required_endpoints=String[],
+            circuit_gain=gain,learning_primary=true)
+        work=(;fit,fit.required_endpoints,source=(;learned=false),ticket=(;decision_sha256="original"),frozen=false)
+        proof=T.adjudicate_intervention!(store,state,Dict("event_id"=>"new"),work)
+        @test proof.verdict=="L" && proof.control==["adopted"] && proof.circuit_gain==gain
+    end
+end
+
 @testset "History learning has a current confirmed response consumer" begin
     T=V15Progress
     event=Dict("event_id"=>"right")

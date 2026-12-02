@@ -2314,7 +2314,7 @@ def checked_program_condition(public,event,decision,check,proof,opening):
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
-                          *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None):
+                          *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -2398,6 +2398,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         reported_binding=(check.get("public_relation_feedback") or {}).get("frontier_binding_gain")
         if reported_binding!=binding_gain or proof.get("binding_gain")!=binding_gain:
             raise ValueError("New action binding did not reach the original frontier query")
+    learning_primary=session["cognitive_closure_version"]>=13
+    if learning_primary and (proof.get("circuit_gain")!=circuit_gain or frozen and circuit_gain is not None):
+        raise ValueError("Circuit learning certificate differs from independently verified ordinary design use")
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -2411,8 +2414,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    learning=learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain or program_condition
-    verdict="R" if control else "L" if learning else "F"
+    learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
+              or program_condition or circuit_gain)
+    verdict="L" if learning and learning_primary else "R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
@@ -2433,6 +2437,10 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["frontier_binding_learning"]=binding_gain is not None
     if program_condition is not None:
         result["program_condition"]=program_condition
+    if circuit_gain is not None:
+        result["circuit_weight_learning"]=True
+    if learning_primary:
+        result["confirmed_control"]=control
     return result
 
 
@@ -2617,7 +2625,9 @@ def audit_game(public, game):
     def receipt(ref):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
-    circuit_answer=circuit_question_verifier(public,receipt)
+    circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
+    circuits=circuit_question_verifier(public,receipt,include_weight_learning=circuit_learning)
+    circuit_answer,check_circuit_gain=circuits if circuit_learning else (circuits,None)
     for path in paths:
         raw = path.read_bytes()
         event = json.loads(raw)
@@ -2787,7 +2797,8 @@ def audit_game(public, game):
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                     decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
-                    endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain))
+                    endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
+                    circuit_gain=None if check_circuit_gain is None else check_circuit_gain(decision,check,event)))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

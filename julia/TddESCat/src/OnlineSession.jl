@@ -1940,6 +1940,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     circuit_feedback = relation_tasks && haskey(decision_record,"circuit_prediction") ?
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
             event,declarations=get(item,:forecasts,()),checks=query_checks,worker=get(backends,"circuit_python",nothing)) : nothing
+    circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),circuit_feedback)
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
     model_comparison=compare_frozen_response_models(get(decision_record,"circuit_prediction",nothing),
@@ -2288,6 +2289,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
+    isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
