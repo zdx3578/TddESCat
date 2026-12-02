@@ -2582,8 +2582,17 @@ function history_test_candidates(memory,prefix,scopes;agenda=nothing,context=not
     live=foldl((h,s)->response_digest([h,s.input,s.output]),prefix.steps;
         init=response_digest(["controlled-history-prefix",prefix.origin]))
     seen=Set{Tuple{String,String,String,String}}()
-    completed=Set((r.record["model_ref"],r.record["column"]) for r in values(fit.protocols)
-        if r.record["status"]=="completed" && haskey(r.record,"controlled_requirement"))
+    completed=Set{Tuple{String,Int}}()
+    seen_probes=Set{Tuple{String,String}}()
+    for stored in values(fit.protocols)
+        r=stored.record
+        r["status"]=="completed" || continue
+        if haskey(r,"controlled_requirement")
+            push!(completed,(r["model_ref"],r["column"]))
+        elseif haskey(r,"probe") && r["origin"]==prefix.origin && r["context"]==context
+            push!(seen_probes,(response_digest(r["scopes"]),response_digest(r["steps"])))
+        end
+    end
     for ref in sort!(collect(keys(sources)))
         fitting=sources[ref]
         if ref==memory.spectral_ref
@@ -2600,9 +2609,13 @@ function history_test_candidates(memory,prefix,scopes;agenda=nothing,context=not
         isnothing(recorded) && continue
         if ref==memory.spectral_ref && !isempty(windows) &&
                 recorded_history_prefix(agenda,context;scopes=recorded).steps==prefix.steps
+            encoding=response_digest(recorded)
             for test in get(fitting,:probes,())
                 window=get(windows,test.source,nothing)
                 !isnothing(window) && window.second==last(test.events) && live!=test.prefix || continue
+                identity=(encoding,response_digest(test.steps))
+                identity in seen_probes && continue
+                push!(seen_probes,identity)
                 probe=(;source_prefix=test.prefix,source_before=window.before,target_prefix=live,
                     context,events=test.events)
                 push!(tests,(;model_ref=ref,test.column,prefix=live,scopes=recorded,test.steps,test.source,probe))

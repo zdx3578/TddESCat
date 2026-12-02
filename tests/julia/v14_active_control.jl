@@ -129,6 +129,52 @@ end
     @test only(get_test(changed))==selected
 end
 
+@testset "A completed measured probe is shared by compatible history publications" begin
+    agenda=T.RelationAgenda()
+    frame=fill(0x00,3,4)
+    frame[2,2]=0x05
+    function receipt(ref,parent,id)
+        event=Dict("event_id"=>ref,"before_ref"=>parent)
+        observation=T.PublicObservation("history-probe","session",[frame],"NOT_FINISHED",0,2,
+            Dict("id"=>id),[1,2,3],false)
+        return (;event,observation)
+    end
+    rows=[receipt("root",nothing,0),receipt("one","root",1),receipt("two","one",2),receipt("three","two",3)]
+    groups=T.public_components(frame)
+    for (before,after) in zip(rows,rows[2:end])
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing;
+            groups,after_groups=groups)
+    end
+    context=T.relation_context(last(rows).observation)
+    live=T.recorded_history_prefix(agenda,context)
+    scopes=Dict{String,NamedTuple}()
+    root=T.response_digest(["controlled-history-prefix",context])
+    shifted=T.response_digest([root,first(live.steps).input,first(live.steps).output])
+    function probe(column,at,prefix)
+        steps=[[s.input,s.output] for s in live.steps[at:at+1]]
+        events=[s.event for s in live.steps[at:at+1]]
+        return (;column,source=first(events),events,prefix,steps)
+    end
+    first_probe,other_probe=probe(0,1,root),probe(1,2,shifted)
+    memory=T.ResponseLearning()
+    memory.level=0
+    memory.spectral_ref="new-publication"
+    memory.history.test_sources[memory.spectral_ref]=(;origin=context,root,cases=(),required=(),
+        probes=[first_probe,other_probe],occupied=Set(s.event for s in live.steps),
+        output=Dict("output_scopes"=>scopes))
+    offered()=T.history_test_candidates(memory,live,scopes;agenda,context)
+    @test [p.steps for p in offered()]==[first_probe.steps,other_probe.steps]
+    measured=Dict("status"=>"completed","origin"=>context,"context"=>context,"scopes"=>scopes,
+        "steps"=>first_probe.steps,"probe"=>true,"model_ref"=>"original-publication","column"=>0)
+    memory.history.protocols["original-protocol"]=(;record=measured)
+    @test only(offered()).steps==other_probe.steps
+    measured["status"]="deviated"
+    @test [p.steps for p in offered()]==[first_probe.steps,other_probe.steps]
+    measured["status"]="completed"
+    measured["scopes"]=Dict(context=>(width=2,receipts=true))
+    @test [p.steps for p in offered()]==[first_probe.steps,other_probe.steps]
+end
+
 @testset "Circuit credit uses the other ready sources on the same round" begin
     act(i) = Dict("id"=>i)
     base = (;action=act(1),reason="coverage")
