@@ -216,8 +216,11 @@ function effect_predicate_pool(rule,rows,chosen,support,limits)
     complete = true
     for slot in slots
         bindings = [trial.roles[slot].binding for trial in chosen]
-        delta = rule.effects[slot].family == :translation ? Tuple(rule.effects[slot].values) : (0,0)
-        generated = predicate_pool(rows,rule.effects[slot].template,delta;bindings,relative_support=support,
+        effect=rule.effects[slot]
+        delta = effect.family == :translation ? Tuple(effect.values) : (0,0)
+        observed_deltas=effect.family==:translation && !isnothing(effect.output_relation) ?
+            [trial.roles[slot].delta for trial in chosen] : nothing
+        generated = predicate_pool(rows,effect.template,delta;bindings,relative_support=support,observed_deltas,
             context_radii=get(limits,:context_radii,(1,2,4)),allow_full_frame=get(limits,:allow_full_frame,true),
             history_lengths=get(limits,:history_lengths,(1,)))
         complete &= generated.complete

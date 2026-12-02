@@ -10,6 +10,7 @@ struct RequiredCognitionTimeout <: Exception
     elapsed_seconds::Float64
     limit_seconds::Float64
     completed_slices::Int
+    timing_scope::String
 end
 
 function Base.showerror(io::IO,error::RequiredCognitionTimeout)
@@ -17,18 +18,18 @@ function Base.showerror(io::IO,error::RequiredCognitionTimeout)
         " seconds measured, ",error.limit_seconds," seconds allowed)")
 end
 
-endpoint_timeout_failure(ex::RequiredCognitionTimeout) =
-    (;owner="event_fit",timing_scope="required_endpoint_optimization",ex.elapsed_seconds,
+required_timeout_failure(ex::RequiredCognitionTimeout) =
+    (;owner="event_fit",ex.timing_scope,ex.elapsed_seconds,
         ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
 
-function required_endpoint_optimizer(event,limit)
+function required_endpoint_optimizer(event,limit;timing_scope="required_endpoint_optimization")
     isnothing(limit) && return run->run()
     elapsed_ns=UInt64(0)
     completed_slices=0
     function optimize(run)
         elapsed_seconds=elapsed_ns/1e9
         elapsed_seconds>=limit &&
-            throw(RequiredCognitionTimeout(event,elapsed_seconds,Float64(limit),completed_slices))
+            throw(RequiredCognitionTimeout(event,elapsed_seconds,Float64(limit),completed_slices,timing_scope))
         started=time_ns()
         result=run()
         elapsed_ns+=time_ns()-started
@@ -60,6 +61,8 @@ end
 
 function independent_of_endpoint_fit(work,action)
     work.stage==:event_fit && intervention_work_status(work)=="T" || return false
+    get(work.failure,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" || return false
+    length(get(get(work,:fit,(;)),:required_open,()))==length(get(work,:completed_open_repairs,())) || return false
     scopes=get(work,:required_endpoints,())
     isempty(scopes) && return true
     isolated=get(work,:endpoint_fit_memory,nothing)
@@ -119,8 +122,8 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limi
         event=read_json(store_path(store,"events",ref * ".json"))
         event["before_ref"]==work.before && event["response_blob"]==work.response ||
             error("Delayed fitting moved to a different public receipt")
-        function remember(repairs,fallback_endpoint)
-            work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
+        function remember(change)
+            work=merge(work,change)
             closure.unfinished[ref]=work
         end
         advance()=commit(entry,state,ref==entry.event["event_id"] ? work : nothing)
@@ -135,7 +138,7 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limi
         catch ex
             ex isa InterruptException && rethrow()
             timed=ex isa RequiredCognitionTimeout
-            failure = timed ? endpoint_timeout_failure(ex) : (;owner="event_fit",error=sprint(showerror,ex))
+            failure = timed ? required_timeout_failure(ex) : (;owner="event_fit",error=sprint(showerror,ex))
             work=merge(work,(;failure))
             closure.unfinished[ref]=work
             advance()
@@ -276,6 +279,30 @@ function required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts
     return sort!(collect(result))
 end
 
+function required_open_effect_repairs(forecasts,checks,proofs,choice,contracts,event)
+    active=Set(response_field(p,:query_ref) for p in proofs)
+    for contract in contracts
+        if response_field(contract,:question)==response_field(choice,:question) &&
+                response_field(contract,:reason)=="test_constructed_effect_output"
+            union!(active,response_field(contract,:queries))
+        end
+    end
+    refuted=Set(q.query_ref for q in checks if q.query_ref in active && q.event==event &&
+        q.status==:refuted && q.applicability==:applicable && q.observable && q.raw_effect===false)
+    duties=NamedTuple[]
+    for group in forecasts
+        rule=group.choice.model
+        claims=filter(q->q.query_ref in refuted && !isnothing(rule.effects[q.port].output_relation),group.claims)
+        for parent in unique(getproperty.(claims,:definition_version))
+            members=filter(q->q.definition_version==parent,claims)
+            all(q->get(q,:open_owner,rule.id)==rule.id,members) || error("A frozen open query changed its condition owner")
+            queries=sort!([(;q.query_ref,q.definition,q.qualification) for q in members];by=x->x.query_ref)
+            push!(duties,(;rule,parent,queries,group.choice.fragments))
+        end
+    end
+    return sort!(duties;by=d->d.parent)
+end
+
 function endpoint_scope_learning(transitions,endpoints,event)
     gains = NamedTuple[]
     for row in endpoints
@@ -375,7 +402,8 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 
-function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),remember=(_, _)->nothing)
+function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),
+        optimize_open=run->run(),remember=_->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -388,6 +416,18 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     length(repairs)<=length(endpoints) && getproperty.(repairs,:scope)==endpoints[1:length(repairs)] ||
         error("Completed repairs do not match the original endpoint order")
     remaining=endpoints[length(repairs)+1:end]
+    required_open=get(fit,:required_open,())
+    open_repairs=NamedTuple[get(work,:completed_open_repairs,())...]
+    length(open_repairs)<=length(required_open) &&
+        getproperty.(open_repairs,:parent)==[r.parent for r in required_open[1:length(open_repairs)]] ||
+        error("Completed open-output repairs do not match their original order")
+    for duty in required_open[length(open_repairs)+1:end]
+        advance()
+        result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
+        push!(open_repairs,result)
+        remember((completed_open_repairs=copy(open_repairs),))
+        advance()
+    end
     fallback=get(work,:fallback_endpoint,nothing)
     (isnothing(fallback) || !isempty(remaining) && fallback==first(remaining)) ||
         error("Condition search moved to a different required endpoint")
@@ -395,12 +435,12 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     memory=get(work,:endpoint_fit_memory,live)
     for key in remaining
         function start_explicit_search()
-            remember(repairs,key)
+            remember((completed_repairs=copy(repairs),fallback_endpoint=key))
             advance()
         end
         repair=fit_revised_endpoint!(memory,key,ref,advance;optimize,explicit_search=key==fallback,start_explicit_search)
         push!(repairs,repair)
-        remember(repairs,nothing)
+        remember((completed_repairs=copy(repairs),fallback_endpoint=nothing))
     end
     if memory!==live
         for (key,repair) in zip(endpoints,repairs)
@@ -427,6 +467,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
+    isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

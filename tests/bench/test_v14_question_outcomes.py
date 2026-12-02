@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import (
-    checked_query_contracts, checked_question_outcomes, checked_revised_endpoint_fits,
-    required_endpoint_revisions, semantic_digest,
+    checked_open_effect_fits, checked_query_contracts, checked_question_outcomes, checked_revised_endpoint_fits,
+    open_work_roots, required_endpoint_revisions, required_open_refutations, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -171,3 +171,41 @@ class QuestionEvidenceTest(unittest.TestCase):
             settled[0]["queries"].clear()
             with self.assertRaisesRegex(ValueError,"did not reach its condition owner"):
                 required_endpoint_revisions(decision,check,False,public=public,event=event)
+
+    def test_open_output_counterexample_requires_a_complete_guard_certificate(self):
+        event=dict(self.event,command_ref="c000000003",sequence=3)
+        prior=dict(self.prior,frame=[[[0,1,0,4,4]]])
+        after=dict(prior,frame=[[[0,2,0,4,4]]])
+        expression=dict(kind="unique_before_role_color",selectors=[semantic_digest([[0,0],[1,0]])])
+        q=dict(query_ref="output",definition_version="original",definition="relation",qualification="bound",
+               window="final",guard="proven",holds=True,value=4,channel="pigment-1-0",operand=[[1,0,1]],
+               expression=expression,open_owner="color-rule")
+        decision=dict(effect_declarations=[q],adopted_proofs=[dict(query_ref=q["query_ref"])],question_contracts=[])
+        result=dict(query_ref=q["query_ref"],observable=True,raw_value=2,status="refuted",event=event["event_id"])
+        check=dict(effect_query_checks=[result])
+        with TemporaryDirectory() as folder:
+            public=Path(folder)
+            for name in ("events","blobs"):
+                (public/name).mkdir()
+            def blob(packet):
+                raw=json.dumps(packet).encode()
+                fingerprint=hashlib.sha256(raw).hexdigest()
+                (public/"blobs"/fingerprint).write_bytes(raw)
+                return fingerprint
+            before=dict(event_id=event["before_ref"],response_blob=blob(prior))
+            (public/"events/previous.json").write_text(json.dumps(before))
+            event["response_blob"]=blob(after)
+            required=required_open_refutations(public,event,decision,check)
+            opening=dict(required_open=open_work_roots(required))
+            self.assertEqual(opening["required_open"],[dict(parent="original",queries=["output"])])
+            hidden=deepcopy(check)
+            hidden["effect_query_checks"][0].update(observable=False,raw_value=None,status="unknown")
+            with self.assertRaisesRegex(ValueError,"observable open-output counterexample was omitted"):
+                required_open_refutations(public,event,decision,hidden)
+            with self.assertRaisesRegex(ValueError,"omitted a required open-output"):
+                checked_open_effect_fits(public,event,decision,check,dict(frozen=False),opening)
+            proof=dict(frozen=False,open_repairs=[dict(parent="original",rule="color-rule",event=event["event_id"],
+                status="awaiting_joint_binding",queries=[{k:q[k] for k in ("query_ref","definition","qualification")}],
+                missing=[1],branches=[])])
+            with self.assertRaisesRegex(ValueError,"unwitnessed missing"):
+                checked_open_effect_fits(public,event,decision,check,proof,opening)

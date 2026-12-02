@@ -186,13 +186,10 @@ def independently_read_port(q, row, before, after):
     return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
 
 
-def check_open_effect_value(query,before,cache):
-    expression=query.get("expression")
-    if not isinstance(expression,dict) or expression.get("kind") not in (
-            "unique_before_role_color","unique_before_role_displacement"):
-        return
+def read_open_effect_value(expression,operand,before,cache):
     from tests.bench.v14_numeric_process import components
-    old={tuple(c) for c in query["operand"]}
+
+    old={tuple(c) for c in operand}
     if not old or not has_public_component(before,old):
         raise ValueError("Open output did not bind its visible input role")
     if "groups" not in cache:
@@ -208,6 +205,7 @@ def check_open_effect_value(query,before,cache):
         shape=semantic_digest(sorted((p-x,q-y) for p,q in cells))
         value=color if expression["kind"]=="unique_before_role_color" else [x-x0,y-y0]
         selectors.setdefault(shape,[]).append((x-x0,y-y0,value))
+    values=[]
     for selector in expression["selectors"]:
         fields=selector.split("/")
         candidates=selectors.get(fields[-1],[])
@@ -217,10 +215,22 @@ def check_open_effect_value(query,before,cache):
         if len(fields)>1 and candidates:
             shortest=min(abs(x)+abs(y) for x,y,_ in candidates)
             candidates=[(x,y,value) for x,y,value in candidates if abs(x)+abs(y)==shortest]
-        if len(candidates)!=1 or candidates[0][2]!=query["value"]:
+        if len(candidates)!=1:
             raise ValueError("Open output does not follow from the frozen before-frame relation")
-    if not expression["selectors"]:
+        values.append(candidates[0][2])
+    if not values:
         raise ValueError("Open output has no executable input role")
+    if any(v!=values[0] for v in values):
+        raise ValueError("Original open-output roles disagree")
+    return values[0]
+
+
+def check_open_effect_value(query,before,cache):
+    expression=query.get("expression")
+    if isinstance(expression,dict) and expression.get("kind") in (
+            "unique_before_role_color","unique_before_role_displacement"):
+        if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
+            raise ValueError("Open output does not follow from the frozen before-frame relation")
 
 
 def check_joint_open_reads(queries):
@@ -324,6 +334,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 ("qualification" in q and (pre.get("qualification")!=q["qualification"] or row.get("qualification")!=q["qualification"])) or
                 any(pre.get(k) != q[k] for k in ("value","holds","channel","definition_version","before_ref","phase","window"))):
             raise ValueError("Query changed between forecast and receipt")
+        if q.get("open_owner") is not None and (
+                pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
+            raise ValueError("Open output changed its original condition owner or expression")
         check_open_effect_value(q,prior["frame"][-1],open_reads)
         positive_guard = q["guard"] == "proven"
         negative_total = (question_effects is not None and q["guard"] == "disproven" and
@@ -1683,10 +1696,15 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                     check=json.loads((public/"checks"/name).read_bytes())
                     bound=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
                     requested=required_endpoint_revisions(decision,check,session["frozen"],public=public,event=cut)
-                    if (deadline.get("timing_scope")!="required_endpoint_optimization" or
-                            type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1 or
-                            deadline["limit_seconds"]!=bound or not requested or sorted(requested)!=work["required_endpoints"]):
-                        raise ValueError("Timeout did not measure the original required endpoint optimizer")
+                    scoped=(deadline.get("timing_scope")=="required_endpoint_optimization"
+                            and bool(requested) and sorted(requested)==work["required_endpoints"])
+                    if session["cognitive_closure_version"]>=11 and deadline.get("timing_scope")=="required_open_effect_optimization":
+                        original=open_work_roots(required_open_refutations(public,cut,decision,check))
+                        complete=work.get("completed_open",[])
+                        scoped=original==work.get("required_open") and complete==[d["parent"] for d in original[:len(complete)]] and len(complete)<len(original)
+                    if (not scoped or type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1
+                            or deadline["limit_seconds"]!=bound):
+                        raise ValueError("Timeout did not measure the original required cognitive optimizer")
         elif continued and source is not None:
             work = source["continuation"]
             dispatch = blob(work["dispatch"])
@@ -1780,6 +1798,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         if (work["status"]!="T" or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
                 or expiration["reason"]!="required_cognition_deadline"
                 or expiration["limit_seconds"]!=deadline
+                or [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[])
                 or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
             raise ValueError("Independent action did not isolate a measured timeout scope")
         event=json.loads((public/"events"/(ref+".json")).read_bytes())
@@ -1953,6 +1972,108 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 raise ValueError("Endpoint closure omitted a currently executable minimal condition")
 
 
+def required_open_refutations(public, event, decision, check):
+    chosen=(decision.get("task_arbitration") or {}).get("choice",{})
+    active={p["query_ref"] for p in decision.get("adopted_proofs",())}
+    active.update(q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
+                  and c["reason"]=="test_constructed_effect_output" for q in c["queries"])
+    candidates = [q for q in decision.get("effect_declarations",()) if q["query_ref"] in active and
+                  isinstance(q.get("expression"),dict) and q["expression"].get("kind") in
+                  ("unique_before_role_color","unique_before_role_displacement") and q["holds"] is True and
+                  q["window"]=="final" and q["guard"]=="proven"]
+    if not candidates:
+        return {}
+    before=json.loads((public/"events"/(event["before_ref"]+".json")).read_bytes())
+    prior,actual=public_response(public,before),public_response(public,event)
+    if not transition_condition_continuous(event,prior,actual):
+        return {}
+    rows={r["query_ref"]:r for r in check["effect_query_checks"]}
+    required=defaultdict(list)
+    cache={}
+    before_frame,after_frame=prior["frame"][-1],actual["frame"][-1]
+    for q in candidates:
+        row=rows.get(q["query_ref"])
+        if row is None:
+            raise ValueError("A used open output has no corresponding receipt query")
+        check_open_effect_value(q,before_frame,cache)
+        # A recoloring that changes only this bound component has a raw answer
+        # even if the settlement omits the measured value.
+        if q["expression"]["kind"]=="unique_before_role_color":
+            support={(x,y) for x,y,_ in q["operand"]}
+            x,y=min(support)
+            if len(before_frame)==len(after_frame) and all(
+                    len(a)==len(b) for a,b in zip(before_frame,after_frame)):
+                color=after_frame[y][x]
+                recolored={(u,v,color) for u,v in support}
+                if color!=q["value"] and color!=before_frame[y][x] and has_public_component(after_frame,recolored):
+                    changed={(u,v) for v,(a,b) in enumerate(zip(before_frame,after_frame))
+                             for u,(i,j) in enumerate(zip(a,b)) if i!=j}
+                    if changed==support and row.get("raw_value")!=color:
+                        raise ValueError("A directly observable open-output counterexample was omitted")
+        if row.get("raw_value") is None or row["raw_value"]==q["value"]:
+            continue
+        if independently_read_port(q,row,before_frame,after_frame) is None:
+            if row["status"]=="refuted":
+                raise ValueError("Necessary open-output refutation has no aligned original observation")
+            continue
+        if not q.get("open_owner") or row["status"]!="refuted" or row["event"]!=event["event_id"]:
+            raise ValueError("Measured open-output counterexample lost its original condition scope")
+        required[q["definition_version"]].append(q)
+    return {p:sorted(queries,key=lambda q:q["query_ref"]) for p,queries in sorted(required.items())}
+
+
+def open_work_roots(required):
+    return [dict(parent=parent,queries=[q["query_ref"] for q in queries]) for parent,queries in required.items()]
+
+
+def checked_open_effect_fits(public, event, decision, check, proof, opening):
+    from tests.bench.v14_construction_process import valid_groups
+
+    required={} if proof["frozen"] else required_open_refutations(public,event,decision,check)
+    repairs=proof.get("open_repairs",[])
+    if (opening.get("required_open",[])!=open_work_roots(required) or
+            [r["parent"] for r in repairs]!=list(required)):
+        raise ValueError("Event verdict omitted a required open-output condition repair")
+    for repair in repairs:
+        queries=required[repair["parent"]]
+        roots=[{k:q[k] for k in ("query_ref","definition","qualification")} for q in queries]
+        if repair["event"]!=event["event_id"] or repair["queries"]!=roots or any(
+                q["open_owner"]!=repair["rule"] for q in queries):
+            raise ValueError("Open condition repaired a different originally used output")
+        if repair["status"]=="awaiting_joint_binding":
+            missing=sorted({q["port"] for q in decision["effect_declarations"]
+                if q["definition_version"]==repair["parent"] and q["operand"] is None})
+            if not missing or repair["missing"]!=missing or repair["branches"]:
+                raise ValueError("Open condition reported an unwitnessed missing public binding")
+            continue
+        branch_inputs=[]
+        scope=dict(kind="open_effect_condition",definition=repair["rule"],event=event["event_id"],
+                   queries=[q["query_ref"] for q in queries])
+        for branch in repair["branches"]:
+            folder=Path("learning/guard-proofs")/branch["scope"]
+            inputs=json.loads(read_public_file(public,folder/"input.json")[0])
+            result=json.loads(read_public_file(public,folder/(branch["proof"]+".json"))[0])
+            ids=inputs["events"]
+            negative=[ids[i-1] for i in inputs["negative"]]
+            if (inputs["query_scope"]!=scope or result["scope"]!=branch["scope"] or
+                    semantic_digest(result)!=branch["proof"] or result["complete"] is not True or
+                    result["pending"] or result["deferred"] or result["max_atoms"] is not None or
+                    len(set(ids))!=len(ids) or sorted(negative)!=repair["counterexamples"] or event["event_id"] not in negative or
+                    any(int(e.rsplit("-c",1)[-1])>event["sequence"] for e in ids)):
+                raise ValueError("Open-output proof left executable guard work or changed its source corpus")
+            solutions=valid_groups(inputs["false_literals"],len(inputs["literals"]))
+            if set(map(frozenset,result["solutions"]))!=solutions:
+                raise ValueError("Open-output repair omitted a finite guard alternative")
+            branch_inputs.append((inputs["positive"],solutions,ids))
+        if not branch_inputs:
+            raise ValueError("Open-output repair has no completed condition scope")
+        positive, solutions, corpus=branch_inputs[0]
+        remaining=[] if solutions or len(positive)<=1 else [[i] for i in positive]
+        if ([r[0] for r in branch_inputs[1:]]!=remaining or any(r[2]!=corpus for r in branch_inputs) or
+                repair["status"]!=("finite_scope_evaluated" if positive else "awaiting_supporting_response")):
+            raise ValueError("Open-output repair omitted a supporting scope or misreported its missing evidence")
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None):
     ref=event["event_id"]
@@ -2009,6 +2130,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if session["cognitive_closure_version"] >= 3:
         checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
         repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
+    if session["cognitive_closure_version"] >= 11:
+        checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
     history_learned=False
     if session["cognitive_closure_version"] >= 5:
         expected_history = None if not history_input or frozen else {

@@ -174,10 +174,16 @@ function role_contrasts(rule,trial)
         candidates = [s for s in shapes if length(s) == length(prototype) && position_offsets(s) == prototype]
         # Labels describe individual aligned roles within an actually ambiguous scene.
         length(candidates) >= 2 || return NamedTuple[]
-        delta = Tuple(model.values)
         after = nothing
         rows = NamedTuple[]
         for shape in candidates
+            delta=if isnothing(model.output_relation)
+                Tuple(model.values)
+            else
+                value=open_effect_value(model.output_relation,shape,groups)
+                isnothing(value) && continue
+                value.value
+            end
             part = (;family=:translation,basis=shape,value=anchor(shape),expected=delta)
             destination_colors(sample.before,[part]) == rule.entry_colors || continue
             changes = [f for f in effects.effects if f.family == :translation && f.before == shape]
@@ -220,7 +226,7 @@ function fit_role_boundary(rule,trials)
     return (;predicate=RoleBoundary(sort!(atoms),colors,reads),support=unique(r.event for r in positives))
 end
 
-function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,
+function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=nothing,certificate=nothing,
                              association_scope=isnothing(knowledge) ? nothing : knowledge.trial_scope)
     rule = refine_measurement_scope(rule,trials;work=something(get(limits,:guard_work,nothing),1),
         language=isnothing(knowledge) ? nothing : knowledge.role_language)
@@ -235,6 +241,7 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     ids = [row.event_id for row in rows]
     support = findall(item -> item.verdict == proven, chosen)
     broken = findall(item -> item.verdict == disproven, chosen)
+    isnothing(certificate) || (certificate.support_count[]=length(support))
     unknowns = ids[findall(item -> item.verdict == unknown_truth, chosen)]
     scopes = Set{Tuple}()
     for i in support
@@ -270,11 +277,21 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     components = [color_components(row.before) for row in rows]
     test = cached_predicate_values((atom,i)->effect_condition_value(atom,chosen[i].roles,default,rows[i].before,rows[i].previous_actions,
         components[i],rows[i].previous_transients,rows[i].before_id))
-    grounded_roles() = [(;before=row.before_id,default,roles=[
-        (;family=String(m.family),m.values,role.delta,support=isnothing(role.binding) ? nothing : role.binding.support)
-        for (m,role) in zip(rule.effects,out.roles)]) for (row,out) in zip(rows,chosen)]
-    found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope=rule.id,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
-        max_atoms=nothing,local_scopes=true,keep_frontier=false)
+    function grounded_roles()
+        function role_record(m,role)
+            grounding=(;family=String(m.family),m.values,role.delta,
+                support=isnothing(role.binding) ? nothing : role.binding.support)
+            isnothing(certificate) || isnothing(m.output_relation) ||
+                return merge(grounding,(open_output=m.output_relation.structure,))
+            return grounding
+        end
+        return [(;before=row.before_id,default,roles=role_record.(rule.effects,out.roles))
+            for (row,out) in zip(rows,chosen)]
+    end
+    query_scope=isnothing(certificate) ? rule.id : (;kind="open_effect_condition",definition=rule.id,
+        certificate.event,certificate.queries)
+    found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
+        max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate)
     found.feasible && append!(alternatives,guard_alternatives(found.atoms))
     if isempty(broken) && !isempty(support)
         # The unconditional explanation and each evidenced sufficient literal
@@ -312,6 +329,44 @@ function update_joint_condition(current, rule, trial, trials, limits;knowledge=n
         end
     end
     return fit_joint_condition(rule,trials,limits;knowledge,frontier=isnothing(current) ? nothing : current.condition.frontier)
+end
+
+function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance,optimize)
+    for q in duty.queries
+        refuted=get(knowledge.query_feedback,(q.definition,q.qualification),nothing)
+        !isnothing(refuted) && refuted.status==:refuted && refuted.event==event ||
+            error("A necessary open-output counterexample lost its original withdrawal")
+    end
+    index=findfirst(m->m.rule.id==duty.rule.id,knowledge.active)
+    table=isnothing(index) ? knowledge.observed_conditions : knowledge.active
+    key=isnothing(index) ? findfirst(m->m.rule.id==duty.rule.id,table) : index
+    isnothing(key) && error("The refuted open effect has no condition owner")
+    source=findfirst(t->t.sample.event_id==event,knowledge.trials)
+    isnothing(source) && error("The open effect has no original confirmed intervention in its condition corpus")
+    current=table[key]
+    if any(isnothing,duty.fragments)
+        missing=findall(isnothing,duty.fragments)
+        return (;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status="awaiting_joint_binding",
+            missing,branches=NamedTuple[])
+    end
+    knowledge.trials[source].assessments[duty.rule]=JointTrialAssessment(disproven,effect_role.(duty.fragments),
+        measured_scope(duty.fragments))
+    branches=NamedTuple[]
+    certificate=(;store,branches,support_count=Ref(0),event,queries=getproperty.(duty.queries,:query_ref))
+    while true
+        empty!(branches)
+        current=optimize(()->fit_joint_condition(duty.rule,knowledge.trials,limits;
+            frontier=current.condition.frontier,knowledge,certificate))
+        event in current.counterexamples || error("An open-output condition did not retain the original counterexample")
+        table[key]=current
+        current.condition.complete && break
+        current.condition.visited>0 && !isnothing(current.condition.frontier) ||
+            error("Necessary open-output fitting did not advance its original condition domain")
+        advance()
+    end
+    status=iszero(certificate.support_count[]) ? "awaiting_supporting_response" : "finite_scope_evaluated"
+    return (;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status,branches,
+        counterexamples=sort!(copy(current.counterexamples)),replacement=active_id(current),meaning=mechanism_meaning(current))
 end
 
 function active_id(model::ActiveMechanism)
@@ -425,7 +480,7 @@ function frozen_knowledge_digest(knowledge)
         programs,policies,depths,projections,observed]))
 end
 
-function archive_trial!(knowledge, trial, limits)
+function archive_trial!(knowledge, trial, limits;deferred_open_rules=())
     any(t -> t.sample.event_id == trial.sample.event_id, knowledge.trials) && error("Repeated public feedback")
     push!(knowledge.trials,trial)
     updated = ActiveMechanism[]
@@ -445,7 +500,10 @@ function archive_trial!(knowledge, trial, limits)
     end
     for rule in knowledge.rules
         current = get(old,rule.id,nothing)
-        if !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
+        if !isnothing(current) && rule.id in deferred_open_rules
+            push!(updated,current)
+            continue
+        elseif !isnothing(current) && !isnothing(current.condition.frontier) && rule.action_id != trial.action["id"]
             current = fit_joint_condition(rule,knowledge.trials,limits;knowledge,frontier=current.condition.frontier)
         elseif isnothing(current) || rule.action_id == trial.action["id"]
             current = update_joint_condition(current,rule,trial,knowledge.trials,limits;knowledge)
@@ -557,6 +615,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard,holds,
                 value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
                 expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
+            isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
             if revoked
                 push!(retired,(;query,cause=previous.event))
             else
@@ -612,6 +671,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         operand=operands[slot]
         return (;slot,channel,slice,witness,scoped,operand,alternatives,
+            open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel]),
             reads=isnothing(part) ? String[] : get(part,:reads,String[]),
             slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
@@ -644,9 +704,10 @@ function freeze_effect_values!(values,forecasts)
             values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part)
         end
         for q in group.claims
-            values["claim-"*q.query_ref]=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
+            record=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
                 q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
                 q.numeric_scope,q.expression,q.definition_reads,relation_reads=get(q,:relation_reads,()))
+            values["claim-"*q.query_ref]=hasproperty(q,:open_owner) ? merge(record,(;q.open_owner)) : record
         end
     end
     return values
@@ -1815,6 +1876,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
     end
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;learn=!frozen,boundary)
+    required_open=frozen ? NamedTuple[] : required_open_effect_repairs(item.forecasts,query_checks,
+        decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
     assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
         measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
             effects,groups=after_groups,boundary)
@@ -2104,7 +2167,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         activate_trial_domain!(knowledge,resulting.observation,limits)
         previous
     else
-        archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits)
+        archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits;
+            deferred_open_rules=Set(r.rule.id for r in required_open))
     end
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
@@ -2220,7 +2284,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
-        (;results...,check=check_digest)
+        (;results...,check=check_digest,required_open,open_limits=limits)
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
@@ -2259,18 +2323,20 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     end
     advance()=save_intervention_work!(resulting,state,work,commit)
     optimize=required_endpoint_optimizer(work.event,limit)
-    function remember(repairs,fallback_endpoint)
-        work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
+    function remember(change)
+        work=merge(work,change)
         state.intervention_closure.unfinished[work.event]=work
     end
     try
-        complete_intervention_stage!(store,before,resulting,state,work,commit;advance,optimize,remember)
+        optimize_open=required_endpoint_optimizer(work.event,limit;timing_scope="required_open_effect_optimization")
+        complete_intervention_stage!(store,before,resulting,state,work,commit;advance,optimize,optimize_open,remember)
     catch ex
         if ex isa RequiredCognitionTimeout
-            failure=endpoint_timeout_failure(ex)
+            failure=required_timeout_failure(ex)
             work=merge(work,(;failure))
             obs=resulting.observation
-            isolated=defer && obs.state=="NOT_FINISHED" && any(!=(event["action"]["id"]),obs.available_actions)
+            isolated=defer && ex.timing_scope=="required_endpoint_optimization" &&
+                obs.state=="NOT_FINISHED" && any(!=(event["action"]["id"]),obs.available_actions)
             if isolated && !hasproperty(work,:endpoint_fit_memory)
                 memory=isolated_endpoint_fits(state.relations.transitions,work.required_endpoints)
                 work=merge(work,(endpoint_fit_memory=memory,))
@@ -2285,13 +2351,13 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
 end
 
 function complete_intervention_stage!(store,before,resulting,state,work,commit;
-        advance=()->nothing,optimize=run->run(),remember=(_, _)->nothing)
+        advance=()->nothing,optimize=run->run(),optimize_open=run->run(),remember=_->nothing)
     try
         if work.stage==:source_semantics
             publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
             return record_minimum_pattern!(store,state,resulting.event,work)
         else
-            adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,remember)
+            adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,optimize_open,remember)
         end
     catch ex
         ex isa Union{InterruptException,RequiredCognitionTimeout} && rethrow()

@@ -250,7 +250,7 @@ def check_factored_guard_subsets(frontier, falsifiers):
 
 
 def guard_evidence(public,events,*,source=None):
-    from scripts.v14_public_validation import (transition_condition_effect, transition_condition_history,
+    from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)
 
     source=source or public
@@ -345,6 +345,7 @@ def guard_evidence(public,events,*,source=None):
         atoms=inputs["atoms"]
         roles=inputs.get("operands") or [None]*len(ids)
         raw_outputs={}
+        open_reads={}
         query=inputs.get("query_scope")
         endpoint_condition=isinstance(query,dict) and query.get("kind")=="transition_support_domain"
         if endpoint_condition:
@@ -383,11 +384,22 @@ def guard_evidence(public,events,*,source=None):
                     old=set(map(tuple,support))
                     ox=min(x for x,y,c in old);oy=min(y for x,y,c in old)
                     offsets={(x-ox,y-oy) for x,y,c in old}
+                    open_value=None
+                    if "open_output" in port:
+                        try:
+                            open_value=read_open_effect_value(port["open_output"],support,before,
+                                open_reads.setdefault(role["before"],{}))
+                        except ValueError:
+                            values.append(None)
+                            continue
                     if port["family"]=="pigment":
                         candidates=[pigment for pigment,cells in parts if cells=={(x,y) for x,y,c in old}]
-                        values.append(candidates[0]==port["values"][-1] if len(candidates)==1 else None)
+                        predicted=port["values"][-1] if open_value is None else open_value
+                        values.append(candidates[0]==predicted if len(candidates)==1 else None)
                         continue
                     dx,dy=port["delta"]
+                    if open_value is not None and open_value!=[dx,dy]:
+                        raise ValueError("Guard displacement differs from the original open relation")
                     color={c for x,y,c in old}
                     moved={(x+dx,y+dy) for x,y,c in old}
                     if len(color)!=1 or not all((x,y) in owner for x,y in moved):

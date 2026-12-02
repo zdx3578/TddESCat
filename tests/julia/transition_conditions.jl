@@ -157,8 +157,8 @@ end
     work=(;fit,required_endpoints=keys_in_scope,source=(;learned=true),
         frozen=false,ticket=(;decision_sha256="original"))
     closure.unfinished["negative"]=work
-    function remember(repairs,fallback_endpoint)
-        work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
+    function remember(change)
+        work=merge(work,change)
         closure.unfinished["negative"]=work
     end
     mktempdir() do path

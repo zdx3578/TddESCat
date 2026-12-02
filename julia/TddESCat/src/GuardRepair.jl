@@ -109,7 +109,7 @@ function in_context(shape, binding, radius)
 end
 
 function predicate_pool(samples, template, delta; max_atoms=nothing, context_radii=(1, 2, 4),
-                        allow_full_frame=true, history_lengths=(1,),bindings=nothing,relative_support=())
+                        allow_full_frame=true, history_lengths=(1,),bindings=nothing,relative_support=(),observed_deltas=nothing)
     predicates = Dict{String,MotionPredicate}()
     relative_trials = BitSet(relative_support)
     relative_witnesses = Dict{Tuple{Pixel,UInt8,Vector{Pixel}},Pixel}()
@@ -122,7 +122,8 @@ function predicate_pool(samples, template, delta; max_atoms=nothing, context_rad
     end
     for (index,sample) in enumerate(samples)
         bound = isnothing(bindings) ? bind_motion(sample.before,template) : bindings[index]
-        colors = destination_entry(sample.before, bound, delta)
+        shift = isnothing(observed_deltas) ? delta : observed_deltas[index]
+        colors = destination_entry(sample.before, bound, shift)
         if !isnothing(colors) && length(colors) == 1
             add!(DestinationColor(only(colors))) ||
                 return (pool=collect(values(predicates)), complete=false)
@@ -338,11 +339,12 @@ function factored_guard_subsets(rows,literal_count;work)
     return (;factors,covers,represented=string(represented),visited)
 end
 
-function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings)
+function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings;certificate=nothing)
     ledger=COMPRESSION_RUN[]
-    isnothing(ledger) && return
-    isempty(positive) && return
-    scope=store_path(ledger.store,"learning","guard-proofs",f.digest)
+    isnothing(ledger) && isnothing(certificate) && return
+    isempty(positive) && isnothing(certificate) && return
+    store=isnothing(certificate) ? ledger.store : certificate.store
+    scope=store_path(store,"learning","guard-proofs",f.digest)
     source=joinpath(scope,"input.json")
     if !isfile(source)
         atoms=predicate_record.(pool)
@@ -355,10 +357,11 @@ function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,comp
     id=semantic_hash(result)
     path=joinpath(scope,id*".json")
     isfile(path) || atomic_json(path,result)
+    isnothing(certificate) || push!(certificate.branches,(scope=f.digest,proof=id))
 end
 
 function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier,
-        query_scope=nothing,groundings=nothing)
+        query_scope=nothing,groundings=nothing,certificate=nothing)
     positives, negatives = BitSet(support), BitSet(broken)
     allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
     literals = unique(predicate_key,sort(pool;by=predicate_key))
@@ -406,14 +409,14 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
         by=v->(length(v),Tuple(v)))
     complete = f.cursor>length(f.queue) && isempty(f.deferred)
-    publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings)
+    publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings;certificate)
     if isempty(minimal) && local_scopes && length(positives)>1 && complete
         partial = GuardSearch[]
         for i in positives
             remaining = isnothing(max_work) ? nothing : max(0,max_work-visited)
             child = get(f.local_frontiers,i,nothing)
             result = search_guard_branches(ids,[i],broken,pool,evaluate;max_atoms,max_work=remaining,
-                local_scopes=false,frontier=child,keep_frontier=true,query_scope,groundings)
+                local_scopes=false,frontier=child,keep_frontier=true,query_scope,groundings,certificate)
             f.local_frontiers[i] = result.frontier
             visited += result.visited
             complete &= result.complete
