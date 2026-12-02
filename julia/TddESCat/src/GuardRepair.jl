@@ -272,6 +272,72 @@ function grade_minimal_guard(group,clauses)
         all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group)
 end
 
+function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=nothing,max_work=nothing)
+    # Reopen exactly the branches whose former depth limit has been relaxed.
+    blocked = BitSet[]
+    for group in f.deferred
+        if isnothing(max_atoms) || length(group)<max_atoms ||
+                (length(group)==max_atoms && all(c->!isdisjoint(c,group),clauses))
+            push!(f.queue,group)
+        else
+            push!(blocked,group)
+        end
+    end
+    f.deferred = blocked
+    visited = 0
+    while f.cursor <= length(f.queue) && (isnothing(max_work) || visited < max_work)
+        group = f.queue[f.cursor]
+        f.cursor += 1
+        visited += 1
+        if !isnothing(max_atoms) && length(group)>max_atoms
+            push!(f.deferred,group)
+            continue
+        end
+        known=findfirst(s->issubset(s,group),f.solutions)
+        if !isnothing(known)
+            push!(f.pruning,(;kind="has_adequate_subset",group=collect(group),reason=collect(f.solutions[known])))
+            continue
+        end
+        missing = findfirst(c->isdisjoint(c,group),clauses)
+        if isnothing(missing)
+            grade_minimal_guard(group,clauses) && push!(f.solutions,group)
+        elseif isempty(clauses[missing])
+            witness=findfirst(isempty,observed_clauses)
+            push!(f.pruning,(;kind="no_known_excluding_literal",group=collect(group),reason=[collect(negatives)[witness]]))
+            continue
+        elseif !isnothing(max_atoms) && length(group) >= max_atoms
+            push!(f.deferred,group)
+        else
+            for j in clauses[missing]
+                next = union(group,BitSet([j]))
+                key = Tuple(next)
+                key in f.seen && continue
+                push!(f.seen,key)
+                push!(f.queue,next)
+            end
+        end
+    end
+    return visited
+end
+
+"""Represent every minimal conjunction as choices of literals with equal exclusions."""
+function factored_guard_subsets(rows,literal_count;work)
+    partition = Dict{Tuple,Vector{Int}}()
+    for literal in 1:literal_count
+        excludes = Tuple(i for (i,row) in pairs(rows) if literal in row)
+        isempty(excludes) || push!(get!(Vector{Int},partition,excludes),literal)
+    end
+    factors = sort!(collect(values(partition));by=first)
+    class_rows = [BitSet(i for (i,factor) in pairs(factors) if first(factor) in row) for row in rows]
+    clauses = sort!(unique(class_rows);by=c->(length(c),Tuple(c)))
+    frontier = GuardFrontier("",1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
+    visited = advance_guard_subsets!(frontier,clauses,class_rows,eachindex(class_rows);max_work=work)
+    frontier.cursor>length(frontier.queue) || return nothing
+    covers = sort!(collect.(frontier.solutions);by=c->(length(c),Tuple(c)))
+    represented = sum((prod((big(length(factors[i])) for i in cover);init=big(1)) for cover in covers);init=big(0))
+    return (;factors,covers,represented=string(represented),visited)
+end
+
 function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings)
     ledger=COMPRESSION_RUN[]
     isnothing(ledger) && return
@@ -336,52 +402,7 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     else
         frontier
     end
-    # Reopen exactly the branches whose former depth limit has been relaxed.
-    blocked = BitSet[]
-    for group in f.deferred
-        if isnothing(max_atoms) || length(group)<max_atoms ||
-                (length(group)==max_atoms && all(c->!isdisjoint(c,group),clauses))
-            push!(f.queue,group)
-        else
-            push!(blocked,group)
-        end
-    end
-    f.deferred = blocked
-    visited = 0
-    while f.cursor <= length(f.queue) && (isnothing(max_work) || visited < max_work)
-        group = f.queue[f.cursor]
-        f.cursor += 1
-        visited += 1
-        if !isnothing(max_atoms) && length(group)>max_atoms
-            push!(f.deferred,group)
-            continue
-        end
-        known=findfirst(s->issubset(s,group),f.solutions)
-        if !isnothing(known)
-            push!(f.pruning,(;kind="has_adequate_subset",group=collect(group),reason=collect(f.solutions[known])))
-            continue
-        end
-        missing = findfirst(c->isdisjoint(c,group),clauses)
-        if isnothing(missing)
-            # Each selected literal must have a clause only it covers.
-            all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group) &&
-                push!(f.solutions,group)
-        elseif isempty(clauses[missing])
-            witness=findfirst(isempty,observed_clauses)
-            push!(f.pruning,(;kind="no_known_excluding_literal",group=collect(group),reason=[collect(negatives)[witness]]))
-            continue
-        elseif !isnothing(max_atoms) && length(group) >= max_atoms
-            push!(f.deferred,group)
-        else
-            for j in clauses[missing]
-                next = union(group,BitSet([j]))
-                key = Tuple(next)
-                key in f.seen && continue
-                push!(f.seen,key)
-                push!(f.queue,next)
-            end
-        end
-    end
+    visited = advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms,max_work)
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
         by=v->(length(v),Tuple(v)))
     complete = f.cursor>length(f.queue) && isempty(f.deferred)

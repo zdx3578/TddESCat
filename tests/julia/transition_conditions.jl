@@ -58,13 +58,43 @@ end
     covered=T.applicable_condition(c,snapshot(board(true,true;extra=9)))
     @test covered.truth==T.proven && covered.qualified && "p1" in covered.reads
     @test !T.applicable_condition(c,snapshot(board(true,false))).qualified
+    facts=T.factored_transition_guards(c,256)
+    compact=deepcopy(c)
+    compact.construction=merge(compact.construction,(;solutions=Dict{String,NamedTuple}(),factored=facts.proofs))
+    compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(compact))))
+    for (left,right) in Iterators.product((true,false),(true,false))
+        live=snapshot(board(left,right;extra=9))
+        @test T.applicable_condition(compact,live)==T.applicable_condition(c,live)
+    end
     record(board(true,true;extra=9),"unknown",:unknown)
+    compact.rows["unknown"]=c.rows["unknown"]
     @test c.rows["unknown"].outcome.truth==:unknown && !c.rows["unknown"].outcome.observable
     heldout=T.applicable_condition(c,snapshot(board(true,true;extra=9)))
+    @test T.applicable_condition(compact,snapshot(board(true,true;extra=9)))==heldout
     @test heldout.truth==T.proven && !heldout.qualified && heldout.guard.unresolved==["unknown"]
     record(board(true,true),"n3",:refuted)
+    compact.rows["n3"]=c.rows["n3"]
+    @test T.applicable_condition(compact,snapshot(board(true,true)))==T.applicable_condition(c,snapshot(board(true,true)))
     @test T.applicable_condition(c,snapshot(board(true,true)))===nothing ||
         T.applicable_condition(c,snapshot(board(true,true))).truth!=T.proven
+end
+
+@testset "A required refutation keeps its dispatched ticket through condition fitting" begin
+    memory=T.TransitionMemory()
+    rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)
+    candidate=T.TransitionCandidate(rule,T.TransitionCondition(),0,"producer-version",["source"],
+        Dict(),Dict(),Dict(),Set(),false,Set(),false)
+    memory.candidates["rule"]=candidate
+    T.record_transition_condition!(memory,"rule",candidate,snapshot(board(true,true)),result(:supported),
+        "p",("before-p","p");ticket="supported-ticket")
+    T.record_transition_condition!(memory,"rule",candidate,snapshot(board(true,false)),result(:refuted),
+        "n",("before-n","n");ticket="refuted-ticket")
+    prepared=Ref(0)
+    fit=T.fit_revised_endpoint!(memory,"rule","n",()->(prepared[]+=1))
+    @test fit.version=="refuted-ticket" && fit.refutation=="n"
+    @test fit.status=="finite_scope_evaluated" && fit.negatives==["n"] && prepared[]>0
+    @test hasproperty(only(fit.frontiers),:factors) && isempty(memory.condition_queue)
+    @test T.applicable_condition(candidate.condition,snapshot(board(true,false))).truth==T.disproven
 end
 
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin

@@ -15,6 +15,10 @@ const T = TddESCat
             end)
         actual = result.feasible ? Set(Tuple(sort!([p.id for p in terms])) for terms in T.guard_alternatives(result.atoms)) : Set()
         @test actual == expected
+        factored = T.factored_guard_subsets(negatives,n;work=256)
+        expanded = Set(Tuple(sort!(collect(terms))) for cover in factored.covers
+            for terms in Iterators.product(factored.factors[cover]...))
+        @test expanded == expected && parse(Int,factored.represented)==length(expected)
     end
 end
 

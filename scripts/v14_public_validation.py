@@ -467,6 +467,48 @@ def transition_condition_truth(terms, frame, scene, history, receipt_history=())
     return None if uncertain else True
 
 
+def transition_condition_language(observations):
+    """Rebuild the literal pool of the finite endpoint problem from the original scenes."""
+    atoms = {}
+    columns = []
+    domains = defaultdict(lambda: (set(),set()))
+    def add(atom):
+        atoms[semantic_digest(atom)] = atom
+
+    for frame, scene, actions, confirmations in observations:
+        extent = (len(frame),len(frame[0]))
+        offset, forms, rectangles = scene
+        colors, members = Counter(),Counter()
+        for box,color in rectangles.items():
+            add(("rectangle",tuple(v-offset[i%2] for i,v in enumerate(box)),color))
+        for color,cells,box,shape in forms:
+            template = semantic_digest(shape)
+            relative = tuple(v-offset[i%2] for i,v in enumerate(box))
+            colors[color] += 1
+            members[template] += 1
+            if box not in rectangles:
+                add(("object",relative[:2],template,relative))
+            neighbors = {frame[yy][xx] for x,y in cells
+                         for xx,yy in ((x-1,y),(x+1,y),(x,y-1),(x,y+1))
+                         if 0 <= yy < extent[0] and 0 <= xx < extent[1] and frame[yy][xx] != color}
+            for ink in neighbors:
+                add(("adjacent_color",relative[:2],template,relative,ink))
+        domains[extent][0].update(colors)
+        domains[extent][1].update(members)
+        for template in members:
+            add(("component_member",extent,template))
+        for kind, history in (("public_action_suffix",actions),("public_receipt_suffix",confirmations)):
+            for i in range(len(history)):
+                add((kind,history[i:]))
+        columns.append((extent,colors,members))
+    for extent,colors,members in columns:
+        for kind,labels,counts in zip(("color_count","member_count"),domains[extent],(colors,members),strict=True):
+            for key in labels:
+                add((kind,extent,key,counts[key]))
+    return [dict(atom=json.loads(json.dumps(atom)),required=required)
+            for atom in atoms.values() for required in (True,False)]
+
+
 def transition_condition_history(before_ref, width, receipt, allowed, *, receipts=False):
     if receipts:
         from tests.bench.v14_computation_process import action_key, frame_identity, response_context
@@ -1552,7 +1594,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
 
 
 def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
-    from tests.bench.v14_construction_process import valid_groups
+    from tests.bench.v14_construction_process import check_factored_guard_subsets, valid_groups
 
     feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
     selected = ((decision.get("task_arbitration") or {}).get("choice") or {}).get("question")
@@ -1600,6 +1642,8 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             if len(typed_history) != len(typed_reads):
                 raise ValueError("Endpoint condition receipt suffix is discontinuous")
             observed[eid] = (frame, scene, history, typed_history)
+        language = (transition_condition_language(observed.values())
+                    if any("factors" in f for f in fit["frontiers"]) else ())
         for frontier in fit["frontiers"]:
             literals = frontier["literals"]
             atoms = [json.loads(key) for key in literals]
@@ -1609,7 +1653,13 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             falsifiers = [{i for i, atom in enumerate(atoms, 1)
                            if transition_condition_truth([atom], *observed[negative]) is False}
                           for negative in negatives]
-            if valid_groups(falsifiers, len(atoms)) != set(map(frozenset, frontier["solutions"])):
+            if "factors" in frontier:
+                complete = {semantic_digest(atom) for atom in language
+                            if transition_condition_truth([atom], *observed[frontier["ref"]]) is True}
+                if complete != {semantic_digest(atom) for atom in atoms}:
+                    raise ValueError("Factored endpoint fit omitted part of the original literal language")
+                check_factored_guard_subsets(frontier,falsifiers)
+            elif valid_groups(falsifiers, len(atoms)) != set(map(frozenset, frontier["solutions"])):
                 raise ValueError("Endpoint closure omitted a currently executable minimal condition")
 
 

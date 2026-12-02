@@ -362,14 +362,19 @@ function expand_condition_frontier!(memory,work;cursor=memory.condition_cursor)
     effect=(;definition.key,definition.rule_type,definition.rule,definition.guard,definition.phase)
     result=advance_transition_condition!(condition,work;effect)
     if result.complete
-        condition.queued=false
-        memory.condition_queue[cursor]=last(memory.condition_queue)
-        pop!(memory.condition_queue)
-        memory.condition_cursor=cursor>length(memory.condition_queue) ? 1 : cursor
+        finish_condition_frontier!(memory,condition,cursor)
     else
         memory.condition_cursor=mod1(cursor+1,length(memory.condition_queue))
     end
     return (;definition=key,result...)
+end
+
+function finish_condition_frontier!(memory,condition,index)
+    condition.queued=false
+    isnothing(index) && return
+    memory.condition_queue[index]=last(memory.condition_queue)
+    pop!(memory.condition_queue)
+    memory.condition_cursor=index>length(memory.condition_queue) ? 1 : index
 end
 
 function fit_revised_endpoint!(memory,key,event,advance)
@@ -383,10 +388,32 @@ function fit_revised_endpoint!(memory,key,event,advance)
         if row.event in matching || row.event in negatives)
     receipt_reads=Dict(row.event=>endpoint_receipt_reads(row.observation.history) for row in values(condition.rows)
         if haskey(reads,row.event) && !isempty(endpoint_receipt_keys(row.observation.history)))
-    isempty(matching) && return (;scope=key,version=candidate.version,refutation=event,
-        anchors=matching,negatives,reads,receipt_reads,frontiers=NamedTuple[],status="awaiting_supporting_response")
+    receipt=(;scope=key,version=get(witness,:ticket,witness.version),refutation=event,
+        anchors=matching,negatives,reads,receipt_reads)
+    isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response")
+    advance()
+    factored = factored_transition_guards(condition,256)
+    if !isnothing(factored)
+        old=condition.construction
+        rows=values(condition.rows)
+        solutions=Dict{String,NamedTuple}()
+        if !isnothing(old)
+            for (id,previous) in old.solutions
+                guard=grade_transition_guard(previous.terms,rows)
+                isnothing(guard) || (solutions[id]=guard)
+            end
+        end
+        finished=(events=factored.events,known=factored.known,frontiers=Dict{String,GuardFrontier}(),
+            solutions,finished=factored.finished,next=Int[1],factored=factored.proofs)
+        condition.construction=finished
+        finish_condition_frontier!(memory,condition,findfirst(==(key),memory.condition_queue))
+        current=applicable_condition(condition,witness.observation)
+        (isnothing(current) || current.truth!=proven) ||
+            error("A replacement condition relabelled its confirmed counterexample")
+        frontiers=[f.proof for f in factored.proofs]
+        return (;receipt...,frontiers,status="finite_scope_evaluated")
+    end
     while true
-        advance()
         index=findfirst(==(key),memory.condition_queue)
         previous=isnothing(condition.construction) ? 0 : length(condition.construction.finished)
         if isnothing(index)
@@ -399,6 +426,7 @@ function fit_revised_endpoint!(memory,key,event,advance)
         result.complete && break
         result.visited>0 || length(condition.construction.finished)>previous ||
             error("A necessary condition search failed to advance its original frontier")
+        advance()
     end
     current=applicable_condition(condition,witness.observation)
     (isnothing(current) || current.truth!=proven) ||
@@ -411,8 +439,7 @@ function fit_revised_endpoint!(memory,key,event,advance)
             error("An evaluated condition retained executable guard work")
         (;ref,digest=f.digest,literals=f.literals,solutions=collect.(f.solutions))
     end
-    return (;scope=key,version=candidate.version,refutation=event,
-        anchors=matching,negatives,reads,receipt_reads,frontiers,status="finite_scope_evaluated")
+    return (;receipt...,frontiers,status="finite_scope_evaluated")
 end
 
 function expand_transition_frontier!(memory,work)

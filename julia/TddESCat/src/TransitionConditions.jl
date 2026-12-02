@@ -222,6 +222,28 @@ function grade_transition_guard(terms,rows)
     return (;terms,support,excluded,unresolved,qualified=length(contexts)>=2 && isempty(unresolved))
 end
 
+function factored_transition_guards(condition,work)
+    rows=sort!(collect(values(condition.rows));by=r->r.event)
+    known=filter(r->r.outcome.truth!=:unknown,rows)
+    negatives=filter(r->r.outcome.truth==:refuted,known)
+    anchors=filter(r->r.outcome.truth==:supported,known)
+    pool=sort!(unique(predicate_key,transition_condition_pool(known));by=predicate_key)
+    proofs=NamedTuple[]
+    for anchor in anchors
+        terms=filter(term->condition_term(term,anchor.observation)==proven,pool)
+        clauses=[BitSet(i for (i,term) in pairs(terms) if condition_term(term,row.observation)==disproven)
+            for row in negatives]
+        factors=factored_guard_subsets(clauses,length(terms);work)
+        # The caller can keep the original resumable search if this physical
+        # representation takes more than one of its ordinary work slices.
+        isnothing(factors) && return nothing
+        proof=(;ref=anchor.event,literals=predicate_key.(terms),factors...)
+        push!(proofs,(;proof,terms=predicate_record.(terms)))
+    end
+    return (;events=[r.event for r in rows],known=[r.event for r in known],proofs,
+        finished=Set(r.event for r in anchors))
+end
+
 function advance_transition_condition!(condition,work;effect=nothing)
     mixed_condition_evidence(condition) || return (;complete=true,visited=0)
     rows=sort!(collect(values(condition.rows));by=r->r.event)
@@ -240,7 +262,8 @@ function advance_transition_condition!(condition,work;effect=nothing)
         end
         finished=isnothing(previous) || known!=previous.known ? Set{String}() : previous.finished
         next_seed=isnothing(previous) ? 1 : mod1(previous.next[1],length(seeds))
-        previous=(events=ids,known,frontiers=frontier,solutions,finished,next=Int[next_seed])
+        retained=isnothing(previous) ? NamedTuple[] : get(previous,:factored,NamedTuple[])
+        previous=(events=ids,known,frontiers=frontier,solutions,finished,next=Int[next_seed],factored=retained)
         condition.construction=previous
     end
     if length(previous.finished)==length(seeds)
@@ -274,19 +297,76 @@ function advance_transition_condition!(condition,work;effect=nothing)
     result.complete && push!(previous.finished,seed)
     if result.feasible
         for terms in guard_alternatives(result.atoms)
+            id=guard_identity(terms)
+            haskey(previous.solutions,id) && continue
             descriptors=Tuple(predicate_record(p) for p in terms)
             graded=grade_transition_guard(descriptors,rows)
             isnothing(graded) && continue
-            previous.solutions[guard_identity(terms)]=graded
+            previous.solutions[id]=graded
         end
     end
     return (;complete=length(previous.finished)==length(seeds),result.visited)
 end
 
+transition_guard_rank(row)=(!row.guard.qualified,length(row.guard.terms),row.id)
+
+function factored_transition_answer(proofs,rows,observation)
+    readings=Dict{String,NamedTuple}()
+    possibilities=Set{Truth}()
+    candidates=NamedTuple[]
+    for fit in proofs
+        (;literals,factors,covers)=fit.proof
+        terms=fit.terms
+        options=map(factors) do factor
+            profiles=Dict{Tuple,Vector{Int}}()
+            for i in factor
+                read=get!(readings,literals[i]) do
+                    (;past=Tuple(condition_term(terms[i],r.observation) for r in rows),
+                        live=condition_term(terms[i],observation))
+                end
+                push!(get!(Vector{Int},profiles,read.past),i)
+            end
+            return map(collect(values(profiles))) do group
+                truth(i)=readings[literals[i]].live
+                (;representative=first(group),yes=filter(i->truth(i)==proven,group),
+                    unknown=any(i->truth(i)==unknown_truth,group),no=any(i->truth(i)==disproven,group))
+            end
+        end
+        for cover in covers, choices in Iterators.product(options[cover]...)
+            representatives=Tuple(terms[o.representative] for o in choices)
+            guard=grade_transition_guard(representatives,rows)
+            isnothing(guard) && continue
+            any(o->o.no,choices) && push!(possibilities,disproven)
+            if any(o->o.unknown,choices) && all(o->o.unknown || !isempty(o.yes),choices)
+                push!(possibilities,unknown_truth)
+            end
+            if all(o->!isempty(o.yes),choices)
+                push!(possibilities,proven)
+                push!(candidates,(;rank=(!guard.qualified,length(cover)),guard,literals,terms,choices))
+            end
+        end
+    end
+    isempty(candidates) && return (;possibilities,selected=nothing)
+    best_rank=minimum(c.rank for c in candidates)
+    selected=nothing
+    for c in candidates
+        c.rank==best_rank || continue
+        for binding in Iterators.product((o.yes for o in c.choices)...)
+            id=content_hash(JSON.json(sort!([c.literals[i] for i in binding])))
+            if isnothing(selected) || id<selected.id
+                terms=Tuple(c.terms[i] for i in sort!(collect(binding)))
+                selected=(;id,guard=merge(c.guard,(;terms)),truth=proven)
+            end
+        end
+    end
+    return (;possibilities,selected)
+end
+
 function applicable_condition(condition,observation)
     state=condition.construction
     isnothing(state) && return nothing
-    isempty(state.solutions) && return nothing
+    proofs = get(state,:factored,())
+    isempty(state.solutions) && isempty(proofs) && return nothing
     rows=sort!(collect(values(condition.rows));by=r->r.event)
     changed=length(state.events)!=length(rows)
     answers=NamedTuple[]
@@ -296,11 +376,23 @@ function applicable_condition(condition,observation)
         truth=condition_conjunction(guard.terms,observation)
         push!(answers,(;id,guard,truth))
     end
-    isempty(answers) && return nothing
-    sort!(answers;by=r->(!r.guard.qualified,length(r.guard.terms),r.id))
+    if !isempty(proofs)
+        factored = factored_transition_answer(proofs,rows,observation)
+        isnothing(factored.selected) || push!(answers,factored.selected)
+        if isempty(answers)
+            isempty(factored.possibilities) && return nothing
+            return (;truth=guard_consensus(factored.possibilities),qualified=false,clauses=nothing,reads=String[],guard=nothing)
+        end
+    elseif isempty(answers)
+        return nothing
+    end
+    sort!(answers;by=transition_guard_rank)
     selected=findfirst(a->a.truth==proven,answers)
-    truth=isnothing(selected) ? guard_consensus(a.truth for a in answers) : proven
-    isnothing(selected) && return (;truth,qualified=false,clauses=nothing,reads=String[],guard=nothing)
+    if isnothing(selected)
+        possible=(a.truth for a in answers)
+        truth=isempty(proofs) ? guard_consensus(possible) : guard_consensus(union(Set(possible),factored.possibilities))
+        return (;truth,qualified=false,clauses=nothing,reads=String[],guard=nothing)
+    end
     (;id,guard)=answers[selected]
     events=Set([guard.support;guard.excluded;guard.unresolved])
     width=maximum((length(t.atom[2]) for t in guard.terms
@@ -311,5 +403,5 @@ function applicable_condition(condition,observation)
     union!(reads,history_reads(observation.history))
     clauses=all(t->first(t.atom)=="rectangle",guard.terms) ?
         [(t.required,(t.atom[2],t.atom[3])) for t in guard.terms] : nothing
-    return (;truth,qualified=guard.qualified,clauses,reads,guard=merge(guard,(;id)))
+    return (;truth=proven,qualified=guard.qualified,clauses,reads,guard=merge(guard,(;id)))
 end

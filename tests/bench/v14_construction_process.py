@@ -227,6 +227,28 @@ def valid_groups(rows,n):
     return terms
 
 
+def check_factored_guard_subsets(frontier, falsifiers):
+    """Check the same minimal guards through their exact exclusion classes."""
+    by_exclusions = defaultdict(list)
+    for literal in range(1,len(frontier["literals"])+1):
+        exclusions = tuple(i for i,row in enumerate(falsifiers) if literal in row)
+        if exclusions:
+            by_exclusions[exclusions].append(literal)
+    factors = sorted(by_exclusions.values(),key=lambda row:row[0])
+    if frontier["factors"] != factors:
+        raise ValueError("Factored guard changed one of the original exclusion classes")
+    clauses = [{i for i,members in enumerate(factors,1) if members[0] in row} for row in falsifiers]
+    expected = valid_groups(clauses,len(factors))
+    covers = {frozenset(c) for c in frontier["covers"]}
+    if (covers != expected or len(covers) != len(frontier["covers"]) or
+            any(len(c) != len(set(c)) for c in frontier["covers"])):
+        raise ValueError("Factored guard omitted or duplicated a minimal conjunction")
+    count = sum(math.prod(len(factors[i-1]) for i in cover) for cover in expected)
+    if frontier["represented"] != str(count):
+        raise ValueError("Factored guard changed the number of original condition definitions")
+    return count
+
+
 def guard_evidence(public,events,*,source=None):
     from scripts.v14_public_validation import (transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)
