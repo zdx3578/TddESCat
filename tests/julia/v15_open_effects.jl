@@ -267,7 +267,7 @@ end
     @test proof.extent==[first.event,second.event] && proof.possible==proof.extent
     @test !memory.candidates[key].supported
 
-    function dispatch(source)
+    function dispatch(source,agenda,key)
         obs=source.prior.observation
         groups=T.public_components(source.before)
         ranking=[(;action,rank=(0,),reason="uncovered")]
@@ -280,7 +280,7 @@ end
         return (;frozen,task,prediction)
     end
     held=experience((0x04,0x01),"source-external")
-    dispatched=dispatch(held)
+    dispatched=dispatch(held,agenda,key)
     trial=only(t for t in dispatched.task.transitions if t.key==key)
     @test dispatched.prediction.payload["predicted_values"]["endpoint-relation-"*key]==proof
     @test [r.predicted_value for r in trial.query_refs if hasproperty(r,:variable)]==[4,1]
@@ -292,10 +292,58 @@ end
     @test all(q->q.agreement==:established,[q for q in check.queries if q.window==:recovery])
 
     conflict=experience((0x05,0x01),"counterexample";observed=(0x06,0x01))
-    disagreed=dispatch(conflict)
+    disagreed=dispatch(conflict,agenda,key)
     checks=observe(memory,conflict,disagreed.frozen).checks
     outcome=only(r for r in checks if r.key==key)
     @test outcome.status==:refuted && hasproperty(outcome,:revision)
     @test !memory.candidates[key].supported && !isempty(memory.candidates[key].condition.rows)
     @test only(q.observed_value for q in outcome.queries if q.agreement==:refuted)==6
+
+    @testset "Typed composition of a relative read and a measured color relation" begin
+        lookup_agenda=T.RelationAgenda()
+        left=experience((0x02,0x03),"lookup-left";observed=(0x04,0x05))
+        right=experience((0x03,0x02),"lookup-right";observed=(0x05,0x04))
+        for source in (left,right)
+            @test isempty(T.observed_effects(source.prior,source.receipt).effects)
+            observe(lookup_agenda.transitions,source)
+        end
+        lookup_agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(lookup_agenda))))
+        lookup_memory=lookup_agenda.transitions
+        T.expand_transition_frontier!(lookup_memory,96)
+        operation=("lookup",4,0,(2,4),(3,5))
+        lookup_key=only(k for (k,p) in lookup_memory.support_relations.proofs if p.phase==2 &&
+            lookup_memory.candidates[k].rule.operation==operation)
+        compiled=lookup_memory.support_relations.proofs[lookup_key]
+        @test occursin("(color_lookup (relative_color_read (confirmed_before_role ?#0) (vec i4 i0))",compiled.expression.body)
+        @test compiled.extent==[left.event,right.event] && compiled.cells==["proven","proven"]
+        @test !lookup_memory.candidates[lookup_key].supported
+        lookup_agenda=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(lookup_agenda))))
+        lookup_memory=lookup_agenda.transitions
+        rule=lookup_memory.candidates[lookup_key].rule
+        @test rule.operation==operation
+
+        unread=experience((0x02,0x06),"lookup-unmeasured";observed=(0x04,0x07))
+        view=T.EndpointView(unread.before,T.public_components(unread.before))
+        values=T.endpoint_input(rule,view,(0,0))
+        partial=T.endpoint_expectation(rule,values,view,(0,0))
+        @test partial.cells==[(2,2,1,4)] && partial.missing==[(3,2)] && partial.total==2
+        joint=T.JointSupportTransform([rule])
+        joined=T.endpoint_expectation(joint,[values],view,(0,0))
+        @test (7,2) in joined.read_set && joined.pending==[1]
+
+        later=experience((0x02,0x03),"lookup-later";observed=(0x04,0x05))
+        later.before[1,1]=later.middle[1,1]=0x07
+        frozen=dispatch(later,lookup_agenda,lookup_key)
+        trial=only(t for t in frozen.task.transitions if t.key==lookup_key)
+        @test [p.predicted_value for p in trial.query_refs if hasproperty(p,:variable)]==[4,5]
+        @test frozen.prediction.payload["predicted_values"]["endpoint-relation-"*lookup_key]==compiled
+        confirmed=only(r for r in observe(lookup_memory,later,frozen.frozen).checks if r.key==lookup_key)
+        @test confirmed.status==:established && lookup_memory.candidates[lookup_key].supported
+
+        counter=experience((0x03,0x02),"lookup-counter";observed=(0x05,0x06))
+        counter.before[1,1]=counter.middle[1,1]=0x08
+        ticket=dispatch(counter,lookup_agenda,lookup_key).frozen
+        revised=only(r for r in observe(lookup_memory,counter,ticket).checks if r.key==lookup_key)
+        @test revised.status==:refuted && hasproperty(revised,:revision) && !lookup_memory.candidates[lookup_key].supported
+    end
 end

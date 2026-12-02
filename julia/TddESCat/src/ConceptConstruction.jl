@@ -301,25 +301,47 @@ function support_relation_offsets(frame,outputs)
     return Set((p[2]-1-x,p[1]-1-y) for p in CartesianIndices(frame) if frame[p]==color)
 end
 
-function support_transfer_term(offset,source,phase)
+function support_transfer_term(operation,source,phase)
     before="before-role-"*semantic_hash([source.before_ref,source.origin,source.context])
     observed="output-role-"*semantic_hash([source.event,phase,source.digest])
     role=Call("confirmed_before_role",Literal("Atom",before))
     output=Call("confirmed_output_role",Literal("Atom",observed))
-    vector=Call("vec",(Literal("Integer",u) for u in offset)...)
-    return Call("support_color_transfer",role,output,Call("relative_color_read",role,vector))
+    kind,dx,dy=operation
+    vector=Call("vec",Literal("Integer",dx),Literal("Integer",dy))
+    read=Call("relative_color_read",role,vector)
+    if kind=="lookup"
+        table=Call("empty_color_relation")
+        for (input,value) in reverse(operation[4:end])
+            table=Call("color_pair",Literal("Color",input),Literal("Color",value),table)
+        end
+        read=Call("color_lookup",read,table)
+    end
+    return Call("support_color_transfer",role,output,read)
 end
 
-function compile_support_transfer(ink,selector,offset,sources,phase)
-    terms=map(source->support_transfer_term(offset,source,phase),sources)
+function compile_support_transfer(ink,selector,operation,sources,phase)
+    terms=map(source->support_transfer_term(operation,source,phase),sources)
     registry=evidence_signature()
     registry["confirmed_before_role"]=primitive(("Atom",),"RoleBefore")
     registry["confirmed_output_role"]=primitive(("Atom",),"RoleAfter")
     registry["relative_color_read"]=primitive(("RoleBefore","Delta"),"SupportRead")
+    registry["empty_color_relation"]=primitive((),"ColorRelation")
+    registry["color_pair"]=primitive(("Color","Color","ColorRelation"),"ColorRelation")
+    registry["color_lookup"]=primitive(("SupportRead","ColorRelation"),"SupportRead")
     registry["support_color_transfer"]=primitive(("RoleBefore","RoleAfter","SupportRead"),"Relation")
     solved=anti_unify(terms...,registry)
     transfer=solved.pattern
     read=last(transfer.children)
+    mapping=Tuple{Int,Int}[]
+    lookup=read.name=="color_lookup"
+    if lookup
+        read,table=read.children
+        while table.name=="color_pair"
+            input,value,table=table.children
+            push!(mapping,(input.value,value.value))
+        end
+        table.name=="empty_color_relation" || error("Unresolved support lookup table")
+    end
     transfer.name=="support_color_transfer" && read.name=="relative_color_read" &&
         render_term(first(read.children))==render_term(first(transfer.children)) || error("Lost the shared source of a support read")
     inputs=map(terms,(solved.left_args,solved.right_args)) do term,args
@@ -328,8 +350,76 @@ function compile_support_transfer(ink,selector,offset,sources,phase)
         (;term=source,arguments=render_term.(args))
     end
     dx,dy=(child.value for child in last(read.children).children)
-    rule=SupportTransform(ink,ink,[selector],("copy",dx,dy),false)
+    derived=(lookup ? "lookup" : "copy",dx,dy,mapping...)
+    derived==operation || error("Compiled support expression changed its measured column")
+    rule=SupportTransform(ink,ink,[selector],derived,false)
     return (;rule,expression=(;body=render_term(transfer),sorts=solved.sorts,inputs))
+end
+
+function support_source_extent(frame,reads)
+    points=first.(reads)
+    lo_x,hi_x=extrema(first.(points))
+    lo_y,hi_y=extrema(last.(points))
+    return (-lo_x,size(frame,2)-1-hi_x,-lo_y,size(frame,1)-1-hi_y)
+end
+
+function support_color_table(frame,reads,(dx,dy))
+    table=Dict{Int,Int}()
+    for ((x,y),output) in reads
+        input=screen_color(frame,(x+dx,y+dy))
+        isnothing(input) && return nothing
+        get!(table,input,output)==output || return nothing
+    end
+    return table
+end
+
+function support_lookup_operations(rows,outputs)
+    operations=Dict{Pixel,Tuple}()
+    first_frame,second_frame=first(rows).before,rows[2].before
+    first_read,second_read=outputs[1:2]
+    (allequal(last.(first_read)) || allequal(last.(second_read))) && return operations
+    l=support_source_extent(first_frame,first_read)
+    r=support_source_extent(second_frame,second_read)
+    for dx in max(l[1],r[1]):min(l[2],r[2]), dy in max(l[3],r[3]):min(l[4],r[4])
+        offset=(dx,dy)
+        table=support_color_table(first_frame,first_read,offset)
+        isnothing(table) && continue
+        any(input!=output for (input,output) in table) || continue
+        table==support_color_table(second_frame,second_read,offset) || continue
+        pairs=sort!(collect(table);by=first)
+        operations[offset]=("lookup",dx,dy,((input,output) for (input,output) in pairs)...)
+    end
+    return operations
+end
+
+function factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,operations)
+    vocabulary=sort!(collect(keys(operations));by=d->(sum(abs,d),d))
+    incidence=Dict((event,d)=>support_relation_truth(row.before,read,operations[d])
+        for (event,row,read) in zip(events,rows,outputs) if !isnothing(read) for d in vocabulary)
+    factors=relational_factors(events,vocabulary,incidence,[events[1:2]])
+    isempty(factors.concepts) && return
+    concept=only(factors.concepts)
+    # Measured equivalent columns share rank work and retain distinct expressions.
+    representatives=Dict{Tuple,Pixel}()
+    for d in vocabulary
+        truth=Tuple(get(incidence,(e,d),unknown_truth) for e in events)
+        all(!=(unknown_truth),truth) && get!(representatives,truth,d)
+    end
+    distinct=sort!(collect(values(representatives));by=d->(sum(abs,d),d))
+    cut=rational_cut([Int(incidence[(e,d)]==proven) for e in events,d in distinct])
+    pivots=distinct[cut.factor.columns]
+    candidates=sort!(copy(concept.intent);by=d->(d ∉ pivots,sum(abs,d),d))
+    reads=map(events,rows,outputs) do event,row,output
+        (;event,before_ref=row.previous,origin=row.origin,context=row.context,
+            digest=isnothing(output) ? nothing : semantic_hash(output))
+    end
+    for offset in candidates
+        compiled=compile_support_transfer(ink,selector,operations[offset],Tuple(reads[1:2]),phase)
+        cells=[string(get(incidence,(e,offset),unknown_truth)) for e in events]
+        proof=(;phase,offset,reads,cells,extent=concept.extent,possible=concept.possible,
+            rank=cut.factor.rank,pivots,expression=compiled.expression)
+        push!(offers,(;rule=compiled.rule,proof))
+    end
 end
 
 function support_transfer_factors(bank,events,views;language,action_id,phase)
@@ -352,34 +442,10 @@ function support_transfer_factors(bank,events,views;language,action_id,phase)
         changed(row,reads)=any(p->screen_color(row.before,first(p))!=last(p),reads)
         any(changed(row,read) for (row,read) in zip(rows[1:2],outputs[1:2])) || continue
         offsets=union((support_relation_offsets(row.before,read) for (row,read) in zip(rows[1:2],outputs[1:2]))...)
-        vocabulary=sort!(collect(offsets);by=d->(sum(abs,d),d))
-        incidence=Dict((event,d)=>support_relation_truth(row.before,read,d)
-            for (event,row,read) in zip(events,rows,outputs) if !isnothing(read) for d in vocabulary)
-        factors=relational_factors(events,vocabulary,incidence,[events[1:2]])
-        isempty(factors.concepts) && continue
-        concept=only(factors.concepts)
-        # Equal finite columns share rank work, while each executable
-        # expression remains an alternative on future bindings.
-        representatives=Dict{Tuple,Pixel}()
-        for d in vocabulary
-            truth=Tuple(get(incidence,(e,d),unknown_truth) for e in events)
-            all(!=(unknown_truth),truth) && get!(representatives,truth,d)
-        end
-        distinct=sort!(collect(values(representatives));by=d->(sum(abs,d),d))
-        cut=rational_cut([Int(incidence[(e,d)]==proven) for e in events,d in distinct])
-        pivots=distinct[cut.factor.columns]
-        candidates=sort!(copy(concept.intent);by=d->(d ∉ pivots,sum(abs,d),d))
-        reads=map(events,rows,outputs) do event,row,output
-            (;event,before_ref=row.previous,origin=row.origin,context=row.context,
-                digest=isnothing(output) ? nothing : semantic_hash(output))
-        end
-        for offset in candidates
-            compiled=compile_support_transfer(ink,selector,offset,Tuple(reads[1:2]),phase)
-            cells=[string(get(incidence,(e,offset),unknown_truth)) for e in events]
-            proof=(;phase,offset,reads,cells,extent=concept.extent,possible=concept.possible,
-                rank=cut.factor.rank,pivots,expression=compiled.expression)
-            push!(offers,(;rule=compiled.rule,proof))
-        end
+        copies=Dict(offset=>("copy",offset...) for offset in offsets)
+        factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,copies)
+        lookups=support_lookup_operations(rows,outputs)
+        isempty(lookups) || factored_support_offers!(offers,ink,selector,phase,events,rows,outputs,lookups)
     end
     return offers
 end

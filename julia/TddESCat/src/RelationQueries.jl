@@ -615,10 +615,10 @@ function screen_color(frame, (x,y))
     return checkbounds(Bool,frame,y+1,x+1) ? Int(frame[y+1,x+1]) : nothing
 end
 
-function support_relation_truth(before, outputs, (dx,dy))
+function support_relation_truth(before, outputs, operation)
     unread = false
-    for ((x,y),observed) in outputs
-        expected=screen_color(before,(x+dx,y+dy))
+    for (point,observed) in outputs
+        expected=support_output_color(before,operation,point)
         if isnothing(expected) || isnothing(observed)
             unread=true
         elseif expected!=observed

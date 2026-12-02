@@ -272,6 +272,45 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(checked_support_relations(decision,prediction,dispatch,before,observed,receipts.__getitem__,
                                                   verified,independently_measured),{"port-1","port-2"})
 
+    def test_composed_support_color_relation_checks_actual_mapping_and_unknowns(self):
+        from scripts.v14_public_validation import check_support_factor, support_condition_ports, transition_condition_scene
+
+        receipts, reads = {}, []
+        for i,(inputs,outputs) in enumerate((((2,3),(4,5)),((3,2),(5,4)),((2,6),(4,7)))):
+            event, previous = f"lookup-{i}", f"before-{i}"
+            before = [[0,1,1,0,0,*inputs,0]]
+            middle = [[0,*outputs,0,0,*inputs,0]]
+            prior = dict(self.prior,frame=[before])
+            receipts[previous] = dict(event_id=previous,sequence=2*i), prior
+            receipts[event] = (dict(event_id=event,before_ref=previous,action=self.action,
+                                    completion="confirmed",sequence=2*i+1),dict(prior,frame=[before,middle,before]))
+            reads.append(dict(event=event,before_ref=previous,origin=[0,0],context=response_context(prior),
+                              digest=semantic_digest([[[1,0],outputs[0]],[[2,0],outputs[1]]])))
+
+        def expression(before, after):
+            role = f"(confirmed_before_role {before})"
+            table = "(color_pair color2 color4 (color_pair color3 color5 empty_color_relation))"
+            read = f"(color_lookup (relative_color_read {role} (vec i4 i0)) {table})"
+            return f"(support_color_transfer {role} (confirmed_output_role {after}) {read})"
+
+        terms = []
+        for read in reads[:2]:
+            before = "before-role-" + semantic_digest([read["before_ref"],read["origin"],read["context"]])
+            after = "output-role-" + semantic_digest([read["event"],2,read["digest"]])
+            terms.append(dict(term=expression(before,after),arguments=[before,after]))
+        proof = dict(phase=2,offset=[4,0],reads=reads,cells=["proven","proven","unknown_truth"],
+                     extent=["lookup-0","lookup-1"],possible=["lookup-0","lookup-1","lookup-2"],rank=0,pivots=[],
+                     expression=dict(body=expression("?#0","?#1"),sorts=["Atom","Atom"],inputs=terms))
+        rule = dict(input_color=1,query_color=1,operation=["lookup",4,0,[2,4],[3,5]],total=False,
+                    selectors=[dict(kind="shape",shape="[[0,0,1],[1,0,1]]",dx=0,dy=0)])
+        dispatch = dict(action=self.action,sequence=7)
+        check_support_factor(proof,rule,dispatch,receipts.__getitem__)
+        frame = receipts["before-2"][1]["frame"][0]
+        scene = transition_condition_scene(frame,self.action)
+        self.assertEqual(list(support_condition_ports(rule,frame,scene)),[((1,0),True,4),((2,0),True,None)])
+        with self.assertRaisesRegex(ValueError,"changed the measured color relation"):
+            check_support_factor(proof,dict(rule,operation=["lookup",4,0,[2,7],[3,5]]),dispatch,receipts.__getitem__)
+
     def test_goal_preparation_requires_its_complete_component_boundary_and_confirmed_outputs(self):
         operation = "repair_program_interface"
         goal = dict(definition="component-preparation",preparation=dict(kind="role_output",role=[[0,1,4]]))

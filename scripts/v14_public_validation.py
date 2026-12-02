@@ -644,12 +644,20 @@ def support_condition_ports(rule, frame, scene):
         else:
             raise ValueError("Unknown support condition role")
     cohort = set().union(*(cells for cells, _, _ in groups)) if rule["total"] else selected
-    operation, dx, dy = rule["operation"]
+    operation, dx, dy, *pairs = rule["operation"]
+    mapping = None
+    if operation == "lookup":
+        mapping = dict(pairs)
+        if len(mapping) < 2 or sorted(map(list,mapping.items())) != pairs or any(
+                type(c) is not int or not 0 <= c <= 15 for pair in pairs for c in pair):
+            raise ValueError("Invalid finite support color relation")
+    elif operation not in ("constant","copy","paint") or pairs:
+        raise ValueError("Unknown support output expression")
     for x, y in sorted(cohort):
         included = (x, y) in selected
         ink = rule["query_color"]
-        if included and operation == "copy":
-            ink = frame[y+dy][x+dx] if 0 <= y+dy < len(frame) and 0 <= x+dx < len(frame[y+dy]) else None
+        if included and operation in ("copy","lookup"):
+            ink = support_output_color(frame,x+dx,y+dy,mapping)
         yield (x, y), included, ink
 
 
@@ -678,20 +686,54 @@ def support_color(frame, x, y):
     return frame[y][x] if 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
 
 
-def support_factor_columns(observations):
+def support_output_color(frame, x, y, mapping):
+    ink = support_color(frame,x,y)
+    return ink if mapping is None else mapping.get(ink)
+
+
+def support_lookup_offsets(observations):
+    def table(frame, outputs, dx, dy):
+        mapping = {}
+        for (x,y), output in outputs:
+            ink = support_color(frame,x+dx,y+dy)
+            if ink is None or mapping.setdefault(ink,output) != output:
+                return None
+        return mapping
+
+    (first, first_reads), (second, second_reads) = observations[:2]
+    if any(len({value for _,value in reads}) < 2 for reads in (first_reads,second_reads)):
+        return {}
+    limits = []
+    for frame, reads in observations[:2]:
+        xs,ys = zip(*(point for point,_ in reads))
+        limits.append((-min(xs),len(frame[0])-1-max(xs),-min(ys),len(frame)-1-max(ys)))
+    left,right = limits
+    bindings = {}
+    for dx in range(max(left[0],right[0]),min(left[1],right[1])+1):
+        for dy in range(max(left[2],right[2]),min(left[3],right[3])+1):
+            mapping = table(first,first_reads,dx,dy)
+            if mapping and any(a != b for a,b in mapping.items()) and mapping == table(second,second_reads,dx,dy):
+                bindings[dx,dy] = mapping
+    return bindings
+
+
+def support_factor_columns(observations, lookup):
     def complexity(displacement):
         return sum(map(abs, displacement)), displacement
 
-    vocabulary = set()
-    for frame, outputs in observations[:2]:
-        counts = Counter(c for line in frame for c in line)
-        (x, y), ink = min(outputs, key=lambda row: counts[row[1]])
-        vocabulary.update((u-x, v-y) for v, line in enumerate(frame) for u, c in enumerate(line) if c == ink)
+    if lookup:
+        vocabulary = support_lookup_offsets(observations)
+    else:
+        vocabulary = {}
+        for frame, outputs in observations[:2]:
+            counts = Counter(c for line in frame for c in line)
+            (x, y), ink = min(outputs, key=lambda row: counts[row[1]])
+            vocabulary.update(((u-x,v-y),None) for v,line in enumerate(frame) for u,c in enumerate(line) if c == ink)
 
     def read(frame, outputs, dx, dy):
         if outputs is None:
             return "unknown_truth"
-        values = [(support_color(frame, x+dx, y+dy), value) for (x, y), value in outputs]
+        values = [(support_output_color(frame,x+dx,y+dy,vocabulary[dx,dy]),value) for (x,y),value in outputs]
         if any(a is not None and a != b for a, b in values):
             return "disproven"
         return "unknown_truth" if any(a is None for a, _ in values) else "proven"
@@ -710,7 +752,7 @@ def support_factor_columns(observations):
         if position is not None:
             basis[position] = [value / vector[position] for value in vector]
             pivots.append(list(offset))
-    return columns, pivots
+    return columns, pivots, vocabulary
 
 
 def check_support_factor(proof, rule, dispatch, receipt):
@@ -719,8 +761,11 @@ def check_support_factor(proof, rule, dispatch, receipt):
     events = [read["event"] for read in proof["reads"]]
     dx, dy = proof["offset"]
     selector, = rule["selectors"]
+    operation = rule["operation"]
+    lookup = operation[0] == "lookup"
     if (len(events) not in (2, 3) or len(set(events)) != len(events) or rule["total"] is not False or
-            rule["input_color"] != rule["query_color"] or rule["operation"] != ["copy", dx, dy] or
+            rule["input_color"] != rule["query_color"] or
+            (operation[:3] != ["lookup",dx,dy] if lookup else operation != ["copy",dx,dy]) or
             selector["kind"] not in ("clicked", "shape", "definition")):
         raise ValueError("Support expression has no distinct typed factor sources")
     observations = []
@@ -752,7 +797,7 @@ def check_support_factor(proof, rule, dispatch, receipt):
             not any(support_color(before, *point) != value
                     for before, outputs in observations[:2] for point, value in outputs)):
         raise ValueError("Support expression does not explain different measured outcomes")
-    columns, pivots = support_factor_columns(observations)
+    columns, pivots, vocabulary = support_factor_columns(observations,lookup)
     intent = [values for values in columns.values() if values[:2] == ("proven", "proven")]
     extent = [event for i, event in enumerate(events) if all(values[i] == "proven" for values in intent)]
     possible = [event for i, event in enumerate(events) if all(values[i] != "disproven" for values in intent)]
@@ -760,10 +805,18 @@ def check_support_factor(proof, rule, dispatch, receipt):
     if (selected not in intent or tuple(proof["cells"]) != selected or proof["extent"] != extent or
             proof["possible"] != possible or proof["pivots"] != pivots or proof["rank"] != len(pivots)):
         raise ValueError("Support factor changed its positive, refuted or unknown cell")
+    if lookup and operation[3:] != sorted(map(list,vocabulary[dx,dy].items())):
+        raise ValueError("Support expression changed the measured color relation")
     vector = f"(vec i{dx} i{dy})"
     def expression(before, output):
         role = f"(confirmed_before_role {before})"
-        return f"(support_color_transfer {role} (confirmed_output_role {output}) (relative_color_read {role} {vector}))"
+        read = f"(relative_color_read {role} {vector})"
+        if lookup:
+            table = "empty_color_relation"
+            for a,b in reversed(operation[3:]):
+                table = f"(color_pair color{a} color{b} {table})"
+            read = f"(color_lookup {read} {table})"
+        return f"(support_color_transfer {role} (confirmed_output_role {output}) {read})"
     inputs = []
     for row in proof["reads"][:2]:
         before = "before-role-" + semantic_digest([row["before_ref"], row["origin"], row["context"]])

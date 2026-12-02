@@ -302,7 +302,7 @@ struct SupportTransform <: EndpointTransform
     input_color::Int
     query_color::Int
     selectors::Vector{NamedTuple}
-    operation::Tuple{String,Int,Int}
+    operation::Tuple{String,Int,Int,Vararg{Tuple{Int,Int}}}
     total::Bool
 end
 
@@ -361,17 +361,27 @@ function endpoint_input(rule::SupportTransform,view,origin)
     cohort = rule.total ? [(x,y) for g in groups for (x,y,_) in g] : collect(selected)
     isempty(cohort) && return nothing
     rows = Tuple{Int,Int,Int,Union{Int,Nothing}}[]
-    operation,dx,dy = rule.operation
     for (x,y) in sort!(cohort)
         included = (x,y) in selected
-        value = if included && operation=="copy"
-            screen_color(view.frame,(x+dx,y+dy))
+        value = if included && first(rule.operation) in ("copy","lookup")
+            support_output_color(view.frame,rule.operation,(x,y))
         else
             rule.query_color
         end
         push!(rows,(x-origin[1],y-origin[2],Int(included),value))
     end
     return rows
+end
+
+function support_output_color(frame,operation,(x,y))
+    kind,dx,dy=operation
+    value=screen_color(frame,(x+dx,y+dy))
+    kind=="copy" && return value
+    kind=="lookup" || error("Unknown support output expression")
+    for (input,output) in Iterators.drop(operation,3)
+        value==input && return output
+    end
+    return nothing
 end
 
 function endpoint_expectation(rule::SupportTransform,input,view,origin)
@@ -599,10 +609,14 @@ function endpoint_expectation(rule::JointSupportTransform,inputs,view,origin)
             mask=UInt16(1)<<v
             push!(get!(Vector{Tuple{Int,UInt16}},writers,(x,y)),(i,positive==0 ? ~mask : mask))
             push!(get!(Vector{Int},readers,(x,y)),i)
-            operation=="copy" && positive==1 && push!(get!(Vector{Int},readers,(x+dx,y+dy)),i)
+            operation in ("copy","lookup") && positive==1 && push!(get!(Vector{Int},readers,(x+dx,y+dy)),i)
         end
         for p in claim.missing
             push!(get!(Vector{Tuple{Int,UInt16}},writers,p),(i,typemax(UInt16)))
+            source=p.+(dx,dy)
+            if operation=="lookup" && !isnothing(screen_color(view.frame,source))
+                push!(get!(Vector{Int},readers,source),i)
+            end
             push!(pending,i)
         end
     end
