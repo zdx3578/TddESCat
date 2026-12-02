@@ -2246,10 +2246,50 @@ function history_test_source(spec)
         haskey(source,"prefix") && haskey(source,"counterexample") || continue
         push!(cases,(;column=i-1,source=source["counterexample"],prefix=source["prefix"],steps=test["steps"]))
     end
-    isempty(cases) && return nothing
-    return (;origin=spec["origin"],root=spec["prefix_root"],cases,
-        occupied=Set([spec["training_events"];spec["validation_events"]]),
+    required=get(spec,"controlled_requirements",())
+    isempty(cases) && isempty(required) && return nothing
+    return (;origin=get(spec,"origin",nothing),root=get(spec,"prefix_root",nothing),cases,required,
+        occupied=Set([get(spec,"training_events",String[]);get(spec,"validation_events",String[])]),
         output=Dict(key=>get(spec,key,nothing) for key in ("output_scopes","output_scope_digest")))
+end
+
+function controlled_history_requirements(spectral,protocols)
+    spec=get(spectral,"prospective_identification",nothing)
+    isnothing(spec) && return NamedTuple[]
+    records=Dict(ticket["ticket"]=>ticket for ticket in protocols)
+    cases=NamedTuple[]
+    seen=Set{String}()
+    offset=length(get(spectral,"tests",()))
+    for block in spec["blocks"], query in block["queries"]
+        requests=get(query,"required_protocols",())
+        isempty(requests) && continue
+        query["status"]=="unknown" || error("A qualified controlled query cannot request a missing protocol")
+        tickets=[block["training_tickets"];block["validation_tickets"]]
+        candidates=[records[t] for t in tickets if records[t]["prefix"]==query["prefix"] &&
+            records[t]["steps"]==query["steps"]]
+        isempty(candidates) && error("Controlled history request lost its original protocol")
+        basis=first(candidates)
+        scopes,origin=basis["scopes"],basis["origin"]
+        projection="all_declared_action_prefixes"
+        block["origin"]==origin && basis["projection"]==projection && block["scope"]==response_digest((;origin,scopes,projection)) ||
+            error("Controlled history request changed the measured corpus")
+        applied=filter(r->r["applied"],basis["receipts"])
+        isempty(applied) && error("Controlled experiment request has no actual source receipt")
+        source=last(applied)["event"]
+        occupied=Set(r["event"] for t in tickets for r in records[t]["receipts"] if r["applied"])
+        prefix=query["prefix"]
+        for steps in requests
+            !isempty(steps) && all(s->length(s)==2 && all(x->x isa String,s),steps) ||
+                error("Invalid controlled response protocol")
+            identity=response_digest([block["scope"],prefix,steps])
+            identity in seen && continue
+            push!(seen,identity)
+            requirement=(;scope=block["scope"],reason=query["reason"],query=query["steps"],prefix)
+            push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
+                root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
+        end
+    end
+    return cases
 end
 
 function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
@@ -2261,8 +2301,22 @@ function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
         isnothing(source) || (sources=merge(sources,Dict(memory.spectral_ref=>source)))
     end
     seen=Set{Tuple{String,String,String,String}}()
+    completed=Set((r.record["model_ref"],r.record["column"]) for r in values(fit.protocols)
+        if r.record["status"]=="completed" && haskey(r.record,"controlled_requirement"))
     for ref in sort!(collect(keys(sources)))
         fitting=sources[ref]
+        if ref==memory.spectral_ref
+            for test in get(fitting,:required,())
+                (ref,test.column) in completed && continue
+                prefix.origin==test.origin && all(s->s.event ∉ test.occupied,prefix.steps) &&
+                    !isnothing(compatible_history_scopes(Dict("output_scopes"=>test.scopes),scopes)) || continue
+                root=foldl((r,s)->response_digest([r,s.input,s.output]),prefix.steps;init=test.root)
+                test.prefix==root && (isnothing(symbol) || first(first(test.steps))==symbol) || continue
+                id=response_digest((;model_ref=ref,test.column,before_ref))
+                push!(tickets,(;id,model_ref=ref,test.column,start=before_ref,prefix=root,next_before=before_ref,
+                    test.scopes,test.steps,events=String[],matches=true,test.source,test.controlled_requirement))
+            end
+        end
         fitting.origin==prefix.origin && all(s->s.event ∉ fitting.occupied,prefix.steps) || continue
         recorded=compatible_history_scopes(fitting.output,scopes)
         isnothing(recorded) && continue
@@ -2283,13 +2337,22 @@ end
 function checked_future_test(ticket,record,constructed)
     record["format"]=="response-history/v3" || error("Future test requires a frozen history model")
     spec=record["spectral"]
-    test=spec["tests"][ticket["column"]+1]
-    encoding=get(spec,"output_scope_digest",nothing)
+    required=get(ticket,"controlled_requirement",nothing)
+    steps,source,prefix,encoding = if isnothing(required)
+        test=spec["tests"][ticket["column"]+1]
+        test["steps"],test["source"]["counterexample"],test["source"]["prefix"],get(spec,"output_scope_digest",nothing)
+    else
+        tests=controlled_history_requirements(spec,record["prospective_tests"])
+        selected=only(test for test in tests if test.column==ticket["column"])
+        parse_json(JSON.json(selected.controlled_requirement))==required ||
+            error("Controlled future test changed its missing response")
+        selected.steps,selected.source,selected.prefix,response_digest(selected.scopes)
+    end
     ticket["id"]==response_digest((;model_ref=ticket["model_ref"],column=ticket["column"],before_ref=ticket["start"])) &&
-        ticket["steps"]==test["steps"] && ticket["source"]==test["source"]["counterexample"] &&
+        ticket["steps"]==steps && ticket["source"]==source &&
         (isnothing(encoding) || encoding==response_digest(ticket["scopes"])) &&
-        ticket["prefix"]==test["source"]["prefix"] && ticket["source"] in constructed &&
-        0<=length(ticket["events"])<length(test["steps"]) && allunique(ticket["events"]) &&
+        ticket["prefix"]==prefix && ticket["source"] in constructed &&
+        0<=length(ticket["events"])<length(steps) && allunique(ticket["events"]) &&
         all(e->e ∉ constructed,ticket["events"]) &&
         ticket["next_before"]==(isempty(ticket["events"]) ? ticket["start"] : last(ticket["events"])) ||
         error("Future test lost its frozen source, scope or continuation")
@@ -2306,6 +2369,13 @@ function history_dispatch_ticket(arbitration)
     target=response_field(obligation,:history,nothing)
     t=prospective_history_ticket(target)
     return isnothing(t) ? nothing : (;ticket=t,question)
+end
+
+function continuing_history_protocol(fit,ticket,before)
+    isempty(response_field(ticket,:events)) && return nothing
+    saved=get(fit.protocols,response_field(ticket,:id),nothing)
+    return !isnothing(saved) && saved.record["status"]=="continuation" &&
+        response_field(ticket,:next_before)==before ? saved.record : nothing
 end
 
 function freeze_history_prediction(memory,agenda,context,action,before_ref,command;
@@ -2338,10 +2408,17 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
     tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
     if !isnothing(selected_ticket)
-        provenance=="live_decision" && any(t->response_field(t,:id)==selected_ticket.ticket &&
+        index=findfirst(t->response_field(t,:id)==selected_ticket.ticket &&
             response_field(t,:next_before)==before_ref &&
-            response_field(t,:steps)[length(response_field(t,:events))+1][1]==symbol,tests) ||
+            response_field(t,:steps)[length(response_field(t,:events))+1][1]==symbol,tests)
+        provenance=="live_decision" && !isnothing(index) ||
             error("Selected history question has no matching prospective dispatch")
+        test=tests[index]
+        if !isempty(response_field(test,:events))
+            protocol=continuing_history_protocol(fit,test,before_ref)
+            !isnothing(protocol) && protocol["question"]==selected_ticket.question ||
+                error("Prospective dispatch has no confirmed history protocol to continue")
+        end
     end
     isnothing(point) && isnothing(distribution) && isempty(tests) && return nothing
     body=(;format="history-prediction/v3",command,before_ref,action,origin=prefix.origin,model_ref=isnothing(point) ? nothing : memory.history_ref,
@@ -2372,7 +2449,13 @@ function history_spectral_record(record;load_controlled=true)
     load_controlled && haskey(spectral,"prospective_identification") || return spectral
     protocols=response_field(record,:prospective_tests,())
     domains=controlled_history_domains(spectral,protocols)
-    return isempty(domains) ? spectral : merge(spectral,Dict("controlled_models"=>domains))
+    required=controlled_history_requirements(spectral,protocols)
+    if !isempty(required)
+        fitted=Set(response_field(s,:event) for ep in response_field(record,:episodes,())
+            for s in response_field(ep,:steps))
+        required=[merge(test,(occupied=union(test.occupied,fitted),)) for test in required]
+    end
+    return merge(spectral,Dict("controlled_models"=>domains,"controlled_requirements"=>required))
 end
 
 function open_history_protocol(ticket,p,prediction,source)
@@ -2381,17 +2464,21 @@ function open_history_protocol(ticket,p,prediction,source)
     p["provenance"]=="live_decision" && selected["ticket"]==ticket["id"] &&
         ticket["start"]==p["before_ref"] && isempty(ticket["events"]) &&
         p["reads"]==[s["event"] for s in history] || error("Unknown initial history protocol dispatch")
-    get(history_spectral_record(source;load_controlled=false),"output_scope_digest",nothing)==response_digest(ticket["scopes"]) ||
+    required=get(ticket,"controlled_requirement",nothing)
+    !isnothing(required) ||
+        get(history_spectral_record(source;load_controlled=false),"output_scope_digest",nothing)==response_digest(ticket["scopes"]) ||
         error("Prospective history dispatch has no matching original output definition")
     prefix=foldl((h,s)->response_digest([h,s["input"],s["output"]]),history;
         init=response_digest(["controlled-history-prefix",p["origin"]]))
     prefix==ticket["prefix"] || error("Prospective dispatch changed its original public history")
-    return Dict{String,Any}("format"=>"frozen-history-protocol/v1","ticket"=>ticket["id"],
+    protocol=Dict{String,Any}("format"=>"frozen-history-protocol/v1","ticket"=>ticket["id"],
         "model_ref"=>ticket["model_ref"],"column"=>ticket["column"],"source"=>ticket["source"],
         "start"=>ticket["start"],"prefix"=>prefix,"origin"=>p["origin"],"context"=>selected["context"],
         "level"=>selected["level"],"history"=>history,"scopes"=>ticket["scopes"],"steps"=>ticket["steps"],
         "question"=>selected["question"],"projection"=>"all_declared_action_prefixes",
         "prediction"=>prediction,"receipts"=>[],"status"=>"continuation","reason"=>nothing)
+    isnothing(required) || (protocol["controlled_requirement"]=required)
+    return protocol
 end
 
 function history_protocol_boundary(row)
@@ -2660,11 +2747,12 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
         steps=response_field(ticket,:steps)
         events=response_field(ticket,:events)
         id=response_field(ticket,:id)
-        saved=get(fit.protocols,id,nothing)
-        continuation=!isempty(events) && !isnothing(saved) && saved.record["status"]=="continuation"
+        continuation=!isnothing(continuing_history_protocol(fit,ticket,before_ref))
+        isempty(events) || continuation || continue
+        requirement=response_field(ticket,:controlled_requirement)
         push!(next_tests,(ticket=id,scope=response_field(ticket,:model_ref),before_ref,
             action=steps[length(events)+1][1],source=response_field(ticket,:source),column=response_field(ticket,:column),
-            prefix=response_field(ticket,:prefix),events,window=length(steps),continuation))
+            prefix=response_field(ticket,:prefix),events,window=length(steps),continuation,requirement))
     end
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
@@ -2699,6 +2787,7 @@ function history_test_proposals(model,decision,available_actions)
     offers=NamedTuple[]
     isnothing(model) && return offers
     for t in get(model,:next_tests,())
+        isempty(t.events) || get(t,:continuation,false) || continue
         key=tryparse.(Int,split(t.action,':'))
         length(key)==3 && all(!isnothing,key) || continue
         id,x,y=key
@@ -2709,6 +2798,8 @@ function history_test_proposals(model,decision,available_actions)
         history=(;t.scope,t.ticket,t.column,t.source,t.prefix,t.window,answer="unknown",
             continuation=get(t,:continuation,false),state=get(model,:state,nothing),
             changed_action=action!=first(decision.ranked).action)
+        requirement=get(t,:requirement,nothing)
+        isnothing(requirement) || (history=merge(history,(controlled_requirement=requirement,)))
         reads=unique!([t.source,t.before_ref,t.events...])
         push!(offers,(;action,intent=:test_history_response,tests=NamedTuple[],reads,
             obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))

@@ -1434,7 +1434,7 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
-                              prediction=None, question_effects=None, circuit_answer=None):
+                              prediction=None, question_effects=None, circuit_answer=None, history_answer=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1488,6 +1488,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_program_numeric(c,decision,check,prediction,event,prior,response,receipt)
         elif source == "circuit" and legal and circuit_answer is not None:
             expected = circuit_answer(c,decision,check,event)
+        elif source == "relation" and c["reason"]=="test_history_response" and legal and history_answer is not None:
+            expected = history_answer(c,decision,check,event)
         elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
             if receipt is not None and comparisons is not None and first_binding is not None:
                 required = "shared_context_questions" in decision.get("task_arbitration", {})
@@ -2676,7 +2678,9 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
 
 
 def audit_game(public, game):
-    from tests.bench.v14_computation_process import circuit_question_verifier, frontier_information_observation, response_context
+    from tests.bench.v14_computation_process import (
+        circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
+    )
     from tests.bench.v14_program_process import CoverageHistory
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -2734,6 +2738,7 @@ def audit_game(public, game):
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     circuits=circuit_question_verifier(public,receipt,include_weight_learning=circuit_learning)
     circuit_answer,check_circuit_gain=circuits if circuit_learning else (circuits,None)
+    history_answer=history_question_verifier(public,receipt)
     for path in paths:
         raw = path.read_bytes()
         event = json.loads(raw)
@@ -2887,7 +2892,8 @@ def audit_game(public, game):
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
-                    prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer)
+                    prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
+                    history_answer=history_answer)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

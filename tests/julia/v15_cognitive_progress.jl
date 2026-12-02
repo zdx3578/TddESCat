@@ -172,6 +172,39 @@ end
     record=(;format="response-history/v3",spectral,scopes,prospective_tests=[protocol("train"),protocol("test")],episodes=[])
     mktempdir() do path
         store=T.RunStore(path)
+        @testset "A missing response is offered, selected and measured under its own frozen protocol" begin
+            missing=Dict("status"=>"unknown","reason"=>"missing_controlled_one_step_domain","prefix"=>anchor,
+                "steps"=>steps,"required_protocols"=>[[last(steps)]])
+            need_spec=merge(spec,Dict("blocks"=>[merge(block,Dict("queries"=>[missing]))]))
+            need_record=merge(record,(;spectral=merge(spectral,Dict("prospective_identification"=>need_spec)),
+                episodes=[Dict("steps"=>[Dict("event"=>"evidence-train")])]))
+            learner=T.ResponseLearning()
+            learner.level=0
+            learner.spectral_ref=T.save_circuit_blob(store,need_record)
+            learner.spectral=T.history_spectral_record(T.circuit_blob(store,learner.spectral_ref))
+            current_public_prefix=(origin=prefix.origin,steps=[
+                merge(only(prefix.steps),(event="evidence-train",))])
+            @test isempty(T.frozen_future_tests(learner,current_public_prefix,nothing,"duplicate-prefix",scopes))
+            work=T.history_experiment(learner,agenda,context,0;before_ref="prefix")
+            @test only(work.next_tests).window==1
+            @test only(work.next_tests).requirement.reason=="missing_controlled_one_step_domain"
+            baseline=(;action=Dict("id"=>1),reason="test",rank=1)
+            @test isempty(T.history_test_proposals(work,(;ranked=[baseline]),[1,3]))
+            offered=T.history_test_proposals(work,(;ranked=[baseline]),[1,2,3])
+            choice=T.task_arbitration(baseline,nothing,nothing,offered,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false)
+            @test choice.choice.action==Dict("id"=>2) && choice.history_starts==[choice.choice.question]
+            selected=T.history_dispatch_ticket(choice)
+            measured=readback("measured-missing","prefix",2,visible)
+            plan=T.freeze_history_prediction(learner,agenda,context,measured.event["action"],"prefix","command-measured-missing";
+                selected_ticket=selected)
+            @test only(plan.future_tests).controlled_requirement==only(work.next_tests).requirement
+            copied=deepcopy(agenda)
+            T.observe_relations!(copied,first,measured,T.observed_effects(first,measured),nothing,NamedTuple[],nothing)
+            read=T.settle_history_prediction!(learner,store,plan,copied;event=measured.event)
+            @test only(read.protocols).status=="completed" && only(read.future_tests).status=="matched"
+            @test isempty(T.frozen_future_tests(learner,prefix,nothing,"prefix",scopes))
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

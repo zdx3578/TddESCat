@@ -17,7 +17,8 @@ def checked_opportunity(test, events):
         raise ValueError("Unrecognized prospective history opportunity")
     trace = tuple(tuple(pair) for pair in test["steps"])
     receipts = test["receipts"]
-    if len(trace) < 2 or not 1 <= len(receipts) <= len(trace):
+    minimum = 1 if test.get("controlled_requirement") is not None else 2
+    if len(trace) < minimum or not 1 <= len(receipts) <= len(trace):
         raise ValueError("Prospective history test has an invalid declared horizon")
     start = events[receipts[0]["event"]][0]
     if events[test["source"]][0] >= start or test["prediction"] != receipts[0]["prediction"]:
@@ -120,6 +121,11 @@ def trace_probability(state, trace, operators, termination):
     return probability
 
 
+def required_protocols(reason, queries):
+    return {"status": "unknown", "reason": reason,
+            "required_protocols": [[list(pair) for pair in q] for q in sorted(set(queries))]}
+
+
 def identify_query(prefix, query, training, validation, columns, fit_history_operators):
     @cache
     def probability(h, q):
@@ -127,15 +133,18 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
 
     response = probability(prefix, query)
     if response is None:
-        return {"status": "unknown", "reason": "missing_controlled_response"}
+        return required_protocols("missing_controlled_response", [query])
     actions = {a for a, _ in query}
     singles = [q[0] for q in columns if len(q) == 1 and q[0][0] in actions]
-    if {a for a, _ in singles} != actions:
-        return {"status": "unknown", "reason": "missing_controlled_one_step_domain"}
+    missing = actions - {a for a, value in singles if probability(prefix, ((a,value),)) is not None}
+    if missing:
+        return required_protocols("missing_controlled_one_step_domain", [min((pair,) for pair in query if pair[0] == a)
+                                                                          for a in missing])
     eligible = [q for q in columns if all(a in actions for a, _ in q) and probability(prefix, q) is not None and
                 all(probability(prefix, (pair,) + q) is not None for pair in singles)]
     if not eligible:
-        return {"status": "unknown", "reason": "missing_controlled_shift"}
+        return required_protocols("missing_controlled_shift",
+                                  [(pair,) + query for pair in singles if probability(prefix, (pair,) + query) is None])
     # Retain only rows jointly observed under the same prospective prefix policy.
     basis = [h for h in training.rows if all(probability(h, q) is not None for q in eligible)]
     shifted = {}
@@ -168,7 +177,7 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
     if projected is None or not np.isclose(projected, response, atol=1e-8, rtol=0):
         return {"status": "unknown", "reason": "inconsistent_controlled_response", "fit": fit}
     if not validation:
-        return {"status": "unknown", "reason": "missing_later_same_protocol"}
+        return required_protocols("missing_later_same_protocol", [query])
     losses = []
     for later in validation:
         actual = tuple((r["input"], r["output"]) for r in later["applied"])
@@ -220,9 +229,9 @@ def prospective_history(episodes, records, fit_history_operators):
             blocked = [r["ticket"] for r in opportunities if r["status"] != "completed" or r["ticket"] in overlapping
                        or r["start"] <= last_training or not train_events.isdisjoint(r["events"])]
             if (prefix, query) not in queries:
-                check = {"status": "unknown", "reason": "missing_earlier_same_protocol"}
+                check = required_protocols("missing_earlier_same_protocol", [query])
             elif blocked:
-                check = {"status": "unknown", "reason": "incomplete_or_overlapping_later_protocol"}
+                check = required_protocols("incomplete_or_overlapping_later_protocol", [query])
             else:
                 check = identify_query(prefix, query, training, opportunities, columns, fit_history_operators)
             results.append({"prefix": prefix, "steps": [list(pair) for pair in query],

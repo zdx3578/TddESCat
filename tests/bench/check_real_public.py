@@ -176,6 +176,37 @@ def public_scorecard_win(public, game_id, final):
     return won, digest
 
 
+def prospective_history_offer(offer):
+    subject=offer.get("subject")
+    if (offer["source"]=="relation" and offer["reason"]=="test_history_response"
+            and isinstance(subject,list) and len(subject)>=5 and isinstance(subject[4],dict)):
+        history=subject[4].get("history") or {}
+        if history.get("ticket"):
+            return history
+    return {}
+
+
+def frozen_history_priority(arbitration):
+    offered=[p for p in arbitration["candidates"] if p.get("ready",True)]
+    ready=set(arbitration["ready"])
+    continuing=arbitration.get("history_continuations",[])
+    starting=arbitration.get("history_starts",[])
+    ready_continuations={p["question"] for p in offered if prospective_history_offer(p).get("continuation") is True}
+    if len(set(continuing))!=len(continuing) or not set(continuing)<=ready_continuations & ready:
+        raise ValueError("History continuation has no ready prospective offer")
+    if "history_starts" in arbitration:
+        control=any(p["question"] in ready and (p["control"] or p["source"]=="repeat_confirmation") for p in offered)
+        opportunities=set()
+        if not continuing and not control:
+            for p in offered:
+                history=prospective_history_offer(p)
+                if (history.get("window",0)>1 or history.get("controlled_requirement")) and history.get("continuation") is False:
+                    opportunities.add(p["question"])
+        if starting!=sorted(opportunities) or not opportunities<=ready:
+            raise ValueError("Prospective history opportunity disagrees with the ready public round")
+    return set(continuing or starting)
+
+
 def frozen_public_experiment(decision, descriptor, before, check, *, exploration_only=True):
     arbitration = decision.get("task_arbitration")
     if not arbitration:
@@ -211,12 +242,16 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
     index = arbitration.get("service_index")
     if index is not None:
         from tests.bench.v14_computation_process import digest as typed_digest
+        try:
+            priority=frozen_history_priority(arbitration) or ready
+        except ValueError:
+            return None
         for p in eligible:
             if "comparison_domain" in p:
                 domain=p["comparison_domain"]
                 if domain["unit"]!=p["unit"] or typed_digest(domain)!=p["comparison_scope"]:
                     return None
-        scopes = sorted({p["comparison_scope"] for p in eligible})
+        scopes = sorted({p["comparison_scope"] for p in eligible if p["question"] in priority})
         scope = scopes[index % len(scopes)]
         if choice["comparison_scope"] != scope:
             return None
@@ -225,14 +260,16 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
         if index is not None:
             merit = max((p["information"] if p["unit"] == "nats" else
                          p["separation"] if p["unit"] == "excluded_models" else 0 for p in group
-                         if p["comparison_scope"] == scope), default=float("-inf"))
+                         if p["comparison_scope"] == scope and p["question"] in priority), default=float("-inf"))
+            return merit, len({p["question"] for p in group} & priority)
         else:
             merit = max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False),
                          p.get("information", 0.0)) for p in group)
         return merit, len({p["question"] for p in group})
 
     key = (action["id"], action.get("x", -1), action.get("y", -1))
-    if key != max(sorted(by_action), key=lambda k: rank(by_action[k])):
+    if key != max(sorted(by_action), key=lambda k: rank(by_action[k])) or (
+            index is not None and choice["question"] not in priority):
         return None
     return {"event": descriptor["event_id"], "command": descriptor["command_ref"], "action": action,
             "source": choice["source"], "round": arbitration["round"], "question": choice["question"],

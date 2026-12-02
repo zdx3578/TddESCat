@@ -12,9 +12,10 @@ from scripts.v14_public_validation import (
     required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
+from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
-    checked_circuit_weight_read, checked_controlled_history_read, checked_output_abstraction, checked_output_revision,
-    digest, historical_output, information, response_context,
+    check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
+    checked_output_abstraction, checked_output_revision, digest, historical_output, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
@@ -122,6 +123,26 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(withdrawn,{key})
         with self.assertRaisesRegex(ValueError,"withdrawn query"):
             checked_controlled_history_read(ledger,"observed",ticket,feedback,model,qualified,withdrawn)
+
+    def test_independent_check_reconstructs_missing_history_cell_and_its_ready_priority(self):
+        first = ["1:-1:-1","visible"]
+        missing = ["2:-1:-1","visible"]
+        trace = [first,missing]
+        query = dict(reason="missing_controlled_one_step_domain",prefix="origin",steps=trace,
+                     required_protocols=[[missing]])
+        block = dict(tests=[[first],trace])
+        def cell(prefix, steps):
+            return {"probability":1. if list(map(list,steps)) in ([first],trace) else None}
+        check_required_history_protocols(query,block,[],[],cell,[])
+        with self.assertRaisesRegex(ValueError,"changed the missing action protocol"):
+            check_required_history_protocols(dict(query,required_protocols=[[first]]),block,[],[],cell,[])
+        offer = dict(source="relation",reason="test_history_response",question="measured-cell",control=False,ready=True,
+                     subject=[None,None,None,None,dict(history=dict(ticket="frozen",window=1,continuation=False,
+                                                                  controlled_requirement=query))])
+        room = dict(candidates=[offer],ready=["measured-cell"],history_continuations=[],history_starts=["measured-cell"])
+        self.assertEqual(frozen_history_priority(room),{"measured-cell"})
+        with self.assertRaisesRegex(ValueError,"ready public round"):
+            frozen_history_priority(dict(room,history_starts=[]))
 
     def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
         event = dict(self.event,command_ref="c000000002",sequence=2)

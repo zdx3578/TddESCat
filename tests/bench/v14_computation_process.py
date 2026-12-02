@@ -1361,7 +1361,7 @@ def checked_circuit_weight_read(prediction,feedback,reported):
     return reported
 
 
-def circuit_question_verifier(public, receipt, *, include_weight_learning=False):
+def question_sources(public, receipt):
     from scripts.v14_public_prefix import public_blob
 
     class ConfirmedReceipts:
@@ -1369,7 +1369,6 @@ def circuit_question_verifier(public, receipt, *, include_weight_learning=False)
             return receipt(ref)
 
     ledger=ConfirmedReceipts()
-    cache={}
 
     @lru_cache(maxsize=32)
     def blob(ref):
@@ -1378,6 +1377,13 @@ def circuit_question_verifier(public, receipt, *, include_weight_learning=False)
     @lru_cache(maxsize=32)
     def values(ref):
         return class_cells(public,ledger,ref)
+
+    return ledger,blob,values
+
+
+def circuit_question_verifier(public, receipt, *, include_weight_learning=False):
+    ledger,blob,values=question_sources(public,receipt)
+    cache={}
 
     @lru_cache(maxsize=1024)
     def replay(ref):
@@ -1432,6 +1438,48 @@ def circuit_question_verifier(public, receipt, *, include_weight_learning=False)
     if include_weight_learning:
         return check_answer,check_weight_learning
     return check_answer
+
+
+def history_question_verifier(public, receipt):
+    ledger,blob,values=question_sources(public,receipt)
+
+    @lru_cache(maxsize=32)
+    def read_results(ref):
+        decision,check,_,_=values(ref)
+        prediction=decision["history_prediction"]
+        feedback=check["history_prediction_feedback"]
+        return check_frozen_future_tests(ledger,ref,prediction,feedback,blob,
+                                         lambda k:values(k)[0]["history_prediction"])
+
+    def answer(contract, decision, check, event):
+        model=contract.get("model") or {}
+        ticket=model.get("ticket")
+        if ticket is None:
+            return None
+        prediction=decision["history_prediction"]
+        feedback=check["history_prediction_feedback"]
+        ref=event["event_id"]
+        offered=[t for t in prediction["future_tests"] if t["id"]==ticket]
+        insist(len(offered)==1 and model["kind"]=="history" and model["digest"]==prediction["digest"]==feedback["prediction"]
+               and prediction["provenance"]=="live_decision" and feedback["snapshot"]==ref
+               and model["model_ref"]==offered[0]["model_ref"] and prediction["action"]==event["action"],
+               "History question changed its frozen ticket or public command")
+        results=read_results(ref)
+        selection=prediction.get("prospective_dispatch") or {}
+        protocols=[p for p in feedback.get("protocols",()) if p["ticket"]==ticket]
+        running=True
+        if protocols or selection.get("ticket")==ticket:
+            insist(len(protocols)==1 and (selection.get("ticket")!=ticket or selection["question"]==contract["question"]),
+                   "Selected history question has no confirmed protocol state")
+            protocol=blob(protocols[0]["ref"])
+            checked_prospective_protocol(public,ledger,blob,values,protocol,ref)
+            running="history_starts" not in decision["task_arbitration"] or protocol["status"]=="continuation"
+        status=next(r["status"] for r in results if r["ticket"]==ticket)
+        if status in ("matched","mismatched"):
+            return ("resolved","future_test_observed")
+        return ("pending","awaiting_next_input" if status=="continuation" and running else "requires_declared_future_sequence")
+
+    return answer
 
 
 def design_information(design, blob, cache):
@@ -1856,6 +1904,44 @@ def history_matrix(model):
             "actual_test_followups":list(future_sets.values()),"checked_shifts":checked_shifts}
 
 
+def history_test_definition(model, column, requirement):
+    spec = model["spectral"]
+    if requirement is None:
+        q = spec["tests"][column]
+        encoding = spec.get("output_scope_digest")
+        if encoding is None and "scopes" in model:
+            encoding = digest(model["scopes"])
+        return dict(steps=q["steps"],origin=spec["origin"],root=spec["prefix_root"],
+                    prefix=q["source"]["prefix"],source=q["source"]["counterexample"],
+                    selection=q["source"]["selection"],encoding=encoding)
+    records = {r["ticket"]:r for r in model["prospective_tests"]}
+    offset = len(spec.get("tests",()))
+    seen = set()
+    for block in spec["prospective_identification"]["blocks"]:
+        ids = block["training_tickets"]+block["validation_tickets"]
+        for query in block["queries"]:
+            protocols = query.get("required_protocols",())
+            if not protocols:
+                continue
+            basis = next(records[t] for t in ids if records[t]["prefix"]==query["prefix"] and
+                         records[t]["steps"]==query["steps"])
+            origin, scopes = basis["origin"], basis["scopes"]
+            source = [r["event"] for r in basis["receipts"] if r["applied"]][-1]
+            prefix = query["prefix"]
+            for steps in protocols:
+                identity = digest([block["scope"],prefix,steps])
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                if offset+len(seen)-1!=column:
+                    continue
+                insist(requirement==dict(scope=block["scope"],reason=query["reason"],query=query["steps"],prefix=prefix),
+                       "Controlled protocol changed its original missing test")
+                return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
+                            prefix=prefix,source=source,selection="controlled_missing_test",encoding=digest(scopes))
+    raise ValueError("Controlled protocol did not reference a published missing test")
+
+
 def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction):
     future=decision.get("future_tests",[])
     rows=feedback.get("future_tests",[])
@@ -1863,13 +1949,12 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
     actual=[]
     for t,r in zip(future,rows,strict=True):
         case=blob(t["model_ref"])
-        spec=case["spectral"]
-        q=spec["tests"][t["column"]]
+        q=history_test_definition(case,t["column"],t.get("controlled_requirement"))
         epochs={s["event"] for ep in case["episodes"] for s in ep["steps"]}
         window=[*t["events"],eid]
         insist(t["id"]==r["ticket"]==digest({"model_ref":t["model_ref"],"column":t["column"],"before_ref":t["start"]})
-               and t["steps"]==q["steps"] and t["source"]==q["source"]["counterexample"] in epochs
-               and r["prefix"]==q["source"]["prefix"]
+               and t["steps"]==q["steps"] and t["source"]==q["source"] in epochs
+               and r["prefix"]==q["prefix"] and (t.get("controlled_requirement") is None or digest(t["scopes"])==q["encoding"])
                and window==r["events"] and not epochs.intersection(window),"Future-test artifact or later interventions changed")
         previous=t["start"]
         matched=True
@@ -1879,12 +1964,13 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
             frozen=decision if k==eid else prior_prediction(k)
             active=next((z for z in frozen["future_tests"] if z["id"]==t["id"]),None)
             insist(active and active["events"]==window[:i] and active["start"]==t["start"] and
+                   active.get("controlled_requirement")==t.get("controlled_requirement") and
                    frozen["command"]==event["command_ref"] and frozen["before_ref"]==event["before_ref"]
                    and frozen["digest"]==digest({kk:vv for kk,vv in frozen.items() if kk!="digest"}),
                    "Future test was declared after observing a tested transition")
             if i==0:
-                insist(spec["origin"]==frozen["origin"],"Future test started outside its frozen public origin")
-                h=spec["prefix_root"]
+                insist(q["origin"]==frozen["origin"],"Future test started outside its frozen public origin")
+                h=q["root"]
                 for ref in frozen["reads"]:
                     h=digest([h,":".join(map(str,action_key(ledger[ref][0]["action"]))),historical_output(ledger,ref,active["scopes"])])
                 insist(h==t["prefix"],"Future test was moved to an unrelated initial history")
@@ -1899,35 +1985,34 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
             if i+1==len(q["steps"]):
                 status="matched" if matched else "mismatched"
         insist(status==r["status"],"Prospective multi-step test verdict differs from its original receipts")
-        actual.append({"ticket":t["id"],"model":t["model_ref"],"test":t["column"],"witness":t["source"],"selection":q["source"]["selection"],
+        actual.append({"ticket":t["id"],"model":t["model_ref"],"test":t["column"],"witness":t["source"],"selection":q["selection"],
                        "events":window,"status":status,"qualification":decision["provenance"]})
     return actual
 
 
 def checked_prospective_protocol(public, ledger, blob, values, protocol, snapshot):
     test = blob(protocol["model_ref"])
-    original = test["spectral"]["tests"][protocol["column"]]
-    encoding = test["spectral"].get("output_scope_digest")
-    if encoding is None and "scopes" in test:
-        encoding = digest(test["scopes"])
+    requirement = protocol.get("controlled_requirement")
+    original = history_test_definition(test,protocol["column"],requirement)
     trace = protocol["steps"]
     inspected = {s["event"] for ep in test["episodes"] for s in ep["steps"]}
     insist(protocol["format"] == "frozen-history-protocol/v1" and protocol["projection"] == "all_declared_action_prefixes"
            and protocol["ticket"] == digest({"model_ref":protocol["model_ref"],"column":protocol["column"],"before_ref":protocol["start"]})
-           and protocol["origin"] == test["spectral"]["origin"]
-           and digest(protocol["scopes"]) == encoding
-           and trace == original["steps"] and protocol["source"] == original["source"]["counterexample"] in inspected,
+           and protocol["origin"] == original["origin"]
+           and digest(protocol["scopes"]) == original["encoding"]
+           and trace == original["steps"] and protocol["source"] == original["source"] in inspected
+           and len(trace)>=(1 if requirement is not None else 2),
            "Prospective protocol lost its original test or output definition")
     start = protocol["start"]
     history = protocol["history"]
-    prefix = test["spectral"]["prefix_root"]
+    prefix = original["root"]
     for i, s in enumerate(history):
         e, _ = ledger[s["event"]]
         insist(s["input"] == ":".join(map(str,action_key(e["action"]))) and s["event"] not in inspected
                and s["output"] == historical_output(ledger,s["event"],protocol["scopes"])
                and (i == 0 or e["before_ref"] == history[i-1]["event"]), "Prospective test changed its initial public history")
         prefix = digest([prefix,s["input"],s["output"]])
-    insist(prefix == protocol["prefix"] == original["source"]["prefix"]
+    insist(prefix == protocol["prefix"] == original["prefix"]
            and (history[-1]["event"] == start if history else protocol["origin"] == protocol["context"])
            and response_context(ledger[start][1]) == protocol["context"]
            and ledger[start][1]["levels_completed"] == protocol["level"], "Prospective test lost its original starting opportunity")
@@ -1950,6 +2035,12 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
             dispatch = p.get("prospective_dispatch")
             arb = decision["task_arbitration"]
             choice = arb["choice"]
+            if "history_starts" in arb:
+                from tests.bench.check_real_public import frozen_history_priority
+
+                priority = frozen_history_priority(arb)
+                insist(not priority or choice["question"] in priority,
+                       "A ready history protocol escaped the shared dispatch order")
             if "history_continuations" in arb:
                 continuing = arb["history_continuations"]
                 demand, x, y = map(int, trace[i][0].split(":"))
@@ -1963,6 +2054,7 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
                         and choice["question"] in arb["served"] and (choice["subject"][4] or {}).get("history",{}).get("ticket") == protocol["ticket"])
             exact_tickets = [t for t in p["future_tests"] if t["id"] == protocol["ticket"]]
             insist(len(exact_tickets) == 1 and exact_tickets[0]["steps"] == trace and exact_tickets[0]["scopes"] == protocol["scopes"]
+                   and exact_tickets[0].get("controlled_requirement")==requirement
                    and exact_tickets[0]["events"] == [r["event"] for r in applied]
                    and p["provenance"] == "live_decision" and p["command"] == event["command_ref"]
                    and p["before_ref"] == before and p["action"] == event["action"]
@@ -1999,6 +2091,46 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
     insist(len(linked) == 1 and blob(linked[0]["ref"]) == protocol and (status, reason) == (protocol["status"], protocol["reason"]),
            "Prospective corpus did not retain the confirmed protocol version")
     return applied
+
+
+def check_required_history_protocols(query, block, train, later, cell, blocked):
+    if "required_protocols" not in query:
+        return
+    prefix, trace = query["prefix"], tuple(map(tuple,query["steps"]))
+    def probability(steps):
+        return cell(prefix,steps)["probability"]
+    actions = {a for a,_ in trace}
+    single = [tuple(q[0]) for q in block["tests"] if len(q)==1 and q[0][0] in actions]
+    missing = actions - {a for a,result in single if probability(((a,result),)) is not None}
+    matches = lambda row: row["prefix"]==prefix and tuple(map(tuple,row["steps"]))==trace
+    reason = query["reason"]
+    if reason=="missing_earlier_same_protocol":
+        insist(any(map(matches,later)) and not any(map(matches,train)), "Earlier protocol was already measured")
+        expected = [trace]
+    elif reason=="incomplete_or_overlapping_later_protocol":
+        insist(blocked and query["blocked_later_tickets"]==blocked, "Later protocol is independent and complete")
+        expected = [trace]
+    elif reason=="missing_controlled_response":
+        insist(probability(trace) is None, "Controlled response was already measured")
+        expected = [trace]
+    elif reason=="missing_controlled_one_step_domain":
+        insist(probability(trace) is not None and missing, "One-step request has no missing response")
+        expected = [min((pair,) for pair in trace if pair[0]==a) for a in missing]
+    elif reason=="missing_controlled_shift":
+        shifts = [(pair,)+trace for pair in single if probability((pair,)+trace) is None]
+        insist(probability(trace) is not None and not missing and shifts and not any(
+            probability(q) is not None and all(a in actions for a,_ in q) and
+            all(probability((pair,)+tuple(map(tuple,q))) is not None for pair in single) for q in block["tests"]),
+            "Controlled operator already has a complete candidate shift")
+        expected = shifts
+    elif reason=="missing_later_same_protocol":
+        insist(not any(map(matches,later)) and probability(trace) is not None,
+               "Requested later validation had an independent comparable opportunity")
+        expected = [trace]
+    else:
+        raise ValueError("Unrecognized reason for a controlled protocol request")
+    insist(query["required_protocols"]==[[list(pair) for pair in q] for q in sorted(set(expected))],
+           "Controlled history request changed the missing action protocol")
 
 
 def check_prospective_history(public, ledger, blob, values, model):
@@ -2060,10 +2192,17 @@ def check_prospective_history(public, ledger, blob, values, model):
                 insist({k:v for k,v in c.items() if k != "column"} == cell(row["prefix"],block["tests"][c["column"]]),
                        "Prospective matrix counts differ from the actual preregistered command prefixes")
         for q in block["queries"]:
+            starts = [r for r in later if r["prefix"] == q["prefix"] and r["steps"] == q["steps"]]
             if q["status"] != "qualified":
                 insist("operators" not in q and "probability" not in q,"Published an unresolved controlled query")
+                train_events = {s["event"] for r in train for s in r["receipts"]}
+                cutoff = max(ledger[e][0]["sequence"] for e in train_events if ledger[e][0]["action"]["id"]!=0)
+                blocked = [r["ticket"] for r in starts if r["status"]!="completed" or r["ticket"] in overlap or
+                           ledger[r["receipts"][0]["event"]][0]["sequence"]<=cutoff or
+                           not train_events.isdisjoint(s["event"] for s in r["receipts"])]
+                check_required_history_protocols(q,block,train,later,cell,blocked)
                 continue
-            starts = [r for r in later if r["prefix"] == q["prefix"] and r["steps"] == q["steps"]]
+            insist("required_protocols" not in q,"Qualified protocol reported an unmeasured requirement")
             train_events = {s["event"] for r in train for s in r["receipts"]}
             later_events = {s["event"] for r in starts for s in r["receipts"]}
             insist(starts and q["later_tickets"] == [r["ticket"] for r in starts] and not q["blocked_later_tickets"]

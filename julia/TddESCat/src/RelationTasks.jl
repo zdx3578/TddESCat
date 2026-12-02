@@ -1529,7 +1529,10 @@ function question_result(contract,checks,observations;event=nothing)
                     answer=only(answers)
                     status=response_field(answer,:status)
                     status in ("matched","mismatched") && return (:resolved,:future_test_observed)
-                    return (:pending,status=="continuation" ? :awaiting_next_input : :requires_declared_future_sequence)
+                    protocols=filter(r->response_field(r,:ticket)==frozen.ticket,
+                        response_field(feedback,:protocols,()))
+                    running=isempty(protocols) || response_field(only(protocols),:status)=="continuation"
+                    return (:pending,status=="continuation" && running ? :awaiting_next_input : :requires_declared_future_sequence)
                 end
             else
                 history_verdict=response_field(feedback,:verdict)
@@ -1822,16 +1825,30 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     # Previously blocked questions rejoin a finite round when their producer
     # can supply a public command again. New questions wait for its boundary.
     resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
+    function history_offer(p)
+        p.source==:relation && p.reason=="test_history_response" || return nothing
+        return get(something(p.subject[5],(;)),:history,nothing)
+    end
     function continues_history(p)
-        p.source==:relation && p.reason=="test_history_response" || return false
-        history=get(something(p.subject[5],(;)),:history,nothing)
-        !isnothing(history) && get(history,:continuation,false) || return false
+        history=history_offer(p)
+        !isnothing(history) && response_field(history,:continuation,false) || return false
         prior=get(service.pending,p.question,nothing)
         return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
     end
+    function starts_history(p)
+        history=history_offer(p)
+        isnothing(prospective_history_ticket(history)) && return false
+        return !response_field(history,:continuation,false) && (response_field(history,:window,0)>1 ||
+            !isnothing(response_field(history,:controlled_requirement)))
+    end
     history_continuations=Set(p.question for p in available if continues_history(p))
     round_ready = fresh ? questions : union(active,resumed,history_continuations)
-    selection = isempty(history_continuations) ? round_ready : history_continuations
+    committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+    history_starts=isempty(history_continuations) && !committed_control ?
+        Set(p.question for p in available if starts_history(p)) : Set{String}()
+    union!(round_ready,history_starts)
+    priority=isempty(history_continuations) ? history_starts : history_continuations
+    selection=isempty(priority) ? round_ready : priority
     merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
     service_index = length(service.receipts)
     function select_group(offers,ready_questions)
@@ -1870,10 +1887,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         remaining = filter(p->p.source!=source,available)
         questions = Set(p.question for p in remaining)
         eligible = intersect(round_ready,questions)
-        continued = intersect(history_continuations,questions)
+        preferred = intersect(priority,questions)
         # If the removed source owned every ready question, open the next round.
         isempty(eligible) && (eligible=questions)
-        return last(select_group(remaining,isempty(continued) ? eligible : continued))
+        return last(select_group(remaining,isempty(preferred) ? eligible : preferred))
     end
     function ticket_for(source)
         choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
@@ -1928,7 +1945,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
     return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
-        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),shared_context_questions,
+        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
+        history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,program_binding_offers,
         served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))

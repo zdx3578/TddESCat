@@ -10,6 +10,7 @@ from pathlib import Path
 from scripts.check_v13_process import check_command_binding, public_response
 from scripts.v14_public_validation import checked_query_contracts, checked_question_outcomes, semantic_digest
 from tests.bench.v14_numeric_process import checked_endpoint_windows
+from tests.bench.check_real_public import frozen_history_priority, prospective_history_offer
 
 
 M1_IDS = tuple(f"P{i:02}" for i in range(9, 25)) + tuple(f"I{i:02}" for i in range(1, 8)) + ("I15",)
@@ -880,21 +881,22 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
     return {p.get("source") for p in arb.get("candidates",arb.get("ranking",())) if isinstance(p,dict)}
 
 
-def select_frozen_offer(offers, frozen, index):
+def select_frozen_offer(offers, frozen, index, *, priority=()):
     groups=defaultdict(list)
     for row in offers:
         action=row["action"]
         groups[(action["id"],action.get("x",-1),action.get("y",-1))].append(row)
-    scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in frozen})
+    selection=set(priority) & frozen or frozen
+    scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in selection})
     scope=scopes[index%len(scopes)]
     def merit(row):
         return row["information"] if row["unit"]=="nats" else row["separation"] if row["unit"]=="excluded_models" else 0
     def allowed(row):
-        return row["question"] in frozen and row["comparison_scope"]==scope
+        return row["question"] in selection and row["comparison_scope"]==scope
     def score(action):
         rows=groups[action]
         return (max((merit(r) for r in rows if allowed(r)),default=float("-inf")),
-                len({r["question"] for r in rows}&frozen))
+                len({r["question"] for r in rows}&selection))
     winner=max(sorted(groups),key=score)
     return max((r for r in groups[winner] if allowed(r)),key=merit)
 
@@ -907,7 +909,8 @@ def circuit_dispatch_changed(decision):
         return False
     offers = [p for p in arb["candidates"] if p["ready"]]
     frozen = set(arb["ready"])
-    choice = select_frozen_offer(offers, frozen, arb["service_index"])
+    priority=frozen_history_priority(arb)
+    choice = select_frozen_offer(offers, frozen, arb["service_index"],priority=priority)
     verify(choice == arb["choice"] and choice["action"] == decision["action"] == trial["action"],
            "Circuit experiment does not match the actual arbitration winner")
     if not any(p["source"] == "circuit" and p["action"] == choice["action"] and
@@ -915,7 +918,7 @@ def circuit_dispatch_changed(decision):
         return False
     remaining = [p for p in offers if p["source"] != "circuit"]
     questions = {p["question"] for p in remaining}
-    alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"])
+    alternate = select_frozen_offer(remaining, (frozen & questions) or questions, arb["service_index"],priority=priority)
     if "without_circuit" in trial:
         verify(alternate["action"] == trial["without_circuit"], "Removing the circuit reproduces a different recorded alternative")
     return alternate["action"] != choice["action"]
@@ -926,6 +929,7 @@ class Fairness:
         self.remaining={}
         self.blocked=set()
         self.endpoint_pending={}
+        self.history_pending=set()
 
     def endpoint_blockers(self, candidates, current):
         blockers = {q: "endpoint_binding_or_models_unavailable" for q in self.endpoint_pending.keys() - current}
@@ -957,10 +961,17 @@ class Fairness:
         verify(arb.get("endpoint_blocked",{}) == endpoint, "A parked endpoint question lost its original observation")
         resumed = self.blocked | (self.endpoint_pending.keys() if "endpoint_blocked" in arb else set())
         expected=(active | (resumed & current.keys())) if active else set(current)
+        priority=frozen_history_priority(arb)
+        if "history_continuations" in arb:
+            observed={q for q in self.history_pending & current.keys() if prospective_history_offer(current[q]).get("continuation")}
+            verify(observed==set(arb["history_continuations"]), "History continuation lost its previous confirmed question")
+        expected.update(priority)
+        expected.update(arb.get("shared_context_questions",()))
+        expected.update(arb.get("program_binding_questions",()))
         expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys()
         verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
-        choice = select_frozen_offer(offers,frozen,arb["service_index"])
+        choice = select_frozen_offer(offers,frozen,arb["service_index"],priority=priority)
         verify(choice==arb["choice"] and choice["action"]==event["action"],
                "The stored eligible alternatives select another public command")
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}
@@ -982,6 +993,11 @@ class Fairness:
                 self.endpoint_pending[row["question"]]=observation["attempt"]
             elif row["status"]=="resolved":
                 self.endpoint_pending.pop(row["question"],None)
+            if row["source"]=="relation":
+                if row["status"]=="pending" and row["reason"]=="awaiting_next_input":
+                    self.history_pending.add(row["question"])
+                else:
+                    self.history_pending.discard(row["question"])
         self.remaining={q:current[q] for q in frozen-serve}
 
 

@@ -9,21 +9,21 @@ class ProspectiveHistoryTest(unittest.TestCase):
     def setUp(self):
         self.episodes = [{"origin": "root", "steps": [{"input": "1:-1:-1", "output": "same", "event": "pilot"}]}]
 
-    def opportunity(self, status="completed", output="same", action="1:-1:-1"):
+    def opportunity(self, status="completed", output="same", action="1:-1:-1", next_action=None):
         n = len(self.episodes)
         start = f"start-{n}"
         record = {"format": "frozen-history-protocol/v1", "model_ref": "f" * 64, "column": 0,
                   "source": "pilot", "origin": "root", "context": "root", "start": start, "level": 0, "history": [],
                   "prefix": digest(["controlled-history-prefix", "root"]), "scopes": {},
                   "projection": "all_declared_action_prefixes", "question": "d" * 64,
-                  "steps": [[action, "same"], [action, "same"]], "prediction": "a" * 64, "status": status,
+                  "steps": [[action, "same"], [next_action or action, "same"]], "prediction": "a" * 64, "status": status,
                   "reason": {"deviated": "not_selected", "terminated": "game_over"}.get(status), "receipts": []}
         record["ticket"] = digest({"model_ref": record["model_ref"], "column": 0, "before_ref": start})
         count = 1 if status in {"terminated", "continuation"} else 2
         steps = []
         for j in range(count):
             event = f"event-{n}-{j}"
-            actual = {"input": action, "output": output if j else "same", "event": event}
+            actual = {"input": record["steps"][j][0], "output": output if j else "same", "event": event}
             selected = status != "deviated" or not j
             record["receipts"].append({**actual, "command": f"command-{n}-{j}", "before": start,
                                        "boundary": "game_over" if status == "terminated" else None,
@@ -68,6 +68,7 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertTrue(all(len(row["events"]) == 1 for row in long["missing"]))
         self.assertIsNone(long["probability"])
         self.assertEqual(block["queries"][0]["reason"], "missing_controlled_response")
+        self.assertEqual(block["queries"][0]["required_protocols"], [records[0]["steps"]])
 
     def test_overlapping_window_cannot_supply_independent_measurements(self):
         records = [self.opportunity() for _ in range(3)]
@@ -90,6 +91,27 @@ class ProspectiveHistoryTest(unittest.TestCase):
         block, _ = self.block(records)
         self.assertEqual({q["reason"] for q in block["queries"]},
                          {"missing_later_same_protocol", "missing_earlier_same_protocol"})
+        self.assertTrue(all(q["required_protocols"] == [q["steps"]] for q in block["queries"]))
+
+    def test_missing_initial_action_and_shift_request_exact_commands(self):
+        single = self.opportunity(action="2:-1:-1")
+        single["steps"] = single["steps"][:1]
+        single["receipts"] = single["receipts"][:1]
+        longer = [self.opportunity(next_action="2:-1:-1") for _ in range(3)]
+        block, _ = self.block(longer)
+        query, = block["queries"]
+        self.assertEqual(query["reason"], "missing_controlled_one_step_domain")
+        self.assertEqual(query["required_protocols"], [[["2:-1:-1", "same"]]])
+        with self.assertRaisesRegex(ValueError, "invalid declared horizon"):
+            self.block([single, *longer])
+        single["controlled_requirement"] = {"reason":query["reason"]}
+        block, _ = self.block([single, *longer])
+        measured = next(q for q in block["queries"] if q["steps"] == longer[0]["steps"])
+        self.assertEqual(measured["reason"], "missing_controlled_shift")
+        self.assertTrue(all(len(shift)==3 and shift[1:]==measured["steps"]
+                            for shift in measured["required_protocols"]))
+        self.assertEqual({tuple(shift[0]) for shift in measured["required_protocols"]},
+                         {("1:-1:-1","same"),("2:-1:-1","same")})
 
     def test_unrelated_parameterized_query_does_not_borrow_control(self):
         ids = [self.opportunity(action=action, status=status) for action, status in

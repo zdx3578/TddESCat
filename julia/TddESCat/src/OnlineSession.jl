@@ -3411,7 +3411,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,
-                arbitration.history_continuations,arbitration.shared_context_questions,
+                arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
