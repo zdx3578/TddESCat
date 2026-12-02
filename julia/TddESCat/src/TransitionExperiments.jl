@@ -879,7 +879,7 @@ end
 
 function freeze_endpoint_trial(memory,trial,context,before_ref,action)
     candidate=transition_candidate(memory,trial)
-    domain = if candidate.rule isa Union{EdgeTransform,SlotTransfer}
+    domain = if owns_endpoint_condition(candidate.rule) || candidate.rule isa SlotTransfer
         definition=endpoint_domain_definition(trial.key,candidate)
         rebound=if !isnothing(trial.transfer)
             source=trial.transfer.source

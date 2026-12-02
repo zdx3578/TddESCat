@@ -137,13 +137,23 @@ end
                 supported_here=true,numeric_applicability=T.proven,edge=0)
             T.freeze_endpoint_trial(memory,candidate_trial,context,"before-"*event,COMMAND)
         end
-        T.observe_transitions!(memory,before,next,event,"before-"*event,(transitions=trials,),
+        checks=T.observe_transitions!(memory,before,next,event,"before-"*event,(transitions=trials,),
             view_before.groups,view(target).groups;context).checks
+        return trials,checks
     end
     measure(board(true,true;extra=9),true,"positive")
-    refuted=measure(board(true,true),false,"negative")
+    trials,refuted=measure(board(true,true),false,"negative")
     refs=[first(r.queries).query_ref for r in refuted]
     @test length(refs)==2 && all(r->r.status==:refuted,refuted)
+    for (trial,observation) in zip(trials,refuted)
+        revision=observation.revision
+        @test trial.domain_ref==T.semantic_hash(trial.domain_definition)==revision.withdrawn
+        @test revision.parent_meaning==trial.domain_definition && revision.withdrawn_ticket==trial.version
+        @test all(q->q.domain_ref==trial.domain_ref,trial.query_refs)
+        @test revision.refuted_queries==[q.query_ref for q in trial.query_refs]
+        @test length(revision.replacement_meaning.excluded)==1 &&
+            first(only(revision.replacement_meaning.excluded))==trial.signature
+    end
     choice=(;question="actual-use",source=:public_goal,control=true)
     adopted=[(;query_ref=first(refs))]
     selected=[(;question=choice.question,source=choice.source,queries=[last(refs)])]

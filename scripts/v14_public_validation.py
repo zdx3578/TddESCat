@@ -650,6 +650,26 @@ def support_condition_ports(rule, frame, scene):
         yield (x, y), included, ink
 
 
+def independent_support_condition_ports(domain, frame, scene, signature):
+    joint = domain["rule_type"] == "JointSupportTransform"
+    rule = domain["rule"]
+    parts = rule["parts"] if joint else [rule]
+    ports = [list(support_condition_ports(part, frame, scene)) for part in parts]
+    dx, dy = scene[0]
+    inputs = [[(x-dx, y-dy, int(included), ink) for (x, y), included, ink in rows] or None
+              for rows in ports]
+    if semantic_digest(inputs if joint else inputs[0]) != signature:
+        raise ValueError("Support condition changed its binding on the original predecessor")
+    counts = Counter(point for rows in ports for point, _, _ in rows)
+    unbound_colors = {part["input_color"] for part, rows in zip(parts, ports) if not rows}
+    for i, (part, rows) in enumerate(zip(parts, ports), 1):
+        for (x, y), included, ink in rows:
+            if ink is None or counts[x, y] != 1 or part["input_color"] in unbound_colors:
+                continue
+            operand = ("pixel", x, y, int(included), part["query_color"])
+            yield (("part", i, operand) if joint else operand), ink
+
+
 def transition_condition_effect(definition, event, prior, actual, scene):
     from tests.bench.v14_numeric_process import components, integer_program, read_endpoint_port, rectangles
     phase = definition["phase"]
@@ -1884,20 +1904,35 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         raise ValueError("Independent experiment did not preserve the pending optimizer's written scopes")
 
 
-def confirmed_condition_refutations(public, event, decision, active):
+def confirmed_condition_refutations(public, event, decision, active, *, require_frozen_domains=False):
     from tests.bench.v14_numeric_process import endpoint_port_matches, read_endpoint_port
 
     trials = (decision.get("public_relation_task") or {}).get("transitions", ())
     pending = []
+    condition_types = {
+        "edge_displacement": ("EdgeDisplacement", "EdgeExpression"),
+        "support_transform": ("SupportTransform",),
+        "joint_support": ("JointSupportTransform",),
+    }
     for trial in trials:
-        if (not trial.get("domain_definition") or trial.get("numeric_applicability","proven")!="proven"
-                or trial.get("joint_applicable") is False or trial["expected"].get("conflict")):
+        claim = trial["expected"]
+        kinds = condition_types.get(claim["kind"], ())
+        if not kinds or claim.get("conflict"):
             continue
         for q in trial.get("query_refs",()):
             operand=q["operand"][2] if q["operand"][0]=="part" else q["operand"]
-            if (q["query_ref"] in active and q["window"]!="recovery" and q["independent"]
+            support_port = require_frozen_domains and operand[0] == "pixel"
+            if (q["query_ref"] in active and q["window"]!="recovery" and (q["independent"] or support_port)
                     and q["expected"] is not None and operand[0] in ("edge","pixel")):
-                pending.append((trial,q,operand))
+                domain = trial.get("domain_definition")
+                applicable = (trial.get("numeric_applicability", "proven") == "proven" and
+                              trial.get("joint_applicable") is not False)
+                if support_port and not applicable:
+                    raise ValueError("Necessary support condition changed its applicability")
+                if require_frozen_domains and applicable and (not domain or domain["rule_type"] not in kinds):
+                    raise ValueError("Necessary endpoint condition omitted its frozen domain")
+                if applicable and domain:
+                    pending.append((trial,q,operand))
     if not pending:
         return
     before=json.loads((public/"events"/(event["before_ref"]+".json")).read_bytes())
@@ -1907,11 +1942,12 @@ def confirmed_condition_refutations(public, event, decision, active):
     prediction=json.loads((public/"predictions"/(event["command_ref"]+".json")).read_bytes())
     frozen=prediction["predicted_values"]
     frame=prior["frame"][-1]
+    support_bindings = {}
 
     @lru_cache(maxsize=16)
-    def boxes(index):
+    def scene(index):
         plane=frame if index<0 else actual["frame"][index]
-        return transition_condition_scene(plane,event["action"])[2]
+        return transition_condition_scene(plane,event["action"])
 
     for trial,q,operand in pending:
         domain=trial["domain_definition"]
@@ -1926,9 +1962,27 @@ def confirmed_condition_refutations(public, event, decision, active):
                 or frozen.get("endpoint-"+trial["key"])!=trial["expected"]
                 or not endpoint_port_matches(trial["expected"],q,trial.get("edge",0))):
             raise ValueError("Necessary endpoint condition was detached from its frozen public query")
+        if require_frozen_domains:
+            declaration = {k:trial[k] for k in ("domain_ref","domain_definition","rebound","version",
+                                               "signature","scope","clauses","reads") if k in trial}
+            if frozen.get("endpoint-domain-"+trial["key"]) != declaration:
+                raise ValueError("Necessary endpoint condition differs from its original prediction domain")
+            if operand[0] == "pixel":
+                key = (trial["key"], trial["version"])
+                if key not in support_bindings:
+                    support_bindings[key] = dict(independent_support_condition_ports(
+                        domain, frame, scene(-1), trial["signature"]))
+                bound = tuple(operand)
+                if q["operand"][0] == "part":
+                    bound = ("part", q["operand"][1], bound)
+                predicted = support_bindings[key].get(bound)
+                if (predicted is not None) != q["independent"] or predicted not in (None, q["expected"]):
+                    raise ValueError("Necessary support condition did not bind an independent predicted pixel")
+                if predicted is None:
+                    continue
         if not 0<=index<len(actual["frame"]):
             continue
-        raw,_=read_endpoint_port(q,frame,actual["frame"][index],boxes(-1),boxes(index))
+        raw,_=read_endpoint_port(q,frame,actual["frame"][index],scene(-1)[2],scene(index)[2])
         if raw is None:
             continue
         agrees=raw==q["expected"]
@@ -1951,7 +2005,8 @@ def required_endpoint_revisions(decision, check, frozen, *, public=None, event=N
         if session["cognitive_closure_version"]>=10:
             rows={(r["key"],r["version"]):r for r in feedback.get("transition_checks",())}
             required={}
-            for trial,q,raw in confirmed_condition_refutations(public,event,decision,active):
+            for trial,q,raw in confirmed_condition_refutations(public,event,decision,active,
+                    require_frozen_domains=session["cognitive_closure_version"]>=15):
                 key,version=trial["key"],trial["version"]
                 settled=rows.get((key,version),{})
                 port=next((r for r in settled.get("queries",()) if r["query_ref"]==q["query_ref"]),None)

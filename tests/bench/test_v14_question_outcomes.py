@@ -136,27 +136,33 @@ class QuestionEvidenceTest(unittest.TestCase):
         event=dict(self.event,command_ref="c000000002")
         declarations, settled, adopted, frozen = [], [], [], {}
         common = dict(known=1, cells=[[1,0,1,4]], query_color=4)
+        rule = dict(input_color=2,query_color=4,selectors=[dict(kind="color",dx=0,dy=0,shape="")],
+                    operation=["paint",0,0],total=False)
         for key, kind, operand, claim in (
             ("support","SupportTransform",["pixel",1,0,1,4],dict(common,kind="support_transform")),
             ("joint","JointSupportTransform",["part",1,["pixel",1,0,1,4]],dict(kind="joint_support",claims=[common])),
         ):
-            domain=dict(key=key,phase=0,rule_type=kind,excluded=[])
+            joint = key == "joint"
+            inputs = [[1,0,1,4]]
+            signature = semantic_digest([inputs] if joint else inputs)
+            domain=dict(key=key,phase=0,rule_type=kind,excluded=[],rule=dict(parts=[rule]) if joint else rule)
             domain_ref=semantic_digest(domain)
             version=key+"-version"
             ref=semantic_digest(dict(definition_version=version,obligation=[key,operand,4],
-                binding=["signature",operand], before_ref=event["before_ref"],action=self.action,
+                binding=[signature,operand], before_ref=event["before_ref"],action=self.action,
                 context="context",window="final",phase=-1))
             query=dict(query_ref=ref,operand=operand,expected=4,window="final",phase=-1,domain_ref=domain_ref,
                        context="context",before_ref=event["before_ref"],independent=True)
-            declarations.append(dict(key=key,version=version,domain_definition=domain,domain_ref=domain_ref,
-                signature="signature",expected=claim,query_refs=[query]))
+            frozen_domain=dict(version=version,domain_definition=domain,domain_ref=domain_ref,signature=signature)
+            declarations.append(dict(frozen_domain,key=key,expected=claim,query_refs=[query]))
             observed=dict(query,event=event["event_id"],applicability="applicable",
                           agreement="refuted",observable=True,raw_value=0)
             revised=dict(withdrawn_ticket=version,event_ref=event["event_id"],parent_meaning=domain,
-                         replacement_meaning=dict(domain,excluded=[["signature","context"]]),refuted_queries=[ref])
+                         replacement_meaning=dict(domain,excluded=[[signature,"context"]]),refuted_queries=[ref])
             settled.append(dict(key=key,version=version,queries=[observed],revision=revised))
             adopted.append(dict(query_ref=ref))
             frozen["endpoint-"+key]=claim
+            frozen["endpoint-domain-"+key]=frozen_domain
         decision=dict(public_relation_task=dict(transitions=declarations),adopted_proofs=adopted,question_contracts=[])
         check=dict(public_relation_feedback=dict(feedback=dict(transition_checks=settled)))
         with TemporaryDirectory() as folder:
@@ -179,6 +185,21 @@ class QuestionEvidenceTest(unittest.TestCase):
             session.write_text(json.dumps(dict(cognitive_closure_version=10)))
             self.assertEqual(set(required_endpoint_revisions(decision,check,False,public=public,event=event)),
                              {"support","joint"})
+            session.write_text(json.dumps(dict(cognitive_closure_version=15)))
+            self.assertEqual(set(required_endpoint_revisions(decision,check,False,public=public,event=event)),
+                             {"support","joint"})
+            missing = deepcopy(decision)
+            missing["public_relation_task"]["transitions"][0].pop("domain_definition")
+            with self.assertRaisesRegex(ValueError,"omitted its frozen domain"):
+                required_endpoint_revisions(missing,check,False,public=public,event=event)
+            altered = deepcopy(decision)
+            altered["public_relation_task"]["transitions"][1]["reads"] = ["changed"]
+            with self.assertRaisesRegex(ValueError,"differs from its original prediction domain"):
+                required_endpoint_revisions(altered,check,False,public=public,event=event)
+            hidden = deepcopy(decision)
+            hidden["public_relation_task"]["transitions"][0]["query_refs"][0]["independent"] = False
+            with self.assertRaisesRegex(ValueError,"independent predicted pixel"):
+                required_endpoint_revisions(hidden,check,False,public=public,event=event)
             with self.assertRaisesRegex(ValueError,"dropped a requested"):
                 checked_revised_endpoint_fits(public,event["event_id"],event,decision,check,
                                               dict(frozen=False,repairs=[]),dict(required_endpoints=[]))
@@ -188,6 +209,22 @@ class QuestionEvidenceTest(unittest.TestCase):
             settled[0]["queries"].clear()
             with self.assertRaisesRegex(ValueError,"did not reach its condition owner"):
                 required_endpoint_revisions(decision,check,False,public=public,event=event)
+
+    def test_required_support_reads_the_owned_binding_on_the_original_frame(self):
+        from scripts.v14_public_validation import independent_support_condition_ports, transition_condition_scene
+
+        frame = [[0,2,2,4]]
+        scene = transition_condition_scene(frame, {"id": 6, "x": 1, "y": 0})
+        rule = dict(input_color=2,query_color=4,selectors=[dict(kind="clicked",dx=0,dy=0,shape="")],
+                    operation=["copy",1,0],total=False)
+        domain = dict(rule_type="SupportTransform",rule=rule)
+        expected = [[0,0,1,2],[1,0,1,4]]
+        self.assertEqual(dict(independent_support_condition_ports(domain,frame,scene,semantic_digest(expected))),
+                         {("pixel",1,0,1,4):2, ("pixel",2,0,1,4):4})
+        with self.assertRaisesRegex(ValueError,"changed its binding"):
+            dict(independent_support_condition_ports(domain,frame,scene,semantic_digest([[0,0,1,3],[1,0,1,4]])))
+        joint = dict(rule_type="JointSupportTransform",rule=dict(parts=[rule,rule]))
+        self.assertEqual(dict(independent_support_condition_ports(joint,frame,scene,semantic_digest([expected,expected]))),{})
 
     def test_open_output_counterexample_requires_a_complete_guard_certificate(self):
         event=dict(self.event,command_ref="c000000003",sequence=3)
