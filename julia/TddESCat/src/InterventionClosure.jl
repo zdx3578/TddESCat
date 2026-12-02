@@ -9,11 +9,29 @@ struct RequiredCognitionTimeout <: Exception
     event::String
     elapsed_seconds::Float64
     limit_seconds::Float64
+    completed_slices::Int
 end
 
 function Base.showerror(io::IO,error::RequiredCognitionTimeout)
     print(io,"Required cognition deadline reached for ",error.event," (",error.elapsed_seconds,
         " seconds measured, ",error.limit_seconds," seconds allowed)")
+end
+
+function required_endpoint_optimizer(event,limit)
+    isnothing(limit) && return run->run()
+    elapsed_ns=UInt64(0)
+    completed_slices=0
+    function optimize(run)
+        elapsed_seconds=elapsed_ns/1e9
+        elapsed_seconds>=limit &&
+            throw(RequiredCognitionTimeout(event,elapsed_seconds,Float64(limit),completed_slices))
+        started=time_ns()
+        result=run()
+        elapsed_ns+=time_ns()-started
+        completed_slices+=1
+        return result
+    end
+    return optimize
 end
 
 function intervention_work_status(work)
@@ -309,7 +327,7 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 
-function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
+function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),remember=_->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -318,7 +336,13 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing)
     endpoints = fit.required_endpoints
     endpoints==work.required_endpoints && allunique(endpoints) ||
         error("The scope of required endpoint fitting differs from the receipt")
-    repairs=[fit_revised_endpoint!(state.relations.transitions,key,ref,advance) for key in endpoints]
+    repairs=NamedTuple[get(work,:completed_repairs,())...]
+    length(repairs)<=length(endpoints) && getproperty.(repairs,:scope)==endpoints[1:length(repairs)] ||
+        error("Completed repairs do not match the original endpoint order")
+    for key in endpoints[length(repairs)+1:end]
+        push!(repairs,fit_revised_endpoint!(state.relations.transitions,key,ref,advance;optimize))
+        remember(repairs)
+    end
     history_gain = get(fit,:history_gain,nothing)
     endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
     context_gain = get(fit,:context_gain,nothing)

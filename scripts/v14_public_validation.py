@@ -1603,6 +1603,17 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                         or parent["event"]!=watermark or parent["changes"]["phase"]!="event_fit"
                         or progress["counts"]["T"]<1 or source["completed"]!=watermark):
                     raise ValueError("Timeout lacks measured unfinished necessary work")
+                session=json.loads((public/"learning/session.json").read_bytes())
+                if session["cognitive_closure_version"]>=8:
+                    name=cut["command_ref"]+".json"
+                    decision=json.loads((public/"decisions"/name).read_bytes())
+                    check=json.loads((public/"checks"/name).read_bytes())
+                    bound=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
+                    requested=required_endpoint_revisions(decision,check,session["frozen"])
+                    if (deadline.get("timing_scope")!="required_endpoint_optimization" or
+                            type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1 or
+                            deadline["limit_seconds"]!=bound or not requested or sorted(requested)!=work["required_endpoints"]):
+                        raise ValueError("Timeout did not measure the original required endpoint optimizer")
         elif continued and source is not None:
             work = source["continuation"]
             dispatch = blob(work["dispatch"])
@@ -1670,18 +1681,23 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
             raise ValueError("Independent action did not isolate a measured timeout scope")
 
 
-def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
-    from tests.bench.v14_construction_process import check_factored_guard_subsets, valid_groups
-
+def required_endpoint_revisions(decision, check, frozen):
+    if frozen:
+        return {}
     feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
     selected = ((decision.get("task_arbitration") or {}).get("choice") or {}).get("question")
     active = {p["query_ref"] for p in decision.get("adopted_proofs", ())}
     active.update(q for c in decision["question_contracts"] if c["question"] == selected
                   and c["source"] in ("endpoint", "public_goal") for q in c["queries"])
-    requested = {r["key"]: r["revision"] for r in feedback.get("transition_checks", ())
-                 if "revision" in r and r["revision"]["parent_meaning"]["rule_type"]
-                 in ("EdgeDisplacement", "EdgeExpression") and not proof["frozen"]
-                 and active.intersection(r["revision"]["refuted_queries"])}
+    return {r["key"]: r["revision"] for r in feedback.get("transition_checks", ())
+            if "revision" in r and r["revision"]["parent_meaning"]["rule_type"]
+            in ("EdgeDisplacement", "EdgeExpression") and active.intersection(r["revision"]["refuted_queries"])}
+
+
+def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
+    from tests.bench.v14_construction_process import check_factored_guard_subsets, valid_groups
+
+    requested=required_endpoint_revisions(decision,check,proof["frozen"])
     if [p["scope"] for p in proof["repairs"]] != sorted(requested) or opening["required_endpoints"] != sorted(requested):
         raise ValueError("Event verdict dropped a requested endpoint condition repair")
 

@@ -377,7 +377,7 @@ function finish_condition_frontier!(memory,condition,index)
     memory.condition_cursor=index>length(memory.condition_queue) ? 1 : index
 end
 
-function fit_revised_endpoint!(memory,key,event,advance)
+function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run())
     candidate=memory.candidates[key]
     condition=candidate.condition
     witness=condition.rows[event]
@@ -392,7 +392,7 @@ function fit_revised_endpoint!(memory,key,event,advance)
         anchors=matching,negatives,reads,receipt_reads)
     isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response")
     advance()
-    factored = factored_transition_guards(condition,256)
+    factored = optimize(()->factored_transition_guards(condition,256))
     if !isnothing(factored)
         old=condition.construction
         rows=values(condition.rows)
@@ -416,12 +416,14 @@ function fit_revised_endpoint!(memory,key,event,advance)
     while true
         index=findfirst(==(key),memory.condition_queue)
         previous=isnothing(condition.construction) ? 0 : length(condition.construction.finished)
-        if isnothing(index)
-            effect=endpoint_domain_definition(key,candidate)
-            effect=(;effect.key,effect.rule_type,effect.rule,effect.guard,effect.phase)
-            result=advance_transition_condition!(condition,256;effect)
-        else
-            result=expand_condition_frontier!(memory,256;cursor=index)
+        result=optimize() do
+            if isnothing(index)
+                effect=endpoint_domain_definition(key,candidate)
+                effect=(;effect.key,effect.rule_type,effect.rule,effect.guard,effect.phase)
+                advance_transition_condition!(condition,256;effect)
+            else
+                expand_condition_frontier!(memory,256;cursor=index)
+            end
         end
         result.complete && break
         result.visited>0 || length(condition.construction.finished)>previous ||

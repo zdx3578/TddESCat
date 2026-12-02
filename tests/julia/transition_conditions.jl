@@ -90,11 +90,22 @@ end
     T.record_transition_condition!(memory,"rule",candidate,snapshot(board(true,false)),result(:refuted),
         "n",("before-n","n");ticket="refuted-ticket")
     prepared=Ref(0)
-    fit=T.fit_revised_endpoint!(memory,"rule","n",()->(prepared[]+=1))
+    optimize=T.required_endpoint_optimizer("n",1e-12)
+    fit=T.fit_revised_endpoint!(memory,"rule","n",()->(prepared[]+=1);optimize)
     @test fit.version=="refuted-ticket" && fit.refutation=="n"
     @test fit.status=="finite_scope_evaluated" && fit.negatives==["n"] && prepared[]>0
     @test hasproperty(only(fit.frontiers),:factors) && isempty(memory.condition_queue)
     @test T.applicable_condition(candidate.condition,snapshot(board(true,false))).truth==T.disproven
+    called=Ref(false)
+    expiration=try
+        optimize(()->(called[]=true))
+        nothing
+    catch ex
+        ex
+    end
+    @test expiration isa T.RequiredCognitionTimeout && !called[]
+    @test expiration.event=="n" && expiration.completed_slices==1 &&
+        expiration.elapsed_seconds>=expiration.limit_seconds>0
 end
 
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin

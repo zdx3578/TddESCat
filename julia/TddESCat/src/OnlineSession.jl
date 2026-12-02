@@ -2229,7 +2229,7 @@ function save_intervention_work!(entry,state,work,commit)
     commit(entry,state,work)
 end
 
-function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing,defer=false)
+function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing)
     event = resulting.event
     work.stage in (:source_semantics,:event_fit) &&
         work.event == event["event_id"] == state.knowledge.receipt.event &&
@@ -2239,32 +2239,27 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     pattern = state.knowledge.observations[work.event].pattern
     !isnothing(pattern) && pattern === state.knowledge.receipt.pattern ||
         error("The ingested observation and relation source differ")
-    started=time_ns()
     if work.stage==:source_semantics
         source=complete_intervention_stage!(store,before,resulting,state,work,commit)
         work = merge(work,(;stage=:event_fit,failure=nothing,source))
         save_intervention_work!(resulting,state,work,commit)
-    end
-    function advance()
-        elapsed=(time_ns()-started)/1e9
-        if !isnothing(limit) && elapsed>=limit
-            throw(RequiredCognitionTimeout(work.event,elapsed,Float64(limit)))
-        end
+    elseif !isnothing(work.failure)
+        work=merge(work,(;failure=nothing))
         save_intervention_work!(resulting,state,work,commit)
     end
+    advance()=save_intervention_work!(resulting,state,work,commit)
+    optimize=required_endpoint_optimizer(work.event,limit)
+    function remember(repairs)
+        work=merge(work,(completed_repairs=copy(repairs),))
+        state.intervention_closure.unfinished[work.event]=work
+    end
     try
-        # Check once even when no secondary fitting is required. Subsequent
-        # slices continue the same condition frontier and never ingest again.
-        if !isnothing(limit)
-            elapsed=(time_ns()-started)/1e9
-            elapsed>=limit && throw(RequiredCognitionTimeout(work.event,elapsed,Float64(limit)))
-        end
-        complete_intervention_stage!(store,before,resulting,state,work,commit;advance)
+        complete_intervention_stage!(store,before,resulting,state,work,commit;advance,optimize,remember)
     catch ex
         if ex isa RequiredCognitionTimeout
-            failure=(;owner="event_fit",ex.elapsed_seconds,ex.limit_seconds,reason="required_cognition_deadline")
+            failure=(;owner="event_fit",timing_scope="required_endpoint_optimization",ex.elapsed_seconds,
+                ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
             save_intervention_work!(resulting,state,merge(work,(;failure)),commit)
-            defer && isempty(work.required_endpoints) && return nothing
         end
         rethrow()
     end
@@ -2272,18 +2267,20 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     return nothing
 end
 
-function complete_intervention_stage!(store,before,resulting,state,work,commit;advance=()->nothing)
+function complete_intervention_stage!(store,before,resulting,state,work,commit;
+        advance=()->nothing,optimize=run->run(),remember=_->nothing)
     try
         if work.stage==:source_semantics
             publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
             return record_minimum_pattern!(store,state,resulting.event,work)
         else
-            adjudicate_intervention!(store,state,resulting.event,work;advance)
+            adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,remember)
         end
     catch ex
         ex isa Union{InterruptException,RequiredCognitionTimeout} && rethrow()
-        failure = (;owner=String(work.stage),error=sprint(showerror,ex))
-        save_intervention_work!(resulting,state,merge(work,(;failure)),commit)
+        current=get(state.intervention_closure.unfinished,work.event,work)
+        failure = (;owner=String(current.stage),error=sprint(showerror,ex))
+        save_intervention_work!(resulting,state,merge(current,(;failure)),commit)
         rethrow()
     end
 end
@@ -2308,7 +2305,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         response=event["response_blob"],ticket,frozen,required_endpoints=fit.required_endpoints,fit,failure=nothing)
     save_intervention_work!(resulting,current,work,commit)
     resume_intervention_semantics!(store,before,resulting,current,work;commit,
-        limit=get(config.execution,"required_cognition_seconds",nothing),defer=remaining>0)
+        limit=get(config.execution,"required_cognition_seconds",nothing))
     return settled
 end
 
