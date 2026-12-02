@@ -4,6 +4,7 @@ import unittest
 
 from scripts.v14_public_validation import checked_query_contracts, checked_question_outcomes, semantic_digest
 from tests.bench.v14_numeric_process import checked_endpoint_windows
+from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
@@ -91,3 +92,19 @@ class QuestionEvidenceTest(unittest.TestCase):
         c["queries"] = []
         with self.assertRaisesRegex(ValueError, "changed its declared ports"):
             answers()
+
+    def test_program_control_requires_the_command_that_used_its_frozen_ports(self):
+        choice = dict(source="program", question="step", control=True, action=self.action)
+        query = dict(query_ref="movement", channel="translation-1-0", holds=True, guard="proven", window="final")
+        proof = dict(kind="effect", consumer="program", question="step", query_ref="movement", channel=query["channel"])
+        d = dict(action=self.action, task_arbitration={"choice":choice}, effect_declarations=[query],
+                 adopted_proofs=[proof], question_contracts=[dict(question="step", source="program",
+                                                                 action=self.action, queries=["movement"])])
+        self.assertEqual(macro_control_channels(d, {"purpose":"execute_program"}), {query["channel"]})
+        self.assertEqual(macro_control_channels(d, {"purpose":"test_program_interface"}), set())
+        altered = deepcopy(d)
+        altered["task_arbitration"]["choice"]["source"] = "intervention"
+        self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
+        altered = deepcopy(d)
+        altered["adopted_proofs"][0]["channel"] = "translation-2-0"
+        self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())

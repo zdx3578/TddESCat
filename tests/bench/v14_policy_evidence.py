@@ -414,6 +414,20 @@ def macro_port_witness(domain,claim,before,after,pred,action,*,numeric_scope=Non
     return None
 
 
+def macro_control_channels(decision, call):
+    choice=(decision.get("task_arbitration") or {}).get("choice", {})
+    question=choice.get("question")
+    if (call.get("purpose")!="execute_program" or choice.get("source")!="program"
+            or not question or choice.get("control") is not True or choice.get("action")!=decision.get("action")):
+        return set()
+    served={r for c in decision.get("question_contracts",()) if c["question"]==question and
+            c["source"]=="program" and c["action"]==decision["action"] for r in c["queries"]}
+    declared={q["query_ref"]:q["channel"] for q in decision.get("effect_declarations",())
+              if q["query_ref"] in served and q["holds"] is True and q["guard"]=="proven" and q["window"]=="final"}
+    return {p["channel"] for p in decision.get("adopted_proofs",()) if p["kind"]=="effect" and
+            p["consumer"]=="program" and p["question"]==question and declared.get(p["query_ref"])==p["channel"]}
+
+
 def inspect_macros(public,sequence,state):
     from tests.bench.v14_program_process import read, verify
     from scripts.check_v13_process import public_response
@@ -444,9 +458,10 @@ def inspect_macros(public,sequence,state):
                and event["action"]==dec["action"],"Confirmed program refers to another application")
         proof={"publication":identity[0],"definition":identity[1],"event":ref,"input_sha256":input_sha}
         experimental_numeric = bool(call.get("numeric_step"))
+        control_channels=macro_control_channels(dec,call)
         for tag in ("corpus","published"):
             state.record("P36",tag,proof)
-        if not experimental_numeric:
+        if control_channels:
             state.record("P36","adopted",proof)
         if native:
             state.record("P36","native_search",proof)
@@ -524,8 +539,11 @@ def inspect_macros(public,sequence,state):
                 contradictions.add(claim["query"])
         if known:
             state.record("P36","binding",proof)
-            if not experimental_numeric:
-                state.record("P36","step_control",proof)
+        step_control=(bool(control_channels) and set(known)==set(claims) and
+                      {p["effect"] for p in params["domains"]}==control_channels and
+                      settled.get("feedback") in ("advance","completed"))
+        if step_control:
+            state.record("P36","step_control",proof)
         for var,row in binding["substitution"].items():
             if row.get("kind")=="step_output" and row["event"]==ref:
                 port=row["port"]
@@ -546,21 +564,23 @@ def inspect_macros(public,sequence,state):
         if fresh:
             state.record("P36","qualified_output",proof)
         evidence=observations.setdefault(identity[:2],set())
-        if native and fresh and known:
+        if native and fresh and step_control:
             evidence.add("qualified")
-        if call.get("interface_read") and (repair:=settled.get("repaired_interface")):
+        if step_control and call.get("interface_read") and (repair:=settled.get("repaired_interface")):
             inherited=call["interface_read"]; key_=(identity[:2],repair["interface"],repair["version"])
             if (key_ in repairs and repairs[key_]!=invocation and ref not in inherited["reads"] and
                     repair["interface"]==inherited["interface"] and repair["version"]==inherited["version"] and
-                    repair["event"]==ref and inherited["ready"] and all(n in known for n in claims)):
+                    repair["event"]==ref and inherited["ready"] and inherited.get("qualified") is True):
                 state.record("P36","subsequent_use",proof)
                 if native and "qualified" in evidence and previous and fresh:
                     state.record("P36","same_program_chain",dict(proof,revision=key_[2],invocation=invocation))
         gap=settled.get("interface_revision")
         if gap and contradictions and set(gap["rejected_queries"])>=contradictions and ref in gap["failures"]:
             verify(gap["step"]==stage and ref in gap["reads"],"Revised interface lacks its original failed outcome")
-            repairs[identity[:2],gap["interface"],gap["version"]]=invocation
-            state.record("P36","revision",dict(proof,rejected=sorted(contradictions)))
+            if control_channels and any(p["effect"] in control_channels and claims[p["port"]]["query"] in contradictions
+                                        for p in params["domains"]):
+                repairs[identity[:2],gap["interface"],gap["version"]]=invocation
+                state.record("P36","revision",dict(proof,rejected=sorted(contradictions)))
 
 
 def inspect_construction_triggers(public,sequence,uses,state):
