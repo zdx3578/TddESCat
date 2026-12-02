@@ -170,8 +170,13 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
                 ["associations",pack(x.entries),pack(x.ports),pack(x.inverse_features),order_checkpoint(x.orders),x.next_path_depth]
             end
         elseif x isa NamedTuple
-            labels = get!(field_labels,typeof(x)) do
-                String[String(key) for key in keys(x)]
+            # Forecast ports repeat the same field order across many records.
+            labels = if !isnothing(epoch) && length(x)>=4
+                pack(keys(x))
+            else
+                get!(field_labels,typeof(x)) do
+                    String[String(key) for key in keys(x)]
+                end
             end
             ["named",labels,[pack(v) for v in values(x)]]
         elseif x isa Tuple
@@ -263,7 +268,12 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             depth>=2 || error("Invalid relation path depth in cognition")
             AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth)
         elseif kind == "named"
-            NamedTuple{Tuple(Symbol.(entry[2]))}(Tuple(unpack(v) for v in entry[3]))
+            labels=entry[2]
+            names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
+                unpack(labels) : Tuple(Symbol.(labels))
+            names isa Tuple{Vararg{Symbol}} && length(names)==length(entry[3]) ||
+                error("Invalid cognitive field names")
+            NamedTuple{names}(Tuple(unpack(v) for v in entry[3]))
         elseif kind == "tuple"
             Tuple(unpack(v) for v in entry[2])
         elseif kind == "array"

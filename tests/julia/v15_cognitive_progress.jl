@@ -629,3 +629,27 @@ end
     @test closed.counts==Dict("N"=>2,"F"=>1,"L"=>1,"R"=>0,"T"=>0,"O"=>0)
     @test only(closed.closed).event=="first"
 end
+
+@testset "Repeated frozen field layouts share a checkpoint object and survive resume" begin
+    T=V15Progress
+    scope=repeat("a",64)
+    query=repeat("b",64)
+    row(i)=(context=scope,query=query,definition_version=i,expected_value=i+1)
+    rows=[row(i) for i in 1:24]
+    root=(;rows)
+    epoch=T.CognitiveEpoch()
+    packed=T.pack_cognition(root;epoch)
+    wire=(schema_version=1,types=epoch.types,nodes=epoch.nodes,root=packed.root)
+    layouts(ep)=[n[2] for n in ep.nodes if !isnothing(n) && n[1]=="named" && first(n[2])=="ref"]
+    @test length(layouts(epoch))==24 && allequal(layouts(epoch))
+    @test length(T.JSON.json(wire)) < length(T.JSON.json(T.pack_cognition(root)))
+    resumed=T.CognitiveEpoch()
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(wire));epoch=resumed)
+    @test restored==root && !isempty(resumed.nodes)
+    push!(restored.rows,row(25))
+    next=T.pack_cognition(restored;epoch=resumed)
+    wire=(schema_version=1,types=resumed.types,nodes=resumed.nodes,root=next.root)
+    @test length(layouts(resumed))==25 && allequal(layouts(resumed))
+    @test T.unpack_cognition(T.parse_json(T.JSON.json(wire)))==restored
+    @test T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(root))))==root
+end

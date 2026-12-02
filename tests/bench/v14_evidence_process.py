@@ -110,8 +110,15 @@ def cognitive_projection(public, digest):
         return nodes[value[1]-1]
     def named(value):
         n=node(value)
-        verify(n[0]=="named" and len(set(n[1]))==len(n[2]),"Invalid cognitive owner")
-        return dict(zip(n[1],n[2],strict=True))
+        verify(n[0]=="named","Invalid cognitive owner")
+        labels=n[1]
+        if len(labels)==2 and labels[0]=="ref" and type(labels[1]) is int:
+            layout=node(labels)
+            verify(layout[0]=="tuple" and all(isinstance(v,list) and len(v)==2 and
+                   v[0]=="symbol" and isinstance(v[1],str) for v in layout[1]),"Invalid cognitive field layout")
+            labels=[v[1] for v in layout[1]]
+        verify(len(set(labels))==len(n[2]),"Invalid cognitive owner")
+        return dict(zip(labels,n[2],strict=True))
     root=named(graph["root"])
     run=named(root["run"])
     state,jobs=named(run["state"]),named(run["jobs"])
