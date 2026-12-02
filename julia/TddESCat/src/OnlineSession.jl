@@ -2254,16 +2254,15 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
     end
     advance()=save_intervention_work!(resulting,state,work,commit)
     optimize=required_endpoint_optimizer(work.event,limit)
-    function remember(repairs)
-        work=merge(work,(completed_repairs=copy(repairs),))
+    function remember(repairs,fallback_endpoint)
+        work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
         state.intervention_closure.unfinished[work.event]=work
     end
     try
         complete_intervention_stage!(store,before,resulting,state,work,commit;advance,optimize,remember)
     catch ex
         if ex isa RequiredCognitionTimeout
-            failure=(;owner="event_fit",timing_scope="required_endpoint_optimization",ex.elapsed_seconds,
-                ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
+            failure=endpoint_timeout_failure(ex)
             work=merge(work,(;failure))
             obs=resulting.observation
             isolated=defer && obs.state=="NOT_FINISHED" && any(!=(event["action"]["id"]),obs.available_actions)
@@ -2281,7 +2280,7 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
 end
 
 function complete_intervention_stage!(store,before,resulting,state,work,commit;
-        advance=()->nothing,optimize=run->run(),remember=_->nothing)
+        advance=()->nothing,optimize=run->run(),remember=(_, _)->nothing)
     try
         if work.stage==:source_semantics
             publish_receipt_regions!(state.knowledge,store,resulting,state.knowledge.receipt;previous=before)
@@ -2642,7 +2641,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 (;entry,count,continuation,goal_pending,contact_pending,program_cursor,policy_needs_review,
                     pending_policy,policy_counterexample,relation_policy_cursor,policy_experiment_after,spatial,
                     spatial_origin,consumed_depth)=settled
-                resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"])
+                limit=public_budget_available(rec) ? get(config.execution,"required_cognition_seconds",nothing) : nothing
+                resume_closed_source_fits!(rec.store,entry,current_state(),commit_intervention;except=entry.event["event_id"],limit)
                 ready_at=time_ns()
                 continue
             end

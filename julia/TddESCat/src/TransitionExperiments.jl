@@ -377,7 +377,8 @@ function finish_condition_frontier!(memory,condition,index)
     memory.condition_cursor=index>length(memory.condition_queue) ? 1 : index
 end
 
-function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run())
+function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
+        explicit_search=false,start_explicit_search=()->nothing)
     candidate=memory.candidates[key]
     condition=candidate.condition
     witness=condition.rows[event]
@@ -392,7 +393,7 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run())
         anchors=matching,negatives,reads,receipt_reads)
     isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response")
     advance()
-    factored = optimize(()->factored_transition_guards(condition,256))
+    factored = explicit_search ? nothing : optimize(()->factored_transition_guards(condition,256))
     if !isnothing(factored)
         old=condition.construction
         rows=values(condition.rows)
@@ -413,6 +414,7 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run())
         frontiers=[f.proof for f in factored.proofs]
         return (;receipt...,frontiers,status="finite_scope_evaluated")
     end
+    explicit_search || start_explicit_search()
     while true
         index=findfirst(==(key),memory.condition_queue)
         previous=isnothing(condition.construction) ? 0 : length(condition.construction.finished)

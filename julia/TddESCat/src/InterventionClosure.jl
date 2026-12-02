@@ -17,6 +17,10 @@ function Base.showerror(io::IO,error::RequiredCognitionTimeout)
         " seconds measured, ",error.limit_seconds," seconds allowed)")
 end
 
+endpoint_timeout_failure(ex::RequiredCognitionTimeout) =
+    (;owner="event_fit",timing_scope="required_endpoint_optimization",ex.elapsed_seconds,
+        ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
+
 function required_endpoint_optimizer(event,limit)
     isnothing(limit) && return run->run()
     elapsed_ns=UInt64(0)
@@ -99,10 +103,11 @@ function verify_intervention_work_origin(store,work,manifest)
     return nothing
 end
 
-function resume_closed_source_fits!(store,entry,state,commit;except=nothing)
+function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limit=nothing)
     closure=state.intervention_closure
     refs=filter(!=(except),collect(keys(closure.unfinished)))
-    isempty(refs) && return String[]
+    completed=String[]
+    isempty(refs) && return completed
     pointer=read_json(store_path(store,"learning","cognitive-current.json"))
     manifest=parse_json(String(read_blob(store,pointer["manifest"])))
     roots=manifest["cognitive_progress"]["open"]
@@ -114,8 +119,8 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing)
         event=read_json(store_path(store,"events",ref * ".json"))
         event["before_ref"]==work.before && event["response_blob"]==work.response ||
             error("Delayed fitting moved to a different public receipt")
-        function remember(repairs)
-            work=merge(work,(completed_repairs=copy(repairs),))
+        function remember(repairs,fallback_endpoint)
+            work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
             closure.unfinished[ref]=work
         end
         advance()=commit(entry,state,ref==entry.event["event_id"] ? work : nothing)
@@ -124,19 +129,23 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing)
             closure.unfinished[ref]=work
             advance()
         end
+        optimize=required_endpoint_optimizer(ref,hasproperty(work,:endpoint_fit_memory) ? limit : nothing)
         try
-            adjudicate_intervention!(store,state,event,work;advance,remember)
+            adjudicate_intervention!(store,state,event,work;advance,remember,optimize)
         catch ex
             ex isa InterruptException && rethrow()
-            failure = (;owner="event_fit",error=sprint(showerror,ex))
+            timed=ex isa RequiredCognitionTimeout
+            failure = timed ? endpoint_timeout_failure(ex) : (;owner="event_fit",error=sprint(showerror,ex))
             work=merge(work,(;failure))
             closure.unfinished[ref]=work
             advance()
+            timed && continue
             rethrow()
         end
         commit(entry,state,nothing)
+        push!(completed,ref)
     end
-    return refs
+    return completed
 end
 
 function minimum_pattern_identity(action,source)
@@ -356,7 +365,7 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 
-function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),remember=_->nothing)
+function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),remember=(_, _)->nothing)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -368,11 +377,20 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     repairs=NamedTuple[get(work,:completed_repairs,())...]
     length(repairs)<=length(endpoints) && getproperty.(repairs,:scope)==endpoints[1:length(repairs)] ||
         error("Completed repairs do not match the original endpoint order")
+    remaining=endpoints[length(repairs)+1:end]
+    fallback=get(work,:fallback_endpoint,nothing)
+    (isnothing(fallback) || !isempty(remaining) && fallback==first(remaining)) ||
+        error("Condition search moved to a different required endpoint")
     live=state.relations.transitions
     memory=get(work,:endpoint_fit_memory,live)
-    for key in endpoints[length(repairs)+1:end]
-        push!(repairs,fit_revised_endpoint!(memory,key,ref,advance;optimize))
-        remember(repairs)
+    for key in remaining
+        function start_explicit_search()
+            remember(repairs,key)
+            advance()
+        end
+        repair=fit_revised_endpoint!(memory,key,ref,advance;optimize,explicit_search=key==fallback,start_explicit_search)
+        push!(repairs,repair)
+        remember(repairs,nothing)
     end
     if memory!==live
         for (key,repair) in zip(endpoints,repairs)

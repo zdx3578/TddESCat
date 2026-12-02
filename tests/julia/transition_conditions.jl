@@ -108,6 +108,43 @@ end
         expiration.elapsed_seconds>=expiration.limit_seconds>0
 end
 
+@testset "Required fitting resumes the explicit guard frontier after an incomplete factorization" begin
+    memory=T.TransitionMemory()
+    rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)
+    condition=T.TransitionCondition()
+    candidate=T.TransitionCandidate(rule,condition,0,"version",["source"],
+        Dict(),Dict(),Dict(),Set(),false,Set(),false)
+    memory.candidates["rule"]=candidate
+    count=24
+    frame=zeros(UInt8,1,2*count+1)
+    frame[1,2:2:2*count].=3
+    T.record_transition_condition!(memory,"rule",candidate,snapshot(frame),result(:supported),"p",("before-p","p"))
+    for i in 1:count
+        negative=copy(frame)
+        negative[1,[2*i,2*mod1(i+1,count)]].=0
+        event=string("n",i)
+        T.record_transition_condition!(memory,"rule",candidate,snapshot(negative),result(:refuted),
+            event,("before-"*event,event))
+    end
+    fallback=Ref(false)
+    start_explicit_search()=(fallback[]=true)
+    checkpoint()=nothing
+    limit=1e-12
+    @test T.factored_transition_guards(condition,256)===nothing
+    @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(memory,"rule","n1",checkpoint;
+        optimize=T.required_endpoint_optimizer("n1",limit),start_explicit_search)
+    @test fallback[]
+    saved=T.pack_cognition((;memory,explicit_search=fallback[]))
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(saved)))
+    wrong_path()=error("The saved explicit search attempted the factorization again")
+    for _ in 1:2
+        @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(restored.memory,"rule","n1",checkpoint;
+            optimize=T.required_endpoint_optimizer("n1",limit),restored.explicit_search,start_explicit_search=wrong_path)
+    end
+    frontier=restored.memory.candidates["rule"].condition.construction.frontiers["p"]
+    @test frontier.cursor==513 && length(frontier.queue)>=frontier.cursor
+end
+
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin
     f=board(true,true)
     f[5:6,12].=8
