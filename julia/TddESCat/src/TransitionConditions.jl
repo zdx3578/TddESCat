@@ -339,7 +339,7 @@ function live_guard_family(proof,negatives,truth)
     return (;clauses=minimal_guard_clauses(proven_clauses),possibilities=Truth[])
 end
 
-function best_live_transition_guard(fit,clauses,rows)
+function best_live_transition_guard(fit,clauses,rows;memo=Dict{String,Union{Nothing,NamedTuple}}())
     anchor=only(r for r in rows if r.event==fit.proof.ref)
     literals=fit.proof.literals
     terms=fit.terms
@@ -359,9 +359,9 @@ function best_live_transition_guard(fit,clauses,rows)
             push!(choices,available)
         end
     end
-    best=isempty(choices) ? nothing : shortest_guard_cover(clauses,minimal_guard_clauses(unknown),choices,literals)
+    best=shared_guard_cover(clauses,unknown,choices,literals,memo)
     if isnothing(best)
-        best=shortest_guard_cover(clauses,BitSet[],(active,),literals)
+        best=shared_guard_cover(clauses,BitSet[],(active,),literals,memo)
     end
     isnothing(best) && return nothing
     guard=grade_transition_guard(Tuple(terms[i] for i in best.indices),rows)
@@ -376,6 +376,7 @@ function factored_transition_answer(proofs,rows,observation)
     possibilities=Set{Truth}()
     candidates=NamedTuple[]
     selected=nothing
+    memo=Dict{String,Union{Nothing,NamedTuple}}()
     for fit in proofs
         literals=fit.proof.literals
         terms=fit.terms
@@ -385,7 +386,7 @@ function factored_transition_answer(proofs,rows,observation)
             live=live_guard_family(fit.proof,negatives,live_value)
             union!(possibilities,live.possibilities)
             if !isnothing(live.clauses)
-                answer=best_live_transition_guard(fit,live.clauses,rows)
+                answer=best_live_transition_guard(fit,live.clauses,rows;memo)
                 if !isnothing(answer)
                     push!(possibilities,proven)
                     if isnothing(selected) || transition_guard_rank(answer)<transition_guard_rank(selected)

@@ -335,6 +335,12 @@ end
     names=["换", "quoted \"value\"", "line\nbreak"]
     @test T.shortest_guard_cover(BitSet.([[1],[2],[3]]),BitSet[],available,names).id==
         T.content_hash(T.JSON.json(sort(names)))
+    memo=Dict{String,Union{Nothing,NamedTuple}}()
+    extra=[BitSet([2,3])]
+    left=T.shared_guard_cover(original,extra,available,proof.literals,memo)
+    right=T.shared_guard_cover(BitSet.([[1,2],[2,3]]),[BitSet([1,3])],available,
+        proof.literals[[3,1,2]],memo)
+    @test left.indices==[2,3] && right.indices==[1,3] && left.id==right.id && length(memo)==1
 end
 
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin

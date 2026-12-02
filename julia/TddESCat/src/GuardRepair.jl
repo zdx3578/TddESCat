@@ -337,6 +337,27 @@ function minimal_guard_clauses(rows)
     return clauses
 end
 
+function relaxed_guard_cover(clauses,incidence,available)
+    covers=[unique([incidence[i] for i in row if i in available]) for row in clauses]
+    order=sortperm(length.(covers))
+    memo=Dict(BitSet()=>0)
+    function remaining_size(uncovered)
+        known=get(memo,uncovered,-1)
+        known>=0 && return known
+        # An uncached branch still has the ordinary exact cover search.
+        length(memo)>=65536 && return 0
+        row=first(i for i in order if i in uncovered)
+        best=length(clauses)+1
+        for coverage in covers[row]
+            best=min(best,1+remaining_size(setdiff(uncovered,coverage)))
+            best==1 && break
+        end
+        memo[uncovered]=best
+        return best
+    end
+    return remaining_size
+end
+
 function shortest_guard_cover(negatives, additional, allowed_sets, literals)
     clauses=[negatives;additional]
     negative_rows=BitSet(eachindex(negatives))
@@ -374,13 +395,16 @@ function shortest_guard_cover(negatives, additional, allowed_sets, literals)
             found=true
         end
     end
-    function visit!(uncovered,witnesses,available)
+    function visit!(uncovered,witnesses,available,bound)
         if isempty(uncovered)
             consider!()
             return
         end
         limit=found ? length(best) : length(available)+length(chosen)
         length(chosen)>=limit && return
+        # Omitting branch exclusions and private witnesses can only lower
+        # the additional number of literals needed to hit these clauses.
+        found && length(chosen)+bound(uncovered)>limit && return
         pivot=nothing
         disjoint_choices=BitSet()
         lower=0
@@ -409,14 +433,39 @@ function shortest_guard_cover(negatives, additional, allowed_sets, literals)
             any(isempty,private) && continue
             push!(private,witness)
             push!(chosen,i)
-            visit!(setdiff(uncovered,covered),private,remaining)
+            visit!(setdiff(uncovered,covered),private,remaining,bound)
             pop!(chosen)
         end
     end
     for available in allowed_sets
-        visit!(BitSet(eachindex(clauses)),BitSet[],available)
+        visit!(BitSet(eachindex(clauses)),BitSet[],available,relaxed_guard_cover(clauses,incidence,available))
     end
     return found ? (;indices=sort!(best),id=bytes2hex(best_digest)) : nothing
+end
+
+function shared_guard_cover(negatives, additional, scopes, literals, memo)
+    best=nothing
+    for scope in scopes
+        relevant=minimal_guard_clauses([intersect(clause,scope) for clause in negatives])
+        active=BitSet(i for clause in relevant for i in clause)
+        indices=sort!(collect(active);by=i->literals[i])
+        local_index=zeros(Int,length(literals))
+        for (local_id,source_id) in pairs(indices)
+            local_index[source_id]=local_id
+        end
+        mapped(rows)=minimal_guard_clauses([BitSet(local_index[i] for i in row if i in active) for row in rows])
+        clauses,required=mapped(relevant),mapped(additional)
+        keys=literals[indices]
+        scope_id=semantic_hash([keys,collect.(clauses),collect.(required)])
+        answer=get!(memo,scope_id) do
+            shortest_guard_cover(clauses,required,(BitSet(eachindex(keys)),),keys)
+        end
+        isnothing(answer) && continue
+        if isnothing(best) || (length(answer.indices),answer.id)<(length(best.indices),best.id)
+            best=(indices=sort!(indices[answer.indices]),id=answer.id)
+        end
+    end
+    return best
 end
 
 """Represent every minimal conjunction as choices of literals with equal exclusions."""
