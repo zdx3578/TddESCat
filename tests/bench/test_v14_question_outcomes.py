@@ -1,8 +1,14 @@
 from copy import deepcopy
 import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from scripts.v14_public_validation import checked_query_contracts, checked_question_outcomes, semantic_digest
+from scripts.v14_public_validation import (
+    checked_query_contracts, checked_question_outcomes, checked_revised_endpoint_fits,
+    required_endpoint_revisions, semantic_digest,
+)
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_policy_evidence import macro_control_channels
 
@@ -108,3 +114,60 @@ class QuestionEvidenceTest(unittest.TestCase):
         altered = deepcopy(d)
         altered["adopted_proofs"][0]["channel"] = "translation-2-0"
         self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
+
+    def test_condition_responsibility_is_rebuilt_from_support_ports_even_without_a_revision_log(self):
+        event=dict(self.event,command_ref="c000000002")
+        declarations, settled, adopted, frozen = [], [], [], {}
+        common = dict(known=1, cells=[[1,0,1,4]], query_color=4)
+        for key, kind, operand, claim in (
+            ("support","SupportTransform",["pixel",1,0,1,4],dict(common,kind="support_transform")),
+            ("joint","JointSupportTransform",["part",1,["pixel",1,0,1,4]],dict(kind="joint_support",claims=[common])),
+        ):
+            domain=dict(key=key,phase=0,rule_type=kind,excluded=[])
+            domain_ref=semantic_digest(domain)
+            version=key+"-version"
+            ref=semantic_digest(dict(definition_version=version,obligation=[key,operand,4],
+                binding=["signature",operand], before_ref=event["before_ref"],action=self.action,
+                context="context",window="final",phase=-1))
+            query=dict(query_ref=ref,operand=operand,expected=4,window="final",phase=-1,domain_ref=domain_ref,
+                       context="context",before_ref=event["before_ref"],independent=True)
+            declarations.append(dict(key=key,version=version,domain_definition=domain,domain_ref=domain_ref,
+                signature="signature",expected=claim,query_refs=[query]))
+            observed=dict(query,event=event["event_id"],applicability="applicable",
+                          agreement="refuted",observable=True,raw_value=0)
+            revised=dict(withdrawn_ticket=version,event_ref=event["event_id"],parent_meaning=domain,
+                         replacement_meaning=dict(domain,excluded=[["signature","context"]]),refuted_queries=[ref])
+            settled.append(dict(key=key,version=version,queries=[observed],revision=revised))
+            adopted.append(dict(query_ref=ref))
+            frozen["endpoint-"+key]=claim
+        decision=dict(public_relation_task=dict(transitions=declarations),adopted_proofs=adopted,question_contracts=[])
+        check=dict(public_relation_feedback=dict(feedback=dict(transition_checks=settled)))
+        with TemporaryDirectory() as folder:
+            public=Path(folder)
+            for name in ("events","blobs","learning","predictions"):
+                (public/name).mkdir()
+            def blob(packet):
+                raw=json.dumps(packet).encode()
+                fingerprint=hashlib.sha256(raw).hexdigest()
+                (public/"blobs"/fingerprint).write_bytes(raw)
+                return fingerprint
+            before=dict(event_id="previous",response_blob=blob(self.prior))
+            observed=blob(self.response)
+            event["response_blob"]=observed
+            (public/"events/previous.json").write_text(json.dumps(before))
+            (public/"predictions/c000000002.json").write_text(json.dumps(dict(predicted_values=frozen)))
+            session=public/"learning/session.json"
+            session.write_text(json.dumps(dict(cognitive_closure_version=9)))
+            self.assertEqual(required_endpoint_revisions(decision,check,False,public=public,event=event),{})
+            session.write_text(json.dumps(dict(cognitive_closure_version=10)))
+            self.assertEqual(set(required_endpoint_revisions(decision,check,False,public=public,event=event)),
+                             {"support","joint"})
+            with self.assertRaisesRegex(ValueError,"dropped a requested"):
+                checked_revised_endpoint_fits(public,event["event_id"],event,decision,check,
+                                              dict(frozen=False,repairs=[]),dict(required_endpoints=[]))
+            settled[0].pop("revision")
+            with self.assertRaisesRegex(ValueError,"did not withdraw"):
+                required_endpoint_revisions(decision,check,False,public=public,event=event)
+            settled[0]["queries"].clear()
+            with self.assertRaisesRegex(ValueError,"did not reach its condition owner"):
+                required_endpoint_revisions(decision,check,False,public=public,event=event)

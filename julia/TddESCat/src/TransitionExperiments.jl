@@ -79,6 +79,8 @@ function remember_endpoint!(memory,rule,trigger,phase,input,output,context,refs,
     return rows
 end
 
+owns_endpoint_condition(rule) = rule isa Union{EdgeTransform,SupportTransform,JointSupportTransform}
+
 function record_transition_condition!(memory,key,candidate,observation,outcome,context,refs;kwargs...)
     added=observe_condition!(candidate.condition,observation,outcome,context,refs,key,candidate.version,candidate.phase;kwargs...)
     if added && !candidate.condition.queued && mixed_condition_evidence(candidate.condition)
@@ -1072,7 +1074,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         return scene[]
     end
     function label!(candidate,trial,status,queries;applicability=:applicable,reason=:observed)
-        candidate.rule isa Union{EdgeTransform,SupportTransform,JointSupportTransform} || return
+        owns_endpoint_condition(candidate.rule) || return
         ports=filter(q->get(q,:window,nothing)!=:recovery,queries)
         outcome=condition_outcome(status,ports;applicability,reason)
         refs=(q.query_ref for q in ports if hasproperty(q,:query_ref))

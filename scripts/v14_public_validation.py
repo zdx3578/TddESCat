@@ -739,7 +739,7 @@ def check_transition_condition(trial, frozen, event, prior, earlier, receipt):
 
 def endpoint_revision_ports(decision, check, prediction, event, prior, response, earlier, uses, *, slot_history=None, receipt=None):
     """Verify goal-required endpoint ports and scoped domain withdrawals against the original rectangles."""
-    from tests.bench.v14_numeric_process import components, edge_value, integer_program
+    from tests.bench.v14_numeric_process import components, edge_value, integer_program, read_endpoint_port
     frozen = prediction["predicted_values"]
     task = decision.get("public_relation_task") or {}
     relation_feedback = check.get("public_relation_feedback") or {}
@@ -833,6 +833,16 @@ def endpoint_revision_ports(decision, check, prediction, event, prior, response,
                 raise ValueError("A withdrawn joint slot contract still declares an unsupported output")
             if not r["observable"] or not r["independent"] or r["applicability"]!="applicable":
                 continue
+            operation=op[2] if op[0]=="part" else op
+            if operation[0]=="pixel" and rev and 0<=i<len(frames) and q["expected"] is not None:
+                raw,_=read_endpoint_port(q,before,frames[i],rectangles(-1)[1],rectangles(i)[1])
+                if raw is None or raw!=r["raw_value"]:
+                    raise ValueError("Support condition used pixels from a different receipt window")
+                holds=(raw==q["expected"]) == (operation[3]==1)
+                if r["agreement"]!=("established" if holds else "refuted"):
+                    raise ValueError("Support condition did not report the observed counterexample")
+                if not holds:
+                    rejected.add(ref)
             if not 0<=i<len(frames) or q["expected"] is None or op[0] not in ("edge","slot"):
                 continue
             old_colors,after=rectangles(-1)[1],rectangles(i)
@@ -1672,7 +1682,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                     decision=json.loads((public/"decisions"/name).read_bytes())
                     check=json.loads((public/"checks"/name).read_bytes())
                     bound=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
-                    requested=required_endpoint_revisions(decision,check,session["frozen"])
+                    requested=required_endpoint_revisions(decision,check,session["frozen"],public=public,event=cut)
                     if (deadline.get("timing_scope")!="required_endpoint_optimization" or
                             type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1 or
                             deadline["limit_seconds"]!=bound or not requested or sorted(requested)!=work["required_endpoints"]):
@@ -1714,7 +1724,7 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                         raise ValueError("Earlier active fitting has no original measured timeout")
                     frozen=sorted(required_endpoint_revisions(
                         json.loads((public/"decisions"/name).read_bytes()),
-                        json.loads((public/"checks"/name).read_bytes()),False))
+                        json.loads((public/"checks"/name).read_bytes()),False,public=public,event=source_event))
                     timeout=root["failure"]
                     if (not frozen or root["dispatch"]!=work["dispatch"] or root["decision"]!=work["decision"]
                             or root.get("isolated_endpoint_fits")!=frozen or work.get("required_endpoints")!=frozen
@@ -1776,7 +1786,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         original=event["command_ref"]+".json"
         previous=json.loads((public/"decisions"/original).read_bytes())
         observed=json.loads((public/"checks"/original).read_bytes())
-        requested=sorted(required_endpoint_revisions(previous,observed,False))
+        requested=sorted(required_endpoint_revisions(previous,observed,False,public=public,event=event))
         if work.get("required_endpoints",[])!=requested:
             raise ValueError("Independent action omitted an original required optimization scope")
         if requested:
@@ -1787,7 +1797,61 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
                 raise ValueError("Independent action shares the unfinished optimizer's intervention scope")
 
 
-def required_endpoint_revisions(decision, check, frozen):
+def confirmed_condition_refutations(public, event, decision, active):
+    from tests.bench.v14_numeric_process import endpoint_port_matches, read_endpoint_port
+
+    trials = (decision.get("public_relation_task") or {}).get("transitions", ())
+    pending = []
+    for trial in trials:
+        if (not trial.get("domain_definition") or trial.get("numeric_applicability","proven")!="proven"
+                or trial.get("joint_applicable") is False or trial["expected"].get("conflict")):
+            continue
+        for q in trial.get("query_refs",()):
+            operand=q["operand"][2] if q["operand"][0]=="part" else q["operand"]
+            if (q["query_ref"] in active and q["window"]!="recovery" and q["independent"]
+                    and q["expected"] is not None and operand[0] in ("edge","pixel")):
+                pending.append((trial,q,operand))
+    if not pending:
+        return
+    before=json.loads((public/"events"/(event["before_ref"]+".json")).read_bytes())
+    prior,actual=public_response(public,before),public_response(public,event)
+    if not transition_condition_continuous(event,prior,actual):
+        return
+    prediction=json.loads((public/"predictions"/(event["command_ref"]+".json")).read_bytes())
+    frozen=prediction["predicted_values"]
+    frame=prior["frame"][-1]
+
+    @lru_cache(maxsize=16)
+    def boxes(index):
+        plane=frame if index<0 else actual["frame"][index]
+        return transition_condition_scene(plane,event["action"])[2]
+
+    for trial,q,operand in pending:
+        domain=trial["domain_definition"]
+        phase=domain["phase"]
+        name,index=("indexed",phase-1) if phase else ("final",len(actual["frame"])-1)
+        identity=semantic_digest(dict(definition_version=trial["version"],obligation=[trial["key"],q["operand"],q["expected"]],
+            binding=[trial["signature"],q["operand"]],before_ref=event["before_ref"], action=event["action"],
+            context=q["context"],window=q["window"],phase=q["phase"]))
+        if (identity!=q["query_ref"] or q["before_ref"]!=event["before_ref"] or q["window"]!=name
+                or q["phase"]!=phase-1 or domain["key"]!=trial["key"] or semantic_digest(domain)!=trial["domain_ref"]
+                or q["domain_ref"]!=trial["domain_ref"]
+                or frozen.get("endpoint-"+trial["key"])!=trial["expected"]
+                or not endpoint_port_matches(trial["expected"],q,trial.get("edge",0))):
+            raise ValueError("Necessary endpoint condition was detached from its frozen public query")
+        if not 0<=index<len(actual["frame"]):
+            continue
+        raw,_=read_endpoint_port(q,frame,actual["frame"][index],boxes(-1),boxes(index))
+        if raw is None:
+            continue
+        agrees=raw==q["expected"]
+        if operand[0]=="pixel" and operand[3]==0:
+            agrees=not agrees
+        if not agrees:
+            yield trial,q,raw
+
+
+def required_endpoint_revisions(decision, check, frozen, *, public=None, event=None):
     if frozen:
         return {}
     feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
@@ -1795,6 +1859,33 @@ def required_endpoint_revisions(decision, check, frozen):
     active = {p["query_ref"] for p in decision.get("adopted_proofs", ())}
     active.update(q for c in decision["question_contracts"] if c["question"] == selected
                   and c["source"] in ("endpoint", "public_goal") for q in c["queries"])
+    if public is not None:
+        session=json.loads((public/"learning/session.json").read_bytes())
+        if session["cognitive_closure_version"]>=10:
+            rows={(r["key"],r["version"]):r for r in feedback.get("transition_checks",())}
+            required={}
+            for trial,q,raw in confirmed_condition_refutations(public,event,decision,active):
+                key,version=trial["key"],trial["version"]
+                settled=rows.get((key,version),{})
+                port=next((r for r in settled.get("queries",()) if r["query_ref"]==q["query_ref"]),None)
+                if (not port or port["event"]!=event["event_id"] or port["applicability"]!="applicable"
+                        or port["agreement"]!="refuted" or port["independent"] is not True
+                        or port["observable"] is not True or port["raw_value"]!=raw):
+                    raise ValueError("Confirmed endpoint counterexample did not reach its condition owner")
+                domain=trial["domain_definition"]
+                revision=settled.get("revision")
+                binding=[trial["signature"],q["context"]]
+                if revision is not None:
+                    if (q["query_ref"] not in revision["refuted_queries"] or revision["parent_meaning"]!=domain
+                            or revision["withdrawn_ticket"]!=version or revision["event_ref"]!=event["event_id"]
+                            or binding not in revision["replacement_meaning"]["excluded"]):
+                        raise ValueError("A necessary condition fit changed its original refinement scope")
+                    required[key]=revision
+                elif binding in domain["excluded"]:
+                    required[key]=dict(withdrawn_ticket=version,replacement_meaning=domain)
+                else:
+                    raise ValueError("A necessary endpoint refutation did not withdraw the original scope")
+            return required
     return {r["key"]: r["revision"] for r in feedback.get("transition_checks", ())
             if "revision" in r and r["revision"]["parent_meaning"]["rule_type"]
             in ("EdgeDisplacement", "EdgeExpression") and active.intersection(r["revision"]["refuted_queries"])}
@@ -1803,7 +1894,7 @@ def required_endpoint_revisions(decision, check, frozen):
 def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
     from tests.bench.v14_construction_process import check_factored_guard_subsets, valid_groups
 
-    requested=required_endpoint_revisions(decision,check,proof["frozen"])
+    requested=required_endpoint_revisions(decision,check,proof["frozen"],public=public,event=event)
     if [p["scope"] for p in proof["repairs"]] != sorted(requested) or opening["required_endpoints"] != sorted(requested):
         raise ValueError("Event verdict dropped a requested endpoint condition repair")
 

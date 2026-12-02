@@ -108,6 +108,71 @@ end
         expiration.elapsed_seconds>=expiration.limit_seconds>0
 end
 
+@testset "A confirmed support refutation has to complete its condition owner" begin
+    memory=T.TransitionMemory()
+    selector=T.support_selector("color")
+    paint(a,b)=T.SupportTransform(a,b,[selector],("paint",0,0),false)
+    rule=paint(3,6)
+    joint=T.JointSupportTransform([rule,paint(4,8)])
+    for (key,owner) in (("joint",joint),("support",rule))
+        memory.candidates[key]=T.TransitionCandidate(owner,T.TransitionCondition(),0,"ticket-"*key,
+            ["source"],Dict(),Dict(),Dict(),Set(),false,Set(),true)
+    end
+    keys_in_scope=["joint","support"]
+    function measure(frame,changed,event)
+        target=copy(frame)
+        if changed
+            target[frame.==3].=6
+            target[frame.==4].=8
+        end
+        before,next=screen(frame),screen(target)
+        context=T.relation_context(before)
+        view_before=view(frame)
+        trials=map(keys_in_scope) do key
+            candidate=memory.candidates[key]
+            input=T.endpoint_input(candidate.rule,view_before,(0,0))
+            expected=T.endpoint_expectation(candidate.rule,input,view_before,(0,0))
+            candidate_trial=(;key,candidate.version,signature=T.semantic_hash(input),expected,
+                contrast=true,scope=:hypothesis,reads=["source"],clauses=nothing,transfer=nothing,
+                supported_here=true,numeric_applicability=T.proven,edge=0)
+            T.freeze_endpoint_trial(memory,candidate_trial,context,"before-"*event,COMMAND)
+        end
+        T.observe_transitions!(memory,before,next,event,"before-"*event,(transitions=trials,),
+            view_before.groups,view(target).groups;context).checks
+    end
+    measure(board(true,true;extra=9),true,"positive")
+    refuted=measure(board(true,true),false,"negative")
+    refs=[first(r.queries).query_ref for r in refuted]
+    @test length(refs)==2 && all(r->r.status==:refuted,refuted)
+    choice=(;question="actual-use",source=:public_goal,control=true)
+    adopted=[(;query_ref=first(refs))]
+    selected=[(;question=choice.question,source=choice.source,queries=[last(refs)])]
+    @test T.required_endpoint_repairs(memory,refuted,adopted,choice,selected,"negative")==keys_in_scope
+    @test isempty(T.required_endpoint_repairs(memory,refuted,(),choice,(),"negative"))
+
+    closure=T.InterventionClosure()
+    state=(;intervention_closure=closure,relations=(;transitions=memory))
+    event=Dict("event_id"=>"negative")
+    fit=(;roots=(),control=String[],check="original",required_endpoints=keys_in_scope)
+    work=(;fit,required_endpoints=keys_in_scope,source=(;learned=true),
+        frozen=false,ticket=(;decision_sha256="original"))
+    closure.unfinished["negative"]=work
+    function remember(repairs,fallback_endpoint)
+        work=merge(work,(completed_repairs=copy(repairs),fallback_endpoint))
+        closure.unfinished["negative"]=work
+    end
+    mktempdir() do path
+        store=T.RunStore(path)
+        @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,event,work;
+            optimize=T.required_endpoint_optimizer("negative",1e-12),remember)
+        @test isempty(closure.verdicts) && only(work.completed_repairs).scope=="joint"
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
+        result=T.adjudicate_intervention!(store,restored,event,restored.intervention_closure.unfinished["negative"])
+        @test result.necessary_complete && getproperty.(result.repairs,:scope)==keys_in_scope
+        @test all(r->r.status=="finite_scope_evaluated",result.repairs) && isempty(restored.intervention_closure.unfinished)
+    end
+end
+
 @testset "Required fitting resumes the explicit guard frontier after an incomplete factorization" begin
     memory=T.TransitionMemory()
     rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)

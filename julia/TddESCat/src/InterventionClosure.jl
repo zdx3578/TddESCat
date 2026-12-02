@@ -248,22 +248,32 @@ function record_minimum_pattern!(store,state,event,work)
     return (;signature,readable,learned,prior,consumer="receipt_pixel_query")
 end
 
-function required_endpoint_repairs(endpoints,proofs,choice,contracts)
+function required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts,event)
     active = Set{String}(response_field(p,:query_ref) for p in proofs)
     for contract in contracts
         response_field(contract,:question)==response_field(choice,:question) &&
             string(response_field(contract,:source)) in ("endpoint","public_goal") &&
             union!(active,response_field(contract,:queries))
     end
-    result = String[]
+    result = Set{String}()
     for row in endpoints
-        revision = response_field(row,:revision)
-        isnothing(revision) && continue
-        any(in(active),response_field(revision,:refuted_queries)) &&
-            string(response_field(response_field(revision,:parent_meaning),:rule_type)) in ("EdgeDisplacement","EdgeExpression") &&
-            push!(result,response_field(row,:key))
+        rejected = String[response_field(q,:query_ref) for q in response_field(row,:queries,())
+            if response_field(q,:query_ref) in active && response_field(q,:event)==event &&
+                string(response_field(q,:window))!="recovery" && response_field(q,:observable)===true &&
+                response_field(q,:independent)===true && string(response_field(q,:applicability))=="applicable" &&
+                string(response_field(q,:agreement))=="refuted"]
+        isempty(rejected) && continue
+        key=response_field(row,:key)
+        isnothing(transitions) && error("A confirmed endpoint refutation lacks its condition owner")
+        candidate=transitions.candidates[key]
+        owns_endpoint_condition(candidate.rule) || continue
+        condition=candidate.condition.rows
+        witness=isnothing(condition) ? nothing : get(condition,event,nothing)
+        !isnothing(witness) && witness.outcome.truth==:refuted && witness.ticket==response_field(row,:version) &&
+            all(in(witness.queries),rejected) || error("A required endpoint refutation did not reach its condition owner")
+        push!(result,key)
     end
-    return sort!(result)
+    return sort!(collect(result))
 end
 
 function endpoint_scope_learning(transitions,endpoints,event)
@@ -341,7 +351,7 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     relation = get(check,"public_relation_feedback",nothing)
     feedback = isnothing(relation) ? nothing : response_field(relation,:feedback)
     endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
-    required_endpoints = frozen ? String[] : required_endpoint_repairs(endpoints,proofs,choice,contracts)
+    required_endpoints = frozen ? String[] : required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts,event["event_id"])
     history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
     endpoint_gains = !frozen && !isnothing(transitions) ?
         endpoint_scope_learning(transitions,endpoints,event["event_id"]) : NamedTuple[]

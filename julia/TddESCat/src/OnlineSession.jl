@@ -1827,6 +1827,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
         paused=Set(key for work in values(state.intervention_closure.unfinished)
             for key in get(work,:required_endpoints,()))
+        if !frozen && !isnothing(observation.feedback)
+            endpoints=get(observation.feedback,:transition_checks,())
+            union!(paused,required_endpoint_repairs(relations.transitions,endpoints,decision_record["adopted_proofs"],
+                arbitration.choice,arbitration.contracts,event["event_id"]))
+        end
         expanded = expand_transition_frontier!(relations.transitions,synthesis_work;paused)
         historical=NamedTuple[]
         finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
