@@ -69,6 +69,40 @@ end
 
 spatial_binding(frame,model::SpatialLearning) = spatial_binding(frame,model.role,model.orientations)
 
+function spatial_probe_contract(model,proposal,observation,before_ref)
+    scope=get(something(proposal,(;)),:probe_scope,nothing)
+    isnothing(scope) && return nothing
+    binding=spatial_binding(last(observation.frames),model)
+    binding isa NamedTuple && binding.point==proposal.role && model.role_reads==proposal.reads ||
+        error("Spatial probe changed its declared predecessor binding")
+    return (;before_ref,scope,action=Dict("id"=>proposal.id),binding,
+        role=copy(model.role),orientations=deepcopy(model.orientations),reads=copy(proposal.reads))
+end
+
+function spatial_probe_answer(query,before,after)
+    start=spatial_binding(last(before.frames),query.role,query.orientations)
+    start==query.binding && query.scope==spatial_probe_version(spatial_probe_scope(before,start.point),query.role,query.orientations) &&
+        after.action==query.action ||
+        error("Spatial probe lost its frozen predecessor or action")
+    boundary=receipt_query_boundary(before,after)
+    phases=NamedTuple[]
+    readable=boundary.reason==:continuous
+    for (i,frame) in enumerate(after.frames)
+        readable &= size(frame)==boundary.before_size
+        binding=readable ? spatial_binding(frame,query.role,query.orientations) : nothing
+        status=!readable ? :outside_continuous_extent : binding===:ambiguous ? :ambiguous :
+            isnothing(binding) ? :unbound : :observed
+        push!(phases,(;phase=i-1,status,binding=binding isa NamedTuple ? binding : nothing))
+    end
+    first_change=findfirst(p->isnothing(p.binding) || p.binding.point!=start.point,phases)
+    first_landing=isnothing(first_change) ? start.point : get(something(phases[first_change].binding,(;)),:point,nothing)
+    final=last(phases).binding
+    observed=(;boundary=boundary.reason,phases,first_landing,final)
+    complete=!isnothing(first_landing) && !isnothing(final)
+    status,reason=complete ? (:resolved,:spatial_transport_observed) : (:pending,:spatial_window_unresolved)
+    return (;status,reason,observed)
+end
+
 function locate_role(frame,model::SpatialLearning)
     found = spatial_binding(frame,model)
     return found isa NamedTuple ? found.point : nothing
@@ -251,6 +285,8 @@ function spatial_probe_scope(observation,origin)
         sort(observation.available_actions),action_key(observation.action)])
     return (origin,context)
 end
+
+spatial_probe_version(scope,role,orientations) = semantic_hash([last(scope),role,orientations])
 
 function observe_spatial!(model, before, after, effects)
     old_obs,new_obs = before.observation,after.observation
@@ -479,6 +515,7 @@ function spatial_unbound(model, here, action_ids, obs;orientation=nothing)
     end
     isempty(options) && return nothing
     chosen = argmin(option->option.unlocated_before,options)
+    probe_scope=length(model.role_reads)>=2 ? spatial_probe_version(scope,model.role,model.orientations) : nothing
     return (;chosen.id,chosen.unlocated_before,reason="test_unbound_spatial_action",
-        reads=copy(model.role_reads),role=here,destination=nothing,frontier=here)
+        reads=copy(model.role_reads),role=here,destination=nothing,frontier=here,probe_scope)
 end

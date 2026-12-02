@@ -1374,7 +1374,7 @@ function public_relation_question(proposal)
 end
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
-                                   program_numeric=nothing)
+                                   program_numeric=nothing,spatial_probe=nothing)
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
     claims=Dict((q.variable,t.key,t.version)=>(q,t) for t in endpoints for q in get(t,:query_refs,())
         if hasproperty(q,:variable) && q.before_ref==before_ref)
@@ -1429,6 +1429,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
         isnothing(numeric) || (record=merge(record,(;program_numeric=numeric)))
+        if p.source==:spatial && p.reason=="test_unbound_spatial_action" && length(p.subject)==3
+            !isnothing(spatial_probe) && p.subject[2]==spatial_probe.binding.point &&
+                last(p.subject)==spatial_probe.scope && item.action==spatial_probe.action ||
+                error("Spatial question changed its frozen role or command")
+            record=merge(record,(;spatial_probe))
+        end
         push!(result,record)
     end
     return result
@@ -1647,10 +1653,14 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         public_query=get(c,:public_query,nothing)
         public_answer=isnothing(public_query) ? nothing : public_relation_answer(public_query,
             get(observations,:public,nothing),event["event_id"])
+        spatial_probe=get(c,:spatial_probe,nothing)
+        spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
         status,reason = if !isnothing(measured)
             measured.status,measured.reason
         elseif !isnothing(public_answer)
             public_answer.status,public_answer.reason
+        elseif !isnothing(spatial_answer)
+            spatial_answer.status,spatial_answer.reason
         else
             question_result(c,by_ref,observations;event=event["event_id"])
         end
@@ -1658,6 +1668,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             c.action,c.queries,status,reason,attempted=true)
         isnothing(measured) || (last_result=merge(last_result,(;observation,measured.observed_value)))
         isnothing(public_answer) || (last_result=merge(last_result,(;public_query,public_answer.observed)))
+        isnothing(spatial_answer) || (last_result=merge(last_result,(;spatial_probe,spatial_answer.observed)))
         push!(results,last_result)
         if status==:resolved
             delete!(state.pending,c.question)
@@ -1754,7 +1765,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         tickets[ticket_key(last(proposals))] = g
     end
     if !isnothing(spatial)
-        add(:spatial,Dict("id"=>spatial.id),spatial.reason,(spatial.reason,get(spatial,:frontier,nothing));
+        action=Dict("id"=>spatial.id)
+        site=(spatial.reason,get(spatial,:frontier,nothing))
+        scope=get(spatial,:probe_scope,nothing)
+        subject=isnothing(scope) ? site : (site...,scope)
+        identity=isnothing(scope) ? subject : (subject...,action_key(action))
+        add(:spatial,action,spatial.reason,subject;identity,
             control=continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
     end
     intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()

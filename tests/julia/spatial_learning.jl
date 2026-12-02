@@ -157,10 +157,60 @@ end
     reconsidered = TS.spatial_unbound(model,origin,[2],fresh)
     @test reconsidered.id == 2 && reconsidered.unlocated_before == 1
     base = (;action=Dict("id"=>1),reason="ordinary_public_option")
-    experiment = (;action=Dict("id"=>3),independent=true)
-    selected = TS.task_arbitration(base,reconsidered,nothing,nothing,experiment;
+    experiment = (;action=Dict("id"=>3),round=1)
+    service = TS.ServiceRound()
+    offered = TS.task_arbitration(base,reconsidered,nothing,nothing,experiment;
         program=false,continuing_contact=false,conditional=false,object_probes=false)
+    push!(service.remaining,only(p.question for p in offered.candidates if p.source==:experiment))
+    service.number=1
+    selected = TS.task_arbitration(base,reconsidered,nothing,nothing,experiment;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,service)
     @test selected.choice.source == :experiment && selected.choice.action == experiment.action
+end
+
+@testset "A frozen spatial probe measures the original ordered windows" begin
+    function scene(points...)
+        frame=fill(0x00,9,12)
+        for (x,y) in points
+            frame[y+1:y+2,x+1:x+2].=0x04
+        end
+        return frame
+    end
+    source=picture_entry("source",nothing,0,scene((2,2)))
+    before=picture_entry("translated","source",1,scene((4,2)))
+    model=TS.SpatialLearning()
+    TS.observe_spatial!(model,source,before,TS.observed_effects(source,before))
+    service=TS.ServiceRound()
+    function ticket(id)
+        proposal=TS.spatial_unbound(model,(4,2),[id],before.observation)
+        query=TS.spatial_probe_contract(model,proposal,before.observation,"translated")
+        item=(;action=Dict("id"=>id),reason="ordinary_public_option")
+        arb=TS.task_arbitration(item,proposal,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+        contracts=TS.freeze_question_contracts(arb,item,"translated",(),nothing;spatial_probe=query)
+        contract=only(c for c in contracts if c.source==:spatial)
+        return merge(arb,(;contracts)),contract
+    end
+    function settle(arb,contract,ref,frames)
+        pre=before.observation
+        after=TS.PublicObservation(pre.game_id,pre.guid,frames,pre.state,0,2,contract.action,pre.available_actions,false)
+        answer=TS.spatial_probe_answer(contract.spatial_probe,pre,after)
+        event=Dict("event_id"=>ref,"before_ref"=>"translated","action"=>contract.action,"completion"=>"confirmed")
+        result=TS.settle_service!(service,arb,event;observations=(;spatial_probes=Dict(contract.question=>answer)))
+        return only(r for r in result.questions if r.question==contract.question)
+    end
+    arb,first_question=ticket(2)
+    unseen=settle(arb,first_question,"ambiguous",[scene((2,2),(7,2)),scene((4,2))])
+    @test unseen.status==:pending && unseen.reason==:spatial_window_unresolved
+    @test unseen.observed.phases[1].status==:ambiguous && isnothing(unseen.observed.first_landing)
+    @test unseen.observed.final.point==(4,2)
+    arb,other_question=ticket(3)
+    @test other_question.question!=first_question.question
+    result=settle(arb,other_question,"rebound",[scene((7,2)),scene((4,2))])
+    @test result.status==:resolved && result.reason==:spatial_transport_observed
+    @test result.observed.first_landing==(7,2) && result.observed.final.point==(4,2)
+    @test result.spatial_probe.reads==["source","translated"]
+    @test haskey(service.pending,first_question.question) && !haskey(service.pending,other_question.question)
 end
 
 @testset "A verified rotation keeps the role bound without borrowing motion evidence" begin
@@ -229,9 +279,14 @@ end
         @test proposal.pose == (before=1,after=2)
         @test all(in(proposal.reads),["prepared","prepared-effect"])
         baseline = (;action=Dict("id"=>2),reason="ordinary_public_option")
-        experiment = (;action=Dict("id"=>2),independent=true)
-        selection = TS.task_arbitration(baseline,proposal,nothing,nothing,experiment;
+        experiment = (;action=Dict("id"=>2),round=1)
+        service=TS.ServiceRound()
+        offered=TS.task_arbitration(baseline,proposal,nothing,nothing,experiment;
             program=false,continuing_contact=false,conditional=false,object_probes=false)
+        push!(service.remaining,only(p.question for p in offered.candidates if p.source==:spatial))
+        service.number=1
+        selection = TS.task_arbitration(baseline,proposal,nothing,nothing,experiment;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,service)
         @test selection.choice.source == :spatial && selection.choice.action == Dict("id"=>3)
         continued = TS.spatial_experiment(model,turned_in_place.observation,(;ranked))
         @test continued.id == 2 && continued.destination == (4,6)

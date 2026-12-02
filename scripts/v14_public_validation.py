@@ -324,6 +324,9 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     if any(frozen.get("question-"+c["question"])!=c for c in decision.get("question_contracts",())):
         raise ValueError("Served question differs from its pre-command contract")
     for c in decision.get("question_contracts",()):
+        if (c["source"]=="spatial" and c["reason"]=="test_unbound_spatial_action" and
+                len(c["subject"])==3 and not c.get("spatial_probe")):
+            raise ValueError("Declared spatial question lacks its frozen role and observation window")
         model=c.get("model")
         if model:
             name=model["kind"]+"_prediction"
@@ -1889,6 +1892,105 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
     return ("resolved","checked_program_numeric_prediction") if known else ("pending","needs_observation")
 
 
+def spatial_role_binding(frame, templates):
+    found = None
+    for orientation, role in enumerate(templates,1):
+        dx,dy,color=role[0]
+        for y,line in enumerate(frame):
+            for x,ink in enumerate(line):
+                if ink!=color:
+                    continue
+                ox,oy=x-dx,y-dy
+                if all(support_color(frame,ox+u,oy+v)==value for u,v,value in role):
+                    if found is not None:
+                        return "ambiguous",None
+                    found={"point":[ox,oy],"orientation":orientation}
+    return ("unbound",None) if found is None else ("observed",found)
+
+
+def checked_spatial_templates(templates, sources):
+    learned = 0
+    for event, packet in sources.values():
+        if event["before_ref"] not in sources or event["action"]["id"]==6:
+            continue
+        _,prior=sources[event["before_ref"]]
+        if event["action"]["id"] not in prior["available_actions"] or not transition_condition_continuous(event,prior,packet):
+            continue
+        before,after=prior["frame"][-1],packet["frame"][-1]
+        if (len(before),len(before[0]))!=(len(after),len(after[0])):
+            continue
+        forms=templates[:max(1,learned)]
+        _,start=spatial_role_binding(before,forms)
+        _,finish=spatial_role_binding(after,templates[:learned+1])
+        if start is None or finish is None:
+            continue
+        if ((learned==0 and start["point"]!=finish["point"]) or
+                (learned>0 and finish["orientation"]==learned+1)):
+            learned+=1
+            if learned==len(templates):
+                return
+    raise ValueError("Spatial role or orientation lacks its contiguous observation source")
+
+
+def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt):
+    from tests.bench.v14_computation_process import action_key, frame_identity
+
+    q=contract["spatial_probe"]
+    model=decision.get("spatial_experiment")
+    action=event["action"]
+    templates=[q["role"],*q["orientations"]]
+    sources={ref:receipt(ref) for ref in q["reads"]}
+    predecessor=receipt(event["before_ref"])[0]
+    before=prior["frame"][-1]
+    context=semantic_digest([prior["levels_completed"],*frame_identity(before),
+                             sorted(prior["available_actions"]),action_key(predecessor["action"])])
+    scope=semantic_digest([context,q["role"],q["orientations"]])
+    subject=[contract["reason"],q["binding"]["point"],scope]
+    question=semantic_digest(["spatial",[*subject,action_key(action)]])
+    if (contract["source"]!="spatial" or contract["reason"]!="test_unbound_spatial_action" or
+            contract["question"]!=question or contract["subject"]!=subject or q["scope"]!=scope or
+            q!=row.get("spatial_probe") or q["before_ref"]!=event["before_ref"] or q["action"]!=action or
+            action["id"] not in prior["available_actions"] or
+            prediction["predicted_values"].get("question-"+question)!=contract or
+            len(sources)<2 or not sources.keys()<=set(prediction["event_reads"]) or
+            any(origin["sequence"]>=event["sequence"] for origin,_ in sources.values()) or
+            (model is not None and (contract["reason"]!=model["reason"] or action!={"id":model["id"]} or
+                model["role"]!=q["binding"]["point"] or model["probe_scope"]!=scope or model["reads"]!=q["reads"]))):
+        raise ValueError("Spatial question changed its original declared role or command")
+    if any(not role or any(len(cell)!=3 or any(type(v) is not int for v in cell) or
+                          min(cell[:2])<0 or not 0<=cell[2]<=15 for cell in role) or
+           len({tuple(cell[:2]) for cell in role})!=len(role) for role in templates):
+        raise ValueError("Invalid frozen spatial role template")
+    checked_spatial_templates(templates,sources)
+    _,start=spatial_role_binding(before,templates)
+    if start!=q["binding"]:
+        raise ValueError("Spatial probe lost its uniquely bound original predecessor")
+    reasons=((prior["game_id"]!=response["game_id"],"different_game"),
+             (prior["guid"]!=response["guid"],"different_session"),
+             (action["id"]==0 or response.get("full_reset") is True,"reset"),
+             (prior["levels_completed"]!=response["levels_completed"],"level_boundary"),
+             (prior["state"]!="NOT_FINISHED","inactive_predecessor"))
+    boundary=next((name for holds,name in reasons if holds),"continuous")
+    readable=boundary=="continuous"
+    phases=[]
+    for phase,frame in enumerate(response["frame"]):
+        readable=readable and (len(frame),len(frame[0]))==(len(before),len(before[0]))
+        status,binding=spatial_role_binding(frame,templates) if readable else ("outside_continuous_extent",None)
+        phases.append(dict(phase=phase,status=status,binding=binding))
+    first=start["point"]
+    for current in phases:
+        binding=current["binding"]
+        if binding is None or binding["point"]!=start["point"]:
+            first=None if binding is None else binding["point"]
+            break
+    final=phases[-1]["binding"]
+    expected=dict(boundary=boundary,phases=phases,first_landing=first,final=final)
+    if row.get("observed")!=expected:
+        raise ValueError("Spatial question disagrees with its raw ordered frames")
+    return ("resolved","spatial_transport_observed") if first is not None and final is not None else (
+        "pending","spatial_window_unresolved")
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
@@ -1940,6 +2042,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("resolved", "distinguished_predictions")
             else:
                 expected = ("pending", "no_competing_outcome")
+        elif c.get("spatial_probe") and receipt is not None and prediction is not None:
+            expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
         elif c.get("program_numeric") and receipt is not None and prediction is not None:

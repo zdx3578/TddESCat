@@ -2254,8 +2254,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
     history_routes=settle_history_preparations(relations,get(arbitration,:contracts,()),event)
+    spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
+        for c in get(arbitration,:contracts,()) if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
-        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,
+        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -3110,6 +3112,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
+        spatial_offer=spatial_choice
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
             program=false,program_offers,goal_offers,continuing_contact,open_questions,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
@@ -3376,9 +3379,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end
+        spatial_probe=isnothing(spatial_offer) || item.action!=Dict("id"=>spatial_offer.id) ? nothing :
+            spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
-            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing))
+            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe)
         if length(contracts)!=length(arbitration.served)
             served=sort!([c.question for c in contracts])
             selected.question in served || error("The selected endpoint question lost its required frozen observations")
@@ -3397,6 +3402,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
+                hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end

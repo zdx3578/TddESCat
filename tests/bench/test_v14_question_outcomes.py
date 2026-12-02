@@ -17,7 +17,7 @@ from tests.bench.v14_computation_process import (
     check_measured_history_probe, check_required_history_cells, check_required_history_protocols,
     checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
-    checked_history_preparation, checked_later_history_counterexample,
+    checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -31,6 +31,39 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_spatial_window_unknown_cannot_use_its_later_final_binding(self):
+        source=dict(self.prior,frame=[[[2,3,0,0,0,0,0]]],available_actions=[1,5])
+        prior=dict(self.prior,frame=[[[0,2,3,0,0,0,0]]])
+        response=dict(self.response,frame=[[[2,3,0,0,2,3,0]],[[0,0,0,2,3,0,0]]])
+        start=dict(sequence=1,action={"id":0},before_ref=None)
+        previous=dict(sequence=2,action={"id":1},before_ref="start")
+        event=dict(self.event,sequence=3)
+        receipts={"start":(start,source),"previous":(previous,prior)}
+        role=[[0,0,2],[1,0,3]]
+        context=semantic_digest([0,*frame_identity(prior["frame"][-1]),[5],[1,-1,-1]])
+        scope=semantic_digest([context,role,[]])
+        subject=["test_unbound_spatial_action",[1,0],scope]
+        question=semantic_digest(["spatial",[*subject,[5,-1,-1]]])
+        binding=dict(point=[1,0],orientation=1)
+        final=dict(point=[3,0],orientation=1)
+        query=dict(before_ref="previous",scope=scope,action=self.action,reads=["start","previous"],
+                   role=role,orientations=[],binding=binding)
+        contract=dict(question=question,before_ref="previous",action=self.action,queries=[],source="spatial",
+                      reason=subject[0],subject=subject,spatial_probe=query)
+        observed=dict(boundary="continuous",first_landing=None,final=final,phases=[
+            dict(phase=0,status="ambiguous",binding=None),dict(phase=1,status="observed",binding=final)])
+        row=dict(contract,event=event["event_id"],attempted=True,status="pending",
+                 reason="spatial_window_unresolved",observed=observed)
+        decision=dict(question_contracts=[contract])
+        prediction=dict(predicted_values={"question-"+question:contract},event_reads=query["reads"])
+        check=dict(question_settlement=dict(questions=[row]))
+        args=(decision,check,event,prior,response,(),())
+        kwargs=dict(receipt=receipts.__getitem__,prediction=prediction)
+        self.assertEqual(checked_question_outcomes(*args,**kwargs),{question:("pending","spatial_window_unresolved")})
+        observed["first_landing"]=final["point"]
+        with self.assertRaisesRegex(ValueError,"raw ordered frames"):
+            checked_question_outcomes(*args,**kwargs)
 
     def test_measured_history_probe_requires_the_original_pair_and_equal_public_scene(self):
         action = self.action
