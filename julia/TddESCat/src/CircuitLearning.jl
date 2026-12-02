@@ -1086,6 +1086,95 @@ function public_response_quotient(targets)
     return (;position=at-1,classes=[0,0,1,1])
 end
 
+function public_response_splits(quotient)
+    isnothing(quotient) && return ()
+    return ((;values=[0,1],quotient=(;quotient.position,classes=[0,1,2,2])),
+            (;values=[2,3],quotient=(;quotient.position,classes=[0,0,1,2])))
+end
+
+function qualified_output_splits(weights,forecasts,targets,coarse,splits;structure,parameter)
+    isnothing(coarse) && return NamedTuple[]
+    fine=sum(w.*project_output(f["probabilities"],coarse.domain,[coarse.quotient.position+1])
+        for (w,f) in zip(weights,forecasts))
+    tests=NamedTuple[]
+    for test in splits
+        mass=fine[test.values.+1]
+        all(>(0),mass) || continue
+        refined=output_information_loss(weights,forecasts,targets,test.quotient;structure,parameter)
+        structure_gain=coarse.structure_lost-refined.structure_lost
+        parameter_gain=isnothing(coarse.parameter_lost) || isnothing(refined.parameter_lost) ? nothing :
+            coarse.parameter_lost-refined.parameter_lost
+        min(structure_gain,something(parameter_gain,0.0))>=-1e-8 || error("Output refinement changed the frozen measure")
+        parameter_gain=isnothing(parameter_gain) ? nothing : max(0.0,parameter_gain)
+        information_target=isnothing(parameter_gain) ? "structure" : "structure_and_finite_posterior_draws"
+        gain=max(0.0,structure_gain)+something(parameter_gain,0.0)
+        gain>1e-8 || continue
+        push!(tests,(;test.values,mass,coarse=coarse.quotient,refined,structure_gain=max(0.0,structure_gain),
+            parameter_gain,information_target,gain))
+    end
+    return tests
+end
+
+function published_output_projection(memory,prior_events,targets,weights,forecasts)
+    isempty(forecasts) && return nothing
+    for event in prior_events
+        feedback=memory.evaluations[event]
+        source=get(feedback,"output_refinement",nothing)
+        isnothing(source) && continue
+        q=source["refined"]["quotient"]
+        quotient=(position=q["position"],classes=q["classes"])
+        coarse=public_response_quotient(targets)
+        any(split->split.quotient==quotient && split.values==source["values"],public_response_splits(coarse)) ||
+            continue
+        sizes=length.(getindex.(targets,"domain"))
+        width=prod(sizes)
+        any(f->any(f["structural_support"][i] && isnothing(f["log_probabilities"][i]) for i in 1:width),forecasts) &&
+            return nothing
+        log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
+        stride=prod(sizes[quotient.position+2:end];init=1)
+        bins=[quotient.classes[mod(div(i-1,stride),sizes[quotient.position+1])+1] for i in 1:width]
+        log_probabilities=[circuit_logsumexp(Float64[log_fine[i] for i in 1:width if bins[i]==j &&
+            !isnothing(log_fine[i])]) for j in 0:maximum(quotient.classes)]
+        return (;event,forecast=feedback["prediction"],quotient,log_probabilities)
+    end
+    return nothing
+end
+
+function confirm_output_projection(memory,prediction,actual)
+    p=prediction
+    p["provenance"]=="live_decision" || return (;refinement=nothing,observation=nothing)
+    published=get(p,"output_abstraction",nothing)
+    candidates=get(p,"output_refinement_tests",())
+    isnothing(published) && isempty(candidates) && return (;refinement=nothing,observation=nothing)
+    active=[m for m in p["members"] if m["weight_status"]!="excluded"]
+    all(m->m["weight_status"]=="supported" && m["forecast"]["status"]=="supported",active) &&
+        !isempty(active) || error("Unqualified member supplied a public output projection")
+    weights=Float64[m["weight"] for m in active]
+    relative=weights./sum(weights)
+    forecasts=[m["forecast"] for m in active]
+    expected=published_output_projection(memory,p["weight_events"],p["targets"],relative,forecasts)
+    published==parse_json(JSON.json(expected)) || error("Output projection lost its original confirmed distinction")
+    if isnothing(published)
+        structure,parameter=p["structure_information"],p["parameter_information"]
+        quotient=public_response_quotient(p["targets"])
+        coarse=output_information_loss(relative,forecasts,p["targets"],quotient;structure,parameter)
+        tests=qualified_output_splits(relative,forecasts,p["targets"],coarse,public_response_splits(quotient);
+            structure,parameter)
+        candidates==parse_json(JSON.json(tests)) || error("The frozen output refinement lost its distinguishing evidence")
+        match=findfirst(test->actual[test["coarse"]["position"]+1] in test["values"],candidates)
+        return (;refinement=isnothing(match) ? nothing : candidates[match],observation=nothing)
+    end
+    position=published["quotient"]["position"]+1
+    value=findfirst(isequal(actual[position]),p["targets"][position]["domain"])
+    isnothing(value) && return (;refinement=nothing,observation=nothing)
+    result=published["quotient"]["classes"][value]
+    log_probability=published["log_probabilities"][result+1]
+    status=isnothing(log_probability) ? "structural_zero" :
+        iszero(exp(log_probability)) ? "numeric_underflow" : "finite_posterior_estimate"
+    return (;refinement=nothing,observation=(;source=published["event"],result,log_probability,
+        status))
+end
+
 function public_response_fiber(targets,actual)
     quotient=public_response_quotient(targets)
     isnothing(quotient) && return nothing
@@ -1495,6 +1584,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     length(projection)<length(targets) && push!(projections,projection.-1)
     outcome_quotient=public_response_quotient(target_definitions)
     isnothing(outcome_quotient) || push!(projections,outcome_quotient)
+    output_splits=public_response_splits(outcome_quotient)
+    append!(projections,[test.quotient for test in output_splits])
     inputs = [circuit_design_input(memory,agenda,context,item,decision.groups,declarations) for item in decision.ranked]
     rows = unique([(Tuple(inpt.conditions),Tuple(inpt.random)) for inpt in inputs if isempty(inpt.outside)])
     # Cache only the mathematical conditional. Weights, provenance, and the live
@@ -1539,8 +1630,8 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         known_weight = all(m->m.weight_status=="supported",active)
         covered_weight=known_weight ? sum((m.weight for m in available);init=0.0) : nothing
         uncovered_weight=isnothing(covered_weight) ? nothing : max(0.0,1.0-covered_weight)
-        subset_weight=sum((m.weight for m in available);init=0.0)
-        relative=[m.weight/subset_weight for m in available]
+        available_weights=Float64[m.weight for m in available]
+        relative=available_weights./sum(available_weights)
         info=isempty(available) ? nothing : model_information(relative,[m.forecast["probabilities"] for m in available])
         parameter_information=isempty(available) ? nothing :
             sum(w*m.forecast["parameter_information"] for (w,m) in zip(relative,available))
@@ -1549,8 +1640,9 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
         output_loss=isnothing(total) || length(projection)==length(targets) ? nothing :
             output_information_loss(relative,[m.forecast for m in available],target_definitions,projection;
                 structure=info,parameter=parameter_information)
+        forecasts=[m.forecast for m in available]
         public_outcome_loss=isnothing(total) || isnothing(outcome_quotient) ? nothing :
-            output_information_loss(relative,[m.forecast for m in available],target_definitions,outcome_quotient;
+            output_information_loss(relative,forecasts,target_definitions,outcome_quotient;
                 structure=info,parameter=parameter_information)
         statistics=isnothing(total) ? nothing :
             frozen_forecast_statistics(relative,[m.forecast for m in available],job["baseline"])
@@ -1577,6 +1669,16 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
             target="declared-structure-ensemble",parameter="qualified-joint-receipt-HMC",
             conditioning=isempty(inpt.random) ? "fixed_covariates_in_conditional_likelihood" : "additional_random_evidence_reweighted",
             intervention_control="unqualified")
+        if !isnothing(public_outcome_loss)
+            abstraction=published_output_projection(memory,prior_events,target_definitions,relative,forecasts)
+            if isnothing(abstraction)
+                tests=qualified_output_splits(relative,forecasts,target_definitions,public_outcome_loss,output_splits;
+                    structure=info,parameter=parameter_information)
+                isempty(tests) || (results[key]=merge(results[key],(output_refinement_tests=tests,)))
+            else
+                results[key]=merge(results[key],(output_abstraction=abstraction,))
+            end
+        end
     end
     # A temporary backend error must remain a retryable debt, not a permanently cached answer.
     filter!(kv->last(kv)["status"]!="unknown",memory.design_cache)
@@ -1854,6 +1956,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
+    output=confirm_output_projection(memory,p,actual)
+    isnothing(output.refinement) || (row=merge(row,(output_refinement=output.refinement,)))
+    isnothing(output.observation) || (row=merge(row,(output_observation=output.observation,)))
     ref = store_response_record(store,"circuit-feedback",row)
     memory.evaluations[id] = parse_json(JSON.json(row))
     memory.evaluation_refs[id] = ref

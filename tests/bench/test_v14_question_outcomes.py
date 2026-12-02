@@ -12,7 +12,9 @@ from scripts.v14_public_validation import (
     required_program_condition, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
-from tests.bench.v14_computation_process import checked_circuit_weight_read, checked_output_revision, digest
+from tests.bench.v14_computation_process import (
+    checked_circuit_weight_read, checked_output_abstraction, checked_output_revision, digest, information,
+)
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
@@ -38,6 +40,44 @@ class QuestionEvidenceTest(unittest.TestCase):
             checked_circuit_weight_read(prediction,feedback,None)
         feedback["mass_status"]="unresolved"
         self.assertIsNone(checked_circuit_weight_read(prediction,feedback,None))
+
+    def test_observed_output_split_is_read_and_scored_on_the_same_carrier(self):
+        distributions = [[0.7,0.1,0.1,0.1],[0.1,0.7,0.1,0.1]]
+        weights = [0.5,0.5]
+        structural = information(weights,distributions)
+        base = dict(position=0,classes=[0,0,1,1])
+        finer = dict(position=0,classes=[0,1,2,2])
+        terminal = dict(position=0,classes=[0,0,1,2])
+        metrics = dict(unit="nats",target="structure_and_finite_posterior_draws",domain=[4],
+                       parameter_retained=0.,parameter_lost=0.)
+        coarse = dict(metrics,quotient=base,structure_retained=0.,structure_lost=structural,joint_lost=structural)
+        fine = dict(metrics,quotient=finer,structure_retained=structural,structure_lost=0.,joint_lost=0.)
+        test = dict(values=[0,1],mass=[0.4,0.4],coarse=base,refined=fine,structure_gain=structural,
+                    parameter_gain=0.,information_target="structure_and_finite_posterior_draws",gain=structural)
+        forecast = dict(projections=[dict(quotient=q,status="supported",parameter_information=0.)
+                                    for q in (base,finer,terminal)])
+        p = dict(scope="model",stratum="before",targets=[dict(domain=[0,1,2,3])],
+                 weight_events=[],provenance="live_decision",members=[dict(id=c,weight_status="supported",forecast=forecast)
+                                                                       for c in "ab"],
+                 structure_information=structural,parameter_information=0.,public_outcome_loss=coarse,
+                 output_refinement_tests=[test])
+        logs = {c:list(map(math.log,r)) for c,r in zip("ab",distributions,strict=True)}
+        options = {(0,(0,1,2,2)):[([0.7,0.1,0.2],0.),([0.1,0.7,0.2],0.)],
+                   (0,(0,0,1,2)):[([0.8,0.1,0.1],0.),([0.8,0.1,0.1],0.)]}
+        feedback = dict(scope="model",stratum="before",event="earlier",prediction="original",
+                        output_refinement=test)
+        values = lambda _: ({},dict(circuit_prediction_feedback=feedback),{}, {})
+        self.assertEqual(checked_output_abstraction(p,feedback,[0],logs,weights,options,values),
+                         dict(event="earlier",applied=False))
+        with self.assertRaisesRegex(ValueError,"observed fibre"):
+            checked_output_abstraction(p,feedback,[2],logs,weights,options,values)
+        later = dict(p,output_refinement_tests=[],weight_events=["earlier"],output_abstraction=dict(
+            event="earlier",forecast="original",quotient=finer,log_probabilities=list(map(math.log,[0.4,0.4,0.2]))))
+        observation = dict(source="earlier",result=1,log_probability=math.log(0.4),status="finite_posterior_estimate")
+        self.assertEqual(checked_output_abstraction(later,dict(output_observation=observation),[1],
+                                                   logs,weights,options,values),dict(event="earlier",applied=True))
+        with self.assertRaisesRegex(ValueError,"omitted or changed"):
+            checked_output_abstraction(dict(later,output_abstraction=None),{},[1],logs,weights,options,values)
 
     def test_directed_output_fit_preserves_the_joint_rejected_relation(self):
         event = dict(self.event,command_ref="c000000002",sequence=2)

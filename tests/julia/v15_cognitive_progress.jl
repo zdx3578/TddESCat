@@ -85,6 +85,50 @@ end
     @test_throws ErrorException T.history_input_gain((;history_refinement=merge(refinement,(response_matrix=(rows=[],),))),event)
 end
 
+@testset "An observed output distinction changes the same-domain predictive query" begin
+    T=V15Progress
+    targets=[Dict("kind"=>"response","id"=>"public-action-response","phase"=>"receipt","domain"=>[0,1,2,3])]
+    coarse=T.public_response_quotient(targets)
+    splits=T.public_response_splits(coarse)
+    rows=[[0.7,0.1,0.1,0.1],[0.1,0.7,0.1,0.1]]
+    weights=[0.5,0.5]
+    structure=T.model_information(weights,rows)
+    make_forecast(p)=Dict("status"=>"supported","probabilities"=>p,"log_probabilities"=>log.(p),
+        "structural_support"=>fill(true,4),"projections"=>[
+            Dict("quotient"=>Dict("position"=>q.position,"classes"=>q.classes),
+                "status"=>"supported","parameter_information"=>0.0) for q in (coarse,getproperty.(splits,:quotient)...)])
+    forecasts=make_forecast.(rows)
+    parent=T.output_information_loss(weights,forecasts,targets,coarse;structure,parameter=0.0)
+    candidate=only(T.qualified_output_splits(weights,forecasts,targets,parent,splits;structure,parameter=0.0))
+    @test candidate.values==[0,1] && candidate.gain≈structure && candidate.mass≈[0.4,0.4]
+    @test candidate.refined.structure_retained≈structure && iszero(candidate.parameter_gain) &&
+        candidate.information_target=="structure_and_finite_posterior_draws"
+    fields(x)=T.parse_json(T.JSON.json(x))
+    p=fields((;provenance="live_decision",targets,output_refinement_tests=[candidate],
+        structure_information=structure,parameter_information=0.0,weight_events=String[],
+        members=[(;weight,weight_status="supported",forecast) for (weight,forecast) in zip(weights,forecasts)]))
+    memory=T.ResponseLearning()
+    original=T.confirm_output_projection(memory,p,[0])
+    @test original.refinement==only(p["output_refinement_tests"]) && original.observation===nothing
+    @test T.confirm_output_projection(memory,p,[2]).refinement===nothing
+    memory.evaluations["source"]=Dict("prediction"=>"old","output_refinement"=>original.refinement)
+    output=T.published_output_projection(memory,["source"],targets,weights,forecasts)
+    @test output.event=="source" && output.quotient==first(splits).quotient
+    @test exp.(output.log_probabilities)≈[0.4,0.4,0.2]
+    applied=copy(p)
+    delete!(applied,"output_refinement_tests")
+    applied["weight_events"]=["source"]
+    applied["output_abstraction"]=fields(output)
+    actual=T.confirm_output_projection(memory,applied,[1]).observation
+    @test actual.source=="source" && actual.result==1 && exp(actual.log_probability)≈0.4
+    applied["weight_events"]=[]
+    @test_throws ErrorException T.confirm_output_projection(memory,applied,[1])
+    unqualified=deepcopy(forecasts)
+    unqualified[1]["projections"][2]["status"]="unknown"
+    structural=only(T.qualified_output_splits(weights,unqualified,targets,parent,splits;structure,parameter=0.0))
+    @test structural.information_target=="structure" && structural.parameter_gain===nothing && structural.gain≈structure
+end
+
 @testset "Confirmed holds close a queried binding once per history" begin
     T=V15Progress
     agenda, search = T.RelationAgenda(), T.PublicFrontier()
