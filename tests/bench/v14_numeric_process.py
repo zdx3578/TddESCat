@@ -355,7 +355,7 @@ def read_endpoint_port(query, before, frame, before_boxes, after_boxes):
     return raw, measured
 
 
-def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier):
+def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier, *, support_questions=False):
     """Bind endpoint ports to dispatch and independently read the original ordered frames."""
     task = decision.get("public_relation_task") or {}
     feedback = (check.get("public_relation_feedback") or {}).get("feedback") or {}
@@ -386,9 +386,11 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
     for trial in trials:
         identity = (trial["key"], trial["version"])
         claim = trial["expected"]
-        if not trial.get("query_refs") or not trial["reads"] or set(trial["reads"]) - earlier or not claim.get("known"):
+        support = support_questions and claim["kind"] in ("support_transform", "joint_support")
+        known = bool(claim.get("known"))
+        if not trial.get("query_refs") or not trial["reads"] or set(trial["reads"]) - earlier or not (known or support):
             continue
-        if frozen.get("endpoint-" + trial["key"]) != claim:
+        if known and frozen.get("endpoint-" + trial["key"]) != claim:
             raise ValueError("Endpoint expectation differs from the frozen prediction")
         results = {r["query_ref"]: r for r in responses.get(identity, {}).get("queries", ())}
         for q in trial.get("query_refs", ()):
@@ -431,10 +433,33 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
             agreement = r.get("agreement")
             if agreement in ("established", "refuted") and (not applicable or effect is not (agreement == "established")):
                 raise ValueError("Endpoint agreement has no observable support")
+            question_vote = None
+            if support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
+                independent = expected is not None
+                if operand[0] == "part":
+                    parts, index = claim["claims"], operand[1] - 1
+                    independent = independent and op[1:3] not in claim["overlap"] and not any(
+                        i != index and part["unbound"] and part["source_color"] == parts[index]["source_color"]
+                        for i, part in enumerate(parts))
+                if r["independent"] is not independent or q["independent"] is not independent:
+                    raise ValueError("Endpoint support changed its joint independence")
+                use = expected is not None and trial.get("numeric_applicability", "proven") == "proven"
+                if applicable is not use:
+                    raise ValueError("Endpoint support changed its scoped applicability")
+                if independent or agreement == "unresolved":
+                    question_vote = "unresolved" if not (independent and use) else ("established" if effect else "refuted")
+            elif support and op[0] == "role":
+                if (expected is not None or applicable or r.get("observable") is not False or
+                        r["independent"] is not False or q["independent"] is not False):
+                    raise ValueError("Endpoint support presented an unbound role as an observation")
+                question_vote = "unresolved"
+            if question_vote is not None and agreement != question_vote:
+                raise ValueError("Endpoint support settlement differs from its original observation")
             checked.append(dict(query=ref,key=trial["key"],version=trial["version"],window=window,phase=phase,stage=stage,
                 kind=op[0],variable=q.get("variable"),measured=measured,predicted=q.get("predicted_value"),
                 context=q["context"],source=trial["reads"],outcome=agreement,observable=r.get("observable") is True,
                 applicable=applicable,independent=r.get("independent") is True,
+                **({"support_vote": question_vote, "operand": operand} if question_vote is not None else {}),
                 first_frame_unchanged=continuous and bool(frames) and frames[0] == before,
                 later_effect=window == "indexed" and continuous and stage > 0 and stage < len(frames) and frames[stage] != before))
     return checked

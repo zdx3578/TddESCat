@@ -255,7 +255,7 @@ def check_joint_open_reads(queries):
                 raise ValueError("Joint open effect changed a shared role binding")
 
 
-def checked_query_contracts(decision, check, prediction, event, prior, response, earlier):
+def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -325,12 +325,20 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 any(pre.get(k) != q[k] for k in ("value","holds","channel","definition_version","before_ref","phase","window"))):
             raise ValueError("Query changed between forecast and receipt")
         check_open_effect_value(q,prior["frame"][-1],open_reads)
-        if row["status"] not in ("supported","refuted") or q["guard"] != "proven" or q["window"] != "final":
+        positive_guard = q["guard"] == "proven"
+        negative_total = (question_effects is not None and q["guard"] == "disproven" and
+                          q.get("semantics") == "total" and q["holds"] is False)
+        if row["status"] not in ("supported","refuted") or not (positive_guard or negative_total) or q["window"] != "final":
             continue
+        if negative_total and any(pre.get(k) != q[k] for k in ("guard","semantics")):
+            raise ValueError("Negative total forecast changed its frozen qualification")
         role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
         if role and q["reads"] and set(q["reads"]) <= earlier:
-            facts.append(dict(role,ref=ref,version=q["definition_version"],semantics=q["semantic_digest"],
-                              port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
+            if positive_guard:
+                facts.append(dict(role,ref=ref,version=q["definition_version"],semantics=q["semantic_digest"],
+                                  port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
+            if question_effects is not None and row.get("independent") is True:
+                question_effects[ref] = row["status"]
     return facts, sorted(adopted)
 
 
@@ -1308,7 +1316,8 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
 
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
-                              receipt=None, comparisons=None, first_binding=None, binding_visits=None, prediction=None):
+                              receipt=None, comparisons=None, first_binding=None, binding_visits=None,
+                              prediction=None, question_effects=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1391,12 +1400,33 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected=("resolved","constructed_output_observed")
         elif source == "effect_discrimination":
             by_channel = defaultdict(set)
-            for ref in set(c["queries"]) & facts.keys():
-                by_channel[declarations[ref]["channel"]].add(facts[ref]["status"])
+            votes = {ref: facts[ref]["status"] for ref in set(c["queries"]) & facts.keys()}
+            if question_effects is not None:
+                votes.update({ref: question_effects[ref] for ref in set(c["queries"]) & question_effects.keys()})
+            for ref, status in votes.items():
+                by_channel[declarations[ref]["channel"]].add(status)
             if any({"supported", "refuted"} <= v for v in by_channel.values()):
                 expected = ("resolved", "distinguished_predictions")
-            elif c["queries"] and set(c["queries"]) <= facts.keys():
+            elif c["queries"] and set(c["queries"]) <= votes.keys():
                 expected = ("pending", "requires_further_evidence")
+        elif (source == "endpoint" and c["reason"] == "test_endpoint_transform" and
+              legal and len(subject) >= 3 and subject[0] == c["reason"] and subject[1] == public_key):
+            refs = set(c["queries"])
+            ids = set(subject[2])
+            task = decision.get("public_relation_task") or {}
+            declared = {p["query_ref"] for t in task.get("transitions", ()) if t["key"] in ids
+                        for p in t["query_refs"] if p.get("variable") is None}
+            if refs != declared or len(refs) != len(c["queries"]):
+                raise ValueError("Endpoint support question changed its declared ports")
+            if refs and refs <= endpoints.keys() and all("support_vote" in endpoints[r] for r in refs):
+                by_port = defaultdict(set)
+                for ref in refs:
+                    port = endpoints[ref]
+                    by_port[(port["window"], port["phase"], semantic_digest(port["operand"]))].add(port["support_vote"])
+                if any({"established", "refuted"} <= outcomes for outcomes in by_port.values()):
+                    expected = ("resolved", "distinguished_predictions")
+                else:
+                    expected = ("pending", "requires_further_evidence")
         elif source == "base" and c["queries"] and set(c["queries"]) <= facts.keys():
             expected = ("resolved", "declared_action_outputs_checked")
         elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
@@ -1409,7 +1439,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             elif source == "intervention" and c["reason"] == subject[0] and c["reason"] in (
                     "sample_action_alternative", "probe_visible_object", "distinguish_uncovered_coordinate"):
                 expected = ("resolved", "visited_declared_public_binding")
-            elif source == "base" and c["reason"] == subject[0] == "uncovered" and not c["queries"]:
+            elif (source == "base" and c["reason"] == subject[0] and
+                  c["reason"] in ("uncovered", "learned_condition_unknown") and not c["queries"]):
                 expected = ("pending","needs_observation")
         if expected is not None:
             if (row["status"], row["reason"]) != expected:
@@ -2118,7 +2149,9 @@ def audit_game(public, game):
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
-            facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier)
+            question_effects = {}
+            facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
+                                                 question_effects=question_effects)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}
@@ -2133,10 +2166,10 @@ def audit_game(public, game):
             context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
-                windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier)
+                windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
-                    prediction=prediction)
+                    prediction=prediction,question_effects=question_effects)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
