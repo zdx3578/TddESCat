@@ -211,6 +211,22 @@ end
     @test result.observed.first_landing==(7,2) && result.observed.final.point==(4,2)
     @test result.spatial_probe.reads==["source","translated"]
     @test haskey(service.pending,first_question.question) && !haskey(service.pending,other_question.question)
+
+    action=Dict("id"=>1)
+    item=(;action,reason="ordinary_public_option")
+    proposal=TS.spatial_experiment(model,before.observation,(;ranked=[item]))
+    @test proposal.reason=="experiment_at_learned_spatial_frontier" && hasproperty(proposal,:probe_scope)
+    arb=TS.task_arbitration(item,proposal,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false)
+    query=TS.spatial_probe_contract(model,proposal,before.observation,"translated")
+    contracts=TS.freeze_question_contracts(arb,item,"translated",(),nothing;spatial_probe=query)
+    contract=only(c for c in contracts if c.source==:spatial)
+    @test contract.subject[2]==query.forecast.frontier && query.forecast.role_reads==model.role_reads
+    for (point,agreement) in ((query.forecast.destination,:supported),((4,2),:refuted))
+        next=picture_entry("result","translated",1,scene(point)).observation
+        outcome=TS.spatial_probe_answer(query,before.observation,next)
+        @test outcome.status==:resolved && outcome.observed.forecast_agreement==agreement
+    end
 end
 
 @testset "A verified rotation keeps the role bound without borrowing motion evidence" begin

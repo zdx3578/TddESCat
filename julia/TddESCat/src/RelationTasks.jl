@@ -1457,8 +1457,9 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         isnothing(observation) || (record=merge(record,(;observation)))
         isnothing(public_query) || (record=merge(record,(;public_query)))
         isnothing(numeric) || (record=merge(record,(;program_numeric=numeric)))
-        if p.source==:spatial && p.reason=="test_unbound_spatial_action" && length(p.subject)==3
-            !isnothing(spatial_probe) && p.subject[2]==spatial_probe.binding.point &&
+        if p.source==:spatial && length(p.subject)==3
+            forecast=get(something(spatial_probe,(;)),:forecast,nothing)
+            !isnothing(spatial_probe) && p.subject[2]==(isnothing(forecast) ? spatial_probe.binding.point : forecast.frontier) &&
                 last(p.subject)==spatial_probe.scope && item.action==spatial_probe.action ||
                 error("Spatial question changed its frozen role or command")
             record=merge(record,(;spatial_probe))

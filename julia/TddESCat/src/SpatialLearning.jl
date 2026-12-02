@@ -73,10 +73,14 @@ function spatial_probe_contract(model,proposal,observation,before_ref)
     scope=get(something(proposal,(;)),:probe_scope,nothing)
     isnothing(scope) && return nothing
     binding=spatial_binding(last(observation.frames),model)
-    binding isa NamedTuple && binding.point==proposal.role && model.role_reads==proposal.reads ||
+    binding isa NamedTuple && binding.point==proposal.role && all(in(proposal.reads),model.role_reads) ||
         error("Spatial probe changed its declared predecessor binding")
-    return (;before_ref,scope,action=Dict("id"=>proposal.id),binding,
+    query=(;before_ref,scope,action=Dict("id"=>proposal.id),binding,
         role=copy(model.role),orientations=deepcopy(model.orientations),reads=copy(proposal.reads))
+    isnothing(proposal.destination) && return query
+    orientation=get(get(proposal,:pose,(;)),:after,nothing)
+    forecast=(;proposal.destination,proposal.frontier,orientation,role_reads=copy(model.role_reads))
+    return merge(query,(;forecast))
 end
 
 function spatial_probe_answer(query,before,after)
@@ -99,7 +103,17 @@ function spatial_probe_answer(query,before,after)
     final=last(phases).binding
     observed=(;boundary=boundary.reason,phases,first_landing,final)
     complete=!isnothing(first_landing) && !isnothing(final)
-    status,reason=complete ? (:resolved,:spatial_transport_observed) : (:pending,:spatial_window_unresolved)
+    forecast=get(query,:forecast,nothing)
+    reason=if isnothing(forecast)
+        :spatial_transport_observed
+    else
+        agreement=isnothing(final) ? :unknown : final.point==forecast.destination &&
+            (isnothing(forecast.orientation) || final.orientation==forecast.orientation) ? :supported : :refuted
+        observed=merge(observed,(;forecast_agreement=agreement))
+        agreement==:supported ? :spatial_destination_supported : :spatial_destination_refuted
+    end
+    status=complete ? :resolved : :pending
+    complete || (reason=:spatial_window_unresolved)
     return (;status,reason,observed)
 end
 
@@ -490,6 +504,10 @@ function spatial_experiment(model::SpatialLearning, obs, decision;regions=nothin
                 end
             end
         end
+    end
+    if !isnothing(best) && best.reason=="experiment_at_learned_spatial_frontier" && length(model.role_reads)>=2
+        scope=spatial_probe_scope(obs,here.point)
+        return merge(best,(;probe_scope=spatial_probe_version(scope,model.role,model.orientations)))
     end
     return best
 end
