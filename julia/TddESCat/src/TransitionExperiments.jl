@@ -415,12 +415,14 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             result=endpoint_agreement(rule,claim,b,a)
             v=result.status
             record_joint_assignment!(memory,key,phase,row.previous,event,claim)
+            condition_refuted=false
             if !isnothing(snapshot)
                 outcome=condition_outcome(v,result.queries)
                 record_transition_condition!(memory,key,candidate,snapshot,outcome,row.context,(row.previous,event))
+                condition_refuted=outcome.truth==:refuted
             end
             signature = semantic_hash(x)
-            if v==:refuted
+            if v==:refuted || condition_refuted
                 restrict_transition!(candidate,event,signature,row.context)
             elseif v==:established
                 get!(candidate.observed,signature,event)
@@ -1188,7 +1190,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
     end
     function label!(candidate,trial,status,queries;applicability=:applicable,reason=:observed)
         owns_endpoint_condition(candidate.rule) || return
-        ports=filter(q->get(q,:window,nothing)!=:recovery,queries)
+        ports=condition_endpoint_ports(status,filter(q->get(q,:window,nothing)!=:recovery,queries))
         outcome=condition_outcome(status,ports;applicability,reason)
         refs=(q.query_ref for q in ports if hasproperty(q,:query_ref))
         support_confirmation=if hasproperty(trial,:support_relation) && outcome.truth==:supported &&
@@ -1199,6 +1201,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         end
         record_transition_condition!(memory,trial.key,candidate,condition_before(),outcome,context,(before_ref,event);
             ticket=trial.version,queries=refs,support_confirmation)
+        return outcome
     end
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
     stages = Dict{Int,EndpointView}(0=>after)
@@ -1351,14 +1354,20 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             candidate.supported=true
         end
         observed_reason=isnothing(response) ? access.reason : :observed
-        label!(candidate,trial,status,queries;applicability=scoped && joint_applicable ? :applicable : :unknown,
+        condition_evidence=label!(candidate,trial,status,queries;applicability=scoped && joint_applicable ? :applicable : :unknown,
             reason=observed_reason)
+        independent_refutation=status==:inconsistent && !isnothing(condition_evidence) && condition_evidence.truth==:refuted
+        if independent_refutation
+            restrict_transition!(candidate,event,trial.signature,context)
+            push!(candidate.checked,trial.signature)
+        end
         push!(measured,trial.key)
         settled=(;trial.key,trial.version,phase,status,result.actual,query_status=scoped ? joint_status : :unresolved,queries,
             residual_checks=settle_residual_ports!(memory,trial,queries,before_ref,event,context))
         candidate.rule isa SlotTransfer && (settled=merge(settled,(;slot_checks)))
-        if status==:refuted && hasproperty(trial,:domain_definition)
-            rejected=[q.query_ref for q in queries if q.applicability==:applicable && q.agreement==:refuted && q.independent && q.observable]
+        if (status==:refuted || independent_refutation) && hasproperty(trial,:domain_definition)
+            rejected=[q.query_ref for q in queries if q.applicability==:applicable && q.agreement==:refuted &&
+                q.independent && q.observable && q.window!=:recovery]
             replacement=endpoint_domain_definition(trial.key,candidate)
             replacement_ref=semantic_hash(replacement)
             if !isempty(rejected) && replacement_ref!=trial.domain_ref && (trial.signature,context) in candidate.contradicted_contexts

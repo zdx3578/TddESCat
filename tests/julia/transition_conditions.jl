@@ -183,6 +183,57 @@ end
     end
 end
 
+@testset "A joint conflict retains separate observed negative condition evidence" begin
+    memory=T.TransitionMemory()
+    paint(points,color)=T.SupportTransform(3,color,
+        [T.support_selector("coordinate";dx=x,dy=1) for x in points],("paint",0,0),false)
+    joint=T.JointSupportTransform([paint(1:2,6),paint(2:3,8)])
+    candidate=T.TransitionCandidate(joint,T.TransitionCondition(),0,"joint-ticket",
+        ["source"],Dict(),Dict(),Dict(),Set(),false,Set(),true)
+    key="joint"
+    memory.candidates[key]=candidate
+    function settle(frame,output,event)
+        before,next=screen(frame),screen(output)
+        views=view(frame),view(output)
+        input=T.endpoint_input(joint,views[1],(0,0))
+        expected=T.endpoint_expectation(joint,input,views[1],(0,0))
+        context=T.relation_context(before)
+        trial=(;key,candidate.version,signature=T.semantic_hash(input),expected,
+            contrast=true,scope=:hypothesis,reads=["source"],clauses=nothing,transfer=nothing,
+            supported_here=true,numeric_applicability=T.proven,edge=0)
+        trial=T.freeze_endpoint_trial(memory,trial,context,"before-"*event,COMMAND)
+        row=only(T.observe_transitions!(memory,before,next,event,"before-"*event,(transitions=[trial],),
+            views[1].groups,views[2].groups;context).checks)
+        return trial,row
+    end
+    frame=zeros(UInt8,6,6)
+    frame[2,2:4].=3
+    anchor=copy(frame)
+    anchor[2,3]=0
+    supported=copy(anchor)
+    supported[2,2],supported[2,4]=6,8
+    @test last(settle(anchor,supported,"anchor")).status==:established
+
+    matched=copy(frame)
+    matched[2,2],matched[2,3],matched[2,4]=6,6,8
+    _,ambiguous=settle(frame,matched,"conflict-only")
+    @test ambiguous.status==:inconsistent && !hasproperty(ambiguous,:revision)
+    @test candidate.condition.rows["conflict-only"].outcome.truth==:unknown
+
+    refuted=copy(matched)
+    refuted[2,2]=3
+    trial,observed=settle(frame,refuted,"refutation")
+    @test observed.status==observed.query_status==:inconsistent
+    negative=only(q for q in observed.queries if q.independent && q.agreement==:refuted)
+    @test observed.revision.refuted_queries==[negative.query_ref] && observed.revision.withdrawn_ticket==trial.version
+    @test candidate.condition.rows["refutation"].outcome.truth==:refuted
+    chosen=(;source=:endpoint,question="selected")
+    contracts=[(;chosen.source,chosen.question,queries=[negative.query_ref])]
+    @test T.required_endpoint_repairs(memory,[observed],(),chosen,contracts,"refutation")==[key]
+    fit=T.fit_revised_endpoint!(memory,key,"refutation",()->nothing)
+    @test fit.status=="finite_scope_evaluated" && fit.refutation=="refutation"
+end
+
 @testset "Required fitting resumes the explicit guard frontier after an incomplete factorization" begin
     memory=T.TransitionMemory()
     rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)

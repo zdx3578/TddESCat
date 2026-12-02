@@ -159,12 +159,18 @@ function transition_condition_pool(rows)
     return MotionPredicate[TransitionConditionLiteral(atom,required) for atom in atoms for required in (true,false)]
 end
 
+function condition_endpoint_ports(status,queries)
+    status==:inconsistent || return queries
+    return filter(q->get(q,:independent,false) && get(q,:applicability,:applicable)==:applicable &&
+        get(q,:window,nothing)!=:recovery,queries)
+end
+
 function condition_outcome(status,queries;applicability=:applicable,reason=:observed)
     observable=0
     observed=0
     reversed=0
     output_value=nothing
-    for q in queries
+    for q in condition_endpoint_ports(status,queries)
         get(q,:observable,false) || continue
         observable+=1
         hasproperty(q,:observed_value) && (output_value=q.observed_value)
@@ -174,7 +180,7 @@ function condition_outcome(status,queries;applicability=:applicable,reason=:obse
     end
     truth=if applicability==:applicable
         status==:established && observed>0 && reversed==0 ? :supported :
-            status==:refuted && reversed>0 ? :refuted : :unknown
+            status in (:refuted,:inconsistent) && reversed>0 ? :refuted : :unknown
     else
         :unknown
     end

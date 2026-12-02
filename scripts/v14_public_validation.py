@@ -653,16 +653,17 @@ def support_condition_ports(rule, frame, scene):
         yield (x, y), included, ink
 
 
-def independent_support_condition_ports(domain, frame, scene, signature):
+def independent_support_condition_ports(domain, frame, scene, signature=None):
     joint = domain["rule_type"] == "JointSupportTransform"
     rule = domain["rule"]
     parts = rule["parts"] if joint else [rule]
     ports = [list(support_condition_ports(part, frame, scene)) for part in parts]
-    dx, dy = scene[0]
-    inputs = [[(x-dx, y-dy, int(included), ink) for (x, y), included, ink in rows] or None
-              for rows in ports]
-    if semantic_digest(inputs if joint else inputs[0]) != signature:
-        raise ValueError("Support condition changed its binding on the original predecessor")
+    if signature is not None:
+        dx, dy = scene[0]
+        inputs = [[(x-dx, y-dy, int(included), ink) for (x, y), included, ink in rows] or None
+                  for rows in ports]
+        if semantic_digest(inputs if joint else inputs[0]) != signature:
+            raise ValueError("Support condition changed its binding on the original predecessor")
     counts = Counter(point for rows in ports for point, _, _ in rows)
     unbound_colors = {part["input_color"] for part, rows in zip(parts, ports) if not rows}
     for i, (part, rows) in enumerate(zip(parts, ports), 1):
@@ -998,6 +999,11 @@ def transition_condition_effect(definition, event, prior, actual, scene):
                 else:
                     broken |= (new[y][x] == ink) != included
         if any(mask == 0 for mask in masks.values()):
+            if kind == "JointSupportTransform":
+                for (_, _, operand), ink in independent_support_condition_ports(definition, old, scene):
+                    measured = support_color(new, operand[1], operand[2])
+                    if measured is not None and (measured == ink) != bool(operand[3]):
+                        return False
             return None
         return False if broken else None if unknown else True
     raise ValueError(f"Unknown support condition effect {kind}")
@@ -2234,7 +2240,8 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         raise ValueError("Independent experiment did not preserve the pending optimizer's written scopes")
 
 
-def confirmed_condition_refutations(public, event, decision, active, *, require_frozen_domains=False):
+def confirmed_condition_refutations(public, event, decision, active, *, require_frozen_domains=False,
+                                    independent_joint_refutations=False):
     from tests.bench.v14_numeric_process import endpoint_port_matches, read_endpoint_port, support_phase_aligned
 
     trials = (decision.get("public_relation_task") or {}).get("transitions", ())
@@ -2247,7 +2254,7 @@ def confirmed_condition_refutations(public, event, decision, active, *, require_
     for trial in trials:
         claim = trial["expected"]
         kinds = condition_types.get(claim["kind"], ())
-        if not kinds or claim.get("conflict"):
+        if not kinds or claim.get("conflict") and not independent_joint_refutations:
             continue
         for q in trial.get("query_refs",()):
             operand=q["operand"][2] if q["operand"][0]=="part" else q["operand"]
@@ -2338,7 +2345,8 @@ def required_endpoint_revisions(decision, check, frozen, *, public=None, event=N
             rows={(r["key"],r["version"]):r for r in feedback.get("transition_checks",())}
             required={}
             for trial,q,raw in confirmed_condition_refutations(public,event,decision,active,
-                    require_frozen_domains=session["cognitive_closure_version"]>=15):
+                    require_frozen_domains=session["cognitive_closure_version"]>=15,
+                    independent_joint_refutations=session["cognitive_closure_version"]>=19):
                 key,version=trial["key"],trial["version"]
                 settled=rows.get((key,version),{})
                 port=next((r for r in settled.get("queries",()) if r["query_ref"]==q["query_ref"]),None)

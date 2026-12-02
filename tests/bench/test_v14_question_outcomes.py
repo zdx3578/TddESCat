@@ -604,6 +604,24 @@ class QuestionEvidenceTest(unittest.TestCase):
         joint = dict(rule_type="JointSupportTransform",rule=dict(parts=[rule,rule]))
         self.assertEqual(dict(independent_support_condition_ports(joint,frame,scene,semantic_digest([expected,expected]))),{})
 
+    def test_joint_overlap_cannot_discard_an_independent_original_refutation(self):
+        from scripts.v14_public_validation import independent_support_condition_ports, transition_condition_effect, transition_condition_scene
+
+        frame = [[0,2,2,2,0]]
+        prior = dict(self.prior,frame=[frame])
+        after = dict(prior,frame=[[[0,2,4,7,0]]])
+        scene = transition_condition_scene(frame,self.action)
+        def paint(cells, color):
+            return dict(input_color=2,query_color=color,total=False,operation=["paint",0,0],
+                        selectors=[dict(kind="coordinate",dx=x,dy=0) for x in cells])
+
+        domain = dict(rule_type="JointSupportTransform",phase=0,rule=dict(parts=[paint((1,2),4),paint((2,3),7)]))
+        self.assertEqual(dict(independent_support_condition_ports(domain,frame,scene)),
+                         {("part",1,("pixel",1,0,1,4)):4,("part",2,("pixel",3,0,1,7)):7})
+        self.assertIs(transition_condition_effect(domain,self.event,prior,after,scene),False)
+        after["frame"][0][0][1] = 4
+        self.assertIsNone(transition_condition_effect(domain,self.event,prior,after,scene))
+
     def test_open_output_counterexample_requires_a_complete_guard_certificate(self):
         event=dict(self.event,command_ref="c000000003",sequence=3)
         prior=dict(self.prior,frame=[[[0,1,0,4,4]]])
