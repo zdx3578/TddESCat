@@ -165,7 +165,18 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
     public=case/"public"
     last=None
     head=public/"learning/cognitive-current.json"
-    internal=phase in ("source_semantics","event_fit")
+    delayed=phase=="isolated_fit"
+    internal=delayed or phase in ("source_semantics","event_fit")
+
+    def matches(manifest,event):
+        if manifest["event"]!=event:
+            return False
+        if not delayed:
+            return manifest["changes"]["phase"]==phase
+        progress=manifest.get("cognitive_progress") or {}
+        return (manifest["changes"]["phase"]=="settled" and progress.get("open") and
+                all(ref!=event and work.get("isolated_endpoint_fits") and work["status"] in ("T","O")
+                    for ref,work in progress["open"].items()))
     while monotonic()<deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"Fresh solver ended before the interruption (exit {proc.returncode})")
@@ -175,7 +186,7 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
             continue
         if internal:
             point=stored(public,load(head)["manifest"])
-            if point["changes"]["phase"]!=phase or events[-1].stem!=point["event"]:
+            if not matches(point,events[-1].stem):
                 sleep(.002)
                 continue
         rows=[load(p) for p in events]
@@ -198,8 +209,7 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
             confirmed=sorted((load(p) for p in (public/"events").glob("*.json")),key=lambda e:e["sequence"])
             completed=[c for c in commands if c["kind"] in ("action","reset") and c["completion"]=="confirmed"]
             if (commands[-1]["completion"]!="confirmed" or len(completed)!=len(confirmed)
-                    or (internal and (frozen["changes"]["phase"]!=phase or
-                        frozen["event"]!=confirmed[-1]["event_id"]))
+                    or (internal and not matches(frozen,confirmed[-1]["event_id"]))
                     or len(confirmed)<2 or frozen["event"] not in {e["event_id"] for e in confirmed[-2:]}):
                 send(signal.SIGCONT)
                 # A response can become visible just before its command descriptor
@@ -218,11 +228,15 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
             if internal and frozen.get("cognitive_progress") is not None:
                 progress=live_cognitive_progress(public)
                 count=sum(bool(row["action"]["id"]) for row in confirmed)
-                require(progress["confirmed"]==confirmed[-1]["event_id"]
-                        and progress["completed"]==confirmed[-2]["event_id"]
-                        and progress["counts"]["N"]==count and progress["counts"]["O"]==1
-                        and choose_prefix(public,count) is None,
-                        "Confirmed intervention was omitted or passed before cognition finished")
+                require(progress["confirmed"]==confirmed[-1]["event_id"] and progress["counts"]["N"]==count
+                        and choose_prefix(public,count) is None, "An unfinished cognitive root passed the full prefix")
+                if delayed:
+                    pending=sorted(progress["open"],key=lambda ref:progress["open"][ref]["sequence"])
+                    require(progress["completed"]==progress["open"][pending[0]]["before"],
+                            "Later intervention advanced past an earlier unfinished fit")
+                else:
+                    require(progress["completed"]==confirmed[-2]["event_id"] and progress["counts"]["O"]==1,
+                            "Confirmed intervention was omitted or passed before cognition finished")
             if not internal and frozen.get("cognitive_progress") is not None and frozen["event"]!=confirmed[-1]["event_id"]:
                 progress=live_cognitive_progress(public)
                 require(progress["unregistered_receipt"]==confirmed[-1]["event_id"]
@@ -234,6 +248,8 @@ def interrupt_after_receipt(case,proc,julia,ordinary,deadline,phase):
                          "cognitive_phase":frozen["changes"]["phase"],
                          "solver_start_ticks":process_start(pid),
                          "signal":"SIGKILL"}
+            if delayed:
+                interrupted["unfinished"]=pending
             write_json(case/"grade/interruption.json",interrupted)
             send(signal.SIGKILL)
             return interrupted
@@ -300,6 +316,9 @@ def verify(case,actions):
                 "The original ingested event did not continue without reprocessing")
         require(audit["source_semantics"]["events"]==len(audit["event_ids"]),
                 "A confirmed event did not finish its source semantics")
+    if cut.get("unfinished") and cut["cognitive_phase"]=="settled":
+        require(restored["continued_interventions"]==cut["unfinished"] and not restored["reprocessed"],
+                "Recovery lost an isolated older fit or reprocessed a confirmed action")
     supervisor=load(public/"supervision.json")
     native=load(case/"private/online-resumes"/(restored["resume_id"]+".json"))
     require(native["interrupted"]["supervisor_pid"]==cut["supervisor"]!=native["supervisor"]
@@ -349,7 +368,7 @@ def run(args):
         require(tomllib.loads((case/"agent.toml").read_text())["execution"]["memory_enforcement"]=="native_process",
                 "Expected native process memory enforcement")
         profile=(case/"agent.toml").read_text().replace("[execution]",f"[execution]\nmax_ordinary_actions = {args.actions}")
-        if args.phase=="cognitive_timeout":
+        if args.phase in ("cognitive_timeout","isolated_fit"):
             require(args.cognition_seconds is not None and args.cognition_seconds>0,"Specify the measured cognition deadline")
             profile=profile.replace("[execution]",f"[execution]\nrequired_cognition_seconds = {args.cognition_seconds}")
         profile=re.sub(r"(?m)^base_url\s*=.*$",f"base_url = {json.dumps(url)}",profile)
@@ -382,7 +401,7 @@ if __name__=="__main__":
     parser.add_argument("--game",default="wa30-ee6fef47")
     parser.add_argument("--actions",type=int,default=6)
     parser.add_argument("--interrupt-after",type=int,default=2)
-    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit","cognitive_timeout"),default="confirmed_tail")
+    parser.add_argument("--phase",choices=("confirmed_tail","source_semantics","event_fit","cognitive_timeout","isolated_fit"),default="confirmed_tail")
     parser.add_argument("--cognition-seconds",type=float)
     parser.add_argument("--audit-existing",action="store_true",help="read an actual prior live case without dispatching commands")
     parser.add_argument("--timeout",type=int,default=1800)

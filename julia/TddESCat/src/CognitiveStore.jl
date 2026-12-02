@@ -490,6 +490,9 @@ function cognitive_progress(event,phase,previous,parent,run,work)
             if hasproperty(next,:required_endpoints)
                 root["required_endpoints"]=next.required_endpoints
             end
+            if hasproperty(next,:endpoint_fit_memory)
+                root["isolated_endpoint_fits"]=sort!(collect(keys(next.endpoint_fit_memory.candidates)))
+            end
             pending[key]=root
             totals[status]+=1
         end

@@ -1628,9 +1628,36 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
         if progress is not None:
             delayed=sorted(((ref,w) for ref,w in progress["open"].items() if ref not in continued),
                            key=lambda pair:pair[1]["sequence"])
+            confirmed={event["event_id"]:event for event,_ in before}
             for ref,work in delayed:
-                if work["stage"]!="event_fit" or work["status"] not in ("T","F"):
+                source_event=confirmed.get(ref)
+                if (not source_event or source_event["sequence"]>=cut["sequence"] or work["stage"]!="event_fit"
+                        or work["status"] not in ("T","F","O") or work["before"]!=source_event["before_ref"]
+                        or work["response"]!=source_event["response_blob"] or work["sequence"]!=source_event["sequence"]):
                     raise ValueError("Resumed an older source without a committed fit root")
+                dispatch=blob(work["dispatch"])
+                name=source_event["command_ref"]+".json"
+                if (dispatch["changes"]["phase"]!="dispatch" or dispatch["event"]!=work["before"]
+                        or dispatch["build"]!=earlier["build"] or sha256_file(public/"decisions"/name)!=work["decision"]):
+                    raise ValueError("Resumed older fitting lost its original dispatch")
+                if work["status"]=="O":
+                    opening=earlier
+                    while opening.get("parent") and opening["sequence"]>=work["sequence"]:
+                        roots=opening["cognitive_progress"]["open"]
+                        if (root:=roots.get(ref)) and root["status"]=="T":
+                            break
+                        opening=blob(opening["parent"])
+                    else:
+                        raise ValueError("Earlier active fitting has no original measured timeout")
+                    frozen=sorted(required_endpoint_revisions(
+                        json.loads((public/"decisions"/name).read_bytes()),
+                        json.loads((public/"checks"/name).read_bytes()),False))
+                    timeout=root["failure"]
+                    if (not frozen or root["dispatch"]!=work["dispatch"] or root["decision"]!=work["decision"]
+                            or root.get("isolated_endpoint_fits")!=frozen or work.get("required_endpoints")!=frozen
+                            or timeout.get("timing_scope")!="required_endpoint_optimization"
+                            or not 0<timeout["limit_seconds"]<=timeout["elapsed_seconds"]):
+                        raise ValueError("Earlier active fitting changed its original timeout scope")
                 continued.append(ref)
         if (not committed or original[:len(committed)]!=committed or len(original)-len(committed) not in (0,1)
                 or reprocessed!=receipt["reprocessed"] or len(reprocessed)>1 or
@@ -1664,21 +1691,37 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
             or independent["unfinished"]!=sorted(p["open"])
             or independent["reads"]!=[{"event":before,"kind":"public_legal_actions_and_binding"}]
             or independent["source"]!=choice["source"] or independent["action"]!=decision["action"]
+            or choice["action"]!=decision["action"]
             or choice["control"] is not False or choice["source"] not in sources or any(decision.get(k) for k in reads)
             or any(c["source"] not in sources or c["queries"] for c in decision["question_contracts"])):
         raise ValueError("A later action read an unfinished intervention's required cognitive work")
     prediction=json.loads((public/"predictions"/(decision["command_id"]+".json")).read_bytes())
-    if prediction["event_reads"]!=[before]:
+    if prediction["event_reads"]!=[before] or prediction["action"]!=decision["action"]:
         raise ValueError("Independent experiment used other cognitive evidence")
+    receipt=json.loads(public_blob(public,dispatch["response"]))
+    if receipt["state"]!="NOT_FINISHED" or decision["action"]["id"] not in receipt["available_actions"]:
+        raise ValueError("Independent action was outside the confirmed public action domain")
     deadline=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
-    for work in p["open"].values():
+    for ref,work in p["open"].items():
         expiration=work["failure"]
         if (work["status"]!="T" or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
                 or expiration["reason"]!="required_cognition_deadline"
                 or expiration["limit_seconds"]!=deadline
-                or work.get("required_endpoints")
                 or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
             raise ValueError("Independent action did not isolate a measured timeout scope")
+        event=json.loads((public/"events"/(ref+".json")).read_bytes())
+        original=event["command_ref"]+".json"
+        previous=json.loads((public/"decisions"/original).read_bytes())
+        observed=json.loads((public/"checks"/original).read_bytes())
+        requested=sorted(required_endpoint_revisions(previous,observed,False))
+        if work.get("required_endpoints",[])!=requested:
+            raise ValueError("Independent action omitted an original required optimization scope")
+        if requested:
+            if (work.get("isolated_endpoint_fits")!=requested or
+                    expiration.get("timing_scope")!="required_endpoint_optimization" or
+                    type(expiration.get("completed_slices")) is not int or expiration["completed_slices"]<1 or
+                    event["action"]["id"]==choice["action"]["id"]):
+                raise ValueError("Independent action shares the unfinished optimizer's intervention scope")
 
 
 def required_endpoint_revisions(decision, check, frozen):

@@ -1825,7 +1825,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
-        expanded = expand_transition_frontier!(relations.transitions,synthesis_work)
+        paused=Set(key for work in values(state.intervention_closure.unfinished)
+            for key in get(work,:required_endpoints,()))
+        expanded = expand_transition_frontier!(relations.transitions,synthesis_work;paused)
         historical=NamedTuple[]
         finish_relation_dispatch!(relations,relation_proposal;feedback=observation.feedback)
         if !isnothing(exploration_frontier)
@@ -2229,7 +2231,7 @@ function save_intervention_work!(entry,state,work,commit)
     commit(entry,state,work)
 end
 
-function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing)
+function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing,defer=false)
     event = resulting.event
     work.stage in (:source_semantics,:event_fit) &&
         work.event == event["event_id"] == state.knowledge.receipt.event &&
@@ -2259,7 +2261,15 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
         if ex isa RequiredCognitionTimeout
             failure=(;owner="event_fit",timing_scope="required_endpoint_optimization",ex.elapsed_seconds,
                 ex.limit_seconds,ex.completed_slices,reason="required_cognition_deadline")
-            save_intervention_work!(resulting,state,merge(work,(;failure)),commit)
+            work=merge(work,(;failure))
+            obs=resulting.observation
+            isolated=defer && obs.state=="NOT_FINISHED" && any(!=(event["action"]["id"]),obs.available_actions)
+            if isolated && !hasproperty(work,:endpoint_fit_memory)
+                memory=isolated_endpoint_fits(state.relations.transitions,work.required_endpoints)
+                work=merge(work,(endpoint_fit_memory=memory,))
+            end
+            save_intervention_work!(resulting,state,work,commit)
+            isolated && return nothing
         end
         rethrow()
     end
@@ -2305,7 +2315,7 @@ Base.@nospecializeinfer function settle_confirmed_intervention!(store,before,res
         response=event["response_blob"],ticket,frozen,required_endpoints=fit.required_endpoints,fit,failure=nothing)
     save_intervention_work!(resulting,current,work,commit)
     resume_intervention_semantics!(store,before,resulting,current,work;commit,
-        limit=get(config.execution,"required_cognition_seconds",nothing))
+        limit=get(config.execution,"required_cognition_seconds",nothing),defer=remaining>0)
     return settled
 end
 
@@ -2442,10 +2452,12 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
     obs=entry.observation
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
     started=time_ns()
-    view=public_action_candidates(obs,coordinates;regions=state.knowledge.receipt)
-    isempty(view.actions) && return nothing
-    i=findfirst(a->a!=obs.action,view.actions)
-    action=view.actions[something(i,1)]
+    view=public_action_candidates(obs,coordinates)
+    independent=[a for a in view.actions if all(w->independent_of_endpoint_fit(w,a),
+        values(state.intervention_closure.unfinished))]
+    isempty(independent) && return nothing
+    i=findfirst(a->a!=obs.action,independent)
+    action=independent[something(i,1)]
     item=(;action,chosen=nothing,reason="uncovered",forecasts=NamedTuple[],unvisited=true,experiment=nothing)
     offer=(;round=state.experiments.round,cursor=state.experiments.cursor,action,independent=true)
     ar=task_arbitration(item,nothing,nothing,nothing,offer;program=false,continuing_contact=false,conditional=false,

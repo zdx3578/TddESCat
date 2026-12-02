@@ -444,15 +444,26 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run())
     return (;receipt...,frontiers,status="finite_scope_evaluated")
 end
 
-function expand_transition_frontier!(memory,work)
+function open_condition_cursor(memory,paused)
+    queue=memory.condition_queue
+    isempty(queue) && return nothing
+    for offset in 0:length(queue)-1
+        index=mod1(memory.condition_cursor+offset,length(queue))
+        queue[index] in paused || return index
+    end
+    return nothing
+end
+
+function expand_transition_frontier!(memory,work;paused=())
     positive_integer(work) || throw(ArgumentError("Invalid synthesis work"))
     condition=nothing
-    if !isempty(memory.condition_queue)
+    cursor=open_condition_cursor(memory,paused)
+    if !isnothing(cursor)
         other=!isempty(memory.frontiers) || !isempty(memory.support_queue) ||
             !isempty(memory.joint_frontier) || !isempty(memory.role_reopen)
         units=other ? div(work,2)+Int(isodd(work) && memory.condition_turn) : work
         memory.condition_turn=!memory.condition_turn
-        units>0 && (condition=expand_condition_frontier!(memory,units))
+        units>0 && (condition=expand_condition_frontier!(memory,units;cursor))
         work-=units
     end
     support_work = isempty(memory.support_queue) && isempty(memory.joint_frontier) && isempty(memory.role_reopen) ? 0 : isempty(memory.frontiers) ? work :

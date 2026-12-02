@@ -71,6 +71,27 @@ end
     @test_throws ErrorException T.endpoint_scope_learning(memory,[row],"event")
 end
 
+@testset "A timed-out endpoint fit retains its original candidate outside the live queue" begin
+    T=V15Progress
+    live=T.TransitionMemory()
+    candidate=T.TransitionCandidate(T.EdgeDisplacement(3,3,(0,0,0,2),1),
+        T.TransitionCondition(),0,"version",String[],Dict(),Dict(),Dict(),Set(),false,Set(),true)
+    candidate.condition.rows=Dict{String,NamedTuple}("first"=>(;event="first"))
+    live.candidates["endpoint"]=candidate
+    live.condition_queue=["endpoint","unrelated"]
+    isolated=T.isolated_endpoint_fits(live,["endpoint"])
+    ticket=(item=(action=Dict("id"=>1),),)
+    failure=(;reason="required_cognition_deadline")
+    work=(;stage=:event_fit,ticket,failure,required_endpoints=["endpoint"],endpoint_fit_memory=isolated)
+    @test T.independent_of_endpoint_fit(work,Dict("id"=>2))
+    @test !T.independent_of_endpoint_fit(work,Dict("id"=>1))
+    @test !T.independent_of_endpoint_fit(merge(work,(;failure=nothing)),Dict("id"=>2))
+    @test T.open_condition_cursor(live,keys(isolated.candidates))==2
+    @test isnothing(T.open_condition_cursor(live,Set(live.condition_queue)))
+    candidate.condition.rows["second"]=(;event="second")
+    @test collect(keys(isolated.candidates["endpoint"].condition.rows))==["first"]
+end
+
 @testset "A younger result keeps the continuous prefix behind an unfinished earlier event" begin
     closure=V15Progress.InterventionClosure()
     state=(;intervention_closure=closure)

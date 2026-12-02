@@ -45,10 +45,27 @@ const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopt
     "program","policy","learned_policy","relation_policy","projection","intervention",
     "spatial_experiment","factor_role_proof","resource_constraint_proof")
 
+function isolated_endpoint_fits(memory,scopes)
+    isolated=TransitionMemory()
+    for key in scopes
+        isolated.candidates[key]=deepcopy(memory.candidates[key])
+        key in memory.condition_queue && push!(isolated.condition_queue,key)
+    end
+    return isolated
+end
+
+function independent_of_endpoint_fit(work,action)
+    work.stage==:event_fit && intervention_work_status(work)=="T" || return false
+    scopes=get(work,:required_endpoints,())
+    isempty(scopes) && return true
+    isolated=get(work,:endpoint_fit_memory,nothing)
+    return !isnothing(isolated) && Set(scopes)==Set(keys(isolated.candidates)) &&
+        action["id"]!=work.ticket.item.action["id"]
+end
+
 function independent_action_scope(entry,closure,decision,receipt,choice,contracts)
     isempty(closure.unfinished) && return nothing
-    all(w->w.stage==:event_fit && intervention_work_status(w)=="T" &&
-        isempty(get(w,:required_endpoints,())),values(closure.unfinished)) || return nothing
+    all(w->independent_of_endpoint_fit(w,choice.action),values(closure.unfinished)) || return nothing
     choice.control && return nothing
     choice.source in RAW_INTERVENTION_SOURCES && all(c->c.source in RAW_INTERVENTION_SOURCES && isempty(c.queries),contracts) ||
         return nothing
@@ -97,13 +114,24 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing)
         event=read_json(store_path(store,"events",ref * ".json"))
         event["before_ref"]==work.before && event["response_blob"]==work.response ||
             error("Delayed fitting moved to a different public receipt")
+        function remember(repairs)
+            work=merge(work,(completed_repairs=copy(repairs),))
+            closure.unfinished[ref]=work
+        end
+        advance()=commit(entry,state,ref==entry.event["event_id"] ? work : nothing)
+        if !isnothing(work.failure)
+            work=merge(work,(;failure=nothing))
+            closure.unfinished[ref]=work
+            advance()
+        end
         try
-            adjudicate_intervention!(store,state,event,work)
+            adjudicate_intervention!(store,state,event,work;advance,remember)
         catch ex
             ex isa InterruptException && rethrow()
             failure = (;owner="event_fit",error=sprint(showerror,ex))
-            closure.unfinished[ref]=merge(work,(;failure))
-            commit(entry,state,nothing)
+            work=merge(work,(;failure))
+            closure.unfinished[ref]=work
+            advance()
             rethrow()
         end
         commit(entry,state,nothing)
@@ -339,9 +367,24 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     repairs=NamedTuple[get(work,:completed_repairs,())...]
     length(repairs)<=length(endpoints) && getproperty.(repairs,:scope)==endpoints[1:length(repairs)] ||
         error("Completed repairs do not match the original endpoint order")
+    live=state.relations.transitions
+    memory=get(work,:endpoint_fit_memory,live)
     for key in endpoints[length(repairs)+1:end]
-        push!(repairs,fit_revised_endpoint!(state.relations.transitions,key,ref,advance;optimize))
+        push!(repairs,fit_revised_endpoint!(memory,key,ref,advance;optimize))
         remember(repairs)
+    end
+    if memory!==live
+        for (key,repair) in zip(endpoints,repairs)
+            repair.status=="finite_scope_evaluated" || continue
+            saved=memory.candidates[key]
+            current=get(live.candidates,key,nothing)
+            isnothing(current) && continue
+            if isequal(current.condition.rows,saved.condition.rows) &&
+                    endpoint_domain_definition(key,current)==endpoint_domain_definition(key,saved)
+                current.condition.construction=saved.condition.construction
+                finish_condition_frontier!(live,current.condition,findfirst(==(key),live.condition_queue))
+            end
+        end
     end
     history_gain = get(fit,:history_gain,nothing)
     endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
