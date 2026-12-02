@@ -1800,7 +1800,7 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
 
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
-                          *, history_input=None, endpoint_changes=(), context_gain=None):
+                          *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -1875,6 +1875,10 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             raise ValueError("Endpoint learning does not match an independently verified change of domain")
     if session["cognitive_closure_version"] >= 7 and proof["context_gain"] != (None if frozen else context_gain):
         raise ValueError("Changed-context gain did not reach its measured comparison consumer")
+    if session["cognitive_closure_version"] >= 9:
+        reported_binding=(check.get("public_relation_feedback") or {}).get("frontier_binding_gain")
+        if reported_binding!=binding_gain or proof.get("binding_gain")!=binding_gain:
+            raise ValueError("New action binding did not reach the original frontier query")
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -1888,7 +1892,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    verdict="R" if control else "L" if learned or repairs_learned or history_learned or endpoint_gains or context_gain else "F"
+    learning=learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
+    verdict="R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
     counts["N"]+=1
@@ -1905,6 +1910,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["endpoint_learning"]=len(endpoint_gains)
     if session["cognitive_closure_version"] >= 7:
         result["changed_context_learning"]=context_gain is not None
+    if session["cognitive_closure_version"] >= 9:
+        result["frontier_binding_learning"]=binding_gain is not None
     return result
 
 
@@ -2035,6 +2042,7 @@ def checked_endpoint_history_reinterpretations(event, relation, receipt):
 
 def audit_game(public, game):
     from tests.bench.v14_computation_process import frontier_information_observation, response_context
+    from tests.bench.v14_program_process import CoverageHistory
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
@@ -2072,6 +2080,8 @@ def audit_game(public, game):
     source_semantics = Counter()
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
+    closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
     ordinal = {}
@@ -2103,6 +2113,8 @@ def audit_game(public, game):
         command = event["command_ref"]
         sent = json.loads((public / "commands" / (command + ".json")).read_bytes())
         action = event["action"]
+        if not action["id"] and frontier_coverage is not None:
+            frontier_coverage.previous=None
         assert sent["completion"] == "confirmed" and sent["event_id"] == ref and sent["sequence"] == event["sequence"]
         assert sent["request_sha256"] == event["request_sha256"] and sent["response_blob"] == event["response_blob"]
         assert response["game_id"] == event["version_refs"]["game"] == game
@@ -2163,6 +2175,14 @@ def audit_game(public, game):
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
             raw_context = response_context(prior)
+            binding_gain=None
+            if frontier_coverage is not None:
+                scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
+                frozen_coverage=decision.get("context_coverage")
+                if frozen_coverage is not None and (frozen_coverage["history"]["scope"]!=scope or
+                        ((check.get("coverage") or {}).get("domain") or {}).get("context_coverage") is None):
+                    raise ValueError("Confirmed binding changed its frozen frontier scope")
+                binding_gain=frontier_coverage.consume(event,decision,check,prior,response)
             visits = frontier_visits[raw_context]
             visits.append(ref)
             refinement = relation.get("history_refinement")
@@ -2244,7 +2264,7 @@ def audit_game(public, game):
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                     decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
-                    endpoint_changes=endpoint_changes,context_gain=context_gain))
+                    endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain))
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

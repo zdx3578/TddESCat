@@ -349,6 +349,25 @@ function frontier_untried(search,node;options=get(search.options,first(node),Pub
     return isnothing(tried) ? options : filter(key->!haskey(tried,key),options)
 end
 
+function frontier_binding_gain(search,agenda,frozen)
+    isnothing(frozen) && return nothing
+    index=length(agenda.samples)
+    row=agenda.samples[index]
+    action=action_key(row.effects.action)
+    any(p->p.key==action,frozen.previous) && return nothing
+    cell=public_history_cell(agenda,row.context,row.preceding)
+    cell==frozen.history && row.context==frozen.context && row.level==frozen.level &&
+        action[1] in frozen.available || error("Frontier observation changed its frozen action scope")
+    node=(row.context,cell.value)
+    outcomes=search.outcomes[node]
+    bucket=get(outcomes,action,())
+    bucket==[index] && isempty(frontier_untried(search,node;options=[action])) ||
+        error("New frontier observation did not close its previously unmeasured binding")
+    outcome=(;context=row.next_context,state=row.state,advanced=row.advanced)
+    return (;event=relation_ref(row),before=row.effects.before_id,context=row.context,
+        history=cell,action,outcome,consumer="frontier_untried")
+end
+
 function frontier_new_configuration(search,node,available)
     tried = get(search.outcomes,node,nothing)
     untried(key) = isnothing(tried) || !haskey(tried,key)

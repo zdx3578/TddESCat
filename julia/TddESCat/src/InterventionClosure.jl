@@ -340,8 +340,9 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
         response_field(something(feedback,(;)),:comparison))
     context_gain = compact && !frozen ?
         changed_context_gain(check["question_settlement"],comparison,event["event_id"]) : nothing
+    binding_gain=compact && !frozen ? response_field(something(relation,(;)),:frontier_binding_gain,nothing) : nothing
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
-        history_gain,endpoint_gains,context_gain)
+        history_gain,endpoint_gains,context_gain,binding_gain)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -389,12 +390,15 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     history_gain = get(fit,:history_gain,nothing)
     endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
     context_gain = get(fit,:context_gain,nothing)
+    binding_gain = get(fit,:binding_gain,nothing)
     learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
+        !isnothing(binding_gain) ||
         any(r->r.status=="finite_scope_evaluated",repairs)
     verdict = !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+    isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

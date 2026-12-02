@@ -1833,6 +1833,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         if !isnothing(exploration_frontier)
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
             refined = frontier_observe!(exploration_frontier,relations)
+            coverage=get(decision_record,"context_coverage",nothing)
+            gain=frontier_binding_gain(exploration_frontier,relations,coverage)
+            isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
             if !isnothing(refined)
                 observation = merge(observation,(history_refinement=refined,))
                 if refined.status=="refined"

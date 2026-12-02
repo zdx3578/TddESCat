@@ -45,6 +45,32 @@ end
     @test_throws ErrorException T.history_input_gain((;history_refinement=merge(refinement,(response_matrix=(rows=[],),))),event)
 end
 
+@testset "Confirmed holds close a queried binding once per history" begin
+    T=V15Progress
+    agenda, search = T.RelationAgenda(), T.PublicFrontier()
+    board = zeros(UInt8,4,4)
+    available = [1,2]
+    recorded(ref,previous,id) = (event=Dict("event_id"=>ref,"before_ref"=>previous),
+        observation=T.PublicObservation("game","run",[board],"NOT_FINISHED",0,1,
+            Dict("id"=>id),available,false))
+    before = recorded("reset",nothing,0)
+    for i in 1:3
+        frozen=T.frozen_context_coverage(search,agenda,before.observation)
+        after=recorded("hold-$i",before.event["event_id"],1)
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),
+            nothing,NamedTuple[],nothing)
+        @test isnothing(T.frontier_observe!(search,agenda))
+        gain=T.frontier_binding_gain(search,agenda,frozen)
+        if i<3
+            @test gain.event==after.event["event_id"] && gain.before==before.event["event_id"]
+            @test gain.outcome==(context=frozen.context,state="NOT_FINISHED",advanced=false)
+        else
+            @test isnothing(gain)
+        end
+        before=after
+    end
+end
+
 @testset "Endpoint learning is tied to a new observed scope exclusion" begin
     T=V15Progress
     candidate=T.TransitionCandidate(T.EdgeDisplacement(3,3,(0,0,0,2),1),

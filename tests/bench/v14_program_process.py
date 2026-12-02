@@ -1016,7 +1016,7 @@ class CoverageHistory:
             ref=prior
         return history[::-1],reads[::-1]
 
-    def consume(self,event,dec,check,prior,after,state):
+    def consume(self,event,dec,check,prior,after,state=None):
         ref=event["event_id"]
         action=event["action"]
         action_key=[action["id"],action.get("x",-1),action.get("y",-1)]
@@ -1024,6 +1024,7 @@ class CoverageHistory:
         available=sorted(prior["available_actions"])
         frozen=dec.get("context_coverage")
         final=((check.get("coverage") or {}).get("domain") or {}).get("context_coverage")
+        gain=None
         if frozen is not None:
             history=frozen["history"]; scope=history["scope"]
             verify(isinstance(scope["width"],int) and scope["width"]>=0 and isinstance(scope["receipts"],bool),
@@ -1054,11 +1055,18 @@ class CoverageHistory:
                 return None
             verify((frozen["previous"],frozen["domain"],frozen["unvisited"],frozen["next_unvisited"])==
                    (actual,domain,domain-len(actual),untested()),"Visited or open parameters escaped their history domain")
+            fresh=tuple(action_key) not in visited
+            if fresh:
+                gain=dict(event=ref,before=event["before_ref"],context=context,history=dict(
+                    definition=history["definition"],value=values,reads=read_refs,scope=scope),action=action_key,
+                    outcome=dict(context=public_context(after),state=after["state"],
+                                 advanced=after["levels_completed"]>prior["levels_completed"]),
+                    consumer="frontier_untried")
             if final is not None:
-                fresh=tuple(action_key) not in visited
                 verify(all(final[k]==v for k,v in frozen.items()) and final["confirmed_key"]==action_key and
                        final["event"]==ref and final["new_binding"]==fresh and final["remaining"]==domain-len(actual)-fresh,
                        "Incorrect confirmed coverage settlement")
+            if final is not None and state is not None:
                 state.record("P22","resume_cursor",ref)
                 if domain>len(actual):
                     state.record("P22","untested",ref)
@@ -1072,6 +1080,7 @@ class CoverageHistory:
         self.rows[ref]=(self.previous,action_key,public_receipt(after))
         self.contexts[context].append(ref)
         self.previous=None if after["levels_completed"]>prior["levels_completed"] else ref
+        return gain
 
 
 def build_evidence(public,state):
