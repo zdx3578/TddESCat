@@ -1452,6 +1452,8 @@ def history_question_verifier(public, receipt):
                                          lambda k:values(k)[0]["history_prediction"])
 
     def answer(contract, decision, check, event):
+        if contract["reason"]=="prepare_history_response":
+            return checked_history_preparation(ledger,blob,contract,decision,check,event)
         model=contract.get("model") or {}
         ticket=model.get("ticket")
         if ticket is None:
@@ -1945,6 +1947,69 @@ def history_test_definition(model, column, requirement):
                 return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
                             prefix=prefix,source=source,selection="controlled_missing_test",encoding=digest(scopes))
     raise ValueError("Controlled protocol did not reference a published missing test")
+
+
+def checked_history_preparation(ledger, blob, contract, decision, check, event):
+    route = contract["subject"][4]
+    model = blob(route["model_ref"])
+    requirement = route.get("controlled_requirement")
+    original = history_test_definition(model,route["column"],requirement)
+    scopes, level = route["scopes"], route["level"]
+    before = event["before_ref"]
+    source = route["source"]
+    inspected = {step["event"] for ep in model["episodes"] for step in ep["steps"]}
+    insist(model["format"]=="response-history/v3" and route["prefix"]==original["prefix"] and
+           route["origin"]==original["origin"] and source==original["source"] in inspected and
+           (original["encoding"] is None or digest(scopes)==original["encoding"]) and
+           all(ledger[ref][0]["sequence"]<event["sequence"] for ref in inspected),
+           "History preparation changed its original future test")
+
+    def continuous_prefix(ref):
+        trace = []
+        while True:
+            item, actual = ledger[ref]
+            if (item["action"]["id"]==0 or actual["state"]!="NOT_FINISHED" or
+                    actual["levels_completed"]!=level or ledger[item["before_ref"]][1]["levels_completed"]!=level):
+                return ref, trace[::-1]
+            trace.append(ref)
+            ref = item["before_ref"]
+
+    live_origin, current = continuous_prefix(before)
+    origin, preceding_source = continuous_prefix(ledger[source][0]["before_ref"])
+    path = route["route"]
+    step = len(current)+1
+    insist(origin==route["origin_ref"] and route["current"]==current and route["step"]==step and
+           response_context(ledger[origin][1])==response_context(ledger[live_origin][1])==route["origin"] and
+           step<=len(path) and preceding_source[:len(path)]==path and
+           set(path)<=inspected and inspected.isdisjoint(current) and ledger[before][1]["levels_completed"]==level,
+           "History preparation joined incompatible or previously inspected histories")
+
+    def symbol(ref):
+        primitive = ":".join(map(str,action_key(ledger[ref][0]["action"])))
+        return primitive, historical_output(ledger,ref,scopes)
+
+    observed_path = [symbol(ref) for ref in path]
+    target = original["root"]
+    for action, output in observed_path:
+        target = digest([target,action,output])
+    next_ref = path[step-1]
+    source_step = ledger[next_ref][0]
+    reads = {before,origin,source,*current,*path}
+    insist(target==route["prefix"] and [symbol(ref) for ref in current]==observed_path[:step-1] and
+           response_context(ledger[source_step["before_ref"]][1])==response_context(ledger[before][1]) and
+           source_step["action"]==contract["action"]==event["action"] and
+           route["expected"]==observed_path[step-1][1] and reads<=set(check["read_events"]),
+           "History preparation did not reproduce the measured action prefix")
+    arbitration = decision["task_arbitration"]
+    if arbitration["choice"]["question"]==contract["question"]:
+        task = decision["public_relation_task"]
+        insist(task["intent"]=="prepare_history_response" and task["action"]==event["action"] and
+               task["obligation"]==route and reads<=set(task["reads"]),
+               "Selected history preparation lost its recorded dependencies")
+    confirmed = ledger[event["event_id"]][1]
+    matched = (confirmed["state"]=="NOT_FINISHED" and confirmed["levels_completed"]==level and
+               historical_output(ledger,event["event_id"],scopes)==route["expected"])
+    return ("resolved","history_preparation_observed" if matched else "history_preparation_refuted")
 
 
 def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction):

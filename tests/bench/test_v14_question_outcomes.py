@@ -15,6 +15,7 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
+    checked_history_preparation,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -28,6 +29,44 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_reaching_history_freezes_the_original_continuous_prefix(self):
+        def event(ref,before,sequence,action=5):
+            return dict(event_id=ref,before_ref=before,action={"id":action},sequence=sequence)
+
+        ledger = {
+            "original-reset": (event("original-reset",None,1,0), self.prior),
+            "prepared": (event("prepared","original-reset",2), self.prior),
+            "witness": (event("witness","prepared",3), self.response),
+            "live-reset": (event("live-reset","witness",4,0), self.prior),
+            "attempt": (event("attempt","live-reset",5), self.prior),
+        }
+        origin = response_context(self.prior)
+        root = digest(["controlled-history-prefix",origin])
+        expected = historical_output(ledger,"prepared",{})
+        target = digest([root,"5:-1:-1",expected])
+        model = dict(format="response-history/v3",scopes={},episodes=[
+            dict(steps=[dict(event="prepared"),dict(event="witness")])],
+            spectral=dict(origin=origin,prefix_root=root,tests=[dict(steps=[["5:-1:-1",expected]],
+                source=dict(prefix=target,counterexample="witness",selection="frozen_history_conflict"))]))
+        route = dict(model_ref="frozen",column=0,source="witness",prefix=target,scopes={},
+                     origin_ref="original-reset",route=["prepared"],current=[],step=1,
+                     expected=expected,level=0,origin=origin)
+        reads = ["live-reset","original-reset","prepared","witness"]
+        contract = dict(subject=[None]*4+[route],action=self.action,question="prepare")
+        decision = dict(task_arbitration=dict(choice=dict(question="prepare")),
+                        public_relation_task=dict(intent="prepare_history_response",action=self.action,
+                                                  obligation=route,reads=reads))
+        check = dict(read_events=reads)
+        arguments = (ledger, lambda _: model, contract, decision, check, ledger["attempt"][0])
+        self.assertEqual(checked_history_preparation(*arguments),("resolved","history_preparation_observed"))
+        ledger["attempt"] = ledger["attempt"][0], self.response
+        self.assertEqual(checked_history_preparation(*arguments),("resolved","history_preparation_refuted"))
+        with self.assertRaisesRegex(ValueError,"measured action prefix"):
+            checked_history_preparation(*arguments[:4], {"read_events":reads[:-1]}, arguments[-1])
+        route["route"] = ["witness"]
+        with self.assertRaisesRegex(ValueError,"incompatible"):
+            checked_history_preparation(*arguments)
 
     def test_missing_controlled_rank_is_recomputed_at_the_other_basis_prefix(self):
         symbols = [("1:-1:-1","different"),("1:-1:-1","same")]

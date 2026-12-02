@@ -396,7 +396,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     end
     prior = agenda.previous == 0 ? nothing : agenda.samples[agenda.previous]
     dependency = !isnothing(prior) && !isnothing(proposal) &&
-        proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,
+        proposal.intent in (:distinguish_changed_context,:test_delayed_effect,:test_history_response,:prepare_history_response,
             :complete_preparation,:continue_outcome_preparation,:continue_outcome_relation) ?
         relation_ref(prior) : nothing
     next_context = relation_context(next)
@@ -1539,6 +1539,11 @@ function question_result(contract,checks,observations;event=nothing)
                 history_verdict in ("supported","refuted") && return (:resolved,:history_prediction_checked)
             end
         end
+    elseif source==:relation && contract.reason=="prepare_history_response"
+        routes=get(observations,:history_routes,nothing)
+        answer=isnothing(routes) ? nothing : get(routes,contract.question,nothing)
+        isnothing(answer) && return (:pending,:needs_history_preparation_receipt)
+        return (:resolved,answer.matched ? :history_preparation_observed : :history_preparation_refuted)
     elseif source == :effect_discrimination && contract.reason=="test_constructed_effect_output"
         if !isempty(rows) && length(rows)==length(contract.queries) && all(s->s in (:supported,:refuted),verdicts)
             return (:resolved,:constructed_output_observed)
@@ -1595,6 +1600,22 @@ function question_result(contract,checks,observations;event=nothing)
         return (:resolved,:declared_action_outputs_checked)
     end
     return (:pending,isempty(rows) ? :needs_observation : :requires_further_evidence)
+end
+
+function settle_history_preparations(agenda,contracts,event)
+    answers=Dict{String,NamedTuple}()
+    for contract in contracts
+        contract.source==:relation && contract.reason=="prepare_history_response" || continue
+        route=contract.subject[5]
+        index=length(agenda.samples)
+        row=agenda.samples[index]
+        relation_ref(row)==event["event_id"] && row.effects.before_id==contract.before_ref==event["before_ref"] &&
+            contract.action==row.effects.action || error("History preparation lost its original confirmed action")
+        output=history_test_output(agenda,index,route.scopes)
+        matched=!row.advanced && row.state=="NOT_FINISHED" && output==route.expected
+        answers[contract.question]=(;event=relation_ref(row),expected=route.expected,output,matched)
+    end
+    return answers
 end
 
 function settle_service!(state,ticket,event;checks=(),observations=(;confirmation=nothing,goal=nothing,program=nothing))
@@ -1759,6 +1780,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             (observed_history.scope,observed_history.state) : observed_history
         domain=if !isnothing(continuation)
             (:future_sequence,continuation)
+        elseif task.intent==:prepare_history_response
+            (task.intent,obligation.model_ref,obligation.column,obligation.prefix,obligation.step)
         else
             (task.intent,action_key(task.action),ids,subject[4],
                 [(k,get(obligation,k,nothing)) for k in (:context,:previous_context,:target,:producer,:producers,

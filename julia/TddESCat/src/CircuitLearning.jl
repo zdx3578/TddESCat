@@ -2316,14 +2316,14 @@ function controlled_history_requirements(spectral,protocols)
     return cases
 end
 
-function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
+function history_test_candidates(memory,prefix,scopes)
     fit=memory.history
-    tickets=collect(values(fit.future_tests))
     sources=fit.test_sources
     if !isnothing(memory.spectral_ref) && !haskey(sources,memory.spectral_ref)
         source=history_test_source(memory.spectral)
         isnothing(source) || (sources=merge(sources,Dict(memory.spectral_ref=>source)))
     end
+    tests=NamedTuple[]
     seen=Set{Tuple{String,String,String,String}}()
     completed=Set((r.record["model_ref"],r.record["column"]) for r in values(fit.protocols)
         if r.record["status"]=="completed" && haskey(r.record,"controlled_requirement"))
@@ -2332,30 +2332,91 @@ function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
         if ref==memory.spectral_ref
             for test in get(fitting,:required,())
                 (ref,test.column) in completed && continue
-                prefix.origin==test.origin && all(s->s.event ∉ test.occupied,prefix.steps) &&
+                prefix.origin==test.origin && all(s->s.event ∉ test.occupied && s.event ∉ fitting.occupied,prefix.steps) &&
                     !isnothing(compatible_history_scopes(Dict("output_scopes"=>test.scopes),scopes)) || continue
-                root=foldl((r,s)->response_digest([r,s.input,s.output]),prefix.steps;init=test.root)
-                test.prefix==root && (isnothing(symbol) || first(first(test.steps))==symbol) || continue
-                id=response_digest((;model_ref=ref,test.column,before_ref))
-                push!(tickets,(;id,model_ref=ref,test.column,start=before_ref,prefix=root,next_before=before_ref,
-                    test.scopes,test.steps,events=String[],matches=true,test.source,test.controlled_requirement))
+                push!(tests,(;model_ref=ref,test.column,test.prefix,test.scopes,test.steps,test.source,
+                    test.controlled_requirement))
             end
         end
         fitting.origin==prefix.origin && all(s->s.event ∉ fitting.occupied,prefix.steps) || continue
         recorded=compatible_history_scopes(fitting.output,scopes)
         isnothing(recorded) && continue
-        root=foldl((r,s)->response_digest([r,s.input,s.output]),prefix.steps;init=fitting.root)
         for test in fitting.cases
-            test.prefix==root && (isnothing(symbol) || first(first(test.steps))==symbol) || continue
-            identity=(root,test.source,response_digest(test.steps),response_digest(recorded))
+            identity=(test.prefix,test.source,response_digest(test.steps),response_digest(recorded))
             identity in seen && continue
             push!(seen,identity)
-            id=response_digest((;model_ref=ref,test.column,before_ref))
-            push!(tickets,(;id,model_ref=ref,test.column,start=before_ref,prefix=root,next_before=before_ref,
-                scopes=recorded,test.steps,events=String[],matches=true,test.source))
+            push!(tests,(;model_ref=ref,test.column,test.prefix,scopes=recorded,test.steps,test.source))
         end
     end
+    return tests
+end
+
+function frozen_future_tests(memory,prefix,symbol,before_ref,scopes;tests=history_test_candidates(memory,prefix,scopes))
+    tickets=collect(values(memory.history.future_tests))
+    isempty(tests) && return sort!(tickets;by=t->response_field(t,:id))
+    root=response_digest(["controlled-history-prefix",prefix.origin])
+    live=foldl((r,s)->response_digest([r,s.input,s.output]),prefix.steps;init=root)
+    for test in tests
+        test.prefix==live && (isnothing(symbol) || first(first(test.steps))==symbol) || continue
+        id=response_digest((;test.model_ref,test.column,before_ref))
+        steps,source=test.steps,test.source
+        ticket=(;id,test.model_ref,test.column,start=before_ref,prefix=live,next_before=before_ref,
+            test.scopes,steps,events=String[],matches=true,source)
+        push!(tickets,hasproperty(test,:controlled_requirement) ?
+            merge(ticket,(;test.controlled_requirement)) : ticket)
+    end
     return sort!(tickets;by=t->response_field(t,:id))
+end
+
+history_preparation_reads(route,before_ref) = unique([before_ref;route.current;route.route;route.source;route.origin_ref])
+
+function history_preparation_offers(agenda,live,context,level,before_ref,tests)
+    isempty(tests) && return NamedTuple[]
+    root=response_digest(["controlled-history-prefix",live.origin])
+    positions=Dict(relation_ref(row)=>i for (i,row) in enumerate(agenda.samples) if row.level==level)
+    length_live=length(live.steps)
+    prefix_ids=[s.event for s in live.steps]
+    offers=NamedTuple[]
+    for test in tests
+        test.prefix==root && continue
+        index=get(positions,test.source,0)
+        index==0 && continue
+        path=frontier_prior(agenda,index,agenda.samples[index].history_depth)
+        length(path)>length_live && agenda.samples[first(path)].context==live.origin || continue
+        target=root
+        next_step=0
+        target_step=0
+        for (i,pos) in enumerate(path)
+            row=agenda.samples[pos]
+            row.level==level && !row.advanced && row.state=="NOT_FINISHED" || break
+            action=history_action(row.effects.action)
+            output=history_test_output(agenda,pos,test.scopes)
+            if i<=length_live
+                prior=live.steps[i]
+                (prior.input,prior.output)==(action,output) || break
+            elseif i==length_live+1
+                row.context==context || break
+                next_step=pos
+            end
+            target=response_digest([target,action,output])
+            if target==test.prefix
+                target_step=i
+                break
+            end
+        end
+        target_step>length_live && next_step!=0 || continue
+        route=relation_ref.(agenda.samples[path[1:target_step]])
+        row=agenda.samples[next_step]
+        action=row.effects.action
+        origin_ref=agenda.samples[first(path)].effects.before_id
+        obligation=(;test.model_ref,test.column,test.source,test.prefix,test.scopes,route,origin_ref,
+            current=prefix_ids,step=length_live+1,expected=history_test_output(agenda,next_step,test.scopes),
+            level,origin=live.origin)
+        hasproperty(test,:controlled_requirement) && (obligation=merge(obligation,(;test.controlled_requirement)))
+        reads=history_preparation_reads(obligation,before_ref)
+        push!(offers,(;action,intent=:prepare_history_response,tests=NamedTuple[],reads,obligation))
+    end
+    return offers
 end
 
 function checked_future_test(ticket,record,constructed)
@@ -2456,7 +2517,8 @@ end
 
 function history_test_output(agenda,index,scopes)
     frozen=get(scopes,agenda.samples[index].next_context,nothing)
-    scope=isnothing(frozen) ? RelationHistoryScope(1,false) : RelationHistoryScope(frozen["width"],frozen["receipts"])
+    scope=isnothing(frozen) ? RelationHistoryScope(1,false) :
+        RelationHistoryScope(response_field(frozen,:width),response_field(frozen,:receipts))
     return history_step(agenda,index;scope).output
 end
 
@@ -2764,7 +2826,9 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     spectral=spectral_history_state(memory.spectral,prefix;scopes)
     controlled=controlled_history_state(memory.spectral,memory.spectral_ref,prefix,scopes,fit.controlled_refutations)
     reads=sort!(unique!([event for result in values(controlled) for event in result.evidence.reads]))
-    tickets=isnothing(before_ref) ? () : frozen_future_tests(memory,prefix,nothing,before_ref,scopes)
+    tests=isnothing(before_ref) ? NamedTuple[] : history_test_candidates(memory,prefix,scopes)
+    tickets=isnothing(before_ref) ? () : frozen_future_tests(memory,prefix,nothing,before_ref,scopes;tests)
+    preparations=isnothing(before_ref) ? NamedTuple[] : history_preparation_offers(agenda,prefix,context,level,before_ref,tests)
     next_tests=NamedTuple[]
     for ticket in tickets
         response_field(ticket,:next_before)==before_ref || continue
@@ -2791,10 +2855,10 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
                 edges[action]=result.distribution
             end
             return (;scope=memory.history_ref,state=(mealy=binding.state,spectral,spectral_ref=memory.spectral_ref),
-                edges,next_tests,reads)
+                edges,next_tests,reads,preparations)
         end
     end
-    isnothing(spectral) && isempty(next_tests) && isempty(controlled) && return nothing
+    isnothing(spectral) && isempty(next_tests) && isempty(controlled) && isempty(preparations) && return nothing
     edges=isnothing(spectral) ? Dict{String,Any}() : Dict{String,Any}(spectral.edges)
     if !isnothing(spectral)
         for action in spectral.obligations
@@ -2804,7 +2868,7 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     for (action,result) in controlled
         edges[action]=result.distribution
     end
-    return (;scope=memory.spectral_ref,state=spectral,edges,next_tests,reads)
+    return (;scope=memory.spectral_ref,state=spectral,edges,next_tests,reads,preparations)
 end
 
 function history_test_proposals(model,decision,available_actions)
@@ -2827,6 +2891,10 @@ function history_test_proposals(model,decision,available_actions)
         reads=unique!([t.source,t.before_ref,t.events...])
         push!(offers,(;action,intent=:test_history_response,tests=NamedTuple[],reads,
             obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))
+    end
+    for task in get(model,:preparations,())
+        task.action["id"] in available_actions || continue
+        push!(offers,task)
     end
     return offers
 end

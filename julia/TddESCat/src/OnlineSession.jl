@@ -2251,8 +2251,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     context_comparison = get(something(relation_feedback,(;)),:context_comparison,nothing)
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
+    history_routes=settle_history_preparations(relations,get(arbitration,:contracts,()),event)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
         observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,
+            history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -3186,9 +3188,12 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             init=String[])
         isnothing(live_history) || append!(plan_reads,live_history.reads)
         for p in arbitration.candidates
-            p.source==:relation && p.reason=="distinguish_changed_context" &&
-                p.action==item.action && p.question in arbitration.served || continue
-            union!(plan_reads,last(p.subject).reads)
+            p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
+            if p.reason=="distinguish_changed_context"
+                union!(plan_reads,last(p.subject).reads)
+            elseif p.reason=="prepare_history_response"
+                union!(plan_reads,history_preparation_reads(last(p.subject),rec.before_ref))
+            end
         end
         isnothing(task) || append!(plan_reads,task.reads)
         isnothing(policy_task) || append!(plan_reads,policy_task.reads)

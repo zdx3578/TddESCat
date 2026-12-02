@@ -125,13 +125,42 @@ end
             # An actual later start of the originally measured prefix has a different event identity.
             T.begin_relation_attempt!(agenda,nothing;observation=entry("later-reset",nothing,origin,0,[1]).observation)
             reset=entry("later-reset",nothing,origin,0,[1])
+            root_context=T.relation_context(reset.observation)
+            root_model=T.history_experiment(fresh,agenda,root_context,0;before_ref="later-reset")
+            root_item=(action=Dict("id"=>1),reason="uncovered",rank=(0,))
+            root_decision=(ranked=[root_item],)
+            offered=T.history_test_proposals(root_model,root_decision,[1])
+            prepared=only(t for t in offered if t.intent==:prepare_history_response && t.obligation.source=="known-3")
+            @test prepared.obligation.route==["known-1"] && prepared.obligation.current==[]
+            @test isempty(T.history_test_proposals(root_model,root_decision,[2]))
+            @test !any(t->t.intent==:test_history_response,offered)
+            arbitrate(service)=T.task_arbitration(root_item,nothing,nothing,[prepared],nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+            service=T.ServiceRound()
+            question=only(p.question for p in arbitrate(service).candidates if p.reason=="prepare_history_response")
+            push!(service.remaining,question)
+            arbitration=arbitrate(service)
+            @test arbitration.choice.question==question && !arbitration.choice.control
+            contracts=T.freeze_question_contracts(arbitration,root_item,"later-reset",(),T.relation_task_record(prepared))
+            broken=deepcopy(agenda)
             later=entry("later-1","later-reset",origin,1,[5])
             T.observe_relations!(agenda,reset,later,T.observed_effects(reset,later),nothing,NamedTuple[],nothing)
+            receipt=merge(later.event,Dict("action"=>prepared.action,"completion"=>"confirmed"))
+            history_routes=T.settle_history_preparations(agenda,contracts,receipt)
+            @test history_routes[question].matched
+            report=T.settle_service!(service,merge(arbitration,(;contracts)),receipt;observations=(;history_routes))
+            @test only(report.questions).reason==:history_preparation_observed
+            divergent=entry("later-1","later-reset",right,1,[5])
+            T.observe_relations!(broken,reset,divergent,T.observed_effects(reset,divergent),nothing,NamedTuple[],nothing)
+            wrong=T.settle_history_preparations(broken,contracts,receipt)
+            @test !wrong[question].matched
+            off_path=T.history_experiment(fresh,broken,T.relation_context(divergent.observation),0;before_ref="later-1")
+            @test all(t->t.intent!=:test_history_response,T.history_test_proposals(off_path,root_decision,[5]))
             context=T.relation_context(later.observation)
             model=T.history_experiment(fresh,agenda,context,0;before_ref="later-1")
             ranked=[(;action=Dict("id"=>5),reason="uncovered",rank=(0,))]
             offers=T.history_test_proposals(model,(;ranked),later.observation.available_actions)
-            selected=only(o for o in offers if o.obligation.history.source=="known-3")
+            selected=only(o for o in offers if o.intent==:test_history_response && o.obligation.history.source=="known-3")
             @test selected.action==Dict("id"=>5) && selected.obligation.history.window==2
             test=only(t for t in model.next_tests if t.ticket==selected.obligation.history.ticket)
             @test test.before_ref=="later-1" && isempty(test.events)

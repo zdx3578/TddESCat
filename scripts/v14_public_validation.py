@@ -1815,7 +1815,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending","requires_further_evidence" if selected else "needs_observation")
         elif source == "circuit" and legal and circuit_answer is not None:
             expected = circuit_answer(c,decision,check,event)
-        elif source == "relation" and c["reason"]=="test_history_response" and legal and history_answer is not None:
+        elif (source == "relation" and c["reason"] in ("test_history_response","prepare_history_response")
+              and legal and history_answer is not None):
             expected = history_answer(c,decision,check,event)
         elif (query := c.get("public_query")) and query["kind"] == "changed_context_response":
             if receipt is not None and comparisons is not None and first_binding is not None:
