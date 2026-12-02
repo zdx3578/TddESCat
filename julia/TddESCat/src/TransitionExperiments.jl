@@ -476,7 +476,7 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
         anchors=matching,negatives,reads,receipt_reads)
     isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response")
     advance()
-    factored = explicit_search ? nothing : optimize(()->factored_transition_guards(condition,256))
+    factored = explicit_search ? nothing : optimize(()->factored_transition_guards(condition,256;clause_families=true))
     if !isnothing(factored)
         old=condition.construction
         rows=values(condition.rows)

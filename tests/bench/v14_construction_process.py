@@ -249,6 +249,13 @@ def check_factored_guard_subsets(frontier, falsifiers):
     return count
 
 
+def check_guard_clause_family(frontier, falsifiers, negative_events):
+    rows={frozenset(row) for row in falsifiers}
+    clauses=sorted((sorted(row) for row in rows if not any(other<row for other in rows)),key=lambda row:(len(row),row))
+    if frontier["negatives"]!=negative_events or frontier["clauses"]!=clauses:
+        raise ValueError("Guard clauses changed the complete family of original minimal conditions")
+
+
 def guard_evidence(public,events,*,source=None):
     from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)

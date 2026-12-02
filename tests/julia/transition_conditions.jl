@@ -264,7 +264,7 @@ end
     end
 end
 
-@testset "Required fitting resumes the explicit guard frontier after an incomplete factorization" begin
+@testset "Large guard families complete implicitly and recorded queues still resume" begin
     memory=T.TransitionMemory()
     rule=T.EdgeDisplacement(0x03,3,(2,2,0,3),1)
     condition=T.TransitionCondition()
@@ -282,23 +282,43 @@ end
         T.record_transition_condition!(memory,"rule",candidate,snapshot(negative),result(:refuted),
             event,("before-"*event,event))
     end
-    fallback=Ref(false)
-    start_explicit_search()=(fallback[]=true)
     checkpoint()=nothing
     limit=1e-12
     @test T.factored_transition_guards(condition,256)===nothing
-    @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(memory,"rule","n1",checkpoint;
-        optimize=T.required_endpoint_optimizer("n1",limit),start_explicit_search)
-    @test fallback[]
-    saved=T.pack_cognition((;memory,explicit_search=fallback[]))
+    legacy=deepcopy(memory)
+    @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(legacy,"rule","n1",checkpoint;
+        explicit_search=true,optimize=T.required_endpoint_optimizer("n1",limit))
+    saved=T.pack_cognition((;memory=legacy,explicit_search=true))
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(saved)))
     wrong_path()=error("The saved explicit search attempted the factorization again")
-    for _ in 1:2
-        @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(restored.memory,"rule","n1",checkpoint;
-            optimize=T.required_endpoint_optimizer("n1",limit),restored.explicit_search,start_explicit_search=wrong_path)
-    end
+    @test_throws T.RequiredCognitionTimeout T.fit_revised_endpoint!(restored.memory,"rule","n1",checkpoint;
+        optimize=T.required_endpoint_optimizer("n1",limit),restored.explicit_search,start_explicit_search=wrong_path)
     frontier=restored.memory.candidates["rule"].condition.construction.frontiers["p"]
     @test frontier.cursor==513 && length(frontier.queue)>=frontier.cursor
+
+    fitted=T.fit_revised_endpoint!(memory,"rule","n1",checkpoint;start_explicit_search=wrong_path)
+    proof=only(fitted.frontiers)
+    @test fitted.status=="finite_scope_evaluated" && proof.negatives==fitted.negatives
+    @test length(proof.clauses)==count && isempty(condition.construction.frontiers)
+    @test T.applicable_condition(condition,condition.rows["n1"].observation).truth==T.disproven
+    recovered=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(memory))))
+    saved_condition=recovered.candidates["rule"].condition
+    @test T.applicable_condition(saved_condition,saved_condition.rows["n1"].observation).truth==T.disproven
+end
+
+@testset "A live guard reads exactly the minimal covers in its proven slice" begin
+    clauses=T.minimal_guard_clauses([BitSet([1,2]),BitSet([2,3]),BitSet([1,2,3])])
+    @test collect.(clauses)==[[1,2],[2,3]]
+    negatives=["a","b","redundant"]
+    proof=(;negatives,literals=["one","two","three"],clauses=collect.(clauses))
+    live=[T.proven,T.disproven,T.proven]
+    slice=T.live_guard_family(proof,negatives,i->live[i])
+    @test slice.factors.factors==[[1],[3]] && slice.factors.covers==[[1,2]]
+    live[3]=T.unknown_truth
+    @test Set(T.live_guard_family(proof,negatives,i->live[i]).possibilities)==Set([T.unknown_truth,T.disproven])
+    live[3]=T.disproven
+    @test T.live_guard_family(proof,negatives,i->live[i]).possibilities==[T.disproven]
+    @test isempty(T.live_guard_family(proof,[negatives;"new"],i->live[i]).possibilities)
 end
 
 @testset "Public typed inputs keep absent roles and unavailable history unknown" begin

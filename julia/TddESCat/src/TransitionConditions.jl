@@ -230,7 +230,7 @@ function grade_transition_guard(terms,rows)
     return (;terms,support,excluded,unresolved,qualified=length(contexts)>=2 && isempty(unresolved))
 end
 
-function factored_transition_guards(condition,work)
+function factored_transition_guards(condition,work;clause_families=false)
     rows=sort!(collect(values(condition.rows));by=r->r.event)
     known=filter(r->r.outcome.truth!=:unknown,rows)
     negatives=filter(r->r.outcome.truth==:refuted,known)
@@ -242,10 +242,15 @@ function factored_transition_guards(condition,work)
         clauses=[BitSet(i for (i,term) in pairs(terms) if condition_term(term,row.observation)==disproven)
             for row in negatives]
         factors=factored_guard_subsets(clauses,length(terms);work)
-        # The caller can keep the original resumable search if this physical
-        # representation takes more than one of its ordinary work slices.
-        isnothing(factors) && return nothing
-        proof=(;ref=anchor.event,literals=predicate_key.(terms),factors...)
+        proof=(;ref=anchor.event,literals=predicate_key.(terms))
+        if isnothing(factors)
+            clause_families || return nothing
+            # The minimal hitting sets are unchanged by absorbing supersets.
+            # Keep their clause representation until a live binding needs a guard.
+            proof=merge(proof,(;negatives=[r.event for r in negatives],clauses=collect.(minimal_guard_clauses(clauses))))
+        else
+            proof=merge(proof,factors)
+        end
         push!(proofs,(;proof,terms=predicate_record.(terms)))
     end
     return (;events=[r.event for r in rows],known=[r.event for r in known],proofs,
@@ -318,19 +323,47 @@ end
 
 transition_guard_rank(row)=(!row.guard.qualified,length(row.guard.terms),row.id)
 
+function live_guard_family(proof,negatives,truth)
+    proof.negatives==negatives && !any(isempty,proof.clauses) || return (;factors=nothing,possibilities=Truth[])
+    if any(clause->all(i->truth(i)==disproven,clause),proof.clauses)
+        return (;factors=nothing,possibilities=[disproven])
+    end
+    proven_clauses=[BitSet(i for i in clause if truth(i)==proven) for clause in proof.clauses]
+    if any(isempty,proven_clauses)
+        # A non-false minimal guard exists because the non-false literals
+        # hit every clause. Every relevant literal can occur in a minimal guard.
+        possible=any(i->truth(i)==disproven,Iterators.flatten(proof.clauses)) ?
+            [unknown_truth,disproven] : [unknown_truth]
+        return (;factors=nothing,possibilities=possible)
+    end
+    factors=factored_guard_subsets(proven_clauses,length(proof.literals);work=nothing)
+    return (;factors,possibilities=Truth[])
+end
+
 function factored_transition_answer(proofs,rows,observation)
     readings=Dict{String,NamedTuple}()
+    live_readings=Dict{String,Truth}()
+    negatives=[r.event for r in rows if r.outcome.truth==:refuted]
     possibilities=Set{Truth}()
     candidates=NamedTuple[]
     for fit in proofs
-        (;literals,factors,covers)=fit.proof
+        literals=fit.proof.literals
         terms=fit.terms
+        live_value(i)=get!(() -> condition_term(terms[i],observation),live_readings,literals[i])
+        physical=fit.proof
+        if hasproperty(fit.proof,:clauses)
+            live=live_guard_family(fit.proof,negatives,live_value)
+            union!(possibilities,live.possibilities)
+            isnothing(live.factors) && continue
+            physical=live.factors
+        end
+        (;factors,covers)=physical
         options=map(factors) do factor
             profiles=Dict{Tuple,Vector{Int}}()
             for i in factor
                 read=get!(readings,literals[i]) do
                     (;past=Tuple(condition_term(terms[i],r.observation) for r in rows),
-                        live=condition_term(terms[i],observation))
+                        live=live_value(i))
                 end
                 push!(get!(Vector{Int},profiles,read.past),i)
             end

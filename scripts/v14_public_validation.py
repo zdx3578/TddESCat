@@ -2450,7 +2450,7 @@ def required_endpoint_revisions(decision, check, frozen, *, public=None, event=N
 
 
 def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
-    from tests.bench.v14_construction_process import check_factored_guard_subsets, valid_groups
+    from tests.bench.v14_construction_process import check_factored_guard_subsets, check_guard_clause_family, valid_groups
 
     requested=required_endpoint_revisions(decision,check,proof["frozen"],public=public,event=event)
     if [p["scope"] for p in proof["repairs"]] != sorted(requested) or opening["required_endpoints"] != sorted(requested):
@@ -2491,7 +2491,7 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 raise ValueError("Endpoint condition receipt suffix is discontinuous")
             observed[eid] = (frame, scene, history, typed_history)
         language = (transition_condition_language(observed.values())
-                    if any("factors" in f for f in fit["frontiers"]) else ())
+                    if any("factors" in f or "clauses" in f for f in fit["frontiers"]) else ())
         for frontier in fit["frontiers"]:
             literals = frontier["literals"]
             atoms = [json.loads(key) for key in literals]
@@ -2501,12 +2501,15 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
             falsifiers = [{i for i, atom in enumerate(atoms, 1)
                            if transition_condition_truth([atom], *observed[negative]) is False}
                           for negative in negatives]
-            if "factors" in frontier:
+            if "factors" in frontier or "clauses" in frontier:
                 complete = {semantic_digest(atom) for atom in language
                             if transition_condition_truth([atom], *observed[frontier["ref"]]) is True}
                 if complete != {semantic_digest(atom) for atom in atoms}:
                     raise ValueError("Factored endpoint fit omitted part of the original literal language")
-                check_factored_guard_subsets(frontier,falsifiers)
+                if "clauses" in frontier:
+                    check_guard_clause_family(frontier,falsifiers,negatives)
+                else:
+                    check_factored_guard_subsets(frontier,falsifiers)
             elif valid_groups(falsifiers, len(atoms)) != set(map(frozenset, frontier["solutions"])):
                 raise ValueError("Endpoint closure omitted a currently executable minimal condition")
 

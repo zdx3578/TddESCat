@@ -31,6 +31,19 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
 
+    def test_guard_clause_family_keeps_every_original_minimal_condition(self):
+        from tests.bench.v14_construction_process import check_guard_clause_family, valid_groups
+
+        observed = [{1,2},{2,3},{1,2,3},{1,2}]
+        events = ["negative-a","negative-b","superset","repeated"]
+        proof = dict(negatives=events,clauses=[[1,2],[2,3]])
+        check_guard_clause_family(proof,observed,events)
+        self.assertEqual(valid_groups(observed,3),valid_groups(proof["clauses"],3))
+        with self.assertRaisesRegex(ValueError,"complete family"):
+            check_guard_clause_family(dict(proof,clauses=[[1,2]]),observed,events)
+        with self.assertRaisesRegex(ValueError,"original minimal conditions"):
+            check_guard_clause_family(dict(proof,negatives=events[:-1]),observed,events)
+
     def test_reaching_history_freezes_the_original_continuous_prefix(self):
         def event(ref,before,sequence,action=5):
             return dict(event_id=ref,before_ref=before,action={"id":action},sequence=sequence)

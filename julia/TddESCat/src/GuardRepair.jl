@@ -321,6 +321,14 @@ function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=n
     return visited
 end
 
+function minimal_guard_clauses(rows)
+    clauses=BitSet[]
+    for row in sort!(unique(BitSet.(rows));by=r->(length(r),Tuple(r)))
+        any(c->issubset(c,row),clauses) || push!(clauses,row)
+    end
+    return clauses
+end
+
 """Represent every minimal conjunction as choices of literals with equal exclusions."""
 function factored_guard_subsets(rows,literal_count;work)
     partition = Dict{Tuple,Vector{Int}}()
