@@ -312,7 +312,12 @@ end
 
 function compile_support_transfer(ink,selector,offset,sources,phase)
     terms=map(source->support_transfer_term(offset,source,phase),sources)
-    solved=anti_unify(terms...,evidence_signature())
+    registry=evidence_signature()
+    registry["confirmed_before_role"]=primitive(("Atom",),"RoleBefore")
+    registry["confirmed_output_role"]=primitive(("Atom",),"RoleAfter")
+    registry["relative_color_read"]=primitive(("RoleBefore","Delta"),"SupportRead")
+    registry["support_color_transfer"]=primitive(("RoleBefore","RoleAfter","SupportRead"),"Relation")
+    solved=anti_unify(terms...,registry)
     transfer=solved.pattern
     read=last(transfer.children)
     transfer.name=="support_color_transfer" && read.name=="relative_color_read" &&

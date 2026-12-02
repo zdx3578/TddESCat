@@ -48,10 +48,6 @@ function evidence_signature()
         "count_shift" => primitive(("RoleBefore", "RoleAfter", "Integer"), "Relation"),
         "display_shift" => primitive(("MeasureBefore", "MeasureAfter", "Integer"), "Relation"),
         "selection" => primitive(("RoleBefore", "RoleAfter", "Coord"), "Relation"),
-        "confirmed_before_role" => primitive(("Atom",), "RoleBefore"),
-        "confirmed_output_role" => primitive(("Atom",), "RoleAfter"),
-        "relative_color_read" => primitive(("RoleBefore", "Delta"), "SupportRead"),
-        "support_color_transfer" => primitive(("RoleBefore", "RoleAfter", "SupportRead"), "Relation"),
         "marked" => primitive(("Relation",), "Relation"),
         "pair" => primitive(("Relation", "Relation"), "Relation"),
     )

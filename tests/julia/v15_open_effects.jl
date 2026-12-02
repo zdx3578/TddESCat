@@ -247,6 +247,10 @@ end
         @test isempty(T.observed_effects(source.prior,source.receipt).effects)
         observe(memory,source)
     end
+    corpus=T.relation_corpus([(source.prior,source.receipt) for source in (first,second)];library=T.LibrarySnapshot())
+    @test isempty(corpus.programs)
+    registry,_=T.registry_from(corpus.signature,[])
+    @test haskey(registry,"pigment") && !haskey(registry,"support_color_transfer")
     for phase in (0,1,3)
         row=memory.support_observations[((0,1,"1"),phase)][second.event]
         @test row.aligned && row.before==row.after
