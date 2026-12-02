@@ -315,3 +315,32 @@ end
         @test empty.status == :empty_premise
     end
 end
+
+@testset "One frozen meter read can support separate candidate commands" begin
+    with_worker(Cmd([joinpath(ROOT,"target/release/factor-kernel")])) do factor
+        with_worker(TC.native_compute_worker_command(;root=ROOT)) do solver
+            board=fill(0x08,5,12)
+            board[3,3:6].=0x0b
+            board[3,7:10].=0x06
+            binding=TC.MeterBinding(TC.MeterFace(Window(2,2,8,1),0x0b,0x08,"face"),0x06,false,"calibration")
+            make_proposal(x,expected;basis=4) = (;action=TC.click_action((x,0)),
+                tests=[(;scope=:bound,fragments=[(;family=:measurement,instance=TC.meter_identity(binding),
+                    binding,basis,value=4,expected)])])
+            workers=Dict("factor_kernel"=>factor,"solver_python"=>solver)
+            read_counts()=(factor.request_id,solver.request_id)
+            prove=TC.dispatch_proofs(workers,(frames=[board],),"snapshot-a",Dict())
+            first=prove(make_proposal(1,3))
+            @test first.admitted
+            issued=read_counts()
+            @test prove(make_proposal(2,3)) === first
+            @test read_counts()==issued
+            rejected=prove(make_proposal(2,-1))
+            @test !rejected.admitted && rejected.resource.status==:refuted
+            wrong=prove(make_proposal(2,3;basis=5))
+            @test !wrong.admitted && wrong.role.value["entailed"]===false
+            @test read_counts()[1]>issued[1] && read_counts()[2]>issued[2]
+            next=TC.dispatch_proofs(workers,(frames=[board],),"snapshot-b",Dict())
+            @test next(make_proposal(1,3)).role.receipt=="snapshot-b"
+        end
+    end
+end

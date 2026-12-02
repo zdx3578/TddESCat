@@ -2393,6 +2393,53 @@ function start_policy_synthesis(source,worker)
     return (;task,source...)
 end
 
+function dispatch_measurement_key(tests)
+    length(tests)==1 || return nothing
+    test=only(tests)
+    test.scope in (:bound,:replicated) || return nothing
+    isempty(test.fragments) && return nothing
+    all(test.fragments) do fragment
+        !isnothing(fragment) && fragment.family==:measurement &&
+            get(fragment,:token_support,nothing)===nothing &&
+            get(fragment,:binding,nothing) isa MeterBinding && hasproperty(fragment,:instance) &&
+            strict_integer(get(fragment,:basis,nothing)) && strict_integer(get(fragment,:value,nothing)) &&
+            strict_integer(get(fragment,:expected,nothing))
+    end || return nothing
+    return (test.scope,Tuple((f.instance,meter_identity(f.binding),f.binding.calibrated_at,
+        f.basis,f.value,f.expected) for f in test.fragments))
+end
+
+function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
+    proofs=IdDict{Any,Any}()
+    measurements=Dict{Tuple,NamedTuple}()
+    factor=get(backends,"factor_kernel",nothing)
+    solver=get(backends,"solver_python",nothing)
+    function check(proposal)
+        get!(proofs,proposal) do
+            # Several candidate commands may read the same calibrated meter on
+            # this frozen frame. Only their mathematical proofs are shared.
+            live=(isnothing(factor) || factor.available) && (isnothing(solver) || solver.available)
+            key=live && (!isnothing(factor) || !isnothing(solver)) ? dispatch_measurement_key(proposal.tests) : nothing
+            if !isnothing(key)
+                cached=get(measurements,key,nothing)
+                isnothing(cached) || return cached
+            end
+            role=isnothing(factor) ? nothing : role_factor_proof!(factor,proposal,obs,before_ref;memo=factor_role_memo)
+            resource=isnothing(solver) ? nothing : resource_constraint_proof!(solver,proposal,before_ref)
+            complete_role=isnothing(role) || compute_has_value(role)
+            admitted=complete_role && (isnothing(role) || get(role.value,"entailed",false)===true) &&
+                (isnothing(resource) || resource.status==:proven)
+            result=(;role,resource,admitted)
+            if !isnothing(key) && complete_role &&
+                    (isnothing(resource) || resource.status in (:proven,:refuted,:empty_premise))
+                measurements[key]=result
+            end
+            return result
+        end
+    end
+    return check
+end
+
 function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
@@ -2929,18 +2976,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service) : NamedTuple[]
-        proofs = IdDict{Any,Any}()
-        function declared_proofs(proposal)
-            get!(proofs,proposal) do
-                role = haskey(backends,"factor_kernel") ?
-                    role_factor_proof!(backends["factor_kernel"],proposal,obs,rec.before_ref;memo=factor_role_memo) : nothing
-                resource = haskey(backends,"solver_python") ?
-                    resource_constraint_proof!(backends["solver_python"],proposal,rec.before_ref) : nothing
-                admitted = (isnothing(role) || compute_has_value(role) && get(role.value,"entailed",false) === true) &&
-                    (isnothing(resource) || resource.status == :proven)
-                (;role,resource,admitted)
-            end
-        end
+        declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
