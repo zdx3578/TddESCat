@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import (
-    checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
+    checked_independent_dispatch, checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     required_program_condition, semantic_digest, support_preparation_ports,
 )
@@ -511,7 +511,7 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
 
     def test_condition_responsibility_is_rebuilt_from_support_ports_even_without_a_revision_log(self):
-        event=dict(self.event,command_ref="c000000002")
+        event=dict(self.event,command_ref="c000000002",sequence=2)
         declarations, settled, adopted, frozen = [], [], [], {}
         common = dict(known=1, cells=[[1,0,1,4]], query_color=4)
         rule = dict(input_color=2,query_color=4,selectors=[dict(kind="color",dx=0,dy=0,shape="")],
@@ -553,7 +553,7 @@ class QuestionEvidenceTest(unittest.TestCase):
                 (public/"blobs"/fingerprint).write_bytes(raw)
                 return fingerprint
             before=dict(event_id="previous",response_blob=blob(self.prior))
-            observed=blob(self.response)
+            observed=blob(dict(self.response,available_actions=[1,5]))
             event["response_blob"]=observed
             (public/"events/previous.json").write_text(json.dumps(before))
             (public/"predictions/c000000002.json").write_text(json.dumps(dict(predicted_values=frozen)))
@@ -566,6 +566,43 @@ class QuestionEvidenceTest(unittest.TestCase):
             session.write_text(json.dumps(dict(cognitive_closure_version=15)))
             self.assertEqual(set(required_endpoint_revisions(decision,check,False,public=public,event=event)),
                              {"support","joint"})
+            session.write_text(json.dumps(dict(cognitive_closure_version=20)))
+            (public/"agent.toml").write_text("[execution]\n")
+            for folder,value in (("events",event),("decisions",decision),("checks",check)):
+                (public/folder).mkdir(exist_ok=True)
+                name = event["event_id"] if folder=="events" else event["command_ref"]
+                (public/folder/(name+".json")).write_text(json.dumps(value))
+            check_sha=hashlib.sha256((public/"checks/c000000002.json").read_bytes()).hexdigest()
+            named={t["key"]:t for t in declarations}
+            writes=["joint","support"]
+            withdrawals=[dict(scope=key,signature=named[key]["signature"],context="context",ticket=named[key]["version"])
+                         for key in writes]
+            failure=dict(owner="event_fit",reason="isolated_endpoint_failure",scope="joint",
+                         exception="ErrorException",error="isolated test failure")
+            evidence=dict(scope=failure["scope"],exception=failure["exception"],error=failure["error"],
+                          check=check_sha,withdrawals=withdrawals)
+            work=dict(stage="event_fit",status="F",failure=failure,endpoint_failure=evidence,
+                      required_endpoints=writes,isolated_endpoint_fits=writes)
+            ref=event["event_id"]
+            build="fixed-build"
+            first=blob(dict(build=build,sequence=2,parent=None,cognitive_progress=dict(open={ref:work})))
+            other={"id":1}
+            choice=dict(source="base",action=other,control=False)
+            later=dict(action=other,command_id="c000000003",task_arbitration=dict(choice=choice),question_contracts=[])
+            (public/"predictions/c000000003.json").write_text(json.dumps(dict(event_reads=[ref],action=other)))
+            independent=dict(before=ref,decision="later-decision",unfinished=[ref],source="base",action=other,binding=None,
+                             reads=[dict(event=ref,kind="public_legal_actions_and_binding")],
+                             isolated=[dict(event=ref,writes=writes,endpoint_failure=evidence)])
+            progress=dict(completed=event["before_ref"],open={ref:work},independent=independent)
+            dispatch=dict(event=ref,response=observed,build=build,parent=first,cognitive_progress=progress)
+            checked_independent_dispatch(public,dispatch,later,"later-decision")
+            work.update(status="O",failure=None)
+            checked_independent_dispatch(public,dispatch,later,"later-decision")
+            with self.assertRaisesRegex(ValueError,"original failed endpoint scope"):
+                checked_independent_dispatch(public,dict(dispatch,parent=None),later,"later-decision")
+            evidence["withdrawals"] = []
+            with self.assertRaisesRegex(ValueError,"original failed endpoint scope"):
+                checked_independent_dispatch(public,dispatch,later,"later-decision")
             missing = deepcopy(decision)
             missing["public_relation_task"]["transitions"][0].pop("domain_definition")
             with self.assertRaisesRegex(ValueError,"omitted its frozen domain"):

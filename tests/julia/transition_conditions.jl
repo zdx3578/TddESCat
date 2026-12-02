@@ -232,6 +232,36 @@ end
     @test T.required_endpoint_repairs(memory,[observed],(),chosen,contracts,"refutation")==[key]
     fit=T.fit_revised_endpoint!(memory,key,"refutation",()->nothing)
     @test fit.status=="finite_scope_evaluated" && fit.refutation=="refutation"
+
+    mktempdir() do path
+        store=T.RunStore(path)
+        receipt_name="confirmed.json"
+        event=Dict("event_id"=>"refutation","command_ref"=>"confirmed")
+        check=T.store_path(store,"checks",receipt_name)
+        T.atomic_json(check,(;event="refutation",transition_checks=[observed]))
+        T.atomic_json(T.store_path(store,"decisions",receipt_name),
+            Dict("public_relation_task"=>Dict("transitions"=>[trial])))
+        state=(;relations=(;transitions=memory))
+        work=(;event="refutation",stage=:event_fit,required_endpoints=[key],failure=nothing,
+            fit=(;check=T.content_hash_file(check)),ticket=(;item=(;action=COMMAND)),endpoint_fit_memory=T.isolated_endpoint_fits(memory,[key]))
+        optimizer=T.isolated_endpoint_optimizer(run->run(),key)
+        problem=try
+            optimizer(()->error("condition computation failed"))
+        catch ex
+            ex
+        end
+        @test problem isa T.RequiredEndpointFitFailure
+        failed=T.record_endpoint_fit_failure(store,state,event,work,problem)
+        @test T.intervention_work_status(failed)=="F"
+        @test only(failed.endpoint_failure.withdrawals).ticket==trial.version
+        @test T.independent_of_endpoint_fit(failed,Dict("id"=>2))
+        @test !T.independent_of_endpoint_fit(failed,COMMAND)
+        @test T.independent_of_endpoint_fit(merge(failed,(;failure=nothing)),Dict("id"=>2))
+        @test !T.independent_of_endpoint_fit(merge(failed,(failure=(;owner="event_fit",error="unscoped"),)),Dict("id"=>2))
+        empty!(candidate.contradicted_contexts)
+        unsafe=T.record_endpoint_fit_failure(store,state,event,work,problem)
+        @test !T.independent_of_endpoint_fit(unsafe,Dict("id"=>2))
+    end
 end
 
 @testset "Required fitting resumes the explicit guard frontier after an incomplete factorization" begin

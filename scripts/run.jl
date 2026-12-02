@@ -91,7 +91,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         if !isnothing(config.learning)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
-                "source_semantics_version"=>1,"cognitive_closure_version"=>19))
+                "source_semantics_version"=>1,"cognitive_closure_version"=>20))
         end
         if !isempty(prior.trials)
             append!(knowledge.trials,prior.trials)

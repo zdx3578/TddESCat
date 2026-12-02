@@ -2344,6 +2344,12 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
         work=merge(work,(;failure=nothing))
         save_intervention_work!(resulting,state,work,commit)
     end
+    if defer && !isempty(work.required_endpoints) && !hasproperty(work,:endpoint_fit_memory)
+        memory=isolated_endpoint_fits(state.relations.transitions,work.required_endpoints)
+        binding=cognitive_click_binding(before.observation,event["action"])
+        work=merge(work,(endpoint_fit_memory=memory,timeout_binding=binding))
+        state.intervention_closure.unfinished[work.event]=work
+    end
     advance()=save_intervention_work!(resulting,state,work,commit)
     optimize=required_endpoint_optimizer(work.event,limit)
     function remember(change)
@@ -2371,6 +2377,10 @@ function resume_intervention_semantics!(store,before,resulting,state,work;commit
             end
             save_intervention_work!(resulting,state,work,commit)
             isolated && return nothing
+        elseif ex isa RequiredEndpointFitFailure
+            work=record_endpoint_fit_failure(store,state,event,work,ex)
+            save_intervention_work!(resulting,state,work,commit)
+            defer && !isnothing(endpoint_failure_evidence(work)) && return nothing
         end
         rethrow()
     end
@@ -2388,7 +2398,7 @@ function complete_intervention_stage!(store,before,resulting,state,work,commit;
             adjudicate_intervention!(store,state,resulting.event,work;advance,optimize,optimize_open,optimize_program,remember)
         end
     catch ex
-        ex isa Union{InterruptException,RequiredCognitionTimeout} && rethrow()
+        ex isa Union{InterruptException,RequiredCognitionTimeout,RequiredEndpointFitFailure} && rethrow()
         current=get(state.intervention_closure.unfinished,work.event,work)
         failure = (;owner=String(current.stage),error=sprint(showerror,ex))
         save_intervention_work!(resulting,state,merge(current,(;failure)),commit)

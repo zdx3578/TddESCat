@@ -2156,14 +2156,14 @@ def raw_click_binding(receipt,action):
                 guid=receipt["guid"],level=receipt["levels_completed"])
 
 
-def earlier_cognitive_timeout(public,dispatch,ref,sequence,expiration):
+def earlier_cognitive_status(public,dispatch,ref,sequence,status,fields):
     parent=dispatch["parent"]
     while parent is not None:
         epoch=json.loads(public_blob(public,parent))
         if epoch["sequence"]<sequence:
             return False
         root=(epoch.get("cognitive_progress") or {}).get("open",{}).get(ref)
-        if root and root["status"]=="T" and root["failure"]==expiration:
+        if root and root["status"]==status and all(root.get(k)==v for k,v in fields.items()):
             return epoch["build"]==dispatch["build"]
         parent=epoch["parent"]
     return False
@@ -2204,30 +2204,51 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     deadline=tomllib.loads((public/"agent.toml").read_text())["execution"].get("required_cognition_seconds")
     for ref,work in sorted(p["open"].items()):
         expiration=work.get("endpoint_timeout") if persisted else work["failure"]
-        if (not expiration or work["status"] not in (("O","T") if persisted else ("T",))
-                or work["stage"]!="event_fit" or expiration["owner"]!="event_fit"
-                or expiration["reason"]!="required_cognition_deadline"
-                or expiration["limit_seconds"]!=deadline
-                or [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[])
-                or work.get("required_program") is not None and work.get("completed_program") is None
-                or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
-            raise ValueError("Independent action did not isolate a measured timeout scope")
+        status=work["status"]
+        failure=work.get("failure") or {}
+        confined=(work.get("endpoint_failure") if session["cognitive_closure_version"]>=20 and
+                  (status=="O" or status=="F" and failure.get("reason")=="isolated_endpoint_failure") else None)
+        if (work["stage"]!="event_fit" or
+                [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[]) or
+                work.get("required_program") is not None and work.get("completed_program") is None):
+            raise ValueError("Independent action shares other unfinished cognitive work")
         event=json.loads((public/"events"/(ref+".json")).read_bytes())
-        if persisted:
-            first=work.get("first_timeout")
-            if (not first or not earlier_cognitive_timeout(public,dispatch,ref,event["sequence"],expiration) or
-                    first!=expiration and not earlier_cognitive_timeout(public,dispatch,ref,event["sequence"],first)):
-                raise ValueError("Independent action lacks the older confirmed event's measured timeout")
         original=event["command_ref"]+".json"
         previous=json.loads((public/"decisions"/original).read_bytes())
-        observed=json.loads((public/"checks"/original).read_bytes())
+        raw_check=(public/"checks"/original).read_bytes()
+        observed=json.loads(raw_check)
         requested=sorted(required_endpoint_revisions(previous,observed,False,public=public,event=event))
         if work.get("required_endpoints",[])!=requested:
             raise ValueError("Independent action omitted an original required optimization scope")
+        if confined is not None:
+            trials={t["key"]:t for t in previous["public_relation_task"]["transitions"]}
+            withdrawn=[dict(scope=key,signature=trials[key]["signature"],context=trials[key]["query_refs"][0]["context"],
+                            ticket=trials[key]["version"]) for key in requested]
+            first=dict(owner="event_fit",reason="isolated_endpoint_failure",scope=confined["scope"],
+                       exception=confined["exception"],error=confined["error"])
+            if (confined["scope"] not in requested or confined["withdrawals"]!=withdrawn or
+                    confined["check"]!=hashlib.sha256(raw_check).hexdigest() or not confined["error"] or not confined["exception"] or
+                    status=="F" and (failure.get("owner")!="event_fit" or failure.get("scope") not in requested
+                                     or not failure.get("exception") or not failure.get("error")) or
+                    not earlier_cognitive_status(public,dispatch,ref,event["sequence"],"F",
+                                                 dict(failure=first,endpoint_failure=confined))):
+                raise ValueError("Independent action lacks the original failed endpoint scope and withdrawal")
+            expected_isolation.append(dict(event=ref,writes=requested,endpoint_failure=confined))
+        else:
+            if (not expiration or status not in (("O","T") if persisted else ("T",))
+                    or expiration["owner"]!="event_fit" or expiration["reason"]!="required_cognition_deadline"
+                    or expiration["limit_seconds"]!=deadline or not 0<expiration["limit_seconds"]<=expiration["elapsed_seconds"]):
+                raise ValueError("Independent action did not isolate a measured timeout scope")
+            if persisted:
+                first=work.get("first_timeout")
+                if (not first or not earlier_cognitive_status(public,dispatch,ref,event["sequence"],"T",dict(failure=expiration))
+                        or first!=expiration and not earlier_cognitive_status(public,dispatch,ref,event["sequence"],"T",dict(failure=first))):
+                    raise ValueError("Independent action lacks the older confirmed event's measured timeout")
+            expected_isolation.append(dict(event=ref,writes=requested,endpoint_timeout=expiration))
         if requested:
-            if (work.get("isolated_endpoint_fits")!=requested or
-                    expiration.get("timing_scope")!="required_endpoint_optimization" or
-                    type(expiration.get("completed_slices")) is not int or expiration["completed_slices"]<1):
+            if (work.get("isolated_endpoint_fits")!=requested or confined is None and
+                    (expiration.get("timing_scope")!="required_endpoint_optimization" or
+                     type(expiration.get("completed_slices")) is not int or expiration["completed_slices"]<1)):
                 raise ValueError("Independent action shares the unfinished optimizer's intervention scope")
             if event["action"]["id"]==choice["action"]["id"]:
                 if not persisted or binding is None:
@@ -2238,7 +2259,6 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
                         any(origin[k]!=binding[k] for k in ("shape","game","guid","level")) or
                         not {(x,y) for x,y,_ in origin["support"]}.isdisjoint((x,y) for x,y,_ in binding["support"])):
                     raise ValueError("Independent same-action experiment overlaps the unfinished role binding")
-        expected_isolation.append(dict(event=ref,writes=requested,endpoint_timeout=expiration))
     if persisted and independent.get("isolated")!=expected_isolation:
         raise ValueError("Independent experiment did not preserve the pending optimizer's written scopes")
 

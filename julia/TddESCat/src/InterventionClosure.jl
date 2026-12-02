@@ -15,6 +15,14 @@ end
 
 struct RequiredCognitionSlice <: Exception end
 
+struct RequiredEndpointFitFailure <: Exception
+    scope::String
+    exception::String
+    message::String
+end
+
+Base.showerror(io::IO, ex::RequiredEndpointFitFailure) = print(io, "Endpoint condition ",ex.scope,": ",ex.message)
+
 function Base.showerror(io::IO,error::RequiredCognitionTimeout)
     print(io,"Required cognition deadline reached for ",error.event," (",error.elapsed_seconds,
         " seconds measured, ",error.limit_seconds," seconds allowed)")
@@ -72,6 +80,57 @@ function isolated_endpoint_fits(memory,scopes)
     return isolated
 end
 
+function isolated_endpoint_optimizer(optimize,scope)
+    return run->optimize() do
+        try
+            run()
+        catch ex
+            ex isa Union{ArgumentError,AssertionError,BoundsError,DomainError,ErrorException,InexactError,
+                MethodError,OverflowError,TypeError} || rethrow()
+            throw(RequiredEndpointFitFailure(scope,string(typeof(ex)),sprint(showerror,ex)))
+        end
+    end
+end
+
+function required_other_fits_complete(work)
+    fit=get(work,:fit,(;))
+    return length(get(fit,:required_open,()))==length(get(work,:completed_open_repairs,())) &&
+        (isnothing(get(fit,:required_program,nothing)) || !isnothing(get(work,:completed_program_condition,nothing)))
+end
+
+function record_endpoint_fit_failure(store,state,event,work,ex::RequiredEndpointFitFailure)
+    scopes=work.required_endpoints
+    generic=(;owner="event_fit",error=sprint(showerror,ex))
+    event["event_id"]==work.event && ex.scope in scopes && hasproperty(work,:endpoint_fit_memory) &&
+        Set(keys(work.endpoint_fit_memory.candidates))==Set(scopes) && required_other_fits_complete(work) ||
+        return merge(work,(failure=generic,))
+    command=event["command_ref"]*".json"
+    check=store_path(store,"checks",command)
+    content_hash_file(check)==work.fit.check || error("Endpoint fitting failure lost its original receipt")
+    decision=read_json(store_path(store,"decisions",command))
+    trials=decision["public_relation_task"]["transitions"]
+    withdrawals=NamedTuple[]
+    for scope in scopes
+        trial=only(t for t in trials if t["key"]==scope)
+        context=only(unique(q["context"] for q in trial["query_refs"]))
+        signature=trial["signature"]
+        live=get(state.relations.transitions.candidates,scope,nothing)
+        !isnothing(live) && endpoint_scope_excluded(live,(signature,context)) || return merge(work,(failure=generic,))
+        push!(withdrawals,(;scope,signature,context,ticket=trial["version"]))
+    end
+    evidence=get(work,:endpoint_failure,(;scope=ex.scope,check=work.fit.check,withdrawals,
+        exception=ex.exception,error=ex.message))
+    failure=(;owner="event_fit",reason="isolated_endpoint_failure",scope=ex.scope,
+        exception=ex.exception,error=ex.message)
+    return merge(work,(;failure,endpoint_failure=evidence))
+end
+
+function endpoint_failure_evidence(work)
+    status=intervention_work_status(work)
+    status=="O" || status=="F" && get(work.failure,:reason,nothing)=="isolated_endpoint_failure" || return nothing
+    return get(work,:endpoint_failure,nothing)
+end
+
 function cognitive_click_binding(observation,action;groups=nothing)
     action["id"]==6 || return nothing
     x,y=action["x"],action["y"]
@@ -85,13 +144,14 @@ function cognitive_click_binding(observation,action;groups=nothing)
 end
 
 function independent_of_endpoint_fit(work,action,binding=nothing)
-    work.stage==:event_fit && intervention_work_status(work)!="F" || return false
-    current=intervention_work_status(work)=="T" ? work.failure : nothing
-    elapsed=get(work,:endpoint_timeout,current)
-    !isnothing(elapsed) && get(elapsed,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" || return false
-    length(get(get(work,:fit,(;)),:required_open,()))==length(get(work,:completed_open_repairs,())) || return false
-    isnothing(get(get(work,:fit,(;)),:required_program,nothing)) ||
-        !isnothing(get(work,:completed_program_condition,nothing)) || return false
+    work.stage==:event_fit && required_other_fits_complete(work) || return false
+    status=intervention_work_status(work)
+    if isnothing(endpoint_failure_evidence(work))
+        status!="F" || return false
+        elapsed=get(work,:endpoint_timeout,status=="T" ? work.failure : nothing)
+        !isnothing(elapsed) && get(elapsed,:timing_scope,"required_endpoint_optimization")=="required_endpoint_optimization" ||
+            return false
+    end
     scopes=get(work,:required_endpoints,())
     isempty(scopes) && return true
     isolated=get(work,:endpoint_fit_memory,nothing)
@@ -119,8 +179,13 @@ function independent_action_scope(entry,closure,decision,receipt,choice,contract
     choice.action["id"]==6 && isnothing(binding) && return nothing
     all(w->independent_of_endpoint_fit(w,choice.action,binding),values(closure.unfinished)) || return nothing
     refs=sort!(collect(keys(closure.unfinished)))
-    isolated=[(;event=ref,writes=get(closure.unfinished[ref],:required_endpoints,String[]),
-        endpoint_timeout=get(closure.unfinished[ref],:endpoint_timeout,closure.unfinished[ref].failure)) for ref in refs]
+    isolated=map(refs) do ref
+        work=closure.unfinished[ref]
+        row=(;event=ref,writes=get(work,:required_endpoints,String[]))
+        failure=endpoint_failure_evidence(work)
+        return isnothing(failure) ? merge(row,(endpoint_timeout=get(work,:endpoint_timeout,work.failure),)) :
+            merge(row,(endpoint_failure=failure,))
+    end
     return (;before,decision=receipt.decision_sha256,unfinished=refs,
         source=choice.source,action=choice.action,reads=[(;event=before,kind="public_legal_actions_and_binding")],
         binding,isolated)
@@ -180,6 +245,13 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limi
         catch ex
             ex isa InterruptException && rethrow()
             ex isa RequiredCognitionSlice && continue
+            if ex isa RequiredEndpointFitFailure
+                work=record_endpoint_fit_failure(store,state,event,work,ex)
+                closure.unfinished[ref]=work
+                advance()
+                interleave && !isnothing(endpoint_failure_evidence(work)) && continue
+                rethrow()
+            end
             timed=ex isa RequiredCognitionTimeout
             failure = timed ? required_timeout_failure(ex) : (;owner="event_fit",error=sprint(showerror,ex))
             work=record_intervention_failure(work,failure)
@@ -554,7 +626,9 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             remember((completed_repairs=copy(repairs),fallback_endpoint=key))
             advance()
         end
-        repair=fit_revised_endpoint!(memory,key,ref,advance;optimize,explicit_search=key==fallback,start_explicit_search)
+        fit_optimizer=memory===live ? optimize : isolated_endpoint_optimizer(optimize,key)
+        repair=fit_revised_endpoint!(memory,key,ref,advance;optimize=fit_optimizer,
+            explicit_search=key==fallback,start_explicit_search)
         push!(repairs,repair)
         remember((completed_repairs=copy(repairs),fallback_endpoint=nothing))
     end
