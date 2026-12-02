@@ -349,7 +349,7 @@ def replay_as_solver(args):
         if mode == "controller":
             command.append("--controller")
         os.sched_setaffinity(0, {int(cpu)})
-        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work))
         # Each arm loads a different temporary source path. Let it read the
         # pinned dependency depots without updating their shared package cache.
         depot = work / "julia-depot"
