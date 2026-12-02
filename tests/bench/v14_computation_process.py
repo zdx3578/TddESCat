@@ -829,6 +829,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     actual = [raw_class(ledger,eid) if t["kind"] == "response" else values(eid)[3].get(t["id"]) for t in p["targets"]]
     insist(feedback["actual"] == actual and feedback["event"] == eid and feedback["model_ref"] == p["model_ref"],
            "Forecast feedback differs from raw result")
+    observed=any(x is not None for x in actual)
+    outside=any(y is not None and y not in t["domain"] for y,t in zip(actual,p["targets"],strict=True))
     partial, w, rows, verified, zero_denominator = False, [], [], [], []
     targets = [i-1 for i in job["targets"]]
     evidence = p["conditions"] + [None]*(len(job["dimensions"])-len(p["conditions"]))
@@ -908,6 +910,17 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             weight_unknown.append(member["id"])
             partial=True
         forecast = member["forecast"]
+        if forecast["status"]=="revoked_in_scope":
+            expected_status="already_revoked"
+        elif outside or forecast["status"]=="out_of_domain":
+            expected_status="out_of_domain"
+        elif not observed or forecast["status"]!="supported":
+            expected_status="unknown"
+        else:
+            expected_status=None
+        if expected_status is not None:
+            insist(outcome["status"]==expected_status and outcome["log_probability"] is None,
+                   "Unavailable circuit event received a different member disposition")
         if forecast["status"]!="supported":
             if forecast["status"]=="excluded_by_evidence":
                 structure=stored["artifact"]["structure"]
@@ -953,7 +966,15 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         positions = list(itertools.product(*(x["domain"] for x in p["targets"])))
         matching = [i for i,r in enumerate(positions) if all(a is None or v==a for a,v in zip(actual,r,strict=True))]
         insist(base[4]==forecast["structural_support"],"Frozen support differs from the actual structure")
-        probability = log_sum(base[3][i] for i in matching)
+        eligible = [i for i in matching if base[4][i]]
+        probability = log_sum(base[3][i] for i in eligible)
+        if expected_status is None:
+            expected_status="scored"
+            if not eligible:
+                expected_status="structural_conflict"
+            elif any(not math.isfinite(base[3][i]) for i in eligible):
+                expected_status="numeric_unknown"
+            insist(outcome["status"]==expected_status, "Member disposition differs from enumerated receipt support or mass")
         if outcome["status"]=="scored":
             insist(math.isfinite(probability) and close(probability,outcome["log_probability"]), "Public held-out likelihood differs")
             if parameter_update:
@@ -1063,6 +1084,69 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
+
+
+def circuit_question_verifier(public, receipt):
+    from scripts.v14_public_prefix import public_blob
+
+    class ConfirmedReceipts:
+        def __getitem__(self, ref):
+            return receipt(ref)
+
+    ledger=ConfirmedReceipts()
+    cache={}
+
+    @lru_cache(maxsize=32)
+    def blob(ref):
+        return json.loads(public_blob(public,ref))
+
+    @lru_cache(maxsize=32)
+    def values(ref):
+        return class_cells(public,ledger,ref)
+
+    @lru_cache(maxsize=1024)
+    def replay(ref):
+        decision,check,_,_=values(ref)
+        prediction=decision["circuit_prediction"]
+        feedback=check["circuit_prediction_feedback"]
+        result=circuit_observation(public,ledger,blob,ref,prediction,feedback,values,cache)
+        insist(result["live"], "Circuit question lacks a prospective ordinary forecast")
+        for earlier in prediction["weight_events"]:
+            saved=public/"learning/circuit-feedback"/(earlier+".json")
+            insist(not saved.is_file() or load(saved)==values(earlier)[1]["circuit_prediction_feedback"],
+                   "Weight update differs from the original checked public forecast")
+            replay(earlier)
+        return result
+
+    def check_answer(contract, decision, check, event):
+        prediction=decision.get("circuit_prediction")
+        feedback=check.get("circuit_prediction_feedback")
+        model=contract.get("model")
+        if not prediction:
+            insist(model is None and not feedback, "Circuit question lost its frozen forecast")
+            return ("pending","needs_qualified_model_observation")
+        trial=decision.get("circuit_experiment") or {}
+        obligation=trial.get("obligation",{})
+        arb=decision["task_arbitration"]
+        candidates=[p for p in arb["candidates"] if p["source"]=="circuit" and p["question"]==contract["question"]
+                    and p["ready"] and p["action"]==event["action"]]
+        design=("model_ref","weight_version","schema_digest","targets","question_scope","covered_members","comparison_domain")
+        insist(feedback and model=={"kind":"circuit","digest":prediction["digest"],"model_ref":prediction["model_ref"]}
+               and trial.get("action")==event["action"] and contract["question"] in arb["served"]
+               and len(candidates)==1 and candidates[0]["subject"]==contract["subject"]==prediction["question_scope"]
+               and obligation.get("circuit")==prediction["scope"] and all(obligation.get(k)==prediction[k] for k in design)
+               and close(candidates[0]["information"],trial["information"]) and close(trial["information"],prediction["value"]),
+               "Served circuit question changed its original frozen model, variables or design")
+        statuses=replay(event["event_id"])["statuses"]
+        if not statuses:
+            return ("pending","needs_model_prediction")
+        if "structural_conflict" in statuses:
+            return ("pending","model_members_revised")
+        if all(s=="scored" for s in statuses):
+            return ("pending","likelihood_updated")
+        return ("pending","needs_qualified_model_observation")
+
+    return check_answer
 
 
 def design_information(design, blob, cache):
