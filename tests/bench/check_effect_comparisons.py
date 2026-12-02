@@ -16,37 +16,17 @@ from scripts.check_v13_process import (
 from tests.bench.public_coverage import parameter_key
 from tests.bench.replay_competing_pointer import components, translated
 from tests.bench.replay_endpoint_predictions import check_endpoint_pixels
-from tests.bench.check_effect_confirmation import audit as audit_action_confirmations
+from tests.bench.check_effect_confirmation import audit as audit_action_confirmations, frame_response
 
 
 def pixel_response(before, after):
-    previous = before["frame"][-1]
     added = sorted(set(after["available_actions"]) - set(before["available_actions"]))
     removed = sorted(set(before["available_actions"]) - set(after["available_actions"]))
-    stream = bytearray()
-    origin = None
-    for frame in after["frame"]:
-        if (len(frame), len(frame[0])) != (len(previous), len(previous[0])):
-            return dict(
-                changed=True, pattern=None, origin=None, gained=added, lost=removed
-            )
-        phase = bytearray()
-        for x in range(len(frame[0])):
-            for y in range(len(frame)):
-                left, right = previous[y][x], frame[y][x]
-                if left == right:
-                    continue
-                if origin is None:
-                    origin = [x, y]
-                phase.extend((x - origin[0] + 64, y - origin[1] + 64, left, right))
-        if phase:
-            stream.append(0)
-            stream.extend(phase)
-        previous = frame
+    measured=frame_response(before["frame"][-1],after["frame"])
     return dict(
-        changed=bool(stream or added or removed),
-        pattern=sha256(stream).hexdigest(),
-        origin=origin or [0, 0],
+        changed=measured["changed"] is not False or bool(added or removed),
+        pattern=measured["pattern"],
+        origin=measured["origin"],
         gained=added,
         lost=removed,
     )

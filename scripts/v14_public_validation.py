@@ -1474,9 +1474,8 @@ def checked_changed_context_response(contract, row, event, prior, response, chec
     return ("resolved","context_response_observed")
 
 
-def checked_sequential_repeat(contract, decision, check, event, receipt):
-    from tests.bench.check_effect_comparisons import pixel_response
-    from tests.bench.check_effect_confirmation import boundary, next_question
+def checked_sequential_repeat(contract, decision, check, event, receipt, *, decision_at=None):
+    from tests.bench.check_effect_confirmation import boundary, dispatch_confirmation_window, legal, next_question, projected_response
     from tests.bench.v14_computation_process import frame_identity
 
     plan = decision.get("repeat_confirmation") or {}
@@ -1487,8 +1486,9 @@ def checked_sequential_repeat(contract, decision, check, event, receipt):
     if not isinstance(subjects, list) or len(subjects) != 3 or subjects[2] != "sequential":
         raise ValueError("Sequential confirmation lacks its frozen question identity")
     observations = group["observations"]
-    if not observations or observations[0].get("response_window") != "ordered":
+    if not observations or "response_window" not in observations[0]:
         return None
+    window=observations[0]["response_window"]
     origin, question, _ = subjects
     refs = [o["event"] for o in observations]
     if (plan["origin"] != origin or plan["group"] != origin or group["origin"] != origin or refs[0] != origin
@@ -1498,24 +1498,26 @@ def checked_sequential_repeat(contract, decision, check, event, receipt):
             or plan["before_ref"] != event["before_ref"] or plan["question"] != question):
         raise ValueError("Sequential confirmation changed its frozen receipt chain")
     evidence = []
+    stop = None
     for i, o in enumerate(observations):
         e, after = receipt(o["event"])
         _, before = receipt(e["before_ref"])
         if (o["before_ref"] != e["before_ref"] or o["action"] != event["action"] or e["action"] != event["action"]
-                or (i and e["before_ref"] != refs[i-1])):
+                or not legal(event["action"],before) or (i and e["before_ref"] != refs[i-1])):
             raise ValueError("Sequential confirmation reused a different public action")
-        if boundary(before, after) is not None or after["state"] != "NOT_FINISHED":
-            return None
+        if stop is not None:
+            raise ValueError("Sequential confirmation crossed an interrupted public receipt")
+        stop = boundary(before,after) or ("action_unavailable" if not legal(event["action"],after) else None)
+        if i==0 and decision_at is not None and window!=dispatch_confirmation_window(decision_at(origin),before,after):
+            raise ValueError("Sequential confirmation changed the window of its source dispatch")
         shape, pixels = frame_identity(before["frame"][-1])
         context = semantic_digest([shape,pixels,before["state"],before["levels_completed"],sorted(before["available_actions"])])
-        observed = pixel_response(before, after)
-        frozen = o["response_projections"]["ordered"]
-        if (o["before_digest"] != context or any(frozen[k] != observed[k] for k in ("pattern","origin"))):
-            raise ValueError("Sequential confirmation differs from its ordered public pixels")
-        evidence.append((context,observed["pattern"]))
+        observed = projected_response(before,after,window)
+        if o["before_digest"]!=context or o["response_window"]!=window or o["response_projections"][window]!=observed:
+            raise ValueError("Sequential confirmation differs from its declared public response")
+        evidence.append((context,observed if window=="public_result" else observed["pattern"]))
     remaining = next_question(evidence)
-    status = ("completed" if remaining is None else "pending" if event["action"]["id"] in after["available_actions"]
-              else "interrupted")
+    status = "completed" if remaining is None else "pending" if stop is None else "interrupted"
     if (question != next_question(evidence[:-1]) or group["question"] != remaining
             or group["status"] != status or group["remaining"] != int(remaining is not None)):
         raise ValueError("Sequential confirmation lost its independently reconstructed next question")
@@ -1731,7 +1733,8 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
 
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
-                              prediction=None, question_effects=None, circuit_answer=None, history_answer=None):
+                              prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
+                              decision_at=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -1885,7 +1888,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif source == "base" and c["queries"] and set(c["queries"]) <= facts.keys():
             expected = ("resolved", "declared_action_outputs_checked")
         elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
-            expected = checked_sequential_repeat(c,decision,check,event,receipt)
+            expected = checked_sequential_repeat(c,decision,check,event,receipt,decision_at=decision_at)
         elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
             if source == "frontier" and c["reason"] == subject[0] == "distinguish_public_frontier":
                 expected = ("resolved", "visited_public_action")
@@ -3076,6 +3079,10 @@ def audit_game(public, game):
     def receipt(ref):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
+    @lru_cache(maxsize=32)
+    def decision_at(ref):
+        command=receipt(ref)[0]["command_ref"]
+        return json.loads((public/"decisions"/(command+".json")).read_bytes())
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     circuits=circuit_question_verifier(public,receipt,include_weight_learning=circuit_learning)
     circuit_answer,check_circuit_gain=circuits if circuit_learning else (circuits,None)
@@ -3245,7 +3252,7 @@ def audit_game(public, game):
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
-                    history_answer=history_answer)
+                    history_answer=history_answer,decision_at=decision_at)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

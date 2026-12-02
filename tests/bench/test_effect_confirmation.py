@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tests.bench.check_effect_confirmation import audit, audit_rows, changed
+from tests.bench.check_effect_confirmation import audit, audit_rows, changed, dispatch_confirmation_window, projected_response
 
 
 CLICK = {"id": 6, "x": 1, "y": 1}
@@ -62,6 +62,32 @@ class Trace:
 
 
 class ConfirmationAudit(unittest.TestCase):
+    def test_original_endpoint_window_controls_actual_repeat_comparison(self):
+        trace = Trace()
+        transient = observation()
+        transient["frame"] = [observation(2)["frame"][0], observation(1)["frame"][0]]
+        origin = trace.add(CLICK,transient)
+        source = trace.rows[-1]["decision"]
+        source["public_relation_task"] = dict(intent="test_endpoint_transform",transitions=[
+            dict(contrast=True,query_refs=[dict(window="final"),dict(window="recovery")])])
+        followup = observation(1)
+        followup["frame"] = [observation(1)["frame"][0],observation(2)["frame"][0]]
+        trace.add(CLICK,followup,repeat=(origin,1))
+        planned = trace.rows[-1]["decision"]["repeat_confirmation"]
+        planned.update(mode="sequential",question="reproduce_response")
+        self.assertEqual(trace.audit(policy_version=2)["groups"][0]["status"],"pending")
+        traced = trace.rows[0]["response"]
+        self.assertEqual(dispatch_confirmation_window(source,traced,transient),"final")
+        self.assertNotEqual(projected_response(traced,transient,"final"),projected_response(traced,transient,"ordered"))
+        no_change = observation(1)
+        indexed_hold = observation(1)
+        indexed_hold["frame"] = no_change["frame"]*2
+        self.assertEqual(projected_response(no_change,indexed_hold,"ordered")["pattern"],sha256(b"").hexdigest())
+        self.assertEqual(projected_response(no_change,indexed_hold,"indexed")["pattern"],sha256(b"\0\0").hexdigest())
+        changed = dict(no_change,available_actions=[6])
+        self.assertEqual(dispatch_confirmation_window({},no_change,changed),"public_result")
+        self.assertEqual(projected_response(no_change,changed,"public_result")["lost"],[1])
+
     def test_confirming_absence_requires_a_dispatched_contrast_and_its_policy(self):
         trace = Trace()
         origin = trace.add(CLICK, observation())

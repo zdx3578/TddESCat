@@ -75,33 +75,82 @@ def request_action(command):
     return action
 
 
-def independent_observation(before, after):
+def frame_response(before, frames, *, indexed=False):
+    stream = bytearray()
+    origin = None
+    previous = before
+    for frame in frames:
+        if len(frame) != len(previous) or any(len(row) != len(prior) for row, prior in zip(frame, previous)):
+            return dict(changed=None, pattern=None, origin=None)
+        phase = bytearray()
+        for x in range(len(frame[0])):
+            for y in range(len(frame)):
+                left, right = previous[y][x], frame[y][x]
+                if left == right:
+                    continue
+                if origin is None:
+                    origin = [x,y]
+                phase.extend((x-origin[0]+64,y-origin[1]+64,left,right))
+        if phase or indexed:
+            stream.append(0)
+            stream.extend(phase)
+        previous = frame
+    return dict(changed=origin is not None,pattern=sha256(stream).hexdigest(),origin=origin or [0,0])
+
+
+def aligned_response(before, after):
+    return (before["state"]=="NOT_FINISHED" and not after.get("full_reset") and
+            all(before[k]==after[k] for k in ("game_id","guid","levels_completed")))
+
+
+def projected_response(before, after, window):
+    if window=="public_result":
+        return dict(advanced=after["levels_completed"]>before["levels_completed"],state=after["state"],
+                    gained=sorted(set(after["available_actions"])-set(before["available_actions"])),
+                    lost=sorted(set(before["available_actions"])-set(after["available_actions"])),
+                    win_levels=after["win_levels"])
+    if window not in ("final","ordered","indexed"):
+        raise ValueError("Unknown public repeat projection")
+    if not aligned_response(before,after):
+        return dict(changed=None,pattern=None,origin=None)
+    frames=after["frame"][-1:] if window=="final" else after["frame"]
+    return frame_response(before["frame"][-1],frames,indexed=window=="indexed")
+
+
+def dispatch_confirmation_window(decision, before, after):
+    task=decision.get("public_relation_task") or {}
+    read_windows = set()
+    if task.get("intent")=="test_endpoint_transform":
+        read_windows = {q.get("window","final") for trial in task.get("transitions",()) if trial.get("contrast")
+                        for q in trial.get("query_refs",()) if q.get("window")!="recovery"}
+    window=next(iter(read_windows)) if len(read_windows)==1 else "ordered"
+    source=before["frame"][-1]
+    changed_frame=aligned_response(before,after) and any(frame!=source and len(frame)==len(source) and
+        all(len(a)==len(b) for a,b in zip(frame,source)) for frame in after["frame"])
+    if window=="ordered" and not changed_frame and (any(before[k]!=after[k] for k in ("state","levels_completed","win_levels"))
+            or set(before["available_actions"])!=set(after["available_actions"])):
+        return "public_result"
+    return window
+
+
+def independent_observation(before, after, window):
     origin = before["frame"][-1]
     source = (json.dumps(origin), before["state"], before["levels_completed"], tuple(sorted(before["available_actions"])))
-    changes = []
-    old = origin
-    for frame in after["frame"]:
-        if len(frame) != len(old) or any(len(row) != len(prior) for row, prior in zip(frame, old)):
-            return source, ("different domain", after["state"])
-        cells = [(x,y,a,b) for y,(prior,row) in enumerate(zip(old,frame))
-                 for x,(a,b) in enumerate(zip(prior,row)) if a != b]
-        if cells:
-            changes.append(cells)
-        old = frame
-    x0, y0 = min(((x,y) for phase in changes for x,y,_,_ in phase), default=(0,0))
-    result = tuple(tuple(sorted((x-x0,y-y0,a,b) for x,y,a,b in phase)) for phase in changes)
-    gained = sorted(set(after["available_actions"])-set(before["available_actions"]))
-    lost = sorted(set(before["available_actions"])-set(after["available_actions"]))
-    return source, (result,tuple(gained),tuple(lost),after["state"])
+    projection=projected_response(before,after,window)
+    return source, projection if window=="public_result" else projection["pattern"]
 
 
 def next_question(observations):
     if len(observations) == 1:
         return "reproduce_response"
     source, response = observations[-1]
-    prior = observations[:-1]
+    if response is None:
+        return "observe_readable_response"
+    prior = [r for r in observations[:-1] if r[1] is not None]
     if any(seen == source for seen,_ in prior):
         return None
+    if observations[0][1] is None:
+        return "observe_readable_response"
     previous = [effect for _,effect in prior]
     if response == previous[0]:
         return None if response in previous[1:] else "test_response_transfer"
@@ -151,7 +200,6 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
         selected = decision.get("repeat_confirmation")
         stop = boundary(before, after)
         visible_change = changed(before, after)
-        observation = independent_observation(before, after) if policy_version == 2 else None
         if policy_version == 2 and pending is not None and not selected:
             offers = decision.get("task_arbitration", {}).get("candidates", [])
             repeat = [p for p in offers if p["source"] == "repeat_confirmation" and p["action"] == pending["action"]]
@@ -161,6 +209,7 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
             pending = None
         if policy_version == 2 and selected and selected.get("mode") == "revisit":
             group = next(g for g in groups if g["origin"] == selected["origin"])
+            observation = independent_observation(before, after, group["window"])
             assert selected["action"] == action == group["action"] and selected["before_ref"] == before_ref
             assert observation[0] == group["observations"][0][0], "non-comparable revisit"
             assert selected["ordinal"] == 1 + len(group.setdefault("revisits", []))
@@ -182,7 +231,7 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
                 assert selected["required_repeats"] == 2, "archived fixed policy changed"
             else:
                 assert selected["question"] == next_question(pending["observations"]), "unfounded repeat question"
-                pending["observations"].append(observation)
+                pending["observations"].append(independent_observation(before, after, pending["window"]))
             pending["confirmations"].append(event_id)
             pending["changed"].append(visible_change)
             pending["before_events"].append(before_ref)
@@ -210,7 +259,8 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
                     "status": "pending",
                 }
                 if policy_version == 2:
-                    group["observations"] = [observation]
+                    window=dispatch_confirmation_window(decision,before,after)
+                    group.update(window=window,observations=[independent_observation(before,after,window)])
                 groups.append(group)
                 if stop is not None or not legal(action, after):
                     group["status"] = "interrupted"
@@ -244,6 +294,7 @@ def audit_rows(rows, commands=(), *, require_complete=False, confirm_absence=Fal
         assert not any(group["status"] in ("pending", "outcome_unknown") for group in groups), "capture ends before confirmation completes"
     for group in groups:
         group.pop("observations", None)
+        group.pop("window", None)
     return {
         "groups": groups,
         "ordinary_events": sum(row["event"]["action"]["id"] != 0 for row in rows),
