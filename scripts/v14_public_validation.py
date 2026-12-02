@@ -201,9 +201,14 @@ def directly_read_recolor(operand,before,after):
     return color if changed=={(x,y) for x,y,_ in old} else None
 
 
+OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement"}
+
+
 def read_open_effect_value(expression,operand,before,cache):
     from tests.bench.v14_numeric_process import components
 
+    if expression.get("kind") not in OPEN_ROLE_OUTPUTS:
+        raise ValueError("Unsupported declared open output expression")
     old={tuple(c) for c in operand}
     if not old or not has_public_component(before,old):
         raise ValueError("Open output did not bind its visible input role")
@@ -223,6 +228,9 @@ def read_open_effect_value(expression,operand,before,cache):
     values=[]
     for selector in expression["selectors"]:
         fields=selector.split("/")
+        if (len(fields) not in (1,2,4) or len(fields)>1 and fields[0]!="nearest" or
+                len(fields)==4 and any(d not in ("-1","0","1") for d in fields[1:3])):
+            raise ValueError("Unsupported open output role selector")
         candidates=selectors.get(fields[-1],[])
         if len(fields)==4:
             dx,dy=map(int,fields[1:3])
@@ -242,10 +250,12 @@ def read_open_effect_value(expression,operand,before,cache):
 
 def check_open_effect_value(query,before,cache):
     expression=query.get("expression")
-    if isinstance(expression,dict) and expression.get("kind") in (
-            "unique_before_role_color","unique_before_role_displacement"):
-        if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
-            raise ValueError("Open output does not follow from the frozen before-frame relation")
+    if not isinstance(expression,dict) or expression.get("kind") not in OPEN_ROLE_OUTPUTS:
+        if query.get("open_owner") and (expression is not None or query.get("holds") is not None or query.get("value") is not None):
+            raise ValueError("Unsupported declared open output expression")
+        return
+    if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
+        raise ValueError("Open output does not follow from the frozen before-frame relation")
 
 
 def check_joint_open_reads(queries):
@@ -3027,12 +3037,22 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
 def required_open_refutations(public, event, decision, check):
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     active={p["query_ref"] for p in decision.get("adopted_proofs",())}
-    active.update(q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
-                  and c["reason"]=="test_constructed_effect_output" for q in c["queries"])
-    candidates = [q for q in decision.get("effect_declarations",()) if q["query_ref"] in active and
-                  isinstance(q.get("expression"),dict) and q["expression"].get("kind") in
-                  ("unique_before_role_color","unique_before_role_displacement") and q["holds"] is True and
-                  q["window"]=="final" and q["guard"]=="proven"]
+    experiment_ports={q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
+                      and c["reason"]=="test_constructed_effect_output" for q in c["queries"]}
+    active.update(experiment_ports)
+    if not experiment_ports.issubset(q["query_ref"] for q in decision.get("effect_declarations",())):
+        raise ValueError("Selected open output experiment lacks its declared port")
+    candidates=[]
+    for q in decision.get("effect_declarations",()):
+        if q["query_ref"] not in active or q["holds"] is not True or q["guard"]!="proven":
+            continue
+        expression=q.get("expression")
+        known=isinstance(expression,dict) and expression.get("kind") in OPEN_ROLE_OUTPUTS
+        if not (known or q.get("open_owner") or q["query_ref"] in experiment_ports):
+            continue
+        if not known or q["window"]!="final":
+            raise ValueError("Unsupported declared open output expression or observation window")
+        candidates.append(q)
     if not candidates:
         return {}
     before=json.loads((public/"events"/(event["before_ref"]+".json")).read_bytes())

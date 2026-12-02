@@ -24,6 +24,32 @@ from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_triggered_revision_is_graded_against_its_continuous_successor(self):
+        from tests.bench.check_v14_process import process_grade
+        from tests.bench.v14_program_process import p24_continuation_failures
+        a=dict(event="A",before="start",action={"id":1},verified_ports=[dict(ref="q",adopted=True,status="refuted")])
+        b=dict(event="B",before="A",action={"id":2},verified_ports=[])
+        revision=dict(counterexample="A",old_query="q")
+        report=dict(obligation_ledger=[a],P24_scope_withdrawals=[],P24_confirmed_revisions=[])
+        self.assertEqual(p24_continuation_failures(report),[])
+        self.assertEqual(process_grade(False,dict(failures=[]))[0],"UNCOVERED")
+        report["obligation_ledger"]=[a,b]
+        violations=p24_continuation_failures(report)
+        self.assertEqual([r["reason"] for r in violations],["adopted_scope_not_withdrawn","missing_revised_use"])
+        self.assertEqual(process_grade(True,dict(failures=violations))[0],"FAIL")
+        report["P24_scope_withdrawals"]=[revision]
+        report["P24_confirmed_revisions"]=[dict(revision,confirmed_successor="later")]
+        self.assertEqual(p24_continuation_failures(report)[0]["reason"],"missing_revised_use")
+        b["action"]={"id":1}
+        self.assertEqual(p24_continuation_failures(report)[0]["reason"],"confirmed_action_repeated")
+        b["action"]={"id":2}
+        report["P24_confirmed_revisions"]=[dict(revision,confirmed_successor="B")]
+        self.assertEqual(p24_continuation_failures(report),[])
+        self.assertEqual(process_grade(True,{})[0],"PASS")
+        b["before"]="reset"
+        report["P24_confirmed_revisions"]=[]
+        self.assertEqual(p24_continuation_failures(report),[])
+
     def setUp(self):
         self.action = {"id": 5}
         self.event = {"event_id": "observed", "before_ref": "previous", "action": self.action}
@@ -1153,6 +1179,18 @@ class QuestionEvidenceTest(unittest.TestCase):
             required=required_open_refutations(public,event,decision,check)
             opening=dict(required_open=open_work_roots(required))
             self.assertEqual(opening["required_open"],[dict(parent="original",queries=["output"])])
+            for changed in (dict(expression=dict(kind="unimplemented_output")),dict(expression=None),
+                            dict(window="indexed"),dict(expression=dict(expression,selectors=["other/"+expression["selectors"][0]]))):
+                altered=dict(decision,effect_declarations=[dict(q,**changed)])
+                with self.assertRaisesRegex(ValueError,"Unsupported"):
+                    required_open_refutations(public,event,altered,check)
+            experiment=dict(decision,adopted_proofs=[],task_arbitration=dict(choice=dict(question="Q")),
+                            question_contracts=[dict(question="Q",reason="test_constructed_effect_output",queries=["output"])],
+                            effect_declarations=[dict(q,open_owner=None,expression={})])
+            with self.assertRaisesRegex(ValueError,"Unsupported"):
+                required_open_refutations(public,event,experiment,check)
+            with self.assertRaisesRegex(ValueError,"lacks its declared port"):
+                required_open_refutations(public,event,dict(experiment,effect_declarations=[]),check)
             hidden=deepcopy(check)
             hidden["effect_query_checks"][0].update(observable=False,raw_value=None,status="unknown")
             with self.assertRaisesRegex(ValueError,"observable open-output counterexample was omitted"):

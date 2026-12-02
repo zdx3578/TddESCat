@@ -1194,6 +1194,28 @@ class ActionDomains:
             state.record("P22", "direct_1_7", ids)
 
 
+def p24_continuation_failures(report):
+    """Audit a triggered immediate-use obligation when its next receipt exists."""
+    withdrawn={(r["counterexample"],r["old_query"]) for r in report["P24_scope_withdrawals"]}
+    used={(r["counterexample"],r["old_query"],r["confirmed_successor"]) for r in report["P24_confirmed_revisions"]}
+    ledger=report["obligation_ledger"]
+    failures=[]
+    for event,following in zip(ledger,ledger[1:]):
+        if event["event"]!=following["before"]:
+            continue
+        rejected={q["ref"] for q in event["verified_ports"] if q["adopted"] and q["status"]=="refuted"}
+        if not rejected:
+            continue
+        source,next_event=event["event"],following["event"]
+        missing=sorted(q for q in rejected if (source,q) not in withdrawn)
+        if missing:
+            failures.append(dict(event=source,following=next_event,queries=missing,reason="adopted_scope_not_withdrawn"))
+        if not any((source,q,next_event) in used for q in rejected):
+            reason="confirmed_action_repeated" if following["action"]==event["action"] else "missing_revised_use"
+            failures.append(dict(event=source,following=next_event,queries=sorted(rejected),reason=reason))
+    return failures
+
+
 def observe(public, *, audited=None):
     public=Path(public)
     source=read(public/"arc-source.json")
@@ -1275,6 +1297,9 @@ def observe(public, *, audited=None):
             state.record("P18","consumed_parts",witness)
             state.record("P19","joint_role",witness)
     result=state.result(game,len(seq))
+    passed,details=result["P24"]
+    failures=p24_continuation_failures(report)
+    result["P24"]=(passed and not failures,dict(details,failures=failures))
     result["P22"][1]["original_action_domains"] = domains.contexts
     for alias,keys in (("abstract_control",("P33","I14")),("public_program_revision",("P36",))):
         result[alias]=(all(result[k][0] for k in keys),{"requires":keys,"missing":{k:result[k][1]["missing"] for k in keys}})

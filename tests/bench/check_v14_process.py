@@ -109,6 +109,14 @@ def check_resource(result, event):
     return answer
 
 
+def process_grade(passed, details):
+    if details.get("failures"):
+        return "FAIL", "independent_verifier_rejected_original_evidence"
+    if passed:
+        return "PASS", None
+    return "UNCOVERED", "missing_required_original_public_observations"
+
+
 def observe(public, log=None, *, boundaries=None):
     source = load(public/"arc-source.json")
     if source["environment"]!="official_offline_http":
@@ -161,7 +169,8 @@ def observe(public, log=None, *, boundaries=None):
                        if r["old_query"] in contrast_queries.get(r["counterexample"],())]
     results = {
         "P08":(bool(totals["frames"] and totals["single_pixels"] and not missing_regions),
-               {"coverage":dict(totals),"shapes":sorted(sizes),"colors":sorted(palette),"missing":missing_regions}),
+               {"coverage":dict(totals),"shapes":sorted(sizes),"colors":sorted(palette),"missing":missing_regions,
+                "failures":[dict(event=ref,reason="confirmed_frame_partition_missing") for ref in missing_regions]}),
         "I11.constraint_protocol":({"proven","refuted","unknown","empty_premise"}<={r["outcome"] for r in solver_results},
                                    {"resource_proofs":solver_results}),
         "frozen_interventions":(bool(report["P46_current_ledger"] and report["assessed_queries"]),
@@ -193,7 +202,8 @@ def observe(public, log=None, *, boundaries=None):
         ("inherited_exact_computation",("P10","P11","I03","I05","I06")),
         ("association_kernel",("P13","P14","P15","P16","P17"))):
         missing=[k for k in requirements if not results[k][0]]
-        results[name]=(not missing,{"requires":list(requirements),"missing":missing})
+        failures=[dict(requirement=k,failures=results[k][1]["failures"]) for k in requirements if results[k][1].get("failures")]
+        results[name]=(not missing and not failures,{"requires":list(requirements),"missing":missing,"failures":failures})
     feedback=[]
     for e in events:
         if not e["action"]["id"]:
@@ -250,9 +260,7 @@ def main(config, run, *, existing_only=False, campaign=None):
         for key,(passed,details) in boundaries.items():
             path = f"grade/{key}.json"
             write_json(run/path,details)
-            status = "FAIL" if details["failures"] else "PASS" if passed else "UNCOVERED"
-            reason = ("independent_verifier_rejected_original_evidence" if details["failures"]
-                      else None if passed else "missing_required_original_public_observations")
+            status,reason = process_grade(passed,details)
             statuses[key] = (status, [path,*details["evidence_refs"]], reason)
     except errors as exc:
         record_error(("P02","P22"), "original-boundary-verification-error", exc)
@@ -267,8 +275,8 @@ def main(config, run, *, existing_only=False, campaign=None):
         if key not in statuses:
             path = f"grade/{key}.json"
             write_json(run/path,details)
-            statuses[key] = ("PASS" if passed else "UNCOVERED", [path,"public/arc-source.json","public/native-access.json"],
-                             None if passed else "missing_required_original_public_observations")
+            status,reason = process_grade(passed,details)
+            statuses[key] = (status,[path,"public/arc-source.json","public/native-access.json"],reason)
     measured = {r["id"]:r["status"] for r in map(json.loads, assertions.read_text().splitlines())} if assertions.is_file() else {}
     for key in ids:
         if key not in measured:
