@@ -325,6 +325,34 @@ end
             discrepancy["events"]=["measurement-2"]
             @test_throws ErrorException T.controlled_history_requirements(need_spectral,[measured,protocol("test")])
         end
+        @testset "A measured distinction between aliased states freezes the required shift" begin
+            root=T.response_digest(["controlled-history-prefix",prefix.origin])
+            symbol=steps[1]
+            function measured(ticket,at,value)
+                row=Dict("event"=>"measurement-"*ticket,"input"=>symbol[1],"output"=>value,"applied"=>true)
+                return merge(protocol(ticket),Dict("prefix"=>at,"receipts"=>[row]))
+            end
+            records=[measured("train",anchor,symbol[2]),measured("other",root,"different")]
+            cells=map(records) do row
+                only_read=only(row["receipts"])
+                matches=only_read["output"]==symbol[2]
+                observed=[Dict("ticket"=>row["ticket"],"events"=>[only_read["event"]],"matches"=>matches)]
+                Dict("prefix"=>row["prefix"],"observed"=>observed,"opportunities"=>1,"missing"=>[],
+                    "matched"=>Int(matches),"probability"=>Float64(matches))
+            end
+            refinement=Dict("symbol"=>symbol,"steps"=>[symbol],"measured"=>cells)
+            required=[steps[2],symbol]
+            failed=Dict("status"=>"unknown","reason"=>"unclosed_controlled_operator","prefix"=>anchor,
+                "steps"=>steps,"basis_refinement"=>refinement,
+                "required_cells"=>[Dict("prefix"=>anchor,"steps"=>required)])
+            need_block=merge(block,Dict("queries"=>[failed],"training_tickets"=>["train","other"],"validation_tickets"=>String[]))
+            need_spectral=merge(spectral,Dict("prospective_identification"=>merge(spec,Dict("blocks"=>[need_block]))))
+            experiment=only(T.controlled_history_requirements(need_spectral,records))
+            @test experiment.steps==required && experiment.controlled_requirement.basis_refinement==refinement
+            @test experiment.prefix==anchor && experiment.source=="measurement-train"
+            cells[2]["probability"]=1.0
+            @test_throws ErrorException T.controlled_history_requirements(need_spectral,records)
+        end
         memory.spectral_ref=T.save_circuit_blob(store,record)
         memory.spectral=T.history_spectral_record(T.circuit_blob(store,memory.spectral_ref))
         current=T.history_experiment(memory,agenda,context,0;before_ref="prefix")

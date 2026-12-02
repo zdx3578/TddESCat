@@ -1983,6 +1983,8 @@ def history_test_definition(model, column, requirement):
                     expected["later_counterexample"]=counterexample
                 if discrepancy:
                     expected["fit_discrepancy"]=discrepancy
+                if "basis_refinement" in query:
+                    expected["basis_refinement"]=query["basis_refinement"]
                 insist(requirement==expected,
                        "Controlled protocol changed its original missing test")
                 return dict(steps=steps,origin=origin,root=digest(["controlled-history-prefix",origin]),
@@ -2274,7 +2276,32 @@ def required_successor_basis(basis, eligible, singles, measured, cell):
     return None, []
 
 
-def check_required_history_cells(query, block, cell, *, successor_basis=False):
+def required_distinguishing_basis(basis, eligible, singles, measured, cell):
+    import numpy as np
+
+    rank = np.linalg.matrix_rank(list(basis.values()))
+    for pair in singles:
+        head = (pair,)
+        shifts = [head, *(head + q for q in eligible)]
+        prefixes = [h for h in basis if all(measured(h,test) is not None for test in shifts)]
+        span = np.asarray([basis[h] for h in prefixes])
+        if not prefixes or np.linalg.matrix_rank(span) != rank:
+            continue
+        for test in shifts:
+            values = np.asarray([measured(h,test) for h in prefixes])
+            forecast = span @ np.linalg.lstsq(span,values,rcond=None)[0]
+            if np.allclose(forecast,values,atol=1e-8,rtol=1e-8):
+                continue
+            prerequisites = [test, *((symbol,)+test for symbol in singles)]
+            missing = [(h,probe) for h in basis for probe in prerequisites if measured(h,probe) is None]
+            if missing:
+                witness = dict(symbol=list(pair),steps=[list(s) for s in test],
+                               measured=[dict(prefix=h,**cell(h,test)) for h in prefixes])
+                return witness, missing
+    return None, []
+
+
+def check_required_history_cells(query, block, cell, *, successor_basis=False, distinguishing_basis=False):
     import numpy as np
 
     prefix, trace = query["prefix"], tuple(map(tuple,query["steps"]))
@@ -2304,6 +2331,11 @@ def check_required_history_cells(query, block, cell, *, successor_basis=False):
             extension, extra = (None, []) if expected else required_successor_basis(basis,eligible,singles,measured,cell)
             insist(query.get("basis_extension")==extension,
                    "Controlled operator changed the observed successor that expands its basis")
+            expected.extend(extra)
+        if distinguishing_basis or "basis_refinement" in query:
+            distinction, extra = (None, []) if expected else required_distinguishing_basis(basis,eligible,singles,measured,cell)
+            insist(query.get("basis_refinement")==distinction,
+                   "Controlled operator changed the measured test that distinguishes the original basis")
             expected.extend(extra)
     else:
         comparison = query["comparison"]
@@ -2494,13 +2526,13 @@ def check_prospective_history(public, ledger, blob, values, model):
         train, later = ordered[:cut], ordered[cut:]
         insist([r["ticket"] for r in train] == block["training_tickets"] and [r["ticket"] for r in later] == block["validation_tickets"],
                "Prospective holdout is not a later frozen opportunity")
-        if version in (3,4):
+        if version in (3,4,5):
             declared=[tuple(map(tuple,r["steps"])) for r in train]
             measured=[tuple((s["input"],s["output"]) for s in applied[r["ticket"]]) for r in train if r["ticket"] not in overlap]
             columns=sorted({trace[:n] for trace in [*declared,*measured] for n in range(1,len(trace)+1)})
             insist(block["tests"]==[[list(pair) for pair in test] for test in columns],
                    "Controlled response vocabulary omitted a confirmed outcome or original test")
-        if version==4:
+        if version in (4,5):
             insist(block["origin"]==ordered[0]["origin"] and
                    [r["prefix"] for r in block["matrix"]]==list(dict.fromkeys(r["prefix"] for r in train)),
                    "Controlled tests changed their origin or raw history order")
@@ -2543,16 +2575,16 @@ def check_prospective_history(public, ledger, blob, values, model):
                            ledger[r["receipts"][0]["event"]][0]["sequence"]<=cutoff or
                            not train_events.isdisjoint(s["event"] for s in r["receipts"])]
                 check_required_history_protocols(q,block,train,later,cell,blocked)
-                if "later_counterexample" in q or version in (3,4) and q["reason"]=="unpredicted_later_protocol_output":
+                if "later_counterexample" in q or version in (3,4,5) and q["reason"]=="unpredicted_later_protocol_output":
                     checked_later_history_counterexample(q,block,cell,starts,applied,blocked)
-                elif "fit_discrepancy" in q or version==4 and q["reason"] in (
+                elif "fit_discrepancy" in q or version in (4,5) and q["reason"] in (
                         "inconsistent_controlled_operator","inconsistent_controlled_response"):
                     checked_history_fit_discrepancy(q,block,cell)
-                elif "required_cells" in q or version in (1,2,3,4) and q["reason"] in (
+                elif "required_cells" in q or version in (1,2,3,4,5) and q["reason"] in (
                         "missing_controlled_basis_marginal","inconsistent_controlled_shift_marginal",
                         "inconsistent_independent_successor","unclosed_controlled_operator"):
-                    check_required_history_cells(q,block,cell,successor_basis=version in (2,3,4))
-                elif version==4:
+                    check_required_history_cells(q,block,cell,successor_basis=version in (2,3,4,5),distinguishing_basis=version==5)
+                elif version in (4,5):
                     insist("required_protocols" in q,"Unresolved controlled query lost its missing protocol")
                 continue
             insist("required_protocols" not in q and "required_cells" not in q,
@@ -2567,7 +2599,7 @@ def check_prospective_history(public, ledger, blob, values, model):
             insist(tuple(a for a,_ in q["steps"]) in words
                    and any(r["prefix"] == q["prefix"] and r["steps"] == q["steps"] for r in train)
                    and cell(q["prefix"],q["steps"])["probability"] is not None, "Qualified a missing controlled response")
-            mass,rank,difference = checked_controlled_forecast(q,block,cell,complete_basis=version in (3,4))
+            mass,rank,difference = checked_controlled_forecast(q,block,cell,complete_basis=version in (3,4,5))
             insist(difference is None,"Controlled fit cannot reproduce its own measured test")
             later_mass = [mass([(r["input"],r["output"]) for r in applied[t["ticket"]]]) for t in starts]
             original=mass(q["steps"])

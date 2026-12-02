@@ -171,6 +171,39 @@ class QuestionEvidenceTest(unittest.TestCase):
             checked_later_history_counterexample(dict(query,counterexample_fit=dict(fit,operators=[])),
                                                  block,cell,records[1:],{later:later_rows},[])
 
+    def test_alias_in_a_closed_row_space_requires_its_original_distinguishing_column(self):
+        a, b = "1:-1:-1", "2:-1:-1"
+        root, other = "before", "shifted"
+        symbols = [(action,result) for action in (a,b) for result in ("different","same")]
+        original = [(b,"same"),(a,"same")]
+        distinguishing = [(b,"different")]
+
+        def cell(prefix,steps):
+            if len(steps)>2 or len(steps)==2 and steps[1][0]!=a:
+                return dict(probability=None,opportunities=0,observed=[],missing=[],matched=0)
+            action,result=steps[0]
+            mass=0.5 if action==a or prefix==root else float(result=="same")
+            if len(steps)==2:
+                mass *= 0.5
+            n=round(4*mass)
+            observations=[dict(ticket=f"{prefix}-{i}",events=[f"{prefix}-{i}-c{j}" for j in range(len(steps))],
+                               matches=i<n) for i in range(4)]
+            return dict(probability=mass,opportunities=4,observed=observations,missing=[],matched=n)
+
+        block=dict(tests=[[[action,result]] for action,result in symbols]+[[list(pair) for pair in original]],
+                   matrix=[dict(prefix=h) for h in (root,other)])
+        witness=dict(symbol=list(distinguishing[0]),steps=[list(distinguishing[0])],
+                     measured=[dict(prefix=h,**cell(h,distinguishing)) for h in (root,other)])
+        required=[dict(prefix=h,steps=[list(head),list(distinguishing[0])]) for h in (root,other) for head in symbols]
+        query=dict(prefix=root,steps=[list(pair) for pair in original],reason="unclosed_controlled_operator",
+                   fit=dict(rank=1),basis_refinement=witness,required_cells=required)
+        check_required_history_cells(query,block,cell,successor_basis=True,distinguishing_basis=True)
+        with self.assertRaisesRegex(ValueError,"distinguishes the original basis"):
+            check_required_history_cells(dict(query,basis_refinement=None),block,cell,successor_basis=True,distinguishing_basis=True)
+        with self.assertRaisesRegex(ValueError,"changed the missing prefix or test"):
+            check_required_history_cells(dict(query,required_cells=required[:-1]),block,cell,
+                                         successor_basis=True,distinguishing_basis=True)
+
     def test_controlled_fit_discrepancy_checks_original_data_and_required_horizon(self):
         a, b = "1:-1:-1", "2:-1:-1"
         prefix = "measured"

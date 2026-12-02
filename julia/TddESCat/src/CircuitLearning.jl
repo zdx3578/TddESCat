@@ -2269,6 +2269,34 @@ function history_test_source(spec)
         output=Dict(key=>get(spec,key,nothing) for key in ("output_scopes","output_scope_digest")))
 end
 
+function checked_history_basis_refinement(refinement,training,records)
+    steps=refinement["steps"]
+    horizon=length(steps)
+    horizon>0 && first(steps)==refinement["symbol"] && length(refinement["measured"])>=2 ||
+        error("Controlled basis refinement has no measured distinction")
+    for row in refinement["measured"]
+        occurrences=row["observed"]
+        isempty(row["missing"]) && !isempty(occurrences) && row["opportunities"]==length(occurrences) ||
+            error("Controlled basis refinement omitted a measured window")
+        matches=0
+        for read in occurrences
+            read["ticket"] in training || error("Controlled basis refinement used a nontraining window")
+            record=records[read["ticket"]]
+            applied=filter(r->r["applied"],record["receipts"])
+            record["prefix"]==row["prefix"] && length(applied)>=horizon ||
+                error("Controlled basis refinement changed its original prefix")
+            applied=applied[1:horizon]
+            getindex.(applied,"event")==read["events"] && getindex.(applied,"input")==first.(steps) ||
+                error("Controlled basis refinement changed its original action sequence")
+            matched=[[r["input"],r["output"]] for r in applied]==steps
+            matched==read["matches"] || error("Controlled basis refinement changed a measured output")
+            matches+=matched
+        end
+        row["matched"]==matches && row["probability"]==matches/length(occurrences) ||
+            error("Controlled basis refinement changed a measured probability")
+    end
+end
+
 function controlled_history_requirements(spectral,protocols)
     spec=get(spectral,"prospective_identification",nothing)
     isnothing(spec) && return NamedTuple[]
@@ -2291,6 +2319,11 @@ function controlled_history_requirements(spectral,protocols)
         block["origin"]==origin && basis["projection"]==projection && block["scope"]==response_digest((;origin,scopes,projection)) ||
             error("Controlled history request changed the measured corpus")
         occupied=Set(r["event"] for t in tickets for r in records[t]["receipts"] if r["applied"])
+        refinement=get(query,"basis_refinement",nothing)
+        if !isnothing(refinement)
+            query["reason"]=="unclosed_controlled_operator" || error("Unexpected controlled basis refinement")
+            checked_history_basis_refinement(refinement,block["training_tickets"],records)
+        end
         for (;prefix,steps) in requests
             !isempty(steps) && all(s->length(s)==2 && all(x->x isa String,s),steps) ||
                 error("Invalid controlled response protocol")
@@ -2360,6 +2393,7 @@ function controlled_history_requirements(spectral,protocols)
             isnothing(expansion) || (requirement=merge(requirement,(basis_extension=expansion,)))
             isnothing(counterexample) || (requirement=merge(requirement,(later_counterexample=counterexample,)))
             isnothing(discrepancy) || (requirement=merge(requirement,(fit_discrepancy=discrepancy,)))
+            isnothing(refinement) || (requirement=merge(requirement,(basis_refinement=refinement,)))
             push!(cases,(;column=offset+length(cases),origin,source,prefix,steps,scopes,occupied,
                 root=response_digest(["controlled-history-prefix",origin]),controlled_requirement=requirement))
         end

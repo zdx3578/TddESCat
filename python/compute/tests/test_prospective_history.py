@@ -184,6 +184,36 @@ class ProspectiveHistoryTest(unittest.TestCase):
         self.assertGreater(query["fit"]["shifted_support"][0]["closure_residual"],0)
         self.assertNotIn("operators",query)
 
+    def test_aliased_basis_rows_request_their_measured_distinguishing_test(self):
+        a, b = "1:-1:-1", "2:-1:-1"
+
+        def opportunity(actions, outputs, later_prefix=False):
+            row = self.opportunity(actions=actions,outcomes=outputs)
+            if later_prefix:
+                beginning = dict(input="3:-1:-1",output="anchor",event=row["start"])
+                row["history"] = [beginning]
+                row["prefix"] = digest([row["prefix"],beginning["input"],beginning["output"]])
+                self.episodes[-1]["steps"].insert(0,beginning)
+            return row
+
+        outputs = ("same","different")
+        earlier = [opportunity([head,a],pair) for head in (a,b) for pair in product(outputs,repeat=2)]
+        shifted = [opportunity([a,a],pair,True) for pair in product(outputs,repeat=2)]
+        shifted.extend(opportunity([b,a],("same",output),True) for output in outputs)
+        later = [opportunity([b,a],("same","same")) for _ in range(4)]
+        block, _ = self.block([*earlier,*shifted,*later])
+        root, child = earlier[0]["prefix"], shifted[0]["prefix"]
+        query = next(q for q in block["queries"] if q["prefix"]==root and q["steps"]==later[0]["steps"])
+        self.assertEqual(query["reason"],"unclosed_controlled_operator")
+        self.assertEqual(query["fit"]["rank"],1)
+        self.assertNotIn("basis_extension",query)
+        self.assertNotIn("operators",query)
+        distinction = query["basis_refinement"]
+        self.assertEqual(distinction["steps"],[[b,"different"]])
+        self.assertEqual({row["prefix"]:row["probability"] for row in distinction["measured"]},{root:0.5,child:0.0})
+        self.assertEqual({(cell["prefix"],tuple(map(tuple,cell["steps"]))) for cell in query["required_cells"]},
+                         {(h,((action,output),(b,"different"))) for h in (root,child) for action in (a,b) for output in outputs})
+
     def test_independent_later_response_requests_a_new_observed_output(self):
         first, second, later = [self.opportunity(output=o) for o in ("same","same","different")]
         block, _ = self.block([first,second,later])

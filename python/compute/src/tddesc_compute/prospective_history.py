@@ -162,6 +162,29 @@ def successor_basis_request(training, basis, eligible, singles, probability, fit
     return None
 
 
+def distinguishing_basis_request(training, basis, eligible, singles, probability, fit, coordinates):
+    indexed = dict(zip(basis, coordinates, strict=True))
+    for support in fit["shifted_support"]:
+        if support.get("closure_residual", 0) <= 1e-8:
+            continue
+        prefixes = support["prefixes"]
+        span = np.asarray([indexed[h] for h in prefixes])
+        head = (tuple(support["symbol"]),)
+        for test in (head, *(head + q for q in eligible)):
+            measured = np.asarray([probability(h, test) for h in prefixes])
+            fitted = span @ np.linalg.lstsq(span, measured, rcond=None)[0]
+            if np.allclose(fitted, measured, atol=1e-8, rtol=1e-8):
+                continue
+            prerequisites = [test, *((symbol,) + test for symbol in singles)]
+            missing = [(h, probe) for h in basis for probe in prerequisites if probability(h, probe) is None]
+            if not missing:
+                continue
+            witness = {"symbol": support["symbol"], "steps": [list(pair) for pair in test],
+                       "measured": [{"prefix": h, **training.measure(h, test)} for h in prefixes]}
+            return required_observations("unclosed_controlled_operator", missing, fit=fit, basis_refinement=witness)
+    return None
+
+
 def identify_query(prefix, query, training, validation, columns, fit_history_operators):
     @cache
     def probability(h, q):
@@ -224,6 +247,9 @@ def identify_query(prefix, query, training, validation, columns, fit_history_ope
         extension = successor_basis_request(training, basis, eligible, singles, probability, fit)
         if extension is not None:
             return extension
+        refinement = distinguishing_basis_request(training, basis, eligible, singles, probability, fit, coordinates)
+        if refinement is not None:
+            return refinement
         return {"status": "unknown", "reason": "unclosed_controlled_operator", "fit": fit}
     certificate = {
         "basis": [[list(pair) for pair in q] for q in eligible],
@@ -316,4 +342,4 @@ def prospective_history(episodes, records, fit_history_operators):
                                           "completed_prefix": [step["event"] for step in r["applied"]]} for r in ordered],
                        "queries": results})
     return {"method": "prospective-empirical-hankel-svd", "scope": "preregistered_action_prefixes",
-            "overlapping_tickets": sorted(overlapping), "required_cell_version": 4, "blocks": blocks}
+            "overlapping_tickets": sorted(overlapping), "required_cell_version": 5, "blocks": blocks}
