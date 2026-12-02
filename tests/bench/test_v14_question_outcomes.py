@@ -15,7 +15,8 @@ from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
-    checked_effect_projection, checked_history_fit_discrepancy, checked_history_preparation, checked_later_history_counterexample,
+    checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
+    checked_history_preparation, checked_later_history_counterexample,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -255,11 +256,18 @@ class QuestionEvidenceTest(unittest.TestCase):
                            witnesses=[dict(parent_value=0,values=[0,1],mass=[0.5,0.5])])
         prediction = dict(effect_projection_contract=1,targets=targets,output_loss=loss,structure_information=structure,
                           parameter_information=0.,members=members,weight_events=[],effect_refinement_tests=[distinction],
-                          provenance="live_decision",unresolved=[],scope="scope",stratum="stratum")
+                          provenance="live_decision",unresolved=[],scope="scope",stratum="stratum",digest="frozen")
         earlier = dict(event="confirmed",prediction="frozen",scope="scope",stratum="stratum",effect_refinement=distinction)
         sources = {"confirmed":(None,dict(circuit_prediction_feedback=earlier))}
         verify = lambda p, f, raw: checked_effect_projection(p,f,raw,logs,weights,marginals,sources.__getitem__)
-        self.assertEqual(verify(prediction,earlier,["left",0]),dict(event="confirmed",applied=False))
+        verified = verify(prediction,earlier,["left",0])
+        current = dict(position=1,parent=[2],positions=[1,2],before=0,after=0)
+        self.assertEqual(verified,dict(event="confirmed",applied=False,current=current))
+        gain = dict(event="confirmed",scope="scope",stratum="stratum",forecast="frozen",
+                    consumer="published_effect_projection",**current)
+        self.assertEqual(checked_current_effect_learning(prediction,earlier,gain,verified),gain)
+        with self.assertRaisesRegex(ValueError,"current verified forecast consumer"):
+            checked_current_effect_learning(prediction,earlier,None,verified)
         self.assertIsNone(verify(prediction,dict(event="ambiguous"),[None,0]))
         with self.assertRaisesRegex(ValueError,"originally declared observation"):
             verify(prediction,earlier,["left",1])

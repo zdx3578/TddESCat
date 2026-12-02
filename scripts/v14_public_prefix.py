@@ -61,7 +61,7 @@ def tracks_source_semantics(public):
 
 def tracks_cognitive_closure(public):
     path=Path("learning/session.json")
-    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in range(1,21)
+    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in range(1,22)
 
 
 def live_cognitive_progress(public):

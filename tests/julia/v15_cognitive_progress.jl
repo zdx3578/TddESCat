@@ -148,7 +148,8 @@ end
     @test option.position==1 && option.refined.positions==[1,2] && option.structure_gain≈log(2)
     @test option.witnesses==[(;parent_value=0,values=[0,1],mass=[0.5,0.5])]
     wire(x)=T.parse_json(T.JSON.json(x))
-    prediction=wire((;provenance="live_decision",effect_projection_contract=1,targets,structure_information=structure,
+    prediction=wire((;provenance="live_decision",digest="frozen-first",scope="scope",stratum="stratum",
+        effect_projection_contract=1,targets,structure_information=structure,
         parameter_information=0.0,weight_events=String[],effect_refinement_tests=[option],
         members=[(;weight,weight_status="supported",forecast=f) for (weight,f) in zip(weights,forecasts)]))
     memory=T.ResponseLearning()
@@ -157,6 +158,20 @@ end
     measured=T.confirm_effect_projection(memory,prediction,["left",0])
     @test measured.refinement==only(prediction["effect_refinement_tests"])
     memory.evaluations["first"]=Dict("prediction"=>"frozen-first","effect_refinement"=>measured.refinement)
+    feedback=merge(memory.evaluations["first"],Dict("event"=>"first","actual"=>["left",0]))
+    gain=T.circuit_effect_projection_learning(memory,prediction,feedback)
+    @test gain.event=="first" && gain.forecast=="frozen-first" && gain.consumer=="published_effect_projection"
+    @test gain.parent==[2] && gain.positions==[1,2] && gain.before==gain.after==0
+    @test_throws ErrorException T.circuit_effect_projection_learning(memory,prediction,merge(feedback,Dict("prediction"=>"unrelated")))
+    mktempdir() do path
+        store=T.RunStore(path)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        fit=(;roots=(),check="original",control=String[],required_endpoints=String[],
+            circuit_effect_gain=gain,learning_primary=true)
+        work=(;fit,fit.required_endpoints,source=(;learned=false),ticket=(;decision_sha256="original"),frozen=false)
+        proof=T.adjudicate_intervention!(store,state,Dict("event_id"=>"first"),work)
+        @test proof.verdict=="L" && isempty(proof.control) && proof.circuit_effect_gain==gain
+    end
     projection=T.published_effect_projection(memory,["first"],targets,weights,forecasts,[2])
     delete!(prediction,"effect_refinement_tests")
     prediction["effect_abstraction"]=wire(projection)

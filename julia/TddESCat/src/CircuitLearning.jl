@@ -1239,6 +1239,32 @@ function confirm_effect_projection(memory,p,actual)
     return (;refinement=nothing,observation=(;source=published.event,result,log_probability,status))
 end
 
+function circuit_effect_projection_learning(memory,ticket,feedback)
+    (isnothing(ticket) || isnothing(feedback)) && return nothing
+    refinement=response_field(feedback,:effect_refinement)
+    isnothing(refinement) && return nothing
+    p=ticket isa AbstractDict ? ticket : parse_json(JSON.json(ticket))
+    event=response_field(feedback,:event)
+    forecast=response_field(feedback,:prediction)
+    forecast==p["digest"] && p["provenance"]=="live_decision" || error("Effect learning lost its original forecast")
+    active=[m for m in p["members"] if m["weight_status"]=="supported"]
+    weights=Float64[m["weight"] for m in active]
+    weights./=sum(weights)
+    forecasts=[m["forecast"] for m in active]
+    targets=p["targets"]
+    actual=response_field(feedback,:actual)
+    parent=refinement["parent"]
+    published=published_effect_projection(memory,[event],targets,weights,forecasts,parent)
+    isnothing(published) && error("Confirmed effect distinction did not reach the ordinary forecast")
+    before=observed_output_projection(targets,actual,parent)
+    after=observed_output_projection(targets,actual,published.positions)
+    !isnothing(before) && !isnothing(after) && published.forecast==forecast &&
+        isfinite(something(published.log_probabilities[after+1],-Inf)) ||
+        error("Ordinary effect projection did not read the witnessed distinction")
+    return (;event,scope=p["scope"],stratum=p["stratum"],forecast,position=refinement["position"],
+        parent,positions=published.positions,before,after,consumer="published_effect_projection")
+end
+
 function published_output_projection(memory,prior_events,targets,weights,forecasts)
     isempty(forecasts) && return nothing
     for event in prior_events

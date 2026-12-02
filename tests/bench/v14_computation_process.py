@@ -737,7 +737,15 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
     applied = next((t for t in tests if any(w["parent_value"]==coarse and observed((t["position"]-1,)) in w["values"]
                                            for w in t["witnesses"])),None) if live else None
     insist(feedback.get("effect_refinement")==applied,"Effect distinction lacked its originally declared observation")
-    return {"event":feedback["event"],"applied":False} if applied else None
+    if applied is None:
+        return None
+    positions=children[applied["position"]-1]
+    result=observed(positions)
+    fibres=coordinate_fibres(shape,positions)
+    insist(result is not None and math.isfinite(log_sum(mixture[i] for i in fibres[result])),
+           "Confirmed effect cannot be read by the current ordinary projection")
+    return dict(event=feedback["event"],applied=False,current=dict(position=applied["position"],parent=column(parent),
+                positions=column(positions),before=coarse,after=result))
 
 
 def checked_response_refinement(targets, actual, members, enumerated_members, refinement):
@@ -1511,7 +1519,15 @@ def question_sources(public, receipt):
     return ledger,blob,values
 
 
-def circuit_question_verifier(public, receipt, *, include_weight_learning=False):
+def checked_current_effect_learning(prediction,feedback,reported,verified):
+    read=(verified or {}).get("current")
+    expected=None if read is None else dict(event=feedback["event"],scope=prediction["scope"],stratum=prediction["stratum"],
+        forecast=prediction["digest"],consumer="published_effect_projection",**read)
+    insist(reported==expected,"Effect learning certificate differs from the current verified forecast consumer")
+    return expected
+
+
+def circuit_question_verifier(public, receipt, *, include_learning=False):
     ledger,blob,values=question_sources(public,receipt)
     cache={}
 
@@ -1557,16 +1573,20 @@ def circuit_question_verifier(public, receipt, *, include_weight_learning=False)
             return ("pending","likelihood_updated")
         return ("pending","needs_qualified_model_observation")
 
-    def check_weight_learning(decision,check,event):
+    def check_learning(decision,check,event,*,effect):
         prediction=decision.get("circuit_prediction")
         feedback=check.get("circuit_prediction_feedback")
+        verified=None
         if prediction and not prediction["unresolved"]:
             insist(feedback is not None,"Qualified circuit forecast lost its original receipt")
-            replay(event["event_id"])
-        return checked_circuit_weight_read(prediction,feedback,check.get("circuit_weight_gain"))
+            verified=replay(event["event_id"])["effect_abstraction"]
+        weights=checked_circuit_weight_read(prediction,feedback,check.get("circuit_weight_gain"))
+        projection=(checked_current_effect_learning(prediction,feedback,check.get("circuit_effect_projection_gain"),verified)
+                    if effect else None)
+        return weights,projection
 
-    if include_weight_learning:
-        return check_answer,check_weight_learning
+    if include_learning:
+        return check_answer,check_learning
     return check_answer
 
 
