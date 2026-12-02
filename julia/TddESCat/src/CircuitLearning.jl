@@ -8,9 +8,10 @@ mutable struct HistoryLearning
     counterexamples::Set{String}
     future_tests::Dict{String,Any}
     protocols::Dict{String,Any}
+    test_sources::Dict{String,NamedTuple}
 end
 
-HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict(),Dict())
+HistoryLearning() = HistoryLearning(nothing,0,false,nothing,nothing,nothing,Set(),Dict(),Dict(),Dict())
 
 response_digest(value) = compute_digest(parse_json(JSON.json(value)))
 
@@ -198,6 +199,7 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
         memory.history.needed = false
         memory.history.model = nothing
         memory.history.scope = nothing
+        empty!(memory.history.test_sources)
         memory.history_ref = nothing
         memory.spectral = nothing
         memory.spectral_ref = nothing
@@ -1854,31 +1856,44 @@ function spectral_history_state(model,prefix;scopes=nothing)
         reads=[s.event for s in prefix.steps],qualification="independent_recorded_episode_observational")
 end
 
-function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
-    tickets=collect(values(memory.history.future_tests))
-    spec=memory.spectral
-    isnothing(spec) && return tickets
-    spec["origin"]==prefix.origin || return tickets
-    any(t->haskey(t["source"],"prefix"),spec["tests"]) || return tickets
-    recorded=compatible_history_scopes(spec,scopes)
-    isnothing(recorded) && return tickets
-    root=spec["prefix_root"]
-    for s in prefix.steps
-        root=response_digest([root,s.input,s.output])
-    end
-    # The construction and its original holdout have already been inspected.
-    # Reuse on a distinct public prefix keeps the full test fixed from its first command.
-    occupied=Set([spec["training_events"];spec["validation_events"]])
-    any(s->s.event in occupied,prefix.steps) && return tickets
-    for (i,test) in enumerate(spec["tests"])
+function history_test_source(spec)
+    isnothing(spec) && return nothing
+    cases=NamedTuple[]
+    for (i,test) in enumerate(get(spec,"tests",()))
         source=test["source"]
-        get(source,"prefix",nothing)==root && haskey(source,"counterexample") &&
-            (isnothing(symbol) || test["steps"][1][1]==symbol) || continue
-        ref=memory.spectral_ref
-        isnothing(ref) && continue
-        id=response_digest((;model_ref=ref,column=i-1,before_ref))
-        push!(tickets,(;id,model_ref=ref,column=i-1,start=before_ref,prefix=root,next_before=before_ref,
-            scopes=recorded,steps=test["steps"],events=String[],matches=true,source=source["counterexample"]))
+        haskey(source,"prefix") && haskey(source,"counterexample") || continue
+        push!(cases,(;column=i-1,source=source["counterexample"],prefix=source["prefix"],steps=test["steps"]))
+    end
+    isempty(cases) && return nothing
+    return (;origin=spec["origin"],root=spec["prefix_root"],cases,
+        occupied=Set([spec["training_events"];spec["validation_events"]]),
+        output=Dict(key=>get(spec,key,nothing) for key in ("output_scopes","output_scope_digest")))
+end
+
+function frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
+    fit=memory.history
+    tickets=collect(values(fit.future_tests))
+    sources=fit.test_sources
+    if !isnothing(memory.spectral_ref) && !haskey(sources,memory.spectral_ref)
+        source=history_test_source(memory.spectral)
+        isnothing(source) || (sources=merge(sources,Dict(memory.spectral_ref=>source)))
+    end
+    seen=Set{Tuple{String,String,String,String}}()
+    for ref in sort!(collect(keys(sources)))
+        fitting=sources[ref]
+        fitting.origin==prefix.origin && all(s->s.event ∉ fitting.occupied,prefix.steps) || continue
+        recorded=compatible_history_scopes(fitting.output,scopes)
+        isnothing(recorded) && continue
+        root=foldl((r,s)->response_digest([r,s.input,s.output]),prefix.steps;init=fitting.root)
+        for test in fitting.cases
+            test.prefix==root && (isnothing(symbol) || first(first(test.steps))==symbol) || continue
+            identity=(root,test.source,response_digest(test.steps),response_digest(recorded))
+            identity in seen && continue
+            push!(seen,identity)
+            id=response_digest((;model_ref=ref,test.column,before_ref))
+            push!(tickets,(;id,model_ref=ref,test.column,start=before_ref,prefix=root,next_before=before_ref,
+                scopes=recorded,test.steps,events=String[],matches=true,test.source))
+        end
     end
     return sort!(tickets;by=t->response_field(t,:id))
 end
@@ -1914,7 +1929,8 @@ end
 function freeze_history_prediction(memory,agenda,context,action,before_ref,command;
         provenance="live_decision",selected_ticket=nothing)
     fit=memory.history
-    isnothing(memory.history_ref) && isnothing(memory.spectral_ref) && isempty(fit.future_tests) && return nothing
+    isnothing(memory.history_ref) && isnothing(memory.spectral_ref) &&
+        isempty(fit.future_tests) && isempty(fit.test_sources) && return nothing
     prefix=recorded_history_prefix(agenda,context)
     symbol=history_action(action)
     point=nothing
@@ -2209,6 +2225,8 @@ function collect_history_model!(memory,store,agenda)
     if same_sources && !isnothing(spectral)
         memory.spectral = spectral
         memory.spectral_ref=ref
+        source=history_test_source(spectral)
+        isnothing(source) || (fit.test_sources[ref]=source)
     end
     return nothing
 end
@@ -2280,6 +2298,7 @@ function response_artifact_refs(memory)
         schema=response_digest(memory.schema),frontier=string(memory.frontier),level=memory.level,checkpoint=memory.checkpoint_ref,
         history_counterexamples=sort!(collect(memory.history.counterexamples)),history_future_tests=copy(memory.history.future_tests),
         history_protocols=Dict(ticket=>saved.ref for (ticket,saved) in memory.history.protocols),
+        history_test_models=sort!(collect(keys(memory.history.test_sources))),
         evaluation_refs=copy(memory.evaluation_refs),unfinished=copy(memory.unfinished),submitted=memory.submitted,history_submitted=memory.history.submitted,pending=memory.pending,history_pending=memory.history.pending)
 end
 
@@ -2448,44 +2467,50 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         circuit==:rebuild && (memory.submitted=0)
     end
     history_ref = response_field(refs,:history)
+    spectral_ref=response_field(refs,:spectral)
+    learned_tests=response_field(refs,:history_test_models,())
+    corpus = if !isnothing(history_ref) || !isnothing(spectral_ref) || !isempty(learned_tests)
+        response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
+    end
+    history_rows=isnothing(corpus) ? nothing :
+        Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
+    function validate_history(r)
+        !isnothing(history_rows) && validate(r,"response-history/v3") &&
+            r["corpus_digest"]==history_corpus_digest(r) && history_protocol_sources_match(r,corpus) &&
+            all(get(history_rows,s["event"],nothing)==(ep["origin"],s["input"],s["output"])
+                for ep in r["episodes"] for s in ep["steps"])
+    end
     if !isnothing(history_ref)
         history = :rebuild
         r = parse_json(String(read_blob(store,history_ref)))
-        corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
-        if validate(r,"response-history/v3") && !isnothing(corpus)
-            current = Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
-            deps = all(get(current,s["event"],nothing)==(ep["origin"],s["input"],s["output"])
-                for ep in r["episodes"] for s in ep["steps"]) &&
-                r["corpus_digest"]==history_corpus_digest(r) && history_protocol_sources_match(r,corpus)
-            if deps
-                memory.spectral = history_spectral_record(r)
-                model = r["model"]
-                if r["applicable"] && !isnothing(model) &&
-                        all(ep->ep.origin==model["origin"] && history_walk(model,ep.steps).status!=:contradicted,corpus.episodes)
-                    memory.history.model = model
-                    memory.history.scope = r["snapshot"]
-                    history = :restored
-                elseif !isnothing(memory.spectral)
-                    history = :research_restored
-                end
-                history == :rebuild || (memory.history_ref = history_ref)
+        if validate_history(r)
+            memory.spectral = history_spectral_record(r)
+            model = r["model"]
+            if r["applicable"] && !isnothing(model) &&
+                    all(ep->ep.origin==model["origin"] && history_walk(model,ep.steps).status!=:contradicted,corpus.episodes)
+                memory.history.model = model
+                memory.history.scope = r["snapshot"]
+                history = :restored
+            elseif !isnothing(memory.spectral)
+                history = :research_restored
             end
+            history == :rebuild || (memory.history_ref = history_ref)
         end
         history == :rebuild && (memory.history.submitted = 0; memory.history.needed = true)
     end
-    spectral_ref=response_field(refs,:spectral)
     if !isnothing(spectral_ref)
         r=circuit_blob(store,spectral_ref)
-        corpus=response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
-        if validate(r,"response-history/v3") && !isnothing(corpus) && !isnothing(r["spectral"])
-            actual=Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
-            if all(get(actual,s["event"],nothing)==(ep["origin"],s["input"],s["output"]) for ep in r["episodes"] for s in ep["steps"]) &&
-                    r["corpus_digest"]==history_corpus_digest(r) && history_protocol_sources_match(r,corpus)
-                memory.spectral=history_spectral_record(r)
-                memory.spectral_ref=spectral_ref
-                history==:absent && (history=:research_restored)
-            end
+        if validate_history(r) && !isnothing(r["spectral"])
+            memory.spectral=history_spectral_record(r)
+            memory.spectral_ref=spectral_ref
+            history==:absent && (history=:research_restored)
         end
+    end
+    for ref in learned_tests
+        r=circuit_blob(store,ref)
+        validate_history(r) || continue
+        source=history_test_source(history_spectral_record(r))
+        isnothing(source) || (memory.history.test_sources[ref]=source)
     end
     # A checkpoint can be written after submission but before collection. The
     # frozen ticket survives worker replacement. Offline recovery may finish it

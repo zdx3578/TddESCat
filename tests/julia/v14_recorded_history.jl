@@ -54,6 +54,7 @@ function audit_recorded_history(paths,destination,host,limit)
                     restored=T.ResponseLearning()
                     T.restore_response_artifacts!(restored,store,agenda,worker;refs=T.response_artifact_refs(memory))
                     @assert restored.history.future_tests==memory.history.future_tests
+                    @assert !isempty(memory.history.test_sources) && restored.history.test_sources==memory.history.test_sources
                     append!(resumed,keys(restored.history.future_tests))
                 end
             end

@@ -62,6 +62,22 @@ end
     changed=merge(current,Dict("scene-b"=>(width=2,receipts=true)))
     @test isempty(get_test(changed))
     @test isnothing(T.spectral_history_state(memory.spectral,prefix;scopes=changed))
+    memory.history.test_sources[memory.spectral_ref]=T.history_test_source(memory.spectral)
+    old=memory.spectral_ref
+    independent=(origin=prefix.origin,steps=[(;input="2:-1:-1",output="known",event="fresh-prefix")])
+    branch=T.response_digest([root,"2:-1:-1","known"])
+    test=only(memory.spectral["tests"])
+    original=merge(memory.spectral,Dict("tests"=>[merge(test,Dict("source"=>merge(source,Dict("prefix"=>branch))))]))
+    memory.history.test_sources[old]=T.history_test_source(original)
+    memory.spectral=merge(original,Dict("training_events"=>["observed-row","fresh-prefix"]))
+    memory.spectral_ref="new-context-model"
+    pending=T.frozen_future_tests(memory,independent,nothing,"future",current)
+    @test only(pending).model_ref==old
+    @test only(pending).source=="observed-row"
+    @test isempty(T.frozen_future_tests(memory,independent,nothing,"future",changed))
+    @test T.response_artifact_refs(memory).history_test_models==[old]
+    @test isempty(T.frozen_future_tests(memory,merge(independent,(steps=[merge(only(independent.steps),
+        (event="observed-row",))],)),nothing,"future",current))
     memory.history.future_tests[selected.id]=selected
     @test only(get_test(changed))==selected
 end
