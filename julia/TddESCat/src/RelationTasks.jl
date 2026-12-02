@@ -1350,6 +1350,30 @@ function endpoint_question_observation(obligation,claims)
         attempt=endpoint_question_attempt(obligation))
 end
 
+function endpoint_reading_observation(obligation,trials,before_ref,action)
+    variable=obligation.endpoint_variable
+    by_version=Dict(t.id=>t for t in trials if hasproperty(t,:binding))
+    readings=Dict{String,NamedTuple}()
+    alternatives=Dict{String,Dict{String,Any}}()
+    reads=String[]
+    predictions=NamedTuple[]
+    for model in obligation.models
+        trial=get(by_version,model.version,nothing)
+        isnothing(trial) && return nothing
+        options=get!(alternatives,model.version) do
+            Dict{String,Any}(a.definition=>a.value for a in trial.alternatives if a.applicable==proven)
+        end
+        ("reading",trial.instance,trial.input,-1)==variable && get(options,model.definition,nothing)==model.value ||
+            return nothing
+        readings[model.version]=trial.binding
+        union!(reads,trial.reads)
+        query_ref=semantic_hash(["endpoint-reading",before_ref,action_key(action),variable,model.definition,model.version])
+        push!(predictions,(;query_ref,model.definition,model.version,model.value))
+    end
+    return (;variable,obligation.predicate,obligation.context,predictions,reads,readings,
+        attempt=endpoint_question_attempt(obligation))
+end
+
 endpoint_question_attempt(obligation)=semantic_hash([obligation.context,obligation.models])
 
 function public_relation_question(proposal)
@@ -1398,7 +1422,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         end
         obligation=p.source==:endpoint ? p.subject[5] : nothing
         observation=if !isnothing(obligation) && hasproperty(obligation,:endpoint_variable)
-            endpoint_question_observation(obligation,claims)
+            if first(obligation.endpoint_variable)=="reading"
+                endpoint_reading_observation(obligation,get(item,:meter_predictions,()),before_ref,item.action)
+            else
+                endpoint_question_observation(obligation,claims)
+            end
         end
         !isnothing(obligation) && hasproperty(obligation,:endpoint_variable) && isnothing(observation) && continue
         numeric = p.source==:program && p.reason=="test_program_numeric_step" ? program_numeric : nothing
@@ -1438,6 +1466,32 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         push!(result,record)
     end
     return result
+end
+
+function endpoint_reading_checks(contracts,before,after,event;groups=nothing)
+    observations=[c.observation for c in contracts if hasproperty(c,:observation) && hasproperty(c.observation,:readings)]
+    isempty(observations) && return ()
+    prior,final=last(before.frames),last(after.frames)
+    boundary=receipt_query_boundary(before,after)
+    if isnothing(groups) && any(s.family=="count" for o in observations for s in values(o.readings))
+        groups=(public_components(prior),public_components(final))
+    end
+    old_groups,new_groups=something(groups,(nothing,nothing))
+    measured=Dict{String,Union{Nothing,Int}}()
+    rows=NamedTuple[]
+    for o in observations, p in o.predictions
+        scope=o.readings[p.version]
+        actual=get!(measured,p.version) do
+            window=query_window(boundary,:final,-1;global_extent=scope.family=="count")
+            input=frozen_numeric_value(scope,prior,old_groups)
+            window.readable && !isnothing(input) && input==scope.before ? frozen_numeric_value(scope,final,new_groups) : nothing
+        end
+        observable=!isnothing(actual)
+        agreement=!observable ? :unknown : actual==p.value ? :established : :refuted
+        push!(rows,(;p.query_ref,o.variable,predicted_value=p.value,definition_version=p.version,
+            semantic_digest=p.definition,event,applicability=:applicable,independent=true,observable,observed_value=actual,agreement))
+    end
+    return rows
 end
 
 function endpoint_question_feedback(observation,checks,event)

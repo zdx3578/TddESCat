@@ -359,7 +359,7 @@ function numeric_operand(model,frame,groups,meters;visibility=model.visibility)
 end
 
 """Scope and symbol meanings frozen once per action/port for independent raw-frame replay."""
-function numeric_read_contract(model,part)
+function numeric_read_contract(model,part;value_only=false)
     family=string(model.family)
     input=part.operand
     if model.family==:count
@@ -368,9 +368,23 @@ function numeric_read_contract(model,part)
     else
         source=(;input.binding)
     end
+    if value_only
+        meters=model.family==:count && !source.include_displays ? part.live_meters : ()
+        return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,meters)
+    end
     return (;family,input.instance,input.unit,input.capacity,source,before=part.basis,
         component_palette=collect(0:15),
         state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
+end
+
+function frozen_numeric_value(scope,frame,groups)
+    scope.family=="measurement" && return read_meter(frame,scope.source.binding)
+    scope.family=="count" || error("Unsupported numeric observation family")
+    source=scope.source
+    visible_support(frame,source.visibility) || return nothing
+    domain=CountDomain(source.exclusions,source.include_displays)
+    members=discrete_members(domain,source.template,frame,groups,scope.meters)
+    return isnothing(members) ? nothing : length(members)
 end
 
 function numeric_training_row(model,trial;language=model.numeric.role_language,scope_witness=false)

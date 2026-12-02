@@ -1041,7 +1041,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source,components=guard_components)
-            selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments))
+            selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
             retired = NamedTuple[]
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
                 source=guard_source,transients,components=guard_components,
@@ -2253,10 +2253,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     context_comparison = get(something(relation_feedback,(;)),:context_comparison,nothing)
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
-    history_routes=settle_history_preparations(relations,get(arbitration,:contracts,()),event)
+    contracts=get(arbitration,:contracts,())
+    reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
+        groups=(last(before_regions.frames).groups,after_groups))
+    history_routes=settle_history_preparations(relations,contracts,event)
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
-        for c in get(arbitration,:contracts,()) if hasproperty(c,:spatial_probe))
-    service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks)),
+        for c in contracts if hasproperty(c,:spatial_probe))
+    service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -3403,6 +3406,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
+                if hasproperty(c,:observation) && hasproperty(c.observation,:readings)
+                    union!(prediction.payload["event_reads"],c.observation.reads)
+                    for m in item.meter_predictions
+                        haskey(c.observation.readings,m.id) || continue
+                        prediction.payload["predicted_values"]["meter-"*m.id]=m
+                    end
+                end
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end

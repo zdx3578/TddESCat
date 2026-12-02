@@ -42,6 +42,53 @@ end
     @test T.query_disagreement([claim(1,true),claim(1,nothing)]) == 0
 end
 
+@testset "Endpoint offers freeze a numeric observable and settle its final reading" begin
+    action=Dict("id"=>1)
+    function observation(frame,command;intermediate=[],level=0)
+        return T.PublicObservation("numeric-game","session",[intermediate;[frame]],"NOT_FINISHED",
+            level,2,command,[1],false)
+    end
+    frame=fill(0x00,5,7)
+    frame[1,1]=0x09
+    frame[2,2]=0x03
+    before=observation(frame,Dict("id"=>0))
+    groups=T.public_components(frame)
+    model=T.EffectModel(:count,[(0,0,0x03)],(0,0),[1],[(0,0,0x09)],false)
+    part=T.result_model(model,frame,groups,(),action)
+    images=[(;value,expression=Dict("code"=>string(value)),applicable=T.proven) for value in (1,2)]
+    rule=(;id="numeric-rule",training_event="prior-source",effects=[model])
+    meter_predictions=T.measurement_trials(rule,[merge(part,(;images,reads=["prior-source"]))];freeze_read=true)
+    @test only(meter_predictions).binding.before==1
+    item=(;action,reason="ordinary",meter_predictions)
+    service=T.ServiceRound()
+    context=T.relation_context(before)
+    offers=T.transition_experiments(T.RelationAgenda(),before,(;ranked=[item],groups),context;service)
+    @test length(offers)==1 && first(only(offers).obligation.endpoint_variable)=="reading"
+    arb=T.task_arbitration(item,nothing,nothing,nothing,nothing;endpoint=offers,
+        program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+    contracts=T.freeze_question_contracts(arb,item,"before",(),only(offers))
+    contract=only(c for c in contracts if c.source==:endpoint)
+    @test contract.observation.reads==["prior-source"] && length(contract.queries)==2
+    event=Dict("event_id"=>"after","before_ref"=>"before","action"=>action,"completion"=>"confirmed")
+    after=copy(frame)
+    after[4,5]=0x03
+    response=observation(after,action;intermediate=[frame])
+    checks=T.endpoint_reading_checks(contracts,before,response,"after";groups=(groups,T.public_components(after)))
+    @test Set(c.agreement for c in checks)==Set([:established,:refuted])
+    settled=T.settle_service!(service,merge(arb,(;contracts)),event;checks)
+    answer=only(q for q in settled.questions if q.source==:endpoint)
+    @test answer.status==:resolved && answer.reason==:distinguished_predictions && answer.observed_value==2
+
+    obscured=copy(after)
+    obscured[1,1]=0x00
+    for unknown in (observation(obscured,action),observation(after,action;level=1))
+        rows=T.endpoint_reading_checks(contracts,before,unknown,"after")
+        @test all(r->!r.observable && isnothing(r.observed_value),rows)
+        result=T.endpoint_question_feedback(contract.observation,Dict(r.query_ref=>r for r in rows),"after")
+        @test result.status==:pending && result.reason==:endpoint_unobserved
+    end
+end
+
 @testset "Future history tests read only their model's frozen output definitions" begin
     memory=T.ResponseLearning()
     root=T.response_digest(["controlled-history-prefix","origin"])

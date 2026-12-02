@@ -938,10 +938,13 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
         comparisons=endpoint_comparisons(trials,measurements)
         unresolved=any(m->hasproperty(m,:obligations) && !isempty(m.obligations.indistinguishable),measurements)
         contrasting=Set(t.key for t in trials if t.contrast)
+        bound_readings=Set(m.id for m in measurements if hasproperty(m,:binding))
         offered=false
         other=NamedTuple[]
         for comparison in comparisons
-            if first(comparison.scope) ∉ ("edge","slot","pixel_color")
+            reading=first(comparison.scope)=="reading" &&
+                all(p->isnothing(p.value) || p.version in bound_readings,comparison.options)
+            if first(comparison.scope) ∉ ("edge","slot","pixel_color") && !reading
                 push!(other,comparison)
                 continue
             end
@@ -954,7 +957,12 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
                 identity in identities && return
                 push!(identities,identity)
                 obligation=(;endpoint_variable=comparison.scope,predicate,models,context)
-                reads=unique([ref for t in trials if t.key in selected for ref in t.reads])
+                reads=if reading
+                    versions=Set(p.version for p in models)
+                    unique([ref for m in measurements if m.id in versions for ref in m.reads])
+                else
+                    unique([ref for t in trials if t.key in selected for ref in t.reads])
+                end
                 push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
                     comparisons=[declared],reads,obligation,transitions=trials,measurements))
                 offered=true
@@ -966,7 +974,7 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
             for previous in get(pending,(key,comparison.scope),())
                 ids=Set(p.definition for p in previous.predictions)
                 models=[p for p in known if p.definition in ids]
-                length(models)==length(ids) || continue
+                Set(p.definition for p in models)==ids || continue
                 values=[p.value for p in models]
                 separation=length(values)-maximum((count(==(v),values) for v in unique(values));init=0)
                 previous.predicate==:distinguish && separation==0 && continue

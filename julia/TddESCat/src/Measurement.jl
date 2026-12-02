@@ -668,17 +668,23 @@ end
 The experiment shares the same qualified reading and arithmetic expressions
 as the joint-effect decoder and the resource program.
 """
-function measurement_trials(rule,fragments)
+function measurement_trials(rule,fragments;freeze_read=false)
     trials = NamedTuple[]
-    for part in fragments
+    for (slot,part) in pairs(fragments)
         !isnothing(part) && part.family in (:count,:measurement) && hasproperty(part,:images) || continue
         alternatives = [(definition=semantic_hash([part.instance,x.expression]),
             value=x.value,applicable=x.applicable) for x in part.images]
         obligations = get(part,:numeric_obligations,(indistinguishable=[],missing=[]))
         isempty(alternatives) && isempty(obligations.indistinguishable) && isempty(obligations.missing) && continue
-        id = semantic_hash([rule.id,part.instance,part.basis,[(a.definition,a.value,string(a.applicable)) for a in alternatives]])
-        push!(trials,(;id,instance=part.instance,input=part.basis,alternatives,obligations,
-            reads=unique([rule.training_event;part.reads])))
+        identity = Any[rule.id,part.instance,part.basis,[(a.definition,a.value,string(a.applicable)) for a in alternatives]]
+        binding = freeze_read ? numeric_read_contract(rule.effects[slot],part;value_only=true) : nothing
+        if !isnothing(binding) && part.family==:count
+            push!(identity,(binding.source.visibility,sort!([meter_identity(m) for m in binding.meters])))
+        end
+        id = semantic_hash(identity)
+        trial=(;id,instance=part.instance,input=part.basis,alternatives,obligations,
+            reads=unique([rule.training_event;part.reads]))
+        push!(trials,isnothing(binding) ? trial : merge(trial,(;binding)))
     end
     return trials
 end

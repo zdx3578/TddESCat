@@ -1991,6 +1991,55 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
         "pending","spatial_window_unresolved")
 
 
+def checked_endpoint_readings(contract,prediction,event,prior,response,receipt):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_numeric_process import components, scoped_read
+
+    observation=contract["observation"]
+    obligation=contract["subject"][4]
+    frozen=prediction["predicted_values"]
+    variable=observation["variable"]
+    models=[{k:p[k] for k in ("definition","version","value")} for p in observation["predictions"]]
+    if (variable!=obligation["endpoint_variable"] or variable[0]!="reading" or variable[-1]!=-1 or
+            observation["predicate"]!=obligation["predicate"] or models!=obligation["models"] or
+            observation["context"]!=obligation["context"] or observation["context"]!=response_context(prior) or
+            observation["attempt"]!=semantic_digest([observation["context"],models]) or
+            observation["readings"].keys()!={p["version"] for p in models} or
+            frozen.get("question-"+contract["question"])!=contract):
+        raise ValueError("Numeric endpoint question changed its frozen observable or hypotheses")
+    before,after=prior["frame"][-1],response["frame"][-1]
+    continuous=transition_condition_continuous(event,prior,response)
+    need_groups=any(s["family"]=="count" for s in observation["readings"].values())
+    prior_groups=components(before) if need_groups else ()
+    actual_groups=components(after) if continuous and need_groups else ()
+    measured, alternatives, reads = {}, {}, set()
+    for version,scope in observation["readings"].items():
+        trial=frozen["meter-"+version]
+        if (trial["id"]!=version or trial["binding"]!=scope or
+                variable!=["reading",trial["instance"],trial["input"],-1] or
+                scope["instance"]!=trial["instance"] or scope["before"]!=trial["input"]):
+            raise ValueError("Numeric endpoint reading changed its original bound domain")
+        reads.update(trial["reads"])
+        alternatives[version]={a["definition"]:a["value"] for a in trial["alternatives"]
+                               if a["applicable"]=="proven" and a["value"] is not None}
+        readable=continuous and (scope["family"]!="count" or (len(before),len(before[0]))==(len(after),len(after[0])))
+        input_value=scoped_read(scope,before,prior_groups)[0]
+        measured[version]=scoped_read(scope,after,actual_groups)[0] if readable and input_value==scope["before"] else None
+    if (not reads or reads!=set(observation["reads"]) or not reads<=set(prediction["event_reads"]) or
+            any(receipt(ref)[0]["sequence"]>=event["sequence"] for ref in reads)):
+        raise ValueError("Numeric endpoint reading lacks its earlier frozen sources")
+    rows={}
+    for p in observation["predictions"]:
+        ref=semantic_digest(["endpoint-reading",event["before_ref"],action_key(event["action"]),
+                             variable,p["definition"],p["version"]])
+        if ref!=p["query_ref"] or p["value"]!=alternatives[p["version"]].get(p["definition"]):
+            raise ValueError("Numeric endpoint alternative differs from its original declared forecast")
+        value=measured[p["version"]]
+        rows[ref]=dict(variable=variable,predicted=p["value"],context=observation["context"],key=p["definition"],
+                       version=p["version"],applicable=True,independent=True,observable=value is not None,measured=value)
+    return rows
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
@@ -2021,11 +2070,16 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if (observation != row.get("observation") or source != "endpoint" or refs != set(c["queries"]) or
                     len(refs) != len(predictions) or observation["predicate"] not in ("check_prediction", "distinguish")):
                 raise ValueError("Endpoint answer differs from its frozen scientific question")
-            if not refs or not refs <= endpoints.keys():
+            readings=endpoints
+            if observation.get("readings"):
+                if prediction is None or receipt is None:
+                    continue
+                readings=checked_endpoint_readings(c,prediction,event,prior,response,receipt)
+            if not refs or not refs <= readings.keys():
                 continue
             values, votes = set(), set()
             for p in predictions:
-                q = endpoints[p["query_ref"]]
+                q = readings[p["query_ref"]]
                 if (q["variable"] != observation["variable"] or q["predicted"] != p["value"] or
                         q["context"] != observation["context"] or q["key"] != p["definition"] or q["version"] != p["version"]):
                     raise ValueError("Scientific question compared different endpoint variables")

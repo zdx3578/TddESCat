@@ -65,6 +65,37 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"raw ordered frames"):
             checked_question_outcomes(*args,**kwargs)
 
+    def test_numeric_endpoint_compares_frozen_alternatives_on_the_same_count(self):
+        event=dict(self.event,sequence=3)
+        before=self.prior
+        response=dict(self.response,frame=[before["frame"][-1],[[0,2,0,2]]])
+        template=[[0,0,2]]
+        instance=semantic_digest(["discrete-component-count",template,[]])
+        scope=dict(family="count",instance=instance,unit="discrete-component",capacity=None,before=1,meters=[],
+                   source=dict(template=template,visibility=[[0,0,0]],include_displays=False,exclusions=[]))
+        variable=["reading",instance,1,-1]
+        models=[dict(definition=str(i),version="version",value=i) for i in (1,2)]
+        context=response_context(before)
+        obligation=dict(endpoint_variable=variable,predicate="distinguish",models=models,context=context)
+        predictions=[dict(m,query_ref=semantic_digest(["endpoint-reading","previous",[5,-1,-1],variable,
+                                                       m["definition"],m["version"]])) for m in models]
+        observation=dict(variable=variable,predicate="distinguish",context=context,predictions=predictions,
+                         reads=["witness"],readings={"version":scope},attempt=semantic_digest([context,models]))
+        contract=dict(question="count",source="endpoint",reason="test_endpoint_transform",before_ref="previous",
+                      action=self.action,queries=[p["query_ref"] for p in predictions],observation=observation,
+                      subject=["test_endpoint_transform",[5,-1,-1],[],[],obligation])
+        row=dict(contract,event=event["event_id"],attempted=True,status="resolved",
+                 reason="distinguished_predictions",observed_value=2)
+        trial=dict(id="version",instance=instance,input=1,binding=deepcopy(scope),reads=["witness"],
+                   alternatives=[dict(definition=m["definition"],value=m["value"],applicable="proven") for m in models])
+        prediction=dict(predicted_values={"question-count":contract,"meter-version":trial},event_reads=["witness"])
+        args=(dict(question_contracts=[contract]),dict(question_settlement=dict(questions=[row])),event,before,response,(),())
+        kwargs=dict(receipt=lambda _: (dict(sequence=1),before),prediction=prediction)
+        self.assertEqual(checked_question_outcomes(*args,**kwargs),{"count":("resolved","distinguished_predictions")})
+        trial["binding"]["source"]["visibility"]=[]
+        with self.assertRaisesRegex(ValueError,"original bound domain"):
+            checked_question_outcomes(*args,**kwargs)
+
     def test_measured_history_probe_requires_the_original_pair_and_equal_public_scene(self):
         action = self.action
         ledger = {
