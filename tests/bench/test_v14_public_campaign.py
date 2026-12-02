@@ -1,6 +1,8 @@
 """Two acceptance entrants share one campaign and cannot manufacture a passed P44."""
 
 from concurrent.futures import ThreadPoolExecutor
+import errno
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -14,6 +16,25 @@ from scripts import evaluate_public25 as campaign, v14_public_validation as orac
 
 
 class PublicCampaignTest(unittest.TestCase):
+    def test_bounded_report_retains_the_full_payload_when_plain_storage_fails(self):
+        payload={"environment_run":{"verified":True},"independent_verification":{"queries":["原回执"]*1000}}
+        expected=(json.dumps(payload,ensure_ascii=False,indent=2)+"\n").encode()
+        with TemporaryDirectory() as directory:
+            output=Path(directory)
+            real_replace=Path.replace
+
+            def replace(source,destination):
+                if destination.name=="diagnostic.json":
+                    raise OSError(errno.ENOSPC,"test storage exhaustion")
+                return real_replace(source,destination)
+
+            with patch.object(Path,"replace",replace):
+                oracle.write_diagnostic_report(output,payload)
+            archive=output/"diagnostic.json.gz"
+            self.assertEqual(set(output.iterdir()),{archive})
+            self.assertEqual(gzip.decompress(archive.read_bytes()),expected)
+            self.assertEqual(oracle.read_diagnostic_report(output),payload)
+
     def test_concurrent_entry_and_untrusted_win_rows(self):
         root = Path(__file__).resolve().parents[2]
         suite = campaign.read_task(root / "config/acceptance/arc_public25.toml")

@@ -2,12 +2,16 @@
 
 import argparse
 from collections import Counter, defaultdict
+import errno
 from functools import lru_cache
+import gzip
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import statistics
+from tempfile import NamedTemporaryFile
 import tomllib
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
@@ -20,6 +24,48 @@ from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
 from tests.bench.measurement_audit import original_play_counts, receipts
 from tddesc_tools.run import STATUS_EXIT, aggregate_status, read_task, runtime_paths, worktree_digest, write_json
+
+
+def diagnostic_report_path(directory):
+    plain = directory / "diagnostic.json"
+    compressed = directory / "diagnostic.json.gz"
+    return compressed if not plain.is_file() and compressed.is_file() else plain
+
+
+def read_diagnostic_report(directory):
+    report = diagnostic_report_path(directory)
+    if report.suffix == ".gz":
+        with gzip.open(report,"rt",encoding="utf-8") as stream:
+            return json.load(stream)
+    return json.loads(report.read_bytes())
+
+
+def write_diagnostic_report(directory, report):
+    data = (json.dumps(report,ensure_ascii=False,indent=2)+"\n").encode()
+
+    def publish(path, *, compressed=False):
+        temporary = None
+        try:
+            with NamedTemporaryFile(mode="wb",dir=directory,prefix=".diagnostic-",delete=False) as stream:
+                temporary=Path(stream.name)
+                if compressed:
+                    with gzip.GzipFile(filename="",fileobj=stream,mode="wb",compresslevel=3,mtime=0) as zipped:
+                        zipped.write(data)
+                else:
+                    stream.write(data)
+            temporary.replace(path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+
+    if len(data) <= shutil.disk_usage(directory).free:
+        try:
+            publish(directory/"diagnostic.json")
+            return
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSPC,errno.EDQUOT):
+                raise
+    publish(directory/"diagnostic.json.gz",compressed=True)
 
 
 def diagnostic(root, args):
@@ -59,7 +105,7 @@ def diagnostic(root, args):
         and 0 < actions <= args.budget and (actions == args.budget or actual.get("WIN") is True)
         and source_at_end == identity["solver_sources"]
     )
-    write_json(out / "diagnostic.json", {"environment_run": result, "independent_verification": actual,
+    write_diagnostic_report(out, {"environment_run": result, "independent_verification": actual,
         "solver_sources_at_end": source_at_end, "budget_completed_or_won": finished, "P44": "single-game diagnostic"})
     return 0 if finished else 1
 
@@ -2262,7 +2308,7 @@ def compare(args):
     def arm(directory):
         root = directory.resolve()
         identity = json.loads((root / "identity.json").read_bytes())
-        result = json.loads((root / "diagnostic.json").read_bytes())
+        result = read_diagnostic_report(root)
         env = result["environment_run"]
         public = root / identity["game"] / env.get("selected_attempt", "") / "public"
         rows = sorted(receipts(public).values(), key=lambda r: r[0]["sequence"])

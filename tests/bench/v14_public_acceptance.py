@@ -18,7 +18,7 @@ from tests.bench.check_real_public import public_scorecard_win
 from tests.bench.check_public25 import source_manifest
 from tddesc_tools.suite import learning_build_identity
 from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
-from scripts.v14_public_validation import audit, audit_game, same_public_projection
+from scripts.v14_public_validation import audit, audit_game, diagnostic_report_path, read_diagnostic_report, same_public_projection
 from scripts.check_v13_process import audit_case
 from tddesc_tools.run import M2_PROCESS_IDS, STATUS_EXIT, aggregate_status, append_status, julia_command, julia_environment, read_task, runtime_paths, write_json
 
@@ -121,14 +121,13 @@ def bounded_source(root,runtime,task,bundle,game,build,official):
     with (cache/"capture.lock").open("a+b") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         captured=cache/"capture"
-        final=captured/"diagnostic.json"
-        if not final.is_file():
+        if not diagnostic_report_path(captured).is_file():
             if captured.exists():
                 raise RuntimeError(f"An interrupted independent session already owns {captured}")
             cmd=[runtime["python"]["executable"],"-m","scripts.v14_public_validation","diagnostic","--game",game,
                  "--budget",str(budget),"--output",str(captured),"--agent",str(task["agent_config"]),"--bundle",str(bundle)]
             subprocess.run(cmd,cwd=root,check=True)
-        report=json.loads(final.read_bytes())
+        report=read_diagnostic_report(captured)
         capture=json.loads((captured/"identity.json").read_bytes())
         assert capture["solver_sources"]==report["solver_sources_at_end"]==build["source_sha256"]
         assert capture["agent_template"]==identity["profile"] and capture["game"]==game and capture["ordinary_action_budget"]==budget
