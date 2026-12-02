@@ -56,6 +56,7 @@ def observational_history(episodes, counterexamples):
             if len(symbols)>1:
                 adjacent=tuple(symbols[-2:])
                 tests.setdefault(adjacent,{"selection":"measured_shifted_test",
+                                          "prefix":prefixes[-2],
                                           "events":[seq["event"] for seq in episode["steps"][len(symbols)-2:len(symbols)]]})
             prefixes.append(digest([prefixes[-1],a,o]))
     columns=sorted(tests)

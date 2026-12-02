@@ -14,7 +14,8 @@ from scripts.v14_public_validation import (
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
-    check_required_history_cells, check_required_history_protocols, checked_circuit_weight_read, checked_controlled_history_read,
+    check_measured_history_probe, check_required_history_cells, check_required_history_protocols,
+    checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample,
     checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
@@ -30,6 +31,33 @@ class QuestionEvidenceTest(unittest.TestCase):
                       "available_actions": [5], "frame": [[[0, 2, 0, 0]]]}
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
+
+    def test_measured_history_probe_requires_the_original_pair_and_equal_public_scene(self):
+        action = self.action
+        ledger = {
+            "reset": (dict(sequence=1,action={"id":0},before_ref=None),self.prior),
+            "a": (dict(sequence=2,action=action,before_ref="reset"),self.response),
+            "b": (dict(sequence=3,action=action,before_ref="a"),self.prior),
+        }
+        context = response_context(self.prior)
+        root = digest(["controlled-history-prefix",context])
+        steps = [["5:-1:-1",historical_output(ledger,eid,{})] for eid in ("a","b")]
+        target = root
+        for primitive,observed in steps:
+            target = digest([target,primitive,observed])
+        probe = dict(source_prefix=root,source_before="reset",context=context,target_prefix=target,events=["a","b"])
+        model = dict(episodes=[dict(steps=[dict(event=e,input=i,output=o) for e,(i,o) in zip(("a","b"),steps)])],
+                     spectral=dict(origin=context,prefix_root=root,output_scope_digest=digest({}),
+                                   construction_episode_count=1,validation_events=[],
+                                   tests=[dict(steps=steps,source=dict(selection="measured_shifted_test",
+                                                                      prefix=root,events=["a","b"]))]))
+        definition = history_test_definition(model,0,None,probe)
+        check_measured_history_probe(ledger,model,definition,probe,"b",{})
+        modified = dict(ledger,b=(ledger["b"][0],self.response))
+        with self.assertRaisesRegex(ValueError,"original equal public scene"):
+            check_measured_history_probe(modified,model,definition,probe,"b",{})
+        with self.assertRaisesRegex(ValueError,"original measured adjacent window"):
+            history_test_definition(model,0,None,dict(probe,events=["b","a"]))
 
     def test_guard_clause_family_keeps_every_original_minimal_condition(self):
         from tests.bench.v14_construction_process import check_guard_clause_family, valid_groups

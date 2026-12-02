@@ -2056,16 +2056,27 @@ def history_matrix(model):
             "actual_test_followups":list(future_sets.values()),"checked_shifts":checked_shifts}
 
 
-def history_test_definition(model, column, requirement):
+def history_test_definition(model, column, requirement, probe=None):
     spec = model["spectral"]
     if requirement is None:
         q = spec["tests"][column]
         encoding = spec.get("output_scope_digest")
         if encoding is None and "scopes" in model:
             encoding = digest(model["scopes"])
+        if probe is not None:
+            source=q["source"]
+            insist(source["selection"]=="measured_shifted_test" and spec["construction_episode_count"]==1
+                   and not spec["validation_events"]
+                   and len(source["events"])==2 and source["events"]==probe["events"]
+                   and source["prefix"]==probe["source_prefix"]!=probe["target_prefix"],
+                   "History probe lacks its original measured adjacent window")
+            return dict(steps=q["steps"],origin=spec["origin"],root=spec["prefix_root"],
+                        prefix=probe["target_prefix"],source=source["events"][0],
+                        selection=source["selection"],encoding=encoding)
         return dict(steps=q["steps"],origin=spec["origin"],root=spec["prefix_root"],
                     prefix=q["source"]["prefix"],source=q["source"]["counterexample"],
                     selection=q["source"]["selection"],encoding=encoding)
+    insist(probe is None,"A measured history probe changed into a controlled completion request")
     records = {r["ticket"]:r for r in model["prospective_tests"]}
     offset = len(spec.get("tests",()))
     seen = set()
@@ -2205,6 +2216,33 @@ def checked_history_preparation(ledger, blob, contract, decision, check, event):
     return ("resolved","history_preparation_observed" if matched else "history_preparation_refuted")
 
 
+def check_measured_history_probe(ledger,model,definition,probe,start,scopes):
+    first,second=probe["events"]
+    source,after=ledger[first]
+    _,before=ledger[source["before_ref"]]
+    continuation,last=ledger[second]
+    live,state=ledger[start]
+    context=response_context(before)
+    insist(probe["source_before"]==source["before_ref"] and second!=first
+           and continuation["before_ref"]==first and source["sequence"]<continuation["sequence"]<=live["sequence"]
+           and context==response_context(state)==probe["context"] and state["state"]=="NOT_FINISHED"
+           and before["state"]==after["state"]==last["state"]=="NOT_FINISHED"
+           and before["levels_completed"]==after["levels_completed"]==last["levels_completed"]==state["levels_completed"]
+           and before["guid"]==after["guid"]==last["guid"]
+           and source["action"]["id"] in state["available_actions"] and digest(scopes)==definition["encoding"],
+           "History probe changed the original equal public scene or measured window")
+    measured=[[":".join(map(str,action_key(ledger[e][0]["action"]))),historical_output(ledger,e,scopes)] for e in (first,second)]
+    insist(measured==definition["steps"],"History probe copied a response outside its original window")
+    training=model["episodes"][0]["steps"]
+    position=next(i for i,s in enumerate(training) if s["event"]==first)
+    insist([s["event"] for s in training[position:position+2]]==[first,second],
+           "History probe joined nonconsecutive source observations")
+    source_prefix=definition["root"]
+    for s in training[:position]:
+        source_prefix=digest([source_prefix,s["input"],historical_output(ledger,s["event"],scopes)])
+    insist(source_prefix==probe["source_prefix"],"History probe changed its original measured prefix")
+
+
 def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction):
     future=decision.get("future_tests",[])
     rows=feedback.get("future_tests",[])
@@ -2212,7 +2250,10 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
     actual=[]
     for t,r in zip(future,rows,strict=True):
         case=blob(t["model_ref"])
-        q=history_test_definition(case,t["column"],t.get("controlled_requirement"))
+        probe=t.get("probe")
+        q=history_test_definition(case,t["column"],t.get("controlled_requirement"),probe)
+        if probe is not None:
+            check_measured_history_probe(ledger,case,q,probe,t["start"],t["scopes"])
         epochs={s["event"] for ep in case["episodes"] for s in ep["steps"]}
         window=[*t["events"],eid]
         insist(t["id"]==r["ticket"]==digest({"model_ref":t["model_ref"],"column":t["column"],"before_ref":t["start"]})
@@ -2228,6 +2269,7 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
             active=next((z for z in frozen["future_tests"] if z["id"]==t["id"]),None)
             insist(active and active["events"]==window[:i] and active["start"]==t["start"] and
                    active.get("controlled_requirement")==t.get("controlled_requirement") and
+                   active.get("probe")==probe and
                    frozen["command"]==event["command_ref"] and frozen["before_ref"]==event["before_ref"]
                    and frozen["digest"]==digest({kk:vv for kk,vv in frozen.items() if kk!="digest"}),
                    "Future test was declared after observing a tested transition")
@@ -2256,7 +2298,8 @@ def check_frozen_future_tests(ledger,eid,decision,feedback,blob,prior_prediction
 def checked_prospective_protocol(public, ledger, blob, values, protocol, snapshot):
     test = blob(protocol["model_ref"])
     requirement = protocol.get("controlled_requirement")
-    original = history_test_definition(test,protocol["column"],requirement)
+    probe=protocol.get("probe")
+    original = history_test_definition(test,protocol["column"],requirement,probe)
     trace = protocol["steps"]
     inspected = {s["event"] for ep in test["episodes"] for s in ep["steps"]}
     insist(protocol["format"] == "frozen-history-protocol/v1" and protocol["projection"] == "all_declared_action_prefixes"
@@ -2267,11 +2310,13 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
            and len(trace)>=(1 if requirement is not None else 2),
            "Prospective protocol lost its original test or output definition")
     start = protocol["start"]
+    if probe is not None:
+        check_measured_history_probe(ledger,test,original,probe,start,protocol["scopes"])
     history = protocol["history"]
     prefix = original["root"]
     for i, s in enumerate(history):
         e, _ = ledger[s["event"]]
-        insist(s["input"] == ":".join(map(str,action_key(e["action"]))) and s["event"] not in inspected
+        insist(s["input"] == ":".join(map(str,action_key(e["action"]))) and (probe is not None or s["event"] not in inspected)
                and s["output"] == historical_output(ledger,s["event"],protocol["scopes"])
                and (i == 0 or e["before_ref"] == history[i-1]["event"]), "Prospective test changed its initial public history")
         prefix = digest([prefix,s["input"],s["output"]])
@@ -2318,6 +2363,7 @@ def checked_prospective_protocol(public, ledger, blob, values, protocol, snapsho
             exact_tickets = [t for t in p["future_tests"] if t["id"] == protocol["ticket"]]
             insist(len(exact_tickets) == 1 and exact_tickets[0]["steps"] == trace and exact_tickets[0]["scopes"] == protocol["scopes"]
                    and exact_tickets[0].get("controlled_requirement")==requirement
+                   and exact_tickets[0].get("probe")==probe
                    and exact_tickets[0]["events"] == [r["event"] for r in applied]
                    and p["provenance"] == "live_decision" and p["command"] == event["command_ref"]
                    and p["before_ref"] == before and p["action"] == event["action"]

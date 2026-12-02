@@ -653,3 +653,60 @@ end
     @test T.unpack_cognition(T.parse_json(T.JSON.json(wire)))==restored
     @test T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(root))))==root
 end
+
+@testset "A measured two-step window starts a probe at a distinct confirmed prefix" begin
+    T=V15Progress
+    agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+    origin=zeros(UInt8,8,8)
+    changed=copy(origin)
+    changed[3,4]=0x05
+    function entry(event,before,frame,action)
+        observation=T.PublicObservation("history-probe","run",[frame],"NOT_FINISHED",0,1,
+            Dict("id"=>action),[1,2,3],false)
+        response_blob=T.content_hash(codeunits(T.JSON.json(observation)))
+        return (;event=Dict("event_id"=>event,"before_ref"=>before,"response_blob"=>response_blob),observation)
+    end
+    base=entry("start",nothing,origin,0)
+    middle=entry("first","start",changed,1)
+    live=entry("second","first",origin,2)
+    for (before,after) in ((base,middle),(middle,live))
+        T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
+        T.observe_response!(memory,agenda)
+    end
+    context=T.relation_context(live.observation)
+    @test memory.history.needed && T.history_probe_windows(agenda,0,context)["first"].second=="second"
+    corpus=T.response_history_task(agenda,0;allow_single=true)
+    episode=only(corpus.episodes)
+    root=T.response_digest(["controlled-history-prefix",episode.origin])
+    scopes=T.history_corpus_scopes(agenda,corpus)
+    steps=[[s.input,s.output] for s in episode.steps]
+    source=Dict("selection"=>"measured_shifted_test","prefix"=>root,"events"=>["first","second"])
+    spec=Dict("origin"=>episode.origin,"prefix_root"=>root,"tests"=>[Dict("steps"=>steps,"source"=>source)],
+        "output_scopes"=>scopes,"output_scope_digest"=>T.response_digest(scopes),"training_events"=>["first","second"],
+        "validation_events"=>String[],"construction_episode_count"=>1,"status"=>"incomplete","matrix"=>[])
+    memory.spectral,memory.spectral_ref=spec,"single-observed-episode"
+    work=T.history_experiment(memory,agenda,context,0;before_ref="second")
+    candidate=only(work.next_tests)
+    @test candidate.probe.events==["first","second"] && candidate.probe.source_before=="start"
+    @test candidate.prefix!=root && candidate.probe.target_prefix==candidate.prefix
+    @test isempty(T.history_test_candidates(memory,T.recorded_history_prefix(agenda,context),scopes;agenda,context="other"))
+
+    baseline=(action=Dict("id"=>3),reason="coverage")
+    offers=T.history_test_proposals(work,(ranked=[baseline],),live.observation.available_actions)
+    arb=T.task_arbitration(baseline,nothing,nothing,offers,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false)
+    selected=T.history_dispatch_ticket(arb)
+    @test arb.choice.action==Dict("id"=>1) && !arb.choice.control && selected.ticket==candidate.ticket
+    @test Set(only(offers).reads)==Set(["start","first","second"])
+    forecast=T.freeze_history_prediction(memory,agenda,context,arb.choice.action,"second","c000000005";selected_ticket=selected)
+    @test isnothing(forecast.point) && isnothing(forecast.distribution)
+    p=T.parse_json(T.JSON.json(forecast))
+    original=T.parse_json(T.JSON.json((format="response-history/v3",scopes,spectral=spec)))
+    t=only(p["future_tests"])
+    inspected=Set(["first","second"])
+    T.checked_future_test(t,original,inspected)
+    protocol=T.open_history_protocol(t,p,p["digest"],original)
+    @test protocol["probe"]==t["probe"] && isempty(protocol["receipts"])
+    t["probe"]["source_prefix"]="different-prior"
+    @test_throws ErrorException T.checked_future_test(t,original,inspected)
+end

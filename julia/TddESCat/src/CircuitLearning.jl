@@ -74,7 +74,24 @@ function history_step(agenda,index;scope=history_scope(agenda,agenda.samples[ind
     return (input=history_action(row.effects.action),output,event=relation_ref(row))
 end
 
-function response_history_task(agenda,level;counterexamples=(),protocols=Dict())
+function history_probe_windows(agenda,level,context)
+    known=Dict{String,NamedTuple}()
+    hasproperty(agenda,:visits) || return known
+    rows=agenda.samples
+    for ((scene,_),indices) in agenda.visits
+        scene==context || continue
+        for i in indices
+            i<length(rows) || continue
+            a,b=rows[i],rows[i+1]
+            b.preceding==i && a.level==b.level==level &&
+                a.state==b.state=="NOT_FINISHED" && !a.advanced && !b.advanced || continue
+            known[relation_ref(a)]=(before=a.effects.before_id,second=relation_ref(b))
+        end
+    end
+    return known
+end
+
+function response_history_task(agenda,level;counterexamples=(),protocols=Dict(),allow_single=false)
     starts = Dict{Tuple{Int,Int},Vector{NamedTuple}}()
     origins = Dict{Tuple{Int,Int},String}()
     for (index,row) in enumerate(agenda.samples)
@@ -94,7 +111,7 @@ function response_history_task(agenda,level;counterexamples=(),protocols=Dict())
     prospective_tests = sort!([x.record for x in values(protocols) if x.record["level"]==level &&
         x.record["origin"]==scope && first(x.record["receipts"])["event"] in refs];by=x->x["ticket"])
     witnessed=sort!([e for e in counterexamples if e in refs])
-    length(episodes)>=2 || !isempty(prospective_tests) || !isempty(witnessed) || return nothing
+    allow_single || length(episodes)>=2 || !isempty(prospective_tests) || !isempty(witnessed) || return nothing
     corpus=(;episodes,counterexamples=witnessed)
     return isempty(prospective_tests) ? corpus : (;corpus...,prospective_tests)
 end
@@ -244,7 +261,8 @@ function observe_response!(memory,agenda;refinement=nothing,declarations=(),chec
         end
     end
     memory.history.needed |= memory.history_feature || !isnothing(refinement) ||
-        any(r->r.level==row.level && r.attempt!=row.attempt && r.context==row.context,agenda.samples)
+        any(r->r.level==row.level && r.attempt!=row.attempt && r.context==row.context,agenda.samples) ||
+        !row.advanced && !isempty(history_probe_windows(agenda,row.level,row.next_context))
 
     if !isnothing(refinement)
         evidence=response_field(refinement,:evidence,())
@@ -2401,15 +2419,21 @@ end
 
 function history_test_source(spec)
     isnothing(spec) && return nothing
-    cases=NamedTuple[]
+    cases,probes=NamedTuple[],NamedTuple[]
     for (i,test) in enumerate(get(spec,"tests",()))
         source=test["source"]
-        haskey(source,"prefix") && haskey(source,"counterexample") || continue
-        push!(cases,(;column=i-1,source=source["counterexample"],prefix=source["prefix"],steps=test["steps"]))
+        haskey(source,"prefix") || continue
+        if haskey(source,"counterexample")
+            push!(cases,(;column=i-1,source=source["counterexample"],prefix=source["prefix"],steps=test["steps"]))
+        elseif source["selection"]=="measured_shifted_test" && spec["construction_episode_count"]==1 &&
+                isempty(spec["validation_events"])
+            events=source["events"]
+            push!(probes,(;column=i-1,source=first(events),events,prefix=source["prefix"],steps=test["steps"]))
+        end
     end
     required=get(spec,"controlled_requirements",())
-    isempty(cases) && isempty(required) && return nothing
-    return (;origin=get(spec,"origin",nothing),root=get(spec,"prefix_root",nothing),cases,required,
+    isempty(cases) && isempty(required) && isempty(probes) && return nothing
+    return (;origin=get(spec,"origin",nothing),root=get(spec,"prefix_root",nothing),cases,required,probes,
         occupied=Set([get(spec,"training_events",String[]);get(spec,"validation_events",String[])]),
         output=Dict(key=>get(spec,key,nothing) for key in ("output_scopes","output_scope_digest")))
 end
@@ -2546,7 +2570,7 @@ function controlled_history_requirements(spectral,protocols)
     return cases
 end
 
-function history_test_candidates(memory,prefix,scopes)
+function history_test_candidates(memory,prefix,scopes;agenda=nothing,context=nothing)
     fit=memory.history
     sources=fit.test_sources
     if !isnothing(memory.spectral_ref) && !haskey(sources,memory.spectral_ref)
@@ -2554,6 +2578,9 @@ function history_test_candidates(memory,prefix,scopes)
         isnothing(source) || (sources=merge(sources,Dict(memory.spectral_ref=>source)))
     end
     tests=NamedTuple[]
+    windows=isnothing(agenda) ? Dict() : history_probe_windows(agenda,memory.level,context)
+    live=foldl((h,s)->response_digest([h,s.input,s.output]),prefix.steps;
+        init=response_digest(["controlled-history-prefix",prefix.origin]))
     seen=Set{Tuple{String,String,String,String}}()
     completed=Set((r.record["model_ref"],r.record["column"]) for r in values(fit.protocols)
         if r.record["status"]=="completed" && haskey(r.record,"controlled_requirement"))
@@ -2568,9 +2595,20 @@ function history_test_candidates(memory,prefix,scopes)
                     test.controlled_requirement))
             end
         end
-        fitting.origin==prefix.origin && all(s->s.event ∉ fitting.occupied,prefix.steps) || continue
+        fitting.origin==prefix.origin || continue
         recorded=compatible_history_scopes(fitting.output,scopes)
         isnothing(recorded) && continue
+        if ref==memory.spectral_ref && !isempty(windows) &&
+                recorded_history_prefix(agenda,context;scopes=recorded).steps==prefix.steps
+            for test in get(fitting,:probes,())
+                window=get(windows,test.source,nothing)
+                !isnothing(window) && window.second==last(test.events) && live!=test.prefix || continue
+                probe=(;source_prefix=test.prefix,source_before=window.before,target_prefix=live,
+                    context,events=test.events)
+                push!(tests,(;model_ref=ref,test.column,prefix=live,scopes=recorded,test.steps,test.source,probe))
+            end
+        end
+        all(s->s.event ∉ fitting.occupied,prefix.steps) || continue
         for test in fitting.cases
             identity=(test.prefix,test.source,response_digest(test.steps),response_digest(recorded))
             identity in seen && continue
@@ -2592,8 +2630,9 @@ function frozen_future_tests(memory,prefix,symbol,before_ref,scopes;tests=histor
         steps,source=test.steps,test.source
         ticket=(;id,test.model_ref,test.column,start=before_ref,prefix=live,next_before=before_ref,
             test.scopes,steps,events=String[],matches=true,source)
-        push!(tickets,hasproperty(test,:controlled_requirement) ?
-            merge(ticket,(;test.controlled_requirement)) : ticket)
+        hasproperty(test,:controlled_requirement) && (ticket=merge(ticket,(;test.controlled_requirement)))
+        hasproperty(test,:probe) && (ticket=merge(ticket,(;test.probe)))
+        push!(tickets,ticket)
     end
     return sort!(tickets;by=t->response_field(t,:id))
 end
@@ -2608,6 +2647,7 @@ function history_preparation_offers(agenda,live,context,level,before_ref,tests)
     prefix_ids=[s.event for s in live.steps]
     offers=NamedTuple[]
     for test in tests
+        hasproperty(test,:probe) && continue
         test.prefix==root && continue
         index=get(positions,test.source,0)
         index==0 && continue
@@ -2653,7 +2693,17 @@ function checked_future_test(ticket,record,constructed)
     record["format"]=="response-history/v3" || error("Future test requires a frozen history model")
     spec=record["spectral"]
     required=get(ticket,"controlled_requirement",nothing)
-    steps,source,prefix,encoding = if isnothing(required)
+    probe=get(ticket,"probe",nothing)
+    steps,source,prefix,encoding = if !isnothing(probe)
+        test=spec["tests"][ticket["column"]+1]
+        measured=test["source"]
+        isnothing(required) && measured["selection"]=="measured_shifted_test" &&
+            measured["events"]==probe["events"] && measured["prefix"]==probe["source_prefix"] &&
+            probe["target_prefix"]==ticket["prefix"] && probe["source_prefix"]!=ticket["prefix"] &&
+            ticket["start"]!=probe["source_before"] &&
+            all(in(constructed),probe["events"]) || error("History probe lost its measured source window")
+        test["steps"],first(measured["events"]),ticket["prefix"],spec["output_scope_digest"]
+    elseif isnothing(required)
         test=spec["tests"][ticket["column"]+1]
         test["steps"],test["source"]["counterexample"],test["source"]["prefix"],get(spec,"output_scope_digest",nothing)
     else
@@ -2720,7 +2770,8 @@ function freeze_history_prediction(memory,agenda,context,action,before_ref,comma
     elseif !isnothing(spectral) && spectral.kind=="observed_predictive_state"
         get(spectral.edges,symbol,nothing)
     end
-    tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes)
+    candidates=history_test_candidates(memory,prefix,scopes;agenda,context)
+    tests=frozen_future_tests(memory,prefix,symbol,before_ref,scopes;tests=candidates)
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown history forecast provenance")
     if !isnothing(selected_ticket)
         index=findfirst(t->response_field(t,:id)==selected_ticket.ticket &&
@@ -2794,6 +2845,11 @@ function open_history_protocol(ticket,p,prediction,source)
         "question"=>selected["question"],"projection"=>"all_declared_action_prefixes",
         "prediction"=>prediction,"receipts"=>[],"status"=>"continuation","reason"=>nothing)
     isnothing(required) || (protocol["controlled_requirement"]=required)
+    if haskey(ticket,"probe")
+        probe=ticket["probe"]
+        probe["context"]==selected["context"] || error("History probe changed its confirmed binding")
+        protocol["probe"]=probe
+    end
     return protocol
 end
 
@@ -2928,6 +2984,13 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
         saved=get(memory.history.protocols,t["id"],nothing)
         starts=isnothing(saved) && !isnothing(selected) && selected["ticket"]==t["id"] && isempty(t["events"])
         if starts || !isnothing(saved)
+            if starts && haskey(t,"probe")
+                probe=t["probe"]
+                window=get(history_probe_windows(agenda,row.level,row.context),t["source"],nothing)
+                !isnothing(window) && window.before==probe["source_before"] &&
+                    window.second==last(probe["events"]) ||
+                    error("History probe lost its equal public predecessor")
+            end
             original=starts ? open_history_protocol(t,p,checksum,record) : saved.record
             protocol=advance_history_protocol(original,event,output,history_protocol_boundary(row),selected,checksum)
             push!(prospective,stage_history_protocol!(protocol_updates,store,protocol,saved))
@@ -2970,14 +3033,16 @@ function settle_history_prediction!(memory,store,prediction,agenda;event)
     return feedback
 end
 
-function request_history_model!(memory,worker,agenda,snapshot,batch;priority=false)
+function request_history_model!(memory,worker,agenda,snapshot,batch;priority=false,restore_measurement=false)
     fit = memory.history
     fit.needed && isnothing(fit.job) || return
     n = length(agenda.samples)
-    n > fit.submitted && (priority || n-fit.submitted >= batch) || return
-    fit.submitted = n
+    n > fit.submitted || return
     level = memory.level
-    corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples,protocols=fit.protocols)
+    ready=restore_measurement || !isempty(history_probe_windows(agenda,level,last(agenda.samples).next_context))
+    (priority || n-fit.submitted>=batch || ready && isnothing(memory.spectral_ref)) || return
+    fit.submitted = n
+    corpus = response_history_task(agenda,level;counterexamples=fit.counterexamples,protocols=fit.protocols,allow_single=ready)
     isnothing(corpus) && return
     scopes = history_corpus_scopes(agenda,corpus)
     fit.pending = (;snapshot,batch,submitted=n,corpus_digest=response_digest(corpus),
@@ -3011,7 +3076,7 @@ function collect_history_model!(memory,store,agenda)
     learned = compute_has_value(reply) && reply.value["status"] == "learned"
     model = learned ? reply.value : nothing
     corpus = result.level == memory.level ? response_history_task(agenda,result.level;
-        counterexamples=fit.counterexamples,protocols=fit.protocols) : nothing
+        counterexamples=fit.counterexamples,protocols=fit.protocols,allow_single=length(result.corpus.episodes)==1) : nothing
     frozen_corpus = isnothing(corpus) ? nothing : Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
     same_sources = !isnothing(frozen_corpus) && all(get(frozen_corpus,s.event,nothing)==(ep.origin,s.input,s.output)
         for ep in result.corpus.episodes for s in ep.steps) && history_protocol_sources_match(result.corpus,corpus)
@@ -3056,7 +3121,7 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
     spectral=spectral_history_state(memory.spectral,prefix;scopes)
     controlled=controlled_history_state(memory.spectral,memory.spectral_ref,prefix,scopes,fit.controlled_refutations)
     reads=sort!(unique!([event for result in values(controlled) for event in result.evidence.reads]))
-    tests=isnothing(before_ref) ? NamedTuple[] : history_test_candidates(memory,prefix,scopes)
+    tests=isnothing(before_ref) ? NamedTuple[] : history_test_candidates(memory,prefix,scopes;agenda,context)
     tickets=isnothing(before_ref) ? () : frozen_future_tests(memory,prefix,nothing,before_ref,scopes;tests)
     preparations=isnothing(before_ref) ? NamedTuple[] : history_preparation_offers(agenda,prefix,context,level,before_ref,tests)
     next_tests=NamedTuple[]
@@ -3068,9 +3133,11 @@ function history_experiment(memory,agenda,context,level;before_ref=nothing)
         continuation=!isnothing(continuing_history_protocol(fit,ticket,before_ref))
         isempty(events) || continuation || continue
         requirement=response_field(ticket,:controlled_requirement)
-        push!(next_tests,(ticket=id,scope=response_field(ticket,:model_ref),before_ref,
+        probe=response_field(ticket,:probe)
+        candidate=(ticket=id,scope=response_field(ticket,:model_ref),before_ref,
             action=steps[length(events)+1][1],source=response_field(ticket,:source),column=response_field(ticket,:column),
-            prefix=response_field(ticket,:prefix),events,window=length(steps),continuation,requirement))
+            prefix=response_field(ticket,:prefix),events,window=length(steps),continuation,requirement)
+        push!(next_tests,isnothing(probe) ? candidate : merge(candidate,(;probe)))
     end
     if !isnothing(fit.model) && fit.model["origin"]==prefix.origin
         binding=history_walk(fit.model,prefix.steps)
@@ -3119,6 +3186,11 @@ function history_test_proposals(model,decision,available_actions)
         requirement=get(t,:requirement,nothing)
         isnothing(requirement) || (history=merge(history,(controlled_requirement=requirement,)))
         reads=unique!([t.source,t.before_ref,t.events...])
+        probe=get(t,:probe,nothing)
+        if !isnothing(probe)
+            history=merge(history,(;probe))
+            union!(reads,[response_field(probe,:source_before);response_field(probe,:events)])
+        end
         push!(offers,(;action,intent=:test_history_response,tests=NamedTuple[],reads,
             obligation=(;history,prefix=t.before_ref,baseline=first(decision.ranked).action)))
     end
@@ -3332,7 +3404,8 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     spectral_ref=response_field(refs,:spectral)
     learned_tests=response_field(refs,:history_test_models,())
     corpus = if !isnothing(history_ref) || !isnothing(spectral_ref) || !isempty(learned_tests)
-        response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
+        response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,
+            protocols=memory.history.protocols,allow_single=true)
     end
     history_rows=isnothing(corpus) ? nothing :
         Dict(s.event=>(ep.origin,s.input,s.output) for ep in corpus.episodes for s in ep.steps)
@@ -3413,7 +3486,8 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     if !isnothing(history_pending)
         memory.history.pending = history_pending
         if !isnothing(worker) && !isempty(agenda.samples)
-            corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,protocols=memory.history.protocols)
+            corpus = response_history_task(agenda,memory.level;counterexamples=memory.history.counterexamples,
+                protocols=memory.history.protocols,allow_single=true)
             scope_digest=response_field(history_pending,:scope_digest)
             exact = !isnothing(corpus) && response_digest(corpus)==response_field(history_pending,:corpus_digest) &&
                 (isnothing(scope_digest) || scope_digest==response_digest(history_corpus_scopes(agenda,corpus))) &&
@@ -3421,7 +3495,8 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
             cut = exact ? response_field(history_pending,:snapshot) : relation_ref(last(agenda.samples))
             memory.history.needed = true
             memory.history.submitted = 0
-            request_history_model!(memory,worker,agenda,cut,response_field(history_pending,:batch);priority=true)
+            request_history_model!(memory,worker,agenda,cut,response_field(history_pending,:batch);
+                priority=true,restore_measurement=exact)
             if !isnothing(memory.history.job)
                 wait(memory.history.job)
                 collect_history_model!(memory,store,agenda)
