@@ -4,15 +4,21 @@ const T = TddESCat
 function screen(frame,action;level=0,state="NOT_FINISHED")
     T.PublicObservation("public","session",[frame],state,level,4,action,[3,6],nothing)
 end
-entry(id,parent,obs) = (event=Dict("event_id"=>id,"before_ref"=>parent),observation=obs)
+function entry(id,parent,obs)
+    response=T.content_hash(codeunits(T.JSON.json(obs)))
+    return (event=Dict("event_id"=>id,"before_ref"=>parent,"response_blob"=>response),observation=obs)
+end
 components(obs) = T.public_components(last(obs.frames))
-displacement(agenda,rows) = only(row for row in rows if agenda.transitions.candidates[row.key].rule isa T.EdgeDisplacement)
+trial_for(proposal,key) = isnothing(proposal) ? nothing : findfirst(t->t.key==key,proposal.transitions)
 click(x,y) = Dict("id"=>6,"x"=>x,"y"=>y)
 
 function record!(agenda,before,after,proposal=nothing)
     effects = T.observed_effects(before,after)
-    T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],proposal;
-        groups=components(before.observation),after_groups=components(after.observation))
+    groups=components(before.observation)
+    frozen=isnothing(proposal) ? nothing :
+        T.bind_transition_trials(agenda,proposal,before.observation,effects.action,groups;before_ref=before.event["event_id"])
+    return T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],frozen;
+        groups,after_groups=components(after.observation))
 end
 
 function bars(width;offset=0,noise=false)
@@ -36,31 +42,38 @@ end
     decision = (;ranked,groups=components(obs))
     proposal = T.relation_experiment(agenda,obs,decision,nothing,T.relation_context(obs))
     @test proposal.intent==:test_endpoint_transform
-    arb = T.task_arbitration(only(ranked),nothing,nothing,proposal,nothing;
-        program=false,continuing_contact=false,conditional=false,object_probes=true)
-    @test arb.choice.action==action && arb.choice.source==:relation
-    task = T.relation_task_record(proposal)
-    prediction = T.relation_prediction((;before_ref="b"),proposal,nothing,task)
+    arbitrate(service)=T.task_arbitration(only(ranked),nothing,nothing,nothing,nothing;endpoint=proposal,
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service)
+    service=T.ServiceRound()
+    question=only(p for p in arbitrate(service).candidates if p.source==:endpoint)
+    @test question.action==action && question.ready && question.separation>0
+    push!(service.remaining,question.question)
+    arb=arbitrate(service)
+    @test arb.choice.question==question.question && arb.choice.action==action
+    frozen=T.bind_transition_trials(agenda,proposal,obs,action,components(obs);before_ref="b")
+    task = T.relation_task_record(frozen)
+    prediction = T.relation_prediction((;before_ref="b"),frozen,nothing,task)
     @test length(proposal.transitions) == 3
     @test proposal.separation > 0
-    expected = prediction.payload["predicted_values"]["endpoint-" * displacement(agenda,proposal.transitions).key]
+    key=only(t.key for t in proposal.transitions if t.expected.box==(5,4,11,6))
+    expected = prediction.payload["predicted_values"]["endpoint-" * key]
     @test expected.box==(5,4,11,6)
     @test Set(prediction.payload["event_reads"])==Set(["a","b"])
     second = entry("c","b",screen(bars(7),action))
     feedback = record!(agenda,first,second,proposal).feedback
     @test feedback.result == :distinguished
-    @test displacement(agenda,feedback.transition_checks).status == :established
+    @test only(t for t in feedback.transition_checks if t.key==key).status == :established
 
     shifted = screen(bars(4;offset=4),action)
     shifted_action = click(7,19)
     transfer = T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted))
-    @test displacement(agenda,transfer.transitions).expected.box==(9,4,14,6)
+    @test only(t for t in transfer.transitions if t.key==key).expected.box==(9,4,14,6)
     @test isnothing(T.bind_transition_trials(agenda,nothing,shifted,click(25,15),components(shifted)))
     # A no-op in the novel binding contradicts the proposed growth.
     wrong = entry("e","d",screen(bars(4;offset=4),shifted_action))
     negative = record!(agenda,entry("d",nothing,shifted),wrong,transfer)
-    @test negative.feedback.result==:refuted
-    @test isnothing(T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted)))
+    @test only(t for t in negative.feedback.transition_checks if t.key==key).status==:refuted
+    @test isnothing(trial_for(T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted)),key))
     @test isnothing(T.bind_transition_trials(agenda,nothing,screen(bars(8),action),action,
         components(screen(bars(8),action))))
     @test !isnothing(T.bind_transition_trials(agenda,nothing,base.observation,action,components(base.observation)))
@@ -70,9 +83,10 @@ end
     good = entry("g","f",screen(bars(6;offset=4,noise=true),shifted_action))
     record!(agenda,entry("f",nothing,other),good)
     restricted = T.bind_transition_trials(agenda,nothing,other,shifted_action,components(other))
-    @test displacement(agenda,restricted.transitions).scope == :observed_context
-    @test Set(["e","g"]) ⊆ Set(displacement(agenda,restricted.transitions).reads)
-    @test isnothing(T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted)))
+    recovered=only(t for t in restricted.transitions if t.key==key)
+    @test recovered.scope == :observed_context
+    @test Set(["e","g"]) ⊆ Set(recovered.reads)
+    @test isnothing(trial_for(T.bind_transition_trials(agenda,nothing,shifted,shifted_action,components(shifted)),key))
 
     joined = bars(3)
     joined[5:7,10:11] .= 3
@@ -96,7 +110,8 @@ end
     function trial(colors,ref;terminal=false,wrong=false)
         current = screen(slots(colors),action)
         proposal = T.bind_transition_trials(agenda,nothing,current,action,components(current))
-        next = screen(slots(wrong ? colors : reorder(colors)),action;state=terminal ? "WIN" : "NOT_FINISHED")
+        next = screen(slots(wrong ? colors : reorder(colors)),action;
+            level=terminal ? 1 : 0,state=terminal ? "WIN" : "NOT_FINISHED")
         result = record!(agenda,entry(ref*"a",nothing,current),entry(ref*"b",ref*"a",next),proposal)
         return (;proposal,result)
     end
@@ -104,7 +119,9 @@ end
     partial = trial([4,6,8,7],"second")
     claim = only(partial.proposal.transitions).expected
     @test claim.total==4 && claim.colors==[8,7]
-    @test only(partial.result.feedback.transition_checks).status==:established
+    phase=only(partial.result.feedback.transition_checks)
+    @test phase.status==:unresolved
+    @test count(q->q.observable && q.agreement==:established,phase.queries)==2
     heldout = trial([9,1,3,6],"third")
     @test only(heldout.proposal.transitions).expected.colors==[3,6,9,1]
     @test heldout.result.feedback.result==:established
@@ -138,22 +155,28 @@ end
     base = entry("base",nothing,animated([3]))
     first = entry("first","base",animated([5,5,3]))
     result = record!(agenda,base,first)
-    learned = displacement(agenda,result.transition_observations)
-    @test learned.phase == 1 && learned.reads == ["base","first"]
+    learned = sort!([row for row in result.transition_observations if row.phase==2 &&
+        row.rule isa T.EdgeExpression];by=r->r.key)
+    @test !isempty(learned) && all(row->row.reads==["base","first"],learned)
+    key=Base.first(learned).key
+    tested(rows)=only(row for row in rows if row.key==key)
     obs = first.observation
     proposal = T.transition_experiment(agenda,obs,(;groups=components(obs),ranked=[]),T.relation_context(obs))
-    @test proposal.action == action && displacement(agenda,proposal.transitions).expected.frame_index == 0
-    ok = entry("ok","first",animated([5,3]))
-    measured = displacement(agenda,record!(agenda,first,ok,proposal).feedback.transition_checks)
-    @test measured.status == :established && measured.actual.restored
+    @test proposal.action == action && tested(proposal.transitions).expected.frame_index == 1
+    ok = entry("ok","first",animated([5,5,3]))
+    measured = tested(record!(agenda,first,ok,proposal).feedback.transition_checks)
+    @test measured.status == :established && only(q.agreement for q in measured.queries if q.window==:recovery)==:established
     short = entry("short","ok",animated([3]))
-    unanswered = displacement(agenda,record!(agenda,ok,short,proposal).feedback.transition_checks)
+    unanswered = tested(record!(agenda,ok,short,proposal).feedback.transition_checks)
     @test unanswered.status == :unresolved
-    wrong = entry("wrong","short",animated([5,5]))
-    contradicted = displacement(agenda,record!(agenda,short,wrong,proposal).feedback.transition_checks)
-    @test contradicted.status == :refuted && !contradicted.actual.restored
+    @test only(q.observation_reason for q in unanswered.queries if q.window==:indexed)==:missing_phase
+    unrestored = animated([6,6,3])
+    last(unrestored.frames)[5:7,6:8].=8
+    wrong = entry("wrong","short",unrestored)
+    contradicted = tested(record!(agenda,short,wrong,proposal).feedback.transition_checks)
+    @test contradicted.status == :refuted && only(q.agreement for q in contradicted.queries if q.window==:recovery)==:refuted
     later = T.bind_transition_trials(agenda,nothing,obs,action,components(obs))
-    @test isnothing(later) || all(t->t.key != learned.key,later.transitions)
+    @test isnothing(later) || all(t->t.key != key,later.transitions)
     @test isempty(record!(T.RelationAgenda(),base,entry("advance","base",animated([5,3];level=1))).transition_observations)
 end
 
@@ -167,20 +190,32 @@ end
         result = record!(agenda,entry(id*"a",nothing,obs),entry(id*"b",id*"a",next),proposal)
         return (;proposal,result)
     end
-    run!(3,5,true,"first")
-    @test run!(5,7,true,"second").result.feedback.result == :distinguished
-    @test run!(3,3,false,"negative").result.feedback.result == :refuted
-    positive = screen(bars(9;noise=true),action)
-    negative = screen(bars(9),action)
-    decision(o) = (;groups=components(o),ranked=[(;action)])
-    proposal = T.transition_experiment(agenda,positive,decision(positive),T.relation_context(positive))
-    test = displacement(agenda,proposal.transitions)
-    @test test.scope == :inferred_context && test.expected.box == (5,4,15,6)
-    @test Set(["firsta","firstb","seconda","secondb","negativea","negativeb"]) ⊆ Set(test.reads)
-    @test isnothing(T.transition_experiment(agenda,negative,decision(negative),T.relation_context(negative)))
-    @test run!(9,9,true,"counter").result.feedback.result == :refuted
-    other = screen(bars(10;noise=true),action)
-    @test isnothing(T.bind_transition_trials(agenda,nothing,other,action,components(other)))
+    initial=run!(3,5,true,"first")
+    key=only(row.key for row in initial.result.transition_observations if row.rule isa T.EdgeExpression &&
+        row.rule.expression isa T.ScalarProgram && T.scalar_value(row.rule.expression,0)==2 &&
+        T.scalar_value(row.rule.expression,1)==3)
+    matching(rows)=only(row for row in rows if row.key==key)
+    @test matching(run!(5,7,true,"second").result.feedback.transition_checks).status==:established
+    actual=matching(run!(3,3,false,"negative").result.feedback.transition_checks)
+    @test actual.status==:refuted && hasproperty(actual,:revision)
+    fit=T.fit_revised_endpoint!(agenda.transitions,key,"negativeb",()->nothing)
+    @test fit.status=="finite_scope_evaluated"
+
+    positive=screen(bars(9;noise=true),action)
+    negative=screen(bars(9),action)
+    positive_proposal=T.bind_transition_trials(agenda,nothing,positive,action,components(positive))
+    scoped=matching(positive_proposal.transitions)
+    @test scoped.scope==:inferred_context && scoped.expected.box==(5,4,15,6)
+    @test Set(["firsta","firstb","seconda","secondb","negativea","negativeb"]) ⊆ Set(scoped.reads)
+    measured=matching(run!(9,9,false,"same-binding-negative").result.feedback.transition_checks)
+    @test measured.status==:refuted && hasproperty(measured,:revision)
+    @test T.fit_revised_endpoint!(agenda.transitions,key,"same-binding-negativeb",()->nothing).status=="finite_scope_evaluated"
+    negative_proposal=T.bind_transition_trials(agenda,nothing,negative,action,components(negative))
+    @test isnothing(negative_proposal) || all(t->t.key!=key || !t.supported_here,negative_proposal.transitions)
+    new=matching(run!(9,9,true,"counter").result.feedback.transition_checks)
+    @test new.status==:refuted && hasproperty(new,:revision)
+    after=T.bind_transition_trials(agenda,nothing,positive,action,components(positive))
+    @test isnothing(after) || all(t->t.key!=key || !t.supported_here,after.transitions)
 end
 
 @testset "The first response frame uses the confirmed predecessor within its scene" begin
