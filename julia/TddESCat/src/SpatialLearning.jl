@@ -70,7 +70,9 @@ end
 spatial_binding(frame,model::SpatialLearning) = spatial_binding(frame,model.role,model.orientations)
 
 function spatial_probe_contract(model,proposal,observation,before_ref)
-    scope=get(something(proposal,(;)),:probe_scope,nothing)
+    isnothing(proposal) && return nothing
+    survey_scope=get(proposal,:survey_scope,nothing)
+    scope=isnothing(survey_scope) ? get(proposal,:probe_scope,nothing) : survey_scope
     isnothing(scope) && return nothing
     binding=spatial_binding(last(observation.frames),model)
     binding isa NamedTuple && binding.point==proposal.role && all(in(proposal.reads),model.role_reads) ||
@@ -80,6 +82,12 @@ function spatial_probe_contract(model,proposal,observation,before_ref)
     isnothing(proposal.destination) && return query
     orientation=get(get(proposal,:pose,(;)),:after,nothing)
     forecast=(;proposal.destination,proposal.frontier,orientation,role_reads=copy(model.role_reads))
+    if !isnothing(survey_scope)
+        survey=proposal.survey
+        proposal.reason=="inspect_unseen_neighborhood" && survey.step==forecast.destination &&
+            survey.viewpoint==forecast.frontier || error("Survey forecast lost its step or viewpoint")
+        return merge(query,(;forecast,survey=(viewpoint=survey.viewpoint,step=survey.step,window=:final,scene=survey.scene)))
+    end
     return merge(query,(;forecast))
 end
 
@@ -111,6 +119,18 @@ function spatial_probe_answer(query,before,after)
             (isnothing(forecast.orientation) || final.orientation==forecast.orientation) ? :supported : :refuted
         observed=merge(observed,(;forecast_agreement=agreement))
         agreement==:supported ? :spatial_destination_supported : :spatial_destination_refuted
+    end
+    if hasproperty(query,:survey)
+        target=query.survey
+        target.window==:final && target.viewpoint==forecast.frontier && target.step==forecast.destination ||
+            error("Survey measurement differs from its frozen target")
+        arrived=!isnothing(final) && final.point==target.viewpoint
+        frame=last(after.frames)
+        view=arrived ? (;point=final.point,phase=length(phases)-1,shape=size(frame),digest=frame_key(frame)) : nothing
+        observed=merge(observed,(viewpoint_frame=view,))
+        return (;status=complete && arrived ? :resolved : :pending,
+            reason=!complete ? :spatial_window_unresolved : arrived ? :survey_viewpoint_observed : :survey_viewpoint_pending,
+            observed)
     end
     status=complete ? :resolved : :pending
     complete || (reason=:spatial_window_unresolved)

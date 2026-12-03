@@ -176,6 +176,70 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"raw ordered frames"):
             checked_question_outcomes(*args,**kwargs)
 
+    def test_survey_keeps_the_viewpoint_open_until_its_final_frame_is_read(self):
+        role=[[0,0,2],[1,0,3]]
+        source=dict(self.prior,frame=[[[2,3,0,0,0,0,0]]],available_actions=[1,5])
+        prior=dict(self.prior,frame=[[[0,2,3,0,0,0,0]]])
+        start=dict(sequence=1,action={"id":0},before_ref=None)
+        previous=dict(sequence=2,action={"id":1},before_ref="start")
+        event=dict(self.event,sequence=3)
+        receipts={"start":(start,source),"previous":(previous,prior)}
+        context=semantic_digest([0,*frame_identity(prior["frame"][-1]),[5],[1,-1,-1]])
+        scope=semantic_digest([context,role,[]])
+        reason="inspect_unseen_neighborhood"
+        reads=["start","previous"]
+        target=[4,0]
+        step=[3,0]
+        subject=[reason,target]
+        domain=semantic_digest(["start","game","session",0,[1,7],role])
+        question=semantic_digest(["spatial",[*subject,domain]])
+        survey=dict(viewpoint=target,step=step,window="final",scene="start")
+        query=dict(before_ref="previous",scope=scope,action=self.action,reads=reads,role=role,orientations=[],
+                   binding=dict(point=[1,0],orientation=1),survey=survey,
+                   forecast=dict(destination=step,frontier=target,role_reads=reads,orientation=None))
+        contract=dict(question=question,before_ref="previous",action=self.action,queries=[],source="spatial",
+                      reason=reason,subject=subject,spatial_probe=query)
+        model=dict(reason=reason,id=5,role=[1,0],frontier=target,destination=step,reads=reads,survey_scope=scope,
+                   survey_domain=domain,survey=dict(viewpoint=target,step=step,scene="start"))
+        prediction=dict(predicted_values={"question-"+question:contract},event_reads=reads)
+        decision=dict(question_contracts=[contract],spatial_experiment=model)
+
+        def check(point):
+            frame=[[0]*7]
+            frame[0][point[0]:point[0]+2]=[2,3]
+            arrived=point==target
+            binding=dict(point=point,orientation=1)
+            shape,digest=frame_identity(frame)
+            view=dict(point=point,phase=0,shape=shape,digest=digest) if arrived else None
+            observed=dict(boundary="continuous",phases=[dict(phase=0,status="observed",binding=binding)],
+                          first_landing=point,final=binding,forecast_agreement="supported" if point==step else "refuted",
+                          viewpoint_frame=view)
+            expected=("resolved","survey_viewpoint_observed") if arrived else ("pending","survey_viewpoint_pending")
+            row=dict(contract,event=event["event_id"],attempted=True,status=expected[0],reason=expected[1],observed=observed)
+            def verify():
+                return checked_question_outcomes(decision,dict(question_settlement=dict(questions=[row])),
+                    event,prior,dict(self.response,frame=[frame]),(),(),receipt=receipts.__getitem__,prediction=prediction)
+            self.assertEqual(verify(),{question:expected})
+            return observed,verify
+
+        decision.update(adopted_proofs=[],task_arbitration=dict(candidates=[dict(question=question,
+                        action=self.action,survey_scope=scope)]))
+        checked_query_contracts(decision,{},prediction,event,prior,self.response,{})
+        without_query={k:v for k,v in contract.items() if k!="spatial_probe"}
+        with self.assertRaisesRegex(ValueError,"frozen viewpoint measurement"):
+            checked_query_contracts(dict(decision,question_contracts=[without_query]),{},
+                dict(prediction,predicted_values={"question-"+question:without_query}),event,prior,self.response,{})
+        check(step)
+        observed,verify=check(target)
+        observed["viewpoint_frame"]["digest"]="different frame"
+        with self.assertRaisesRegex(ValueError,"raw ordered frames"):
+            verify()
+        decision.pop("spatial_experiment")
+        check(target)  # A shared command still measures its own frozen survey.
+        decision["spatial_experiment"]=dict(model,survey=dict(viewpoint=step,step=step))
+        with self.assertRaisesRegex(ValueError,"final viewpoint"):
+            check(step)
+
     def test_numeric_endpoint_compares_frozen_alternatives_on_the_same_count(self):
         event=dict(self.event,sequence=3)
         before=self.prior

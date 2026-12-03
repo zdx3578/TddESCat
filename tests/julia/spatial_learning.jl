@@ -30,6 +30,7 @@ end
     @test selected.frontier == (62,63)
     @test selected.reads == ["role","occlusion","offset-1","offset-2"]
     @test !selected.survey.witnessed_first
+    @test isnothing(TS.spatial_probe_contract(spatial,selected,obs,"survey"))
     shifted = fill(0x00,64,64)
     shifted[1,2:3] .= 0x04
     start = picture_entry("survey",nothing,0,frame)
@@ -39,6 +40,60 @@ end
     @test informed.survey.witnessed_first
     @test informed.survey.step == (1,0) && informed.survey.viewpoint == (62,63)
     @test "known-step" in informed.reads
+    learned=TS.SpatialLearning()
+    TS.observe_spatial!(learned,start,step,TS.observed_effects(start,step))
+    @test learned.role==spatial.role && learned.role_reads==["survey","known-step"]
+    spatial.role_reads=copy(learned.role_reads)
+    offer = TS.scene_survey(control,spatial,step.observation,decision)
+    query = TS.spatial_probe_contract(spatial,offer,step.observation,"known-step")
+    service = TS.ServiceRound()
+    item = (;action=query.action,reason="ordinary_public_option")
+    arb = TS.task_arbitration(item,offer,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+    contracts = TS.freeze_question_contracts(arb,item,"known-step",(),nothing;spatial_probe=query)
+    @test_throws ErrorException TS.freeze_question_contracts(arb,item,"known-step",(),nothing)
+    contract = only(c for c in contracts if c.source==:spatial)
+    @test contract.subject==(offer.reason,offer.frontier)
+    @test contract.spatial_probe.survey==(viewpoint=offer.frontier,step=offer.destination,window=:final,scene="occlusion")
+    @test contract.spatial_probe.reads==offer.reads
+    control.scene.occlusion_ref="next-scene"
+    next_scene=TS.scene_survey(control,spatial,step.observation,decision)
+    @test next_scene.frontier==offer.frontier && next_scene.survey_domain!=offer.survey_domain
+    change=TS.task_arbitration(item,next_scene,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+    @test only(c.question for c in change.candidates if c.source==:spatial)!=contract.question
+    function answer(points)
+        frames=map(points) do point
+            picture=zero(frame)
+            if !isnothing(point)
+                x,y=point
+                picture[y+1,x+1:x+2].=0x04
+            end
+            picture
+        end
+        pre=step.observation
+        post=TS.PublicObservation(pre.game_id,pre.guid,frames,pre.state,0,2,query.action,pre.available_actions,false)
+        return TS.spatial_probe_answer(query,pre,post),last(frames)
+    end
+    progress,_=answer([offer.destination])
+    @test progress.status==:pending && progress.reason==:survey_viewpoint_pending
+    @test progress.observed.forecast_agreement==:supported && isnothing(progress.observed.viewpoint_frame)
+    missed,_=answer([offer.role])
+    @test missed.reason==:survey_viewpoint_pending && missed.observed.forecast_agreement==:refuted
+    reached,target_frame=answer([offer.destination,offer.frontier])
+    @test reached.status==:resolved && reached.reason==:survey_viewpoint_observed
+    @test reached.observed.viewpoint_frame==(point=offer.frontier,phase=1,shape=size(frame),digest=TS.frame_key(target_frame))
+    unresolved,_=answer([nothing,offer.frontier])
+    @test unresolved.status==:pending && unresolved.reason==:spatial_window_unresolved
+    @test isnothing(unresolved.observed.first_landing)
+    for (ref,result) in (("first",progress),("later",reached))
+        event=Dict("event_id"=>ref,"before_ref"=>"known-step","action"=>query.action,"completion"=>"confirmed")
+        outcome=TS.settle_service!(service,merge(arb,(;contracts)),event;
+            observations=(;spatial_probes=Dict(contract.question=>result)))
+        row=only(r for r in outcome.questions if r.question==contract.question)
+        @test row.status==result.status && row.observed==result.observed
+        @test haskey(service.pending,contract.question)==(result.status==:pending)
+    end
 end
 
 @testset "Click movement does not establish a controlled spatial role" begin

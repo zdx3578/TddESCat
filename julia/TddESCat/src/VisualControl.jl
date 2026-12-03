@@ -266,8 +266,12 @@ function scene_survey(control, spatial, obs, decision)
         !isnothing(get(first_motion,:orientation,nothing))
     survey = (viewpoint=selected.state[1],step=selected.first_point,witnessed_first)
     control.continuation = nothing
-    return (id=selected.action,reason="inspect_unseen_neighborhood",reads=unique!(reads),
+    offer = (id=selected.action,reason="inspect_unseen_neighborhood",reads=unique!(reads),
         role=here,destination=selected.first_point,frontier=selected.state[1],expected=nothing,survey)
+    length(spatial.role_reads)>=2 || return offer
+    scope=spatial_probe_version(spatial_probe_scope(obs,here),spatial.role,spatial.orientations)
+    domain=semantic_hash([scene.occlusion_ref,obs.game_id,obs.guid,obs.levels_completed,size(frame),spatial.role])
+    return merge(offer,(survey_scope=scope,survey_domain=domain,survey=merge(survey,(scene=scene.occlusion_ref,))))
 end
 
 function refresh_visual_facts!(control,spatial,obs,event)

@@ -333,7 +333,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 raise ValueError("Ready endpoint goal lacks its complete set of necessary frozen ports")
     if any(frozen.get("question-"+c["question"])!=c for c in decision.get("question_contracts",())):
         raise ValueError("Served question differs from its pre-command contract")
+    surveys={p["question"]:p["survey_scope"] for p in (decision.get("task_arbitration") or {}).get("candidates",())
+             if "survey_scope" in p and p["action"]==event["action"]}
     for c in decision.get("question_contracts",()):
+        if c["question"] in surveys:
+            probe=c.get("spatial_probe") or {}
+            if c["reason"]!="inspect_unseen_neighborhood" or not probe.get("survey") or probe.get("scope")!=surveys[c["question"]]:
+                raise ValueError("Survey question lost its frozen viewpoint measurement")
         if c["source"]=="spatial" and len(c["subject"])==3 and not c.get("spatial_probe"):
             raise ValueError("Declared spatial question lacks its frozen role and observation window")
         model=c.get("model")
@@ -1973,9 +1979,26 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
                              sorted(prior["available_actions"]),action_key(predecessor["action"])])
     scope=semantic_digest([context,q["role"],q["orientations"]])
     frontier=q["binding"]["point"] if forecast is None else forecast["frontier"]
-    subject=[reason,frontier,scope]
-    question=semantic_digest(["spatial",[*subject,action_key(action)]])
-    expected_reason="test_unbound_spatial_action" if forecast is None else "experiment_at_learned_spatial_frontier"
+    survey=q.get("survey")
+    if survey is not None:
+        scene=survey.get("scene")
+        if (scene not in sources or forecast is None
+                or survey!={"viewpoint":frontier,"step":forecast["destination"],"window":"final","scene":scene}
+                or (model is not None and ((model.get("survey") or {}).get("viewpoint")!=frontier
+                    or (model.get("survey") or {}).get("step")!=forecast["destination"]
+                    or (model.get("survey") or {}).get("scene")!=scene))):
+            raise ValueError("Survey changed its declared step or final viewpoint")
+        subject=[reason,frontier]
+        domain=semantic_digest([scene,prior["game_id"],prior["guid"],prior["levels_completed"],
+                                [len(before),len(before[0])],q["role"]])
+        if model is not None and model.get("survey_domain")!=domain:
+            raise ValueError("Survey changed the scene or spatial role of its original viewpoint")
+        question=semantic_digest(["spatial",[*subject,domain]])
+        expected_reason="inspect_unseen_neighborhood"
+    else:
+        subject=[reason,frontier,scope]
+        question=semantic_digest(["spatial",[*subject,action_key(action)]])
+        expected_reason="test_unbound_spatial_action" if forecast is None else "experiment_at_learned_spatial_frontier"
     if (contract["source"]!="spatial" or reason!=expected_reason or
             contract["question"]!=question or contract["subject"]!=subject or q["scope"]!=scope or
             q!=row.get("spatial_probe") or q["before_ref"]!=event["before_ref"] or q["action"]!=action or
@@ -1984,7 +2007,7 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
             len(sources)<2 or not sources.keys()<=set(prediction["event_reads"]) or
             any(origin["sequence"]>=event["sequence"] for origin,_ in sources.values()) or
             (model is not None and (contract["reason"]!=model["reason"] or action!={"id":model["id"]} or
-                model["role"]!=q["binding"]["point"] or model["probe_scope"]!=scope or model["reads"]!=q["reads"] or
+                model["role"]!=q["binding"]["point"] or model.get("survey_scope" if survey is not None else "probe_scope")!=scope or model["reads"]!=q["reads"] or
                 model["frontier"]!=frontier))):
         raise ValueError("Spatial question changed its original declared role or command")
     role_refs=q["reads"] if forecast is None else forecast["role_reads"]
@@ -2021,10 +2044,18 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
                 forecast["orientation"] in (None,final["orientation"]))
         expected["forecast_agreement"]="unknown" if final is None else "supported" if agrees else "refuted"
         answer="spatial_destination_supported" if agrees else "spatial_destination_refuted"
+    arrived=survey is not None and final is not None and final["point"]==frontier
+    if survey is not None:
+        shape, digest=frame_identity(response["frame"][-1])
+        expected["viewpoint_frame"]=(dict(point=final["point"],phase=len(phases)-1,shape=shape,digest=digest)
+                                     if arrived else None)
     if row.get("observed")!=expected:
         raise ValueError("Spatial question disagrees with its raw ordered frames")
-    return ("resolved",answer) if first is not None and final is not None else (
-        "pending","spatial_window_unresolved")
+    if first is None or final is None:
+        return ("pending","spatial_window_unresolved")
+    if survey is not None:
+        return ("resolved","survey_viewpoint_observed") if arrived else ("pending","survey_viewpoint_pending")
+    return ("resolved",answer)
 
 
 def checked_endpoint_readings(contract,prediction,event,prior,response,receipt):

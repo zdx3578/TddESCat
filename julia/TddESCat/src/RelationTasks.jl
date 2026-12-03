@@ -1492,6 +1492,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 last(p.subject)==spatial_probe.scope && item.action==spatial_probe.action ||
                 error("Spatial question changed its frozen role or command")
             record=merge(record,(;spatial_probe))
+        elseif p.source==:spatial && hasproperty(p,:survey_scope)
+            !isnothing(spatial_probe) && hasproperty(spatial_probe,:survey) && spatial_probe.scope==p.survey_scope &&
+                p.subject==(p.reason,spatial_probe.survey.viewpoint) && item.action==spatial_probe.action ||
+                error("Survey service changed its original viewpoint or command")
+            record=merge(record,(;spatial_probe))
         end
         push!(result,record)
     end
@@ -1883,9 +1888,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         site=(spatial.reason,get(spatial,:frontier,nothing))
         scope=get(spatial,:probe_scope,nothing)
         subject=isnothing(scope) ? site : (site...,scope)
-        identity=isnothing(scope) ? subject : (subject...,action_key(action))
+        identity=hasproperty(spatial,:survey_domain) ? (subject...,spatial.survey_domain) :
+            isnothing(scope) ? subject : (subject...,action_key(action))
         add(:spatial,action,spatial.reason,subject;identity,
             control=continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
+        if hasproperty(spatial,:survey_scope)
+            proposals[end]=merge(last(proposals),(;spatial.survey_scope))
+        end
     end
     intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for option in as_offers(intervention)
