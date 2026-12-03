@@ -913,6 +913,10 @@ function construct_relation(examples;index=AssociationIndex(),registered=false,o
         view = relational_factors(eachindex(counts),0:15,incidence,seeds)
         source_operands=[(;event=r.sample.event_id,before=r.sample.before_id,port=association_port(r),support=r.binding.support)
             for r in recalled]
+        if count_subject
+            source_operands=[merge(row,(count_domain=r.binding.instance,members=r.binding.members))
+                for (row,r) in zip(source_operands,recalled)]
+        end
         push!(factorizations,(;connectivity,operands=source_operands,view=factor_certificate(view,incidence,seeds)))
         for concept in view.concepts
             length(concept.intent)>1 && issubset(positive,concept.extent) && isdisjoint(negative,concept.extent) || continue

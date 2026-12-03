@@ -21,7 +21,7 @@ function guarded_model(predicate)
 end
 
 @testset "A published relation is an operand of a new executable prediction" begin
-    mktempdir() do dir
+    function check_guards(dir)
         store = G.RunStore(dir)
         knowledge = G.OnlineKnowledge()
         one = guard_example("source-one",1,false,false,G.proven)
@@ -77,13 +77,43 @@ end
         def_c=c["entry"]["stable_id"]
         @test c["entry"]["definition"]["dependencies"]==[def_b]
         @test answer(deeper,def_c,without_green)==G.disproven
-        @test answer(deeper,def_c,guard_example("distant",1,true,true,G.proven;offset=5))==G.proven
+        distant=guard_example("distant",1,true,true,G.proven;offset=5)
+        @test answer(deeper,def_c,distant)==G.proven
         push!(restored.active,guarded_model(deeper))
         G.persist_relation_certificates!(store,restored.active;knowledge=restored)
+        # Export the original pre-state cells and bindings, independently of the computed tables.
+        examples=unique(e->e.sample.event_id,[one,two,learn...,learn_c...,distant])
+        events=Dict{String,Any}()
+        for (i,e) in enumerate(examples)
+            sample=e.sample
+            body=G.JSON.json(Dict("frame"=>[[collect(row) for row in eachrow(sample.before)]]))
+            digest=G.content_hash(body)
+            G.atomic_write(joinpath(dir,"blobs",digest),body)
+            events[sample.before_id]=(;event_id=sample.before_id,response_blob=digest,sequence=2i-1)
+            events[sample.event_id]=(;event_id=sample.event_id,before_ref=sample.before_id,sequence=2i)
+        end
+        function heldout(p,id,e)
+            read=(;certificate=p.certificate_sha,support=e.binding.support,truth=string(answer(p,id,e)))
+            return (;certificate=p.certificate_sha,definition=id,heldout=e.sample.event_id,read)
+        end
+        G.atomic_json(joinpath(dir,"held-out.json"),(;events,cases=[heldout(predicate,def_b,world),heldout(deeper,def_c,distant)]))
+        root=normpath(joinpath(@__DIR__,"../.."))
+        runtime=G.TOML.parsefile(joinpath(root,"config","runtime.local.toml"))
+        python=runtime["python"]["executable"]
+        cmd=addenv(`$python -m tests.bench.replay_composed_guards $dir`,
+            "PYTHONPATH"=>join([root,joinpath(root,"python","src")],":"),"PYTHONDONTWRITEBYTECODE"=>"1")
+        @test success(pipeline(cmd;stdout,stderr))
         @test restored.definition_depths[def_c]==3
         @test G.current_learning_library(joinpath(dir,"publication")).snapshot.version!=new_head.snapshot.version
         @test isempty(G.published_guard_operands(G.OnlineKnowledge()))
         unseparated=G.construct_relation(learn_c[1:2];operands,port=2)
         @test all(row->!haskey(row,"composition"),unseparated.certificate["candidates"])
+    end
+    if isempty(ARGS)
+        mktempdir(check_guards)
+    else
+        dir=abspath(only(ARGS))
+        isempty(readdir(mkpath(dir))) || error("Use a fresh evidence directory")
+        check_guards(dir)
     end
 end

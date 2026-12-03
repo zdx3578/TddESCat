@@ -1,0 +1,214 @@
+"""Evaluate a composed relation guard from its published body and public predecessor."""
+
+from collections import defaultdict
+
+from scripts.check_v13_process import public_response
+from tests.bench.v14_numeric_process import digest, load, term_text, unpack_term
+
+
+def guard_registry(packet, entry):
+    ops = {op["symbol"]: op for op in packet["signature"]["operators"]}
+    definitions = {}
+    for item in [*packet["definition_library"], entry]:
+        ref, definition = item["stable_id"], item["definition"]
+        names, meanings = set(), set()
+
+        def visit(node):
+            if node["kind"] == "Param":
+                return
+            if node["kind"] != "Call":
+                raise ValueError("Relation guard uses a nonrelational operand")
+            name = node["operator"]
+            if name in definitions:
+                names.add(name)
+                meanings.add(definitions[name]["semantic_digest"])
+            else:
+                op = ops[name]
+                material = ["operator-v1", op["inputs"], op["output"], op["read_rule"],
+                            op["semantic_version"], op["descriptor"]]
+                if name != "op_" + digest(material):
+                    raise ValueError("Relation operator meaning changed")
+                meanings.add(digest(material))
+            for arg in node["args"]:
+                visit(arg)
+
+        visit(definition["body"])
+        material = [definition["parameter_sorts"], definition["result_sort"],
+                    term_text(definition["body"]), digest(sorted(meanings))]
+        if (definition["semantic_digest"] != material[-1] or ref != "lib_" + digest(material)
+                or definition["dependencies"] != sorted(names)):
+            raise ValueError("Guard body differs from its published dependencies")
+        definitions[ref] = definition
+    return ops, definitions
+
+
+def component_relations(frame, grouping, connectivity, binding, count_domain):
+    owner, parts, _ = grouping
+    support = binding.get("support")
+
+    def owners(cells):
+        cells = cells or []
+        pixels = {(x, y) for x, y, pigment in cells if (x, y) in owner and frame[y][x] == pigment}
+        ids = {owner[p] for p in pixels}
+        return ids if len(pixels) == len(cells) and sum(len(parts[i][1]) for i in ids) == len(cells) else None
+
+    if support is None:
+        return None, {}
+    ids = owners(support)
+    groups = list(range(len(parts)))
+    if count_domain is None:
+        if not ids:
+            return None, {}
+        subject = next(iter(ids)) if len(ids) == 1 else len(parts)
+        for i in ids:
+            groups[i] = subject
+    else:
+        if binding.get("count_domain") != count_domain or "members" not in binding:
+            return None, {}
+        support_ids = ids
+        ids = set()
+        for member in binding["members"]:
+            match = owners(member)
+            if not match or len(match) != 1 or ids & match:
+                return None, {}
+            ids.update(match)
+        if ids != support_ids:
+            raise ValueError("Count role support differs from its bound members")
+        subject = len(parts)
+    offsets = [(1, 0), (0, 1)] + ([(1, 1), (-1, 1)] if connectivity == 8 else [])
+    edges = set()
+    for (x, y), index in owner.items():
+        for dx, dy in offsets:
+            other = owner.get((x + dx, y + dy))
+            if other is not None and groups[index] != groups[other]:
+                edges.update(((groups[index], groups[other]), (groups[other], groups[index])))
+    tables = {"color": {(groups[i], color) for i, (color, _) in enumerate(parts)}, "adjacent": edges}
+    if count_domain is not None:
+        edges.update({(subject, j) for i, j in edges if i in ids and j not in ids})
+        tables.update({"count-domain": {(subject,)}, "member": {(subject, i) for i in ids}})
+    return subject, {f"{name}-{connectivity}": rows for name, rows in tables.items()}
+
+
+def guard_operand_rows(node, params, ops, defs, tables):
+    if node["kind"] == "Param":
+        return params[node["index"]]
+    name = node["operator"]
+    args = [guard_operand_rows(arg, params, ops, defs, tables) for arg in node["args"]]
+    if name in defs:
+        return guard_operand_rows(defs[name]["body"], args, ops, defs, tables)
+    desc = ops[name]["descriptor"]
+    kind, layout = desc["kind"], desc["layout"]
+    if kind == "Atom" and layout["phase"] == "before" and args == [None]:
+        return tables[layout["name"]]
+    if kind == "Project":
+        return {tuple(row[i] for i in layout["columns"]) for row in args[0]}
+    if kind == "SelectEqual":
+        return {row for row in args[0] if row[layout["left"]] == (
+            row[layout["right"]] if layout.get("right") is not None else layout["value"])}
+    if kind == "Join":
+        pairs = layout["shared"]
+        index = defaultdict(list)
+        for right in args[1]:
+            index[tuple(right[j] for _, j in pairs)].append(right)
+        return {tuple(row[i] for i in layout["output"]) for left in args[0]
+                for right in index.get(tuple(left[i] for i, _ in pairs), ())
+                for row in [left + right] if all(row[a] != row[b] for a, b in layout["distinct"])}
+    if kind == "CountDistinct":
+        counts = defaultdict(set)
+        for row in args[0]:
+            counts[tuple(row[i] for i in layout["groups"])].add(tuple(row[i] for i in layout["distinct"]))
+        return {row + (len(counts[row]),) for row in args[1]}
+    raise ValueError(f"Cannot independently evaluate relation operator {kind}")
+
+
+def compiled_guard(public, packet, candidate):
+    ops, defs = guard_registry(packet, candidate["entry"])
+    root = candidate["entry"]["definition"]["body"]
+    layout = ops[root["operator"]]["descriptor"]
+    compose = candidate["composition"]
+    if (layout != {"kind": "Join", "layout": {"distinct": [], "shared": [[0, 0]], "output": [0]}}
+            or len(root["args"]) != 2 or candidate["program"] != term_text(root, ["$0"])
+            or compose["operands"] != [term_text(arg, ["$0"]) for arg in root["args"]]):
+        raise ValueError("Composed guard changed its binding or frozen operands")
+    refs = [arg["operator"] for arg in root["args"] if arg.get("operator") in defs]
+    if (not refs or refs != compose["definitions"] or len(refs) != len(compose["certificates"])
+            or any(arg["args"] != [{"kind": "Param", "index": 0}] for arg in root["args"]
+                   if arg.get("operator") in defs)):
+        raise ValueError("Guard did not call its declared parent on the predecessor")
+    for arg, certificate in zip((arg for arg in root["args"] if arg.get("operator") in defs),
+                                compose["certificates"], strict=True):
+        if len(certificate) != 64 or any(c not in "0123456789abcdef" for c in certificate):
+            raise ValueError("Invalid parent guard certificate")
+        source = load(public / "publication/constructed" / (certificate + ".json"))
+        previous = source["certificate"]
+        if digest(previous) != certificate or source["certificate_sha256"] != certificate:
+            raise ValueError("Parent guard certificate changed")
+        older = {e["stable_id"]: e["definition"] for e in source.get("definition_library", ())}
+        expanded = unpack_term(term_text(arg, ["$0"]), defs)
+        if previous.get("count_domain") != packet["certificate"].get("count_domain") or not any(
+            r["connectivity"] == candidate["connectivity"] and unpack_term(r["program"], older) == expanded
+            for r in previous["candidates"]
+        ):
+            raise ValueError("Parent call has a different scoped meaning from its source guard")
+
+    domain = packet["certificate"].get("count_domain")
+
+    def replay(frame, grouping, binding):
+        subject, tables = component_relations(frame, grouping, candidate["connectivity"], binding, domain)
+        if subject is None:
+            return ["unknown_truth", "unknown_truth"], "unknown_truth"
+        results = [(subject,) in guard_operand_rows(arg, [None], ops, defs, tables) for arg in root["args"]]
+        return [("proven" if v else "disproven") for v in results], ("proven" if all(results) else "disproven")
+
+    return replay
+
+
+def composed_guard_evidence(public, packet, rec, events, calls, grouped, components):
+    cert = packet["certificate"]
+    evidence = []
+    for candidate in cert["candidates"]:
+        if "composition" not in candidate or candidate["connectivity"] != rec["connectivity"]:
+            continue
+        ref = candidate["entry"]["stable_id"]
+        compose = candidate["composition"]
+        replay = compiled_guard(public, packet, candidate)
+        domain = cert.get("count_domain")
+
+        def read(before, role):
+            key = before, 4 if domain is not None else rec["connectivity"]
+            if key not in grouped:
+                frame = public_response(public, events[before])["frame"][-1]
+                grouped[key] = frame, components(frame, key[1] == 8)
+            return replay(*grouped[key], role)
+
+        failures = set()
+        positives = 0
+        for role, label, operands in zip(rec["operands"], cert["comparison"], compose["comparisons"], strict=True):
+            event, before = role["event"], role["before"]
+            if (event != operands["event"] or event != label["event_ref"] or before != operands["before"]
+                    or before != label["before_ref"] or events[event]["before_ref"] != before):
+                raise ValueError("Composed guard used a different source intervention")
+            votes, truth = read(before, role)
+            if votes != [operands["left"], operands["right"]]:
+                raise ValueError("Parent answers differ from original pre-action role")
+            if label["verdict"] == "unknown_truth":
+                continue
+            if truth != label["verdict"]:
+                raise ValueError("Joined guard does not separate its declared examples")
+            positives += truth == "proven"
+            if truth == "disproven":
+                failures.update(i for i, status in enumerate(votes) if status == "proven")
+        if not positives or failures != {0, 1}:
+            raise ValueError("Single guard already explains the labelled examples")
+        uses = []
+        for event, query, binding in calls.get(ref, ()):
+            if binding["certificate"] != packet["certificate_sha256"]:
+                continue
+            if any(events[s]["sequence"] >= events[event]["sequence"] for s in cert["recalled_events"]):
+                raise ValueError("A frozen guard contains later construction evidence")
+            _, truth = read(events[event]["before_ref"], binding)
+            if truth != binding["truth"]:
+                raise ValueError("Frozen composed guard differs from the actual predecessor")
+            uses.append(dict(event=event, query=query, truth=truth))
+        evidence.append(dict(definition=ref, parents=compose["definitions"], sources=cert["recalled_events"], uses=uses))
+    return evidence

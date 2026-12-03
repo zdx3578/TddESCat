@@ -12,6 +12,7 @@ import zlib
 from tests.bench.v14_numeric_process import construction_sources, grounded_inputs, unpack_term, digest, load, observe as observe_numeric
 from tests.bench.v14_numeric_process import binding_read, components as public_components, scoped_read
 from scripts.check_v13_process import public_response
+from tests.bench.v16_relation_evidence import component_relations, composed_guard_evidence
 
 IDS=("P26","P27","P32","P40","P42","compression_preservation_and_cost","open_definition_reuse","public_domain_revision")
 
@@ -49,6 +50,17 @@ def incidence(frame, grouping, support):
     return "".join("1" if c in colors else "0" for c in range(16))
 
 
+def bound_incidence(frame, grouping, connectivity, binding):
+    if "count_domain" not in binding:
+        return incidence(frame, grouping, binding["support"])
+    subject, tables = component_relations(frame, grouping, connectivity, binding, binding["count_domain"])
+    if subject is None:
+        return "?" * 16
+    adjacent = {other for root, other in tables[f"adjacent-{connectivity}"] if root == subject}
+    pigments = {color for role, color in tables[f"color-{connectivity}"] if role in adjacent}
+    return "".join("1" if c in pigments else "0" for c in range(16))
+
+
 def check_factor(view):
     objects,attrs,rows=view["objects"],view["attributes"],view["rows"]
     if len(set(objects))!=len(objects) or len(set(attrs))!=len(attrs) or len(rows)!=len(objects):
@@ -84,12 +96,12 @@ def raw_factor_view(source,events,rec,cache):
         e=events.get(role["event"])
         if e is None or e["before_ref"]!=role["before"]:
             raise ValueError("Factor row uses a different intervention")
-        k=role["before"],rec["connectivity"]
+        k=role["before"],4 if "count_domain" in role else rec["connectivity"]
         if k not in cache:
             frame=public_response(source,events[k[0]])["frame"][-1]
             cache[k]=frame,components(frame,k[1]==8)
         frame,parts=cache[k]
-        if incidence(frame,parts,role["support"])!=expected:
+        if bound_incidence(frame,parts,rec["connectivity"],role)!=expected:
             raise ValueError("Factor incidence differs from the original component neighbourhood")
     return check_factor(view)
 
@@ -160,19 +172,21 @@ def factor_evidence(public,events,used,relation_calls):
                     if not all(events[source]["sequence"]<events[eid]["sequence"] for source in cert["recalled_events"]):
                         raise ValueError("Factorized guard has future source evidence")
                     before=events[eid]["before_ref"]
-                    key=before,candidate["connectivity"]
+                    key=before,4 if "count_domain" in arg else candidate["connectivity"]
                     if key not in cache:
                         frame=public_response(public,events[before])["frame"][-1]
                         cache[key]=frame,components(frame,key[1]==8)
                     frame,groups=cache[key]
-                    cells=incidence(frame,groups,arg["support"])
+                    cells=bound_incidence(frame,groups,candidate["connectivity"],arg)
                     truth="disproven" if any(cells[p]=="0" for p in intent) else "proven" if all(cells[p]=="1" for p in intent) else "unknown_truth"
                     if truth!=arg["truth"]:
                         raise ValueError("A frozen relation guard differs from the independent pre-action role")
                     if truth!="unknown_truth":
                         witnessed.append({"definition":definition,"event":eid,"query":query})
+            combined = composed_guard_evidence(public,blob,rec,events,relation_calls,cache,components)
             views.append({"certificate":path.stem,"connectivity":rec["connectivity"],"truths":sorted(truths),
-                "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":witnessed})
+                "objects":len(view["objects"]),"rectangles":len(view["factors"]),"used":witnessed,
+                **({"composed_guards":combined} if combined else {})})
     from tests.bench.v14_policy_evidence import activation_refs, guard_value
     sequence={e:r["sequence"] for e,r in events.items()}
     policies=activation_refs(public,sequence)
