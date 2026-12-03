@@ -163,7 +163,7 @@ function expand_library_term(term, library; remaining=128,memo=nothing)
         saved = memo[key]
         return compression_choice(:program,name,[library[name]["semantic_digest"],content_hash(last(key)),string(remaining)],
             expand,()->deepcopy(saved.body),(a,b)->a==b;consumer="verified-program-expansion",
-            setup_ns=saved.setup_ns,setup_allocated=saved.setup_allocated).value
+            setup_ns=saved.setup_ns,setup_token=string(objectid(saved.body)),setup_allocated=saved.setup_allocated).value
     end
     result = expand()
     copy = @timed deepcopy(result)

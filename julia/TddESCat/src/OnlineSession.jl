@@ -23,10 +23,11 @@ mutable struct OnlineKnowledge
     open_repairs::Dict{String,NamedTuple}
     dependencies::DependencyIndex
     constructions::RelationConstructionBank
+    access::KnowledgeAccess
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank())
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank(),KnowledgeAccess())
 
 function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
                          public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,relation_task=nothing,relation_result=nothing)

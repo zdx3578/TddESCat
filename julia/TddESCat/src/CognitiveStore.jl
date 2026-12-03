@@ -8,7 +8,7 @@ const COGNITIVE_TYPES = let
         table[string(nameof(type))] = type
     end
     for name in split("""
-        RelationConstructionFrontier RelationConstructionBank PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
+        KnowledgeAccess RelationProductFrontier RelationExecution RelationConstructionFrontier RelationConstructionBank PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
         MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
@@ -163,7 +163,9 @@ Base.@nospecializeinfer function pack_cognition(@nospecialize(value);store=nothi
             empty!(epoch.edges[slot])
             push!(enclosing,slot)
         end
-        kind = if x isa AssociationIndex
+        kind = if x isa AssociationOrders
+            ["knowledge_orders",order_checkpoint(x)]
+        elseif x isa AssociationIndex
             # Derive process-local hash buckets and synchronization state again.
             # The frozen ranges and independent evidence bindings survive.
             lock(x.orders.lock) do
@@ -263,10 +265,12 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         enclosing[] = id
         entry = nodes[id]
         kind = entry[1]
-        result = if kind == "associations"
+        result = if kind == "knowledge_orders"
+            restore_orders(entry[2])
+        elseif kind == "associations"
             depth=length(entry)>=6 ? Int(entry[6]) : 2
             depth>=2 || error("Invalid relation path depth in cognition")
-            AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth)
+            restore_association_domain_ports!(AssociationIndex(unpack(entry[2]),unpack(entry[3]),unpack(entry[4]),restore_orders(entry[5]),depth))
         elseif kind == "named"
             labels=entry[2]
             names = length(labels)==2 && labels[1]=="ref" && labels[2] isa Integer ?
@@ -311,12 +315,15 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex())
             elseif T===DependencyIndex && length(fields)==2
                 DependencyIndex((unpack(v) for v in fields)...)
-            elseif T===OnlineKnowledge && fieldcount(T)-3<=length(fields)<fieldcount(T)
+            elseif T===RelationConstructionBank && length(fields)==3
+                RelationConstructionBank((unpack(v) for v in fields)...,Dict(),Dict())
+            elseif T===OnlineKnowledge && fieldcount(T)-4<=length(fields)<fieldcount(T)
                 values=Any[unpack(v) for v in fields]
-                lacked_index=length(values)<fieldcount(T)-1
-                length(values)==fieldcount(T)-3 && push!(values,Dict{String,NamedTuple}())
+                lacked_index=length(values)<fieldcount(T)-2
+                length(values)==fieldcount(T)-4 && push!(values,Dict{String,NamedTuple}())
                 lacked_index && push!(values,DependencyIndex())
-                knowledge=OnlineKnowledge(values...,RelationConstructionBank())
+                length(values)==fieldcount(T)-2 && push!(values,RelationConstructionBank())
+                knowledge=OnlineKnowledge(values...,KnowledgeAccess())
                 if lacked_index
                     for owner in Base.values(knowledge.open_repairs)
                         watch_open_repair!(knowledge,owner.request)
@@ -774,7 +781,17 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
     if haskey(manifest,"knowledge_release")
         release=manifest["knowledge_release"]
         actual=release_descriptor(owners["run"].state,release["library"];construction=haskey(release["pending"],"open_construction"))
-        parse_json(JSON.json(actual))==release || error("Knowledge root differs from its recovered owners")
+        descriptor=parse_json(JSON.json(actual))
+        if haskey(release["pending"],"open_construction")
+            old=release["pending"]["open_construction"]["cursors"]
+            current=descriptor["pending"]["open_construction"]["cursors"]
+            for (prior,cursor) in zip(old,current)
+                if !haskey(prior,"execution") && isnothing(get(cursor,"execution",nothing))
+                    delete!(cursor,"execution")
+                end
+            end
+        end
+        descriptor==release || error("Knowledge root differs from its recovered owners")
         current_learning_library(store_path(store,"publication");head=release["library"])
     end
     isnothing(epoch) || (epoch.parent = digest)

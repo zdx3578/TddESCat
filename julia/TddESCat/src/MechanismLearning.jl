@@ -1128,27 +1128,73 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     return (;definition=id,model=rid,question=task.base_question,evidence)
 end
 
-function advance_output_constructions!(knowledge,work,directory,limits)
+"""Evaluate one candidate on the frozen comparison domain, retaining the exact unfinished query."""
+function advance_output_judgment!(bank,key,task,image,work)
+    state=get!(bank.evaluations,key) do
+        (;image,source=1,run=nothing,evaluation=nothing,
+            observation=(supported=String[],refuted=String[],unknown=String[],errors=String[]))
+    end
+    while state.source<=length(task.front.sources) && work>0
+        source=task.front.sources[state.source]
+        if !source.readable || isempty(source.rows) || isnothing(source.expected)
+            verdict=:unknown
+            work-=1
+        else
+            if isnothing(state.run)
+                scene=semantic_hash([source.before,source.rows,get(source,:interface_rows,nothing),get(source,:previous_action,nothing)])
+                evaluation=get!(bank.scenes,scene) do
+                    relation_effect_inputs(task.front,source.rows,source.before;
+                        previous_action=get(source,:previous_action,nothing),interface_rows=get(source,:interface_rows,nothing))
+                end
+                run=relation_execution(state.image.program,evaluation,state.image.signature;
+                    slots=["SceneBefore"],library=state.image.library,purpose=:prediction)
+                state=merge(state,(;run,evaluation))
+                bank.evaluations[key]=state
+            end
+            verdict=try
+                r=advance_relation_execution!(state.run,state.evaluation,work)
+                work-=r.work
+                r.status==:incomplete && return nothing
+                r.status==:completed || error("A frozen construction input changed during evaluation")
+                output_verdict(r.table,source.expected)
+            catch ex
+                ex isa OverflowError || rethrow()
+                work=0
+                :errors
+            end
+        end
+        push!(getproperty(state.observation,verdict),source.event)
+        state=merge(state,(source=state.source+1,run=nothing,evaluation=nothing))
+        bank.evaluations[key]=state
+    end
+    state.source<=length(task.front.sources) && return nothing
+    delete!(bank.evaluations,key)
+    task.front.tested[state.image.program]=state.observation
+    return (;state.image,state.observation)
+end
+
+function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)
+    positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
     activated=NamedTuple[]
     for _ in 1:work
         isempty(bank.queue) && break
         key=popfirst!(bank.queue)
-        task=bank.tasks[key]
         push!(bank.queue,key)
-        found=if !isempty(task.seeds) && task.front.seed_next
-            image=popfirst!(task.seeds)
-            obs=judge_constructed_output(image,task.front.sources)
-            task.front.tested[image.program]=obs
-            [(;image,observation=obs)]
+        task=bank.tasks[key]
+        image=if haskey(bank.evaluations,key)
+            bank.evaluations[key].image
         else
-            advance_relation_construction!(judge_constructed_output,task.front,1)
+            f=task.front
+            seed=f.seed_next
+            f.seed_next=!seed
+            !isempty(task.seeds) && seed ? popfirst!(task.seeds) : next_construction_image!(f)
         end
-        task.front.seed_next=!task.front.seed_next
-        for candidate in found
-            adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
-            isnothing(adopted) || push!(activated,adopted)
-        end
+        isnothing(image) && continue
+        candidate=advance_output_judgment!(bank,key,task,image,query_work)
+        isnothing(candidate) && continue
+        adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
+        isnothing(adopted) || push!(activated,adopted)
     end
     return activated
 end

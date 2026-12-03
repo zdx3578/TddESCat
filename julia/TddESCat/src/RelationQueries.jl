@@ -36,6 +36,10 @@ struct RelationRead
 end
 RelationRead(name,scope,pattern,digest) = RelationRead(name,scope,pattern,digest,nothing)
 
+same_relation(a,b) = a.role == b.role && a.columns == b.columns && a.rows == b.rows &&
+        a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
+        a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
+
 function copy_relation_table(t::RelationTable)
     return RelationTable(copy(t.columns),t.scope,copy(t.rows),t.enumerated,t.domain_complete,t.witnesses_complete,t.completion_ref,t.role)
 end
@@ -159,7 +163,16 @@ function apply_relation_impacts!(evaluation;changed=(),updates=())
         h.status==:preserved && isempty(updates) && continue
         push!(evaluation.dependencies.invalid,h.id)
         if h.origin.kind==:relation_expression
-            delete!(evaluation.expressions,h.origin.key)
+            ledger=COMPRESSION_RUN[]
+            if !isnothing(ledger) && haskey(evaluation.expressions,h.origin.key)
+                sample=@timed delete!(evaluation.expressions,h.origin.key)
+                physical=(:relation,content_hash(last(h.origin.key)))
+                lock(ledger.lock) do
+                    ledger.maintenance[physical]=get(ledger.maintenance,physical,0)+compression_ns(sample)
+                end
+            else
+                delete!(evaluation.expressions,h.origin.key)
+            end
         end
     end
     return hits
@@ -714,19 +727,15 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
     registry, definitions = registry_from(signature,library)
     wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
     wire_sort(wire,registry;slots)
-    memo = isnothing(COMPRESSION_RUN[]) ? nothing : evaluation.expressions
+    memo = evaluation.expressions
     # Type checking verifies each operator and library ID against its meaning.
     # The term already supplies the identities of every definition it can call.
-    identity = isnothing(memo) ? "" : semantic_hash([evaluation.slot,slots,String(purpose)])
-    same(a,b) = a.role == b.role && a.columns == b.columns && a.rows == b.rows &&
-        a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
-        a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
+    identity = semantic_hash([evaluation.slot,slots,String(purpose),evaluation.cutoff])
     function record!(reads,parent)
         merge!(evaluation.reads,reads)
         isnothing(parent) || merge!(parent,reads)
     end
     function evaluate(node,parent=nothing)
-        isnothing(memo) && return apply(node,parent)
         get(node,"kind",nothing) == "Call" || error("Expected relation operator")
         name = node["operator"]
         if !haskey(definitions,name) && registry[name]["descriptor"]["kind"] == "Atom"
@@ -736,7 +745,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         previous = get(memo,key,nothing)
         check = isnothing(previous) ? nothing : @timed begin
             all(read->relation_read_current(read,evaluation;preserve_proof=true),values(previous.reads)) &&
-                (isempty(evaluation.withdrawn) || same(live_relation_table(evaluation,previous.table),previous.table))
+                (isempty(evaluation.withdrawn) || same_relation(live_relation_table(evaluation,previous.table),previous.table))
         end
         if !isnothing(check) && check.value
             deps = String[identity,semantic_hash(scope_identity(evaluation.scope))]
@@ -744,8 +753,8 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
             # The materialized table points into this very evaluation's proof
             # DAG. Reads include witnessed absences and incomplete domains.
             chosen = compression_choice(:relation,content_hash(last(key)),deps,()->apply(node,parent),
-                ()->copy_relation_table(previous.table),same;consumer="finite-relation-query",
-                setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,
+                ()->copy_relation_table(previous.table),same_relation;consumer="finite-relation-query",
+                setup_ns=previous.setup_ns,setup_allocated=previous.setup_allocated,setup_token=string(objectid(previous.table.rows)),
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             record!(previous.reads,parent)
             return chosen.value

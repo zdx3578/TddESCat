@@ -41,7 +41,7 @@ end
 
 const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count")
 
-function evaluate_relation_effect(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true,
+function relation_effect_inputs(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true,
         previous_action=nothing,interface_rows=nothing)
     hypothetical=isnothing(before_ref)
     scene=hypothetical ? semantic_hash(bindings) : before_ref
@@ -60,8 +60,27 @@ function evaluate_relation_effect(image,bindings,before_ref;name="open-role-pair
             public_ref=before_ref,complete=!isnothing(interface_rows))
     end
     isnothing(cases) || bind_prediction_input!(evaluation,image,"color-cases",cases)
-    return evaluate_relation(image.program,evaluation,image.signature;slots=["SceneBefore"],
-        library=get(image,:library,[]),purpose=:prediction)
+    return evaluation
+end
+
+function evaluate_relation_effect(image,bindings,before_ref;kwargs...)
+    evaluation=relation_effect_inputs(image,bindings,before_ref;kwargs...)
+    library=get(image,:library,[])
+    direct()=evaluate_relation(image.program,evaluation,image.signature;slots=["SceneBefore"],library,purpose=:prediction)
+    function streamed()
+        cursor=relation_execution(image.program,evaluation,image.signature;slots=["SceneBefore"],library,purpose=:prediction)
+        while true
+            r=advance_relation_execution!(cursor,evaluation,256)
+            r.status==:completed && return r.table
+            r.status==:incomplete || error("A synchronous public input changed")
+        end
+    end
+    isnothing(COMPRESSION_RUN[]) && return direct()
+    atoms=sort!([(k,relation_range_digest(t,ntuple(_->nothing,length(t.columns))),t.completion_ref)
+        for (k,t) in evaluation.atoms];by=first)
+    reads=[semantic_hash(scope_identity(evaluation.scope)),semantic_hash(atoms),semantic_hash(image.program)]
+    return compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
+        consumer="typed-public-output").value
 end
 
 function measure_relation_effect(part,value)
@@ -1046,7 +1065,7 @@ function relation_predictions(predicate::RelationPredicate,frame,binding,source)
             reads = [semantic_hash(scope_identity(observed.context.scope)),predicate.certificate_sha]
             append!(reads,[semantic_hash([r.name,r.pattern,r.digest,r.completion_ref]) for r in values(old.reads)])
             use = compression_choice(:semantic,ref,reads,direct,()->old.answer,(a,b)->a==b;
-                consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_allocated=old.setup_allocated,
+                consumer="relation-predicate-prediction",setup_ns=old.setup_ns,setup_token=string(objectid(old.reads)),setup_allocated=old.setup_allocated,
                 lookup_ns=compression_ns(check),lookup_allocated=check.bytes)
             merge!(observed.context.reads,old.reads)
             return ref=>use.value
@@ -1071,7 +1090,11 @@ end
 
 
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
-function output_construction_language(family,library)
+function output_construction_language(family,library;access=nothing)
+    key=isnothing(library) ? nothing : (library.snapshot.version,family)
+    if !isnothing(access) && !isnothing(key) && haskey(access.languages,key)
+        return access.languages[key]
+    end
     sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"public-role-construction-v1",
         "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],
         "operators"=>Dict{String,Any}[])
@@ -1110,8 +1133,14 @@ function output_construction_language(family,library)
         registry,defs=registry_from(library.signature,library.snapshot.entries)
         allowed=Set(s["id"] for s in sig["sorts"])
         push!(allowed,"SceneBefore")
-        ids=Set(id for (id,d) in defs if d["result_sort"] in allowed && all(in(allowed),d["parameter_sorts"]) &&
-            (startswith(d["result_sort"],"rel_") || is_scalar_definition(id,registry,defs)))
+        candidates=if isnothing(access)
+            keys(defs)
+        else
+            index_definition_access!(access,library.snapshot.entries)
+            Set(id for sort in allowed for id in access_ids(access,"definition",(mechanism=[("result",sort)],)) if haskey(defs,id))
+        end
+        ids=Set(id for id in candidates if defs[id]["result_sort"] in allowed &&
+            all(in(allowed),defs[id]["parameter_sorts"]) && (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs)))
         filter!(ids) do id
             used=construction_vocabulary(library.signature,library.snapshot.entries,[wire_call(id,[])])
             all(used.signature["operators"]) do op
@@ -1128,7 +1157,9 @@ function output_construction_language(family,library)
         end
     end
     output=family==:pigment ? [("Color","after")] : fill(("Integer","after"),2)
-    return (;sig,entries,output)
+    result=(;sig,entries,output)
+    isnothing(access) || isnothing(key) || (access.languages[key]=result)
+    return result
 end
 
 """Retain the actual pre-action and adjacent reads of the selected source port."""
@@ -1175,7 +1206,12 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
             reads=unique([schema.ref;[x.before_ref for x in examples];[x.event for x in examples]]),watches)
     end
     if isnothing(new_roles)
-        append!(selectors,sort!([id for (id,r) in knowledge.role_language if hasproperty(r,:members) && startswith(id,"partition-role/")]))
+        if knowledge.access.role_count!=length(knowledge.role_language)
+            index_partition_access!(knowledge.access,knowledge.role_language)
+            knowledge.access.role_count=length(knowledge.role_language)
+        end
+        templates=Set(semantic_hash(shape_template(g)) for groups in views for g in groups)
+        append!(selectors,sort!(unique([id for t in templates for id in access_ids(knowledge.access,"role",(object=[("parent",t)],))])))
     else
         selectors=sort!(unique(new_roles))
     end
@@ -1199,7 +1235,7 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
         count(s->s.readable && !isempty(s.rows),sources)>=2 || continue
         question=semantic_hash([root,selector])
         haskey(bank.tasks,question) && continue
-        isnothing(language) && (language=output_construction_language(family,library))
+        isnothing(language) && (language=output_construction_language(family,library;access=knowledge.access))
         front=typed_relation_catalog(question,language.sig,language.entries,OUTPUT_ATOMS,language.output,sources)
         seeds=output_construction_seeds(front,family)
         bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=schema.ref,accepted=Set{String}(),seeds,
@@ -1213,6 +1249,11 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
         register_consumer!(knowledge.dependencies,"construction/"*question,(;kind=:typed_construction,key=question);
             reads=unique([schema.ref;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
     end
+end
+
+function output_verdict(t,expected)
+    (!t.enumerated || !t.domain_complete || isnothing(t.completion_ref)) && return :unknown
+    return length(t.rows)==1 && haskey(t.rows,expected) ? :supported : :refuted
 end
 
 function judge_constructed_output(image,sources)
@@ -1229,14 +1270,8 @@ function judge_constructed_output(image,sources)
             push!(errors,source.event)
             continue
         end
-        verdict=if !t.enumerated || !t.domain_complete || isnothing(t.completion_ref)
-            unknown
-        elseif length(t.rows)==1 && haskey(t.rows,source.expected)
-            supported
-        else
-            refuted
-        end
-        push!(verdict,source.event)
+        verdict=output_verdict(t,source.expected)
+        push!(verdict==:supported ? supported : verdict==:refuted ? refuted : unknown,source.event)
     end
     return (;supported,refuted,unknown,errors)
 end
@@ -1284,7 +1319,7 @@ function stage_output_catalogs!(knowledge,library,added)
     bank=knowledge.constructions
     for hit in affected_by(knowledge.dependencies;updates)
         original=bank.tasks[hit.origin.key]
-        language=output_construction_language(original.family,library)
+        language=output_construction_language(original.family,library;access=knowledge.access)
         registered=Set(e["stable_id"] for e in language.entries)
         fresh=intersect(registered,Set(change.id for change in hit.causes))
         isempty(fresh) && continue
@@ -1314,6 +1349,7 @@ function admit_partition_roles!(knowledge,roles,directory)
         knowledge.role_language[id]=role
         push!(updates,(;kind=:interest,space="typed-output-roles",values=(semantic_hash(role.template),),id))
     end
+    index_partition_access!(knowledge.access,roles)
     library=nothing
     for hit in affected_by(knowledge.dependencies;updates)
         hit.origin.kind==:typed_roles || continue

@@ -6,15 +6,51 @@ mutable struct CompressionDecisions
     owners::Dict{Tuple{Symbol,String,String},ReentrantLock}
     views::Dict{String,NamedTuple}
     monitoring::Dict{Symbol,NamedTuple}
+    maintenance::Dict{Tuple{Symbol,String},Int}
+    preparations::Set{String}
     lock::ReentrantLock
 end
 
 const COMPRESSION_RUN = Base.ScopedValues.ScopedValue{Union{Nothing,CompressionDecisions}}(nothing)
 const MEASURE_COMPRESSION = Base.ScopedValues.ScopedValue(true)
 
+mutable struct PhysicalStage
+    nested::Int
+    bridge::Int
+end
+const PHYSICAL_STAGE=Base.ScopedValues.ScopedValue{Union{Nothing,PhysicalStage}}(nothing)
+
+function measure_physical(f)
+    counter=PhysicalStage(0,0)
+    sample=@timed Base.ScopedValues.with(f,PHYSICAL_STAGE=>counter)
+    inclusive=compression_ns(sample)
+    nested=min(counter.nested,inclusive)
+    bridge=min(counter.bridge,inclusive-nested)
+    return (;sample.value,sample.bytes,sample.time,exclusive=inclusive-nested-bridge,bridge,nested)
+end
+
+const EMPTY_PLAN_ACCOUNT=(direct_calls=0,alternative_calls=0,direct_served=0,alternative_served=0,
+    direct_exclusive=0,alternative_exclusive=0,direct_bridge=0,alternative_bridge=0,direct_nested=0,alternative_nested=0,
+    prepared=0,maintenance=0,lookups=0,proof=0,direct_storage=0,alternative_storage=0,common_storage=0,lock_wait=0,requests=0)
+
+plan_charge(account;charges...)=(;(k=>v+get(charges,k,0) for (k,v) in pairs(account))...)
+
+function plan_cost(account)
+    # Exclusive execution, native bridge and nested execution partition each observed call.
+    # Divide a one-time cost only by uses actually delivered, never a forecast reuse count.
+    direct=cld(account.direct_exclusive+account.direct_bridge+account.direct_nested,max(1,account.direct_calls))+
+        cld(account.direct_storage,max(1,account.direct_served))
+    alternative=cld(account.alternative_exclusive+account.alternative_bridge+account.alternative_nested,
+        max(1,account.alternative_calls))+
+        cld(account.prepared+account.maintenance+account.proof+account.alternative_storage,max(1,account.alternative_served))+
+        cld(account.lookups,max(1,account.requests))
+    common=cld(account.common_storage+account.lock_wait,max(1,account.requests))
+    return (;direct,alternative,common)
+end
+
 function with_compression_run(f,store)
     (!MEASURE_COMPRESSION[] || !isnothing(COMPRESSION_RUN[])) && return f(store)
-    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),ReentrantLock())
+    ledger = CompressionDecisions(store,Dict(),Dict(),Dict(),Dict(),Dict(),Set(),ReentrantLock())
     return Base.ScopedValues.with(COMPRESSION_RUN=>ledger) do
         try
             f(store)
@@ -68,7 +104,7 @@ negative cost decision changes the representation only. Each family uses one
 declared objective and preserves all other measured units separately."""
 function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,certificate;
                             consumer,objective=:elapsed_ns,size_cost=nothing,current=()->true,
-                            default_alternative=true,setup_ns=0,setup_allocated=0,lookup_ns=0,lookup_allocated=0,validation_context=nothing)
+                            default_alternative=true,setup_ns=0,setup_allocated=0,setup_token=nothing,lookup_ns=0,lookup_allocated=0,validation_context=nothing)
     ledger = COMPRESSION_RUN[]
     if isnothing(ledger)
         return (;value=default_alternative ? alternative() : direct(),alternate=default_alternative)
@@ -80,12 +116,18 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
     reads = sort!(unique!(collect(String,dependencies)))
     dependency = semantic_hash(reads)
     key = (kind,scope_id,dependency)
-    owner = lock(ledger.lock) do
-        get!(ReentrantLock,ledger.owners,key)
+    waiting=time_ns()
+    owner,first_wait=lock(ledger.lock) do
+        (get!(ReentrantLock,ledger.owners,key),Int(time_ns()-waiting))
     end
+    waiting=time_ns()
     attempt = @timed lock(owner) do
+        wait_ns=first_wait+Int(time_ns()-waiting)
+        maintenance=lock(ledger.lock) do
+            pop!(ledger.maintenance,(kind,scope_id),0)
+        end
         measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context)
+            size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token)
     end
     elapsed = Int(time_ns()-started)
     lock(ledger.lock) do
@@ -93,6 +135,8 @@ function compression_choice(kind::Symbol,scope,dependencies,direct,alternative,c
         ledger.monitoring[kind] = (;requests=m.requests+1,inclusive_ns=m.inclusive_ns+elapsed,
             inclusive_allocated=m.inclusive_allocated+attempt.bytes)
     end
+    parent=PHYSICAL_STAGE[]
+    isnothing(parent) || (parent.nested+=Int(time_ns()-started))
     return attempt.value
 end
 
@@ -163,7 +207,7 @@ function charge_costs(prior;charges...)
 end
 
 function measured_compression!(ledger,key,reads,direct,alternative,certificate,consumer,objective,
-                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context)
+                              size_cost,current,setup_ns,setup_allocated,lookup_ns,lookup_allocated,validation_context,wait_ns,maintenance,setup_token)
     kind,scope_id,dependency = key
     prior = lock(ledger.lock) do
         get(ledger.choices,key,nothing)
@@ -172,75 +216,107 @@ function measured_compression!(ledger,key,reads,direct,alternative,certificate,c
         prior.reads == reads && prior.consumer == consumer && prior.objective == String(objective) ||
             error("Compression scope identity collision")
     end
+    prior_account=isnothing(prior) ? EMPTY_PLAN_ACCOUNT : get(prior,:account,EMPTY_PLAN_ACCOUNT)
+    # A cached table/body hands the same creation cost to each reader of this immutable key.
+    prepare=if isnothing(setup_token) || setup_ns==0
+        setup_ns
+    else
+        lock(ledger.lock) do
+            setup_token in ledger.preparations && return 0
+            push!(ledger.preparations,setup_token)
+            setup_ns
+        end
+    end
+    account=plan_charge(prior_account;prepared=prepare,maintenance,lookups=lookup_ns,lock_wait=wait_ns,requests=1)
     live = current()
     # No precomputed value crosses a call, worker generation or source owner.
     # An unfinished certificate can become decidable even with unchanged reads.
     resample = !isnothing(prior) && objective==:elapsed_ns && prior.status!="refuted" && ispow2(prior.uses+1)
     if !isnothing(prior) && live && !resample && prior.status in ("materialized","retained_source","refuted")
-        chosen = prior.status == "materialized"
-        measured = @timed (chosen ? alternative() : direct())
+        basis=account
+        estimate=plan_cost(basis)
+        elapsed=objective==:elapsed_ns
+        bc,ac=elapsed ? (estimate.direct,estimate.alternative) : (prior.baseline,prior.alternative)
+        chosen=prior.status!="refuted" && ac<bc
+        measured=measure_physical(chosen ? alternative : direct)
+        status=prior.status=="refuted" ? "refuted" : chosen ? "materialized" : "retained_source"
+        account=chosen ? plan_charge(account;alternative_served=1,alternative_calls=1,
+            alternative_exclusive=measured.exclusive,alternative_bridge=measured.bridge,alternative_nested=measured.nested) :
+            plan_charge(account;direct_served=1,direct_calls=1,direct_exclusive=measured.exclusive,
+                direct_bridge=measured.bridge,direct_nested=measured.nested)
         lock(ledger.lock) do
             row = ledger.choices[key]
             total=charge_costs(row;reuse_ns=compression_ns(measured),reuse_allocated=measured.bytes,
                 lookup_ns,lookup_allocated)
-            ledger.choices[key] = merge(row,(;uses=row.uses+1,total,
+            ledger.choices[key] = merge(row,(;uses=row.uses+1,total,account,basis,estimate,setup_token,baseline=bc,alternative=ac,status,
+                estimation_error_ns=elapsed ? compression_ns(measured)-(chosen ? ac : bc) : nothing,
                 reuse_ns=row.reuse_ns+compression_ns(measured)+lookup_ns,
                 reuse_allocated=row.reuse_allocated+measured.bytes+lookup_allocated))
         end
         return (;value=measured.value,alternate=chosen)
     end
-    base = @timed direct()
+    base=measure_physical(direct)
+    account=plan_charge(account;direct_calls=1,direct_exclusive=base.exclusive,direct_bridge=base.bridge,direct_nested=base.nested)
     history = isnothing(prior) ? String[] : [prior.history;prior.status]
     uses = isnothing(prior) ? 1 : prior.uses+1
     reuse_ns = isnothing(prior) ? 0 : prior.reuse_ns
     reuse_allocated = isnothing(prior) ? 0 : prior.reuse_allocated
     if !live || !current()
-        total=charge_costs(prior;direct_ns=compression_ns(base),direct_allocated=base.bytes,setup_ns,setup_allocated,lookup_ns,lookup_allocated)
+        total=charge_costs(prior;direct_ns=compression_ns(base),direct_allocated=base.bytes,setup_ns=prepare,setup_allocated=iszero(prepare) ? 0 : setup_allocated,lookup_ns,lookup_allocated)
         row = (;kind=String(kind),consumer,scope=scope_id,dependency,reads,objective=String(objective),
-            history,total,operands=nothing,baseline=nothing,alternative=nothing,status="pending",baseline_ns=compression_ns(base),
+            history,total,setup_token,account=plan_charge(account;direct_served=1),operands=nothing,baseline=nothing,alternative=nothing,status="pending",baseline_ns=compression_ns(base),
             alternative_ns=nothing,verification_ns=0,setup_ns,lookup_ns,baseline_allocated=base.bytes,
             alternative_allocated=nothing,verification_allocated=0,uses,reuse_ns,reuse_allocated,
             paired_trials=isnothing(prior) ? 0 : prior.paired_trials)
         lock(() -> (ledger.choices[key]=row),ledger.lock)
         return (;value=base.value,alternate=false)
     end
-    opt = @timed alternative()
+    opt=measure_physical(alternative)
     check = @timed (live && current() ? certificate(base.value,opt.value) : nothing)
     check.value isa Union{Nothing,Bool} || throw(ArgumentError("Invalid compression certificate result"))
     measured_cost = @timed (isnothing(size_cost) ? nothing : size_cost(base.value,opt.value))
     bs = round(Int,1e9*base.time)
     os = round(Int,1e9*opt.time) + setup_ns + lookup_ns
     verification = round(Int,1e9*(check.time+measured_cost.time))
+    account=plan_charge(account;alternative_calls=1,alternative_exclusive=opt.exclusive,
+        alternative_bridge=opt.bridge,alternative_nested=opt.nested,proof=verification)
+    record=@timed begin
+        reversible = kind==:raw && consumer=="cognitive-owner-reader" && check.value===true
+        alternative_write=@timed compression_operand(ledger.store,kind,opt.value;shared=reversible)
+        source_write=@timed if reversible
+            (;sha256=content_hash(base.value),bytes=length(base.value),storage="zlib-decoded",created_bytes=0)
+        else
+            compression_operand(ledger.store,kind,base.value)
+        end
+        context_write=@timed isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context())
+        (;operands=(direct=source_write.value,alternative=alternative_write.value,context=context_write.value),
+            direct_ns=compression_ns(source_write),alternative_ns=compression_ns(alternative_write))
+    end
+    shared_ns=max(0,compression_ns(record)-record.value.direct_ns-record.value.alternative_ns)
+    account=plan_charge(account;direct_storage=record.value.direct_ns,alternative_storage=record.value.alternative_ns,
+        common_storage=shared_ns)
+    basis=account
+    estimate=plan_cost(basis)
     base_cost,opt_cost = if objective == :elapsed_ns
-        bs,os+verification
+        estimate.direct,estimate.alternative
     elseif objective in (:stored_bytes,:work)
-        costs = measured_cost.value
+        costs=measured_cost.value
         costs isa Tuple && length(costs)==2 && all(n->n isa Integer && n>=0,costs) ||
             throw(ArgumentError("Missing measured physical costs"))
         costs
     else
         throw(ArgumentError("Unsupported physical cost unit"))
     end
-    decision = isnothing(check.value) || !current() ? "pending" : !check.value ? "refuted" :
-        opt_cost < base_cost ? "materialized" : "retained_source"
-    chosen = decision == "materialized"
-    record=@timed begin
-        reversible = kind==:raw && consumer=="cognitive-owner-reader" && check.value===true
-        alternative = compression_operand(ledger.store,kind,opt.value;shared=reversible)
-        direct = if reversible
-            (;sha256=content_hash(base.value),bytes=length(base.value),storage="zlib-decoded",created_bytes=0)
-        else
-            compression_operand(ledger.store,kind,base.value)
-        end
-        context = isnothing(validation_context) ? nothing : compression_operand(ledger.store,:context,validation_context())
-        (;direct,alternative,context)
-    end
+    decision=isnothing(check.value) || !current() ? "pending" : !check.value ? "refuted" :
+        opt_cost<base_cost ? "materialized" : "retained_source"
+    chosen=decision=="materialized"
+    account=chosen ? plan_charge(account;alternative_served=1) : plan_charge(account;direct_served=1)
     total=charge_costs(prior;direct_ns=bs,direct_allocated=base.bytes,alternative_ns=compression_ns(opt),
         alternative_allocated=opt.bytes,verification_ns=verification,verification_allocated=check.bytes+measured_cost.bytes,
-        setup_ns,setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes,
-        record_storage_bytes=sum(x.created_bytes for x in record.value if !isnothing(x)))
+        setup_ns=prepare,setup_allocated=iszero(prepare) ? 0 : setup_allocated,lookup_ns,lookup_allocated,record_ns=compression_ns(record),record_allocated=record.bytes,
+        record_storage_bytes=sum(x.created_bytes for x in record.value.operands if !isnothing(x)))
     row = (;kind=String(kind),consumer,scope=scope_id,dependency,reads,objective=String(objective),history,
-        total,operands=record.value,baseline=base_cost,alternative=opt_cost,status=decision,baseline_ns=bs,alternative_ns=os,
+        total,account,basis,estimate,setup_token,estimation_error_ns=nothing,operands=record.value.operands,baseline=base_cost,alternative=opt_cost,status=decision,baseline_ns=bs,alternative_ns=os,
         verification_ns=verification,setup_ns,lookup_ns,baseline_allocated=base.bytes,
         alternative_allocated=opt.bytes+setup_allocated+lookup_allocated,
         verification_allocated=check.bytes+measured_cost.bytes,uses,reuse_ns,reuse_allocated,

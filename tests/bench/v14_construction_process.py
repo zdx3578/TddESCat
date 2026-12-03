@@ -697,6 +697,18 @@ def compressions(public):
                 raise ValueError("Cumulative work cannot cover the last paired trial")
             if set(total)!=required or any(type(v)!=int or v<0 for v in total.values()) or row["uses"]<row["paired_trials"]:
                 raise ValueError("Compression report lacks cumulative work")
+            if "basis" in row:
+                b=row["basis"]
+                def average(total,n):
+                    return (total+max(1,n)-1)//max(1,n)
+                measured=lambda plan:sum(b[plan+k] for k in ("_exclusive","_nested","_bridge"))
+                estimate=dict(direct=average(measured("direct"),b["direct_calls"])+average(b["direct_storage"],b["direct_served"]),
+                    alternative=average(measured("alternative"),b["alternative_calls"])+
+                    average(b["prepared"]+b["maintenance"]+b["proof"]+b["alternative_storage"],b["alternative_served"])+
+                    average(b["lookups"],b["requests"]),common=average(b["common_storage"]+b["lock_wait"],b["requests"]))
+                if (row["estimate"]!=estimate or row["account"]["direct_served"]+row["account"]["alternative_served"]!=row["uses"]
+                        or row["objective"]=="elapsed_ns" and (row["baseline"],row["alternative"])!=(estimate["direct"],estimate["alternative"])):
+                    raise ValueError("Physical choice lost the measured cost or counted hypothetical reuse")
             trial=(row["alternative"]<row["baseline"])
             if row["status"] in ("materialized","retained_source") and trial!=(row["status"]=="materialized"):
                 raise ValueError("Physical choice contradicts the measured objective")

@@ -395,6 +395,19 @@ function association_port(example)
     return (example.sample.action,semantic_hash(role))
 end
 
+function association_domain_port(example)
+    domain=example.binding isa CountRelationBinding ? example.binding.instance : nothing
+    return (example.sample.action,"domain/"*semantic_hash(domain))
+end
+
+function restore_association_domain_ports!(index)
+    any(k->startswith(last(k),"domain/"),keys(index.ports)) && return index
+    for (id,entry) in index.entries
+        push!(get!(Vector{String},index.ports,association_domain_port(entry)),id)
+    end
+    return index
+end
+
 function observed_orders(example,support)
     sample,shape = example.sample,example.binding.support
     domain(axis) = "public-association/v1/" * string(sample.action) * "/" * string(axis)
@@ -443,6 +456,8 @@ function index_association!(index,example;identity=nothing)
         index.entries[ref] = example
         port = get!(Vector{String},index.ports,association_port(example))
         ref in port || push!(port,ref)
+        domain=get!(Vector{String},index.ports,association_domain_port(example))
+        ref in domain || push!(domain,ref)
         for hint in support.hints
             push!(get!(Set{String},index.inverse_features,hint),ref)
         end
@@ -498,11 +513,9 @@ function recall_associations(index,current)
         exact = Set(row["instance"] for row in all_axes.rows)
         # This retrieval route deliberately uses the effect and the neighbor
         # condition across shapes. A missed/partial index still has the original
-        # public action scan, including competing negative examples.
+        # action-domain posting, including competing negative examples.
         functional = Set(row["instance"] for row in query((r.mechanism,r.condition)).rows)
-        count_domain = current.binding isa CountRelationBinding ? current.binding.instance : nothing
-        ids = [id for (id,entry) in index.entries if entry.sample.action==action &&
-            (entry.binding isa CountRelationBinding ? entry.binding.instance : nothing)==count_domain]
+        ids=copy(get(index.ports,association_domain_port(current),String[]))
         score(id) = count(hint->id in get(index.inverse_features,hint,()),support.hints)
         sort!(ids;by=id->(id ∉ exact,id ∉ functional,-score(id),id))
         record_operation!("orders","recall",length(index.orders.records)+length(ids)) do
@@ -522,4 +535,87 @@ function recall_associations(index,current)
         end
         return [index.entries[id] for id in ids]
     end
+end
+
+"""Semantic owner records linked by the same binding across order dimensions."""
+mutable struct KnowledgeAccess
+    orders::AssociationOrders
+    definitions::Dict{String,Dict{String,Any}}
+    roles::Set{String}
+    producers::Dict{String,Int}
+    active_owner::Any
+    languages::Dict{Tuple{String,Symbol},NamedTuple}
+    role_count::Int
+end
+KnowledgeAccess()=KnowledgeAccess(AssociationOrders(),Dict(),Set(),Dict(),nothing,Dict(),-1)
+
+function write_access!(access,kind,id,facets,reads)
+    for (axis,members) in pairs(facets)
+        universe="knowledge/"*kind*"/"*String(axis)
+        value=members isa NamedTuple ? order_value(axis,universe,members.known;possible=members.possible) :
+            order_value(axis,universe,members)
+        revise_order!(access.orders,semantic_hash([kind,id,String(axis)]),value,Dict("binding"=>id);reads)
+    end
+end
+
+function access_bindings(access,kind,facets;limit=typemax(Int),cursor=nothing)
+    requests=[(value=order_value(axis,"knowledge/"*kind*"/"*String(axis),members),) for (axis,members) in pairs(facets)]
+    result=query_orders(access.orders,requests;max_work=limit,cursor)
+    return result
+end
+
+function access_ids(access,kind,facets)
+    r=access_bindings(access,kind,facets)
+    return sort!(unique([row["binding"] for row in [r.rows;r.unknown]]))
+end
+
+function index_definition_access!(access,entries)
+    for e in entries
+        id=e["stable_id"]
+        haskey(access.definitions,id) && continue
+        d=e["definition"]
+        access.definitions[id]=e
+        write_access!(access,"definition",id,(mechanism=[("result",d["result_sort"])],
+            object=[(i-1,t) for (i,t) in enumerate(d["parameter_sorts"])],
+            attribute=[("parameter",i) for i in d["parameter_reads"]],set=d["dependencies"]),[id;d["dependencies"]])
+    end
+end
+
+function index_partition_access!(access,roles)
+    for (id,role) in roles
+        startswith(id,"partition-role/") && id ∉ access.roles || continue
+        push!(access.roles,id)
+        write_access!(access,"role",id,(object=[("parent",semantic_hash(role.template))],
+            set=role.members,condition=(known=[role.witness.event],possible=nothing),time=[role.witness.before_ref,role.witness.event]),role.reads)
+    end
+end
+
+function producer_access!(knowledge)
+    access=knowledge.access
+    active=knowledge.active
+    same=access.active_owner===active
+    same && length(active)==length(access.producers) && return access
+    if !same
+        positions=Set(m.rule.id for m in active)
+        for id in setdiff(keys(access.producers),positions)
+            for axis in (:mechanism,:object,:set)
+                key=semantic_hash(["producer",id,String(axis)])
+                haskey(access.orders.records,key) && withdraw_order_record!(access.orders,key,access.orders.records[key])
+            end
+            delete!(access.producers,id)
+        end
+        access.active_owner=active
+    end
+    for i in (same ? length(access.producers)+1 : 1):length(active)
+        rule=active[i].rule
+        indexed=haskey(access.producers,rule.id)
+        access.producers[rule.id]=i
+        indexed && continue
+        mechanisms=Any[("action",rule.action_id)]
+        append!(mechanisms,[("effect",string(e.family)) for e in rule.effects])
+        facets=(mechanism=mechanisms,object=[(i-1,string(e.family),semantic_hash(e.template)) for (i,e) in enumerate(rule.effects)],
+            set=rule.references)
+        write_access!(access,"producer",rule.id,facets,[rule.training_event;rule.references])
+    end
+    return access
 end

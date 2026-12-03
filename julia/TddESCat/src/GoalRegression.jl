@@ -20,10 +20,11 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
     view = public_action_candidates(observation,coordinates)
     facts = projected_goal_relations(goal,(;view.frame,history,observation.available_actions,state_history))
     needs = NamedTuple[]
-    for model in knowledge.active
-        isempty(model.condition.atoms) && continue
-        for action in view.actions
-            action["id"] == model.rule.action_id || continue
+    access=producer_access!(knowledge)
+    for action in view.actions
+        for id in access_ids(access,"producer",(mechanism=[("action",action["id"])],))
+            model=knowledge.active[access.producers[id]]
+            isempty(model.condition.atoms) && continue
             base = evaluate_joint_rule(model.rule,view.frame,view.groups,view.enclosure,action;meters)
             base.truth == proven || continue
             gate = candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)

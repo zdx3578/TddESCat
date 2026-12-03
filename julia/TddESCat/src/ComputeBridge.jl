@@ -105,7 +105,8 @@ end
 
 function compute_request!(worker::ComputeWorker, snapshot::String, operation::String, payload=nothing;evidence_cutoff=snapshot)
     sampled=!isnothing(OPERATION_RECEIPTS[])
-    started=sampled ? time_ns() : UInt64(0)
+    stage=PHYSICAL_STAGE[]
+    started=sampled || !isnothing(stage) ? time_ns() : UInt64(0)
     response = lock(worker.lock) do
         scope = compute_scope(snapshot,operation,nothing)
         worker.available || return unavailable_computation("invalidated",scope,"worker generation is closed")
@@ -141,6 +142,7 @@ function compute_request!(worker::ComputeWorker, snapshot::String, operation::St
             return unavailable_computation("failed",scope,sprint(showerror,e))
         end
     end
+    isnothing(stage) || (stage.bridge+=Int(time_ns()-started))
     if sampled
         elapsed_ns=time_ns()-started
         # The live adapter still returns the exact original response. The

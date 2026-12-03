@@ -174,39 +174,44 @@ function construction_image(f,rule,children)
     return (;signature=sig,program=render_term(image.term),library=f.library)
 end
 
-"""Advance at most work grammar positions; no empirical equality identifies two meanings."""
+"""Visit exactly one grammar position. Return a new executable image when its derivation is complete."""
+function next_construction_image!(f)
+    operator,size=f.operator,f.size
+    derivation=next_derivation!(f)
+    isnothing(derivation) && return nothing
+    rule,children=derivation
+    novel=rule.symbol in f.introduced || any(i->f.terms[i].novel,children)
+    if rule.kind==:image
+        isempty(f.introduced) || novel || return nothing
+        image=construction_image(f,rule,children)
+        return haskey(f.tested,image.program) ? nothing : image
+    end
+    push!(f.terms,(;operator,children,novel))
+    push!(get!(Vector{Int},f.buckets,(rule.result,size)),length(f.terms))
+    return nothing
+end
+
 function advance_relation_construction!(judge,f::RelationConstructionFrontier,work)
     work>=0 || throw(ArgumentError("Negative construction budget"))
     found=NamedTuple[]
     for _ in 1:work
-        operator=f.operator
-        size=f.size
-        derivation=next_derivation!(f)
-        isnothing(derivation) && continue
-        rule,children=derivation
-        novel=rule.symbol in f.introduced || any(i->f.terms[i].novel,children)
-        if rule.kind==:image
-            isempty(f.introduced) || novel || continue
-            image=construction_image(f,rule,children)
-            haskey(f.tested,image.program) && continue
-            observation=judge(image,f.sources)
-            f.tested[image.program]=observation
-            push!(found,(;image,observation))
-        else
-            push!(f.terms,(;operator,children,novel))
-            push!(get!(Vector{Int},f.buckets,(rule.result,size)),length(f.terms))
-        end
+        image=next_construction_image!(f)
+        isnothing(image) && continue
+        observation=judge(image,f.sources)
+        f.tested[image.program]=observation
+        push!(found,(;image,observation))
     end
     return found
 end
-
 
 mutable struct RelationConstructionBank
     tasks::Dict{String,NamedTuple}
     queue::Vector{String}
     role_problems::Dict{String,NamedTuple}
+    evaluations::Dict{String,NamedTuple}
+    scenes::Dict{String,RelationEvaluation}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""
@@ -259,7 +264,10 @@ function construction_release(bank)
     cursors=map(bank.queue) do id
         task=bank.tasks[id]
         f=task.front
-        (;id,root=task.root,question=f.question,catalog=f.catalog,size=f.size,operator=f.operator,
+        pending=get(bank.evaluations,id,nothing)
+        execution=isnothing(pending) ? nothing : (;program=pending.image.program,source=pending.source,
+            position=isnothing(pending.run) ? nothing : relation_execution_position(pending.run))
+        (;id,execution,root=task.root,question=f.question,catalog=f.catalog,size=f.size,operator=f.operator,
             partition=copy(f.partition),arguments=copy(f.arguments),seed_next=f.seed_next,seeds=length(task.seeds),
             derived=length(f.terms),tested=length(f.tested),accepted=sort!(collect(task.accepted)))
     end
