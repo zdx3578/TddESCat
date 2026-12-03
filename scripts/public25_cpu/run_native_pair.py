@@ -2,12 +2,19 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+
+if __name__ == "__main__":
+    source = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(source / "python/src"), str(source)]
 
 from scripts import evaluate_public25 as api
+from tddesc_tools.storage import record_disk_usage
 
 
 GAMES = ("lf52-271a04aa", "wa30-ee6fef47")
@@ -15,6 +22,11 @@ GAMES = ("lf52-271a04aa", "wa30-ee6fef47")
 
 
 def main():
+    with ExitStack() as scope:
+        run_pair(scope)
+
+
+def run_pair(scope):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--bundle", required=True, type=Path)
     cli.add_argument("--output", required=True, type=Path)
@@ -42,6 +54,7 @@ def main():
     cpus = dict(zip(GAMES, available[: len(GAMES)], strict=True))
     runtime = api.runtime_paths(root)
     output.mkdir(parents=True, exist_ok=False)
+    scope.enter_context(record_disk_usage(output))
     engine, policy = api.prepare_cases(output, GAMES, template, suite, bundle)
     if api.build_identity(root, engine) != ref["engine"] or api.sha256_file(policy) != ref["policy_sha256"]:
         raise ValueError("Candidate and baseline learning settings differ")

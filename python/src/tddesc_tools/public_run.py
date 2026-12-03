@@ -21,7 +21,8 @@ from .isolation import (
     remote_access_evidence, stop_native_process,
 )
 from .run import julia_command, runtime_paths
-from .toolchain import REPOSITORY, configured_host_python
+from .toolchain import REPOSITORY, configured_host_python, run_output_root
+from .storage import record_disk_usage
 from .stitch import build_identity, frozen_search_job, run_worker, verified_search_exit
 
 BUILD_INPUTS = (
@@ -592,7 +593,7 @@ def main():
     config = args.config.resolve()
     if args.public_dir is None:
         data = tomllib.loads(config.read_text(encoding="utf-8"))
-        run_root = (config.parent / data["run_root"]).resolve()
+        run_root = run_output_root(root, config, data["run_root"])
         public = run_root / (data["run_name"] + "-" + uuid4().hex) / "public"
     else:
         public = args.public_dir.resolve()
@@ -601,7 +602,8 @@ def main():
             parser.error("The configured public directory must be the public subdirectory of its case")
         prepare_native_case(root, runtime_paths(root), public.parent)
     print(public, flush=True)
-    return supervise(root, config, public, recovery=args.recover_learning, resume=args.resume_online, service_pid=args.service_pid)
+    with record_disk_usage(public.parent):
+        return supervise(root, config, public, recovery=args.recover_learning, resume=args.resume_online, service_pid=args.service_pid)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,8 @@ class PublicCampaignTest(unittest.TestCase):
         if not official.is_dir():
             self.skipTest("official public catalog unavailable")
         with TemporaryDirectory() as directory:
-            scratch = Path(directory)
+            scratch = Path(directory) / "checkout"
+            scratch.mkdir()
             subprocess.run(["git", "init", "-q", str(scratch)], check=True)
             subprocess.run(["git","-c","user.name=acceptance","-c","user.email=acceptance@localhost",
                             "commit","--allow-empty","-qm","isolated campaign test"],cwd=scratch,check=True)
@@ -82,11 +83,22 @@ class PublicCampaignTest(unittest.TestCase):
                   patch.object(campaign,"evaluate_game",side_effect=reported)):
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     results = list(pool.map(entrant, (1,2)))
+                shared, old = campaign.campaign_registries(scratch)
+                pointer, = shared.glob("*/location.json")
+                original = old/pointer.relative_to(shared)
+                original.parent.mkdir(parents=True)
+                pointer.rename(original)
+                usage = results[0][1]/"disk-usage.json"
+                before = usage.read_bytes()
+                self.assertEqual(entrant(3), results[0])
+                self.assertEqual(pointer.read_bytes(), original.read_bytes())
+                self.assertEqual(usage.read_bytes(), before)
             self.assertEqual(results[0], results[1])
             self.assertCountEqual(counted, suite["game_ids"])
             self.assertEqual(overlap, [])
             status, selected = results[0]
             self.assertEqual(status,0)
+            self.assertTrue((selected/"disk-usage.json").is_file())
             manifest=json.loads((selected/"manifest.json").read_bytes())
             self.assertEqual(manifest["ordinary_action_budget"],"unlimited")
             self.assertIsNone(manifest["wall_clock_budget_seconds"])

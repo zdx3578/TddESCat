@@ -18,7 +18,7 @@ from time import monotonic, sleep
 from uuid import uuid4
 from urllib.parse import urlsplit
 
-from .toolchain import julia_depot_path, native_python_path
+from .toolchain import julia_depot_path, native_python_path, runtime_config, runtime_config_environment
 
 
 class NativeAccessUnavailable(RuntimeError):
@@ -91,7 +91,7 @@ def role_environment(runtime, role):
     account = policy[role]
     env = {"LANG": "C.UTF-8", "PATH": "/usr/bin:/bin", "HOME": account["home"],
            "USER": account["name"], "LOGNAME": account["name"], "PYTHONDONTWRITEBYTECODE": "1",
-           "XDG_RUNTIME_DIR": f"/run/user/{account['uid']}"}
+           "XDG_RUNTIME_DIR": f"/run/user/{account['uid']}", **runtime_config_environment()}
     if role == "solver":
         env["JULIA_LOAD_PATH"] = "@:@stdlib"
         # The default host process uses the same writable cache as prepare_online.jl.
@@ -273,8 +273,8 @@ def _inspect(root, runtime, public, private_paths, *, pid=None, url=None, truste
         if any(Path(path).is_relative_to(public) or public.is_relative_to(path) for path in private):
             raise NativeAccessViolation("Public run directory overlaps a protected path")
     root = absolute(root)
-    trusted = [root, root / "scripts/run.jl", root / "python/src/tddesc_env/serve.py",
-               root / "config/runtime.local.toml", root / "config/toolchains.toml", root / "config/official-public25-sources.json",
+    trusted = [root, root / "scripts/run.jl", root / "scripts/run.py", root / "python/src/tddesc_env/serve.py",
+               runtime_config(root).resolve(), root / "config/toolchains.toml", root / "config/official-public25-sources.json",
                root / "config/circuit-posterior.toml",
                absolute(runtime["python"]["executable"]), Path(__file__).resolve(), Path(__file__).with_name("native_child.py").resolve()]
     for raw in trusted_paths:

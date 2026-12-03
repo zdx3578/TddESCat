@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .contracts import Contracts, schema_id
+from .toolchain import run_output_root, runtime_config_environment
 
 # Only tasks with a real public source and a native checker are executable.
 # Coverage declarations have no checker or subprocess entry point.
@@ -158,6 +159,7 @@ def clean_environment():
         "HOME": str(Path.home()),
         "LANG": "C.UTF-8",
         "PYTHONDONTWRITEBYTECODE": "1",
+        **runtime_config_environment(),
     }
 
 
@@ -322,7 +324,8 @@ def run_task(root, config_path, task, run_dir, runtime):
         with subprocess.Popen(
             command,
             cwd=root,
-            env={**clean_environment(), "PYTHONPATH": str(root / "python/src")},
+            env={**clean_environment(), "PYTHONPATH": str(root / "python/src"),
+                 "TDDESC_STORAGE_PARENT": str(run_dir)},
             stdout=log,
             stderr=log,
             start_new_session=True,
@@ -422,8 +425,8 @@ def run_task(root, config_path, task, run_dir, runtime):
     return STATUS_EXIT[status]
 
 
-def main():
-    root = Path.cwd()
+def main(*, root=None):
+    root = Path.cwd() if root is None else root
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--run-dir", type=Path)
@@ -444,22 +447,25 @@ def main():
     name = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run_dir = (
         args.run_dir
-        or (config_path.parent / header["artifact_root"] if suite else root / "runs")
+        or run_output_root(root, config_path, header["artifact_root"] if suite else None)
         / f"{name}-{header['suite_id'] if suite else task['output_name']}-{uuid4().hex[:8]}"
     ).resolve()
     prepare_run_directory(run_dir)
-    if suite:
-        from .suite import run_suite
-
-        sys.exit(run_suite(root, config_path, run_dir, runtime, args.prerequisite, jobs=args.jobs))
     from .isolation import NativeAccessUnavailable, NativeAccessViolation
-    try:
-        sys.exit(run_task(root, config_path, task, run_dir, runtime))
-    except (NativeAccessUnavailable,NativeAccessViolation) as error:
-        blocked = isinstance(error,NativeAccessUnavailable)
-        print(f"{'BLOCKED' if blocked else 'FAIL'} {run_dir} · {error}",file=sys.stderr)
-        sys.exit(3 if blocked else 1)
+    from .storage import record_disk_usage
+
+    with record_disk_usage(run_dir):
+        if suite:
+            from .suite import run_suite
+
+            return run_suite(root, config_path, run_dir, runtime, args.prerequisite, jobs=args.jobs)
+        try:
+            return run_task(root, config_path, task, run_dir, runtime)
+        except (NativeAccessUnavailable, NativeAccessViolation) as error:
+            blocked = isinstance(error, NativeAccessUnavailable)
+            print(f"{'BLOCKED' if blocked else 'FAIL'} {run_dir} · {error}", file=sys.stderr)
+            return 3 if blocked else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

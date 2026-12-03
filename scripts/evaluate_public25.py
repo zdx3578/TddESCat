@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from hashlib import file_digest, sha256
 import fcntl
 import os
@@ -11,8 +12,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 from time import monotonic
 import tomllib
+
+if __name__ == "__main__":
+    source = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(source / "python/src"), str(source)]
 
 from tddesc_tools.isolation import check_build_access, host_policy, prepare_native_case
 from tddesc_tools.public_run import absolute_compute_settings, atomic_json, compute_paths
@@ -24,7 +30,9 @@ from tddesc_tools.run import (
     worktree_digest,
 )
 from tddesc_tools.stitch import build_identity
+from tddesc_tools.storage import record_disk_usage
 from tddesc_tools.suite import learning_build_identity
+from tddesc_tools.toolchain import primary_checkout, run_output_root
 
 from scripts.evaluate_public24 import ROOT, evaluate_native_case, unconfirmed_transport
 from tests.bench.check_public25 import source_manifest
@@ -254,13 +262,39 @@ def official_bundle(root, suite, explicit=None):
     return bundle
 
 
-def shared_public_campaign(args):
+def public_run_roots(root):
+    return tuple(dict.fromkeys((run_output_root(root), root / "runs", primary_checkout(root) / "runs")))
+
+
+def campaign_registries(root):
+    return tuple(path / "v14-public25-registry" for path in public_run_roots(root))
+
+
+def evaluated_campaign(args, context=None, *, verify=False):
+    directory = args.output.resolve()
+    report = directory / "public25.json"
+    completed = context is not None and report.is_file() and "ending_build" in json.loads(report.read_bytes())
+    # Reattaching to a closed campaign must not scan or modify its existing
+    # disk accounting. A fresh campaign publishes after the optional audit.
+    usage = nullcontext() if completed or (context is None and directory.exists()) else record_disk_usage(directory)
+    with usage:
+        result = evaluate_campaign(args, shared=context)
+        if verify and context is not None:
+            from scripts.v14_public_validation import audit
+            from types import SimpleNamespace
+
+            result = audit(ROOT, SimpleNamespace(campaign=directory, output=directory / "p44-verified.json",
+                                                  agent=args.agent, bundle=args.bundle))
+    return result, directory
+
+
+def shared_public_campaign(args, *, verify=False):
     """Reserve the same formal session for both suite and standalone invocations."""
     agent = (getattr(args, "agent", None) or ROOT / "config/v14_public25.toml").resolve()
     if agent.stem != "v14_public25":
         if args.output is None:
             raise ValueError("This controller requires an explicit campaign directory")
-        return evaluate_campaign(args), args.output.resolve()
+        return evaluated_campaign(args)
     suite = read_task(ROOT / "config/acceptance/arc_public25.toml")
     bundle = official_bundle(ROOT, suite, args.bundle)
     settings = tomllib.loads(agent.read_text())
@@ -271,18 +305,25 @@ def shared_public_campaign(args):
                "profile": sha256_file(agent), "execution_mode": "native_host", "host_access": host_policy(runtime_paths(ROOT)),
                "official": source_manifest(bundle / "offline_public_games_manifest.json", bundle / "environment_files", suite["game_ids"])}
     key = sha256(json.dumps(context, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    registry = ROOT / "runs/v14-public25-registry" / key
+    shared_registry, *historical = campaign_registries(ROOT)
+    registry = shared_registry / key
     registry.mkdir(parents=True, exist_ok=True)
     with (registry / "campaign.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pointer = registry / "location.json"
-        if pointer.is_file():
-            record = json.loads(pointer.read_bytes())
+        records = (candidate / key / "location.json" for candidate in historical)
+        existing = pointer if pointer.is_file() else next((p for p in records if p.is_file()), None)
+        if existing is not None:
+            record = json.loads(existing.read_bytes())
             if record["context"] != context:
                 raise ValueError("Formal public campaign identity changed")
             directory = Path(record["directory"])
+            if existing != pointer:
+                if not (directory / "manifest.json").is_file():
+                    raise ValueError(f"Historical campaign output is unavailable: {directory}")
+                atomic_json(pointer, record)
         else:
-            directory = (args.output or ROOT / "runs/v14-public25" / key).resolve()
+            directory = (args.output or run_output_root(ROOT) / "v14-public25" / key).resolve()
             if directory.exists():
                 manifest = json.loads((directory / "manifest.json").read_bytes())
                 if (manifest.get("learning_build") != context["build"] or manifest.get("agent_sha256") != context["profile"]
@@ -291,18 +332,11 @@ def shared_public_campaign(args):
             atomic_json(pointer, {"context": context, "directory": str(directory)})
         args.output, args.bundle, args.agent = directory, bundle, agent
         print(f"Formal public campaign {directory}", flush=True)
-        return evaluate_campaign(args, shared=context), directory
+        return evaluated_campaign(args, context, verify=verify)
 
 
 def campaign(args):
-    result, directory = shared_public_campaign(args)
-    agent = getattr(args, "agent", None)
-    if agent is not None and agent.stem == "v14_public25":
-        from scripts.v14_public_validation import audit
-        from types import SimpleNamespace
-
-        return audit(ROOT, SimpleNamespace(campaign=directory, output=directory / "p44-verified.json",
-                                           agent=agent, bundle=args.bundle))
+    result, _directory = shared_public_campaign(args, verify=True)
     return result
 
 

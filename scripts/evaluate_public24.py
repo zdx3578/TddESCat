@@ -3,13 +3,19 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tomllib
 from time import monotonic
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path[:0] = [str(ROOT / "python/src"), str(ROOT)]
 
 from tddesc_tools.isolation import prepare_native_case, run_native_solver
 from tddesc_tools.run import (
@@ -21,14 +27,12 @@ from tddesc_tools.run import (
     write_json,
 )
 from tddesc_tools.stitch import build_identity
+from tddesc_tools.storage import record_disk_usage
 
 from tests.bench.check_real_public import offline_capture, public_scorecard_win
 from tests.bench.measurement_audit import original_play_counts, receipts
 from tests.bench.policy_audit import TrajectoryPolicyAudit
 from tests.bench.public_coverage import PublicCoverage
-
-ROOT = Path(__file__).resolve().parents[1]
-
 
 def load(path):
     return json.loads(path.read_bytes())
@@ -361,6 +365,11 @@ def comparison_profile(profile):
 
 
 def campaign(args):
+    with ExitStack() as scope:
+        return run_campaign(args, scope)
+
+
+def run_campaign(args, scope):
     qualifications = (
         {
             "unified_relations": (
@@ -472,6 +481,7 @@ def campaign(args):
     )
     out = args.output.resolve()
     out.mkdir()
+    scope.enter_context(record_disk_usage(out))
     runtime = runtime_paths(ROOT)
     write_json(
         out / "manifest.json",
@@ -590,7 +600,8 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=5)
     args = parser.parse_args()
     if args.one:
-        result = evaluate_one(args.one)
+        with record_disk_usage(args.one):
+            result = evaluate_one(args.one)
         raise SystemExit(int(not result.get("verified", False)))
     modern = args.unified_relations or args.relation_policies
     if modern and (

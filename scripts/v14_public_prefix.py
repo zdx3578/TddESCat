@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import os
 import resource
+import runpy
 import stat
 import subprocess
 import sys
@@ -371,7 +372,10 @@ def freeze_prefix(public, destination, selected):
 
 
 def frozen_replay_tree(root, out, verifier=None):
-    paths = [Path("config/runtime.local.toml"), Path("config/toolchains.toml"), Path("config/circuit-posterior.toml"),
+    runtime_file = Path("config/runtime.local.toml")
+    toolchain = Path(__file__).resolve().parents[1] / "python/src/tddesc_tools/toolchain.py"
+    configured = runpy.run_path(str(toolchain))["runtime_config"](root)
+    paths = [runtime_file, Path("config/toolchains.toml"), Path("config/circuit-posterior.toml"),
              Path("julia/TddESCat/Project.toml"), Path("julia/TddESCat/Manifest.toml"),
              Path("tests/julia/v14_public_replay.jl")]
     for folder in ("julia/TddESCat/src", "third_party/symbolic-planners"):
@@ -383,11 +387,14 @@ def frozen_replay_tree(root, out, verifier=None):
     paths = sorted(paths)
     validator = Path("tests/julia/v14_public_replay.jl")
     def source_file(directory, path):
+        if directory == root and path == runtime_file:
+            return configured
         return verifier if verifier is not None and path == validator and directory == root else directory / path
-    def identity(directory):
+    def identity(directory, runtime_snapshot=None):
         result = hashlib.sha256()
         for path in paths:
-            result.update(str(path).encode() + b"\0" + hashlib.sha256(source_file(directory,path).read_bytes()).digest())
+            source = runtime_snapshot if path == runtime_file and runtime_snapshot is not None else source_file(directory,path)
+            result.update(str(path).encode() + b"\0" + hashlib.sha256(source.read_bytes()).digest())
         return result.hexdigest()
     pinned = out / "replay-source"
     start = identity(root)
@@ -396,7 +403,11 @@ def frozen_replay_tree(root, out, verifier=None):
         shutil.copyfile(source_file(root,path), pinned / path)
     if identity(pinned) != start or identity(root) != start:
         raise RuntimeError("The recorded source changed while freezing the paired replay")
-    return pinned, start, lambda: identity(pinned) == identity(root) == start
+    def unchanged():
+        # The original host configuration is relevant only while freezing.
+        return identity(pinned) == identity(root, pinned / runtime_file) == start
+
+    return pinned, start, unchanged
 
 
 
@@ -426,7 +437,8 @@ def replay_as_solver(args):
         if mode == "controller":
             command.append("--controller")
         os.sched_setaffinity(0, {int(cpu)})
-        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work))
+        env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", TMPDIR=str(work),
+                   TDDESC_RUNTIME_CONFIG=str(source/"config/runtime.local.toml"))
         # Each arm loads a different temporary source path. Let it read the
         # pinned dependency depots without updating their shared package cache.
         depot = work / "julia-depot"

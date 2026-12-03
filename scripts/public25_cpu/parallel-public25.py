@@ -392,8 +392,11 @@ def retained_baseline(source, stage, pin, identity, runtime):
     )
     saved_at = source.stat().st_mtime_ns
     config = tomllib.loads((stage / pin["game_ids"][0] / "agent.toml").read_text())
+    toolchain = runpy.run_path(str(tree / "python/src/tddesc_tools/toolchain.py"))
+    resolver = toolchain.get("runtime_config")
+    configured = tree / "config/runtime.local.toml" if resolver is None else resolver(tree)
     files = [
-        tree / "config/runtime.local.toml",
+        configured,
         tree / "julia/TddESCat/LocalPreferences.toml",
         Path(runtime["julia"]["executable"]),
         Path(runtime["python"]["executable"]),
@@ -975,9 +978,13 @@ def main():
             shutil.copyfile(source, temporary)
             os.replace(temporary, target)
         need(file_sha(target) == expected, "Archived runner checksum differs")
-    launch_slots(args.output)
-    jobs = start_preparations(args, plan)
-    raise SystemExit(schedule(args, plan, jobs))
+    sys.path.insert(0, str(REPOSITORY / "python/src"))
+    from tddesc_tools.storage import record_disk_usage
+
+    with record_disk_usage(args.output):
+        launch_slots(args.output)
+        jobs = start_preparations(args, plan)
+        raise SystemExit(schedule(args, plan, jobs))
 
 
 if __name__ == "__main__":

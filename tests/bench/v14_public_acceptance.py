@@ -12,7 +12,7 @@ import subprocess
 import tomllib
 from types import SimpleNamespace
 
-from scripts.evaluate_public25 import official_bundle, shared_public_campaign, sha256_file
+from scripts.evaluate_public25 import campaign_registries, official_bundle, public_run_roots, shared_public_campaign, sha256_file
 from scripts.v14_public_prefix import choose_prefix, freeze_prefix
 from tests.bench.check_real_public import public_scorecard_win
 from tests.bench.check_public25 import source_manifest
@@ -26,10 +26,12 @@ from tddesc_tools.run import M2_PROCESS_IDS, STATUS_EXIT, aggregate_status, appe
 def matching_campaign(root, template, build, official, external=None):
     candidates = [external] if external else []
     if not external:
-        for p in sorted((root / "runs/v14-public25-registry").glob("*/location.json")):
-            record = json.loads(p.read_bytes())
-            if record["context"]["build"] == build and record["context"]["profile"] == sha256_file(template):
-                candidates.append(Path(record["directory"]))
+        profile = sha256_file(template)
+        for registry in campaign_registries(root):
+            for p in sorted(registry.glob("*/location.json")):
+                record = json.loads(p.read_bytes())
+                if record["context"]["build"] == build and record["context"]["profile"] == profile:
+                    candidates.append(Path(record["directory"]))
     for p in candidates:
         manifest = p / "manifest.json"
         if not manifest.is_file():
@@ -85,7 +87,7 @@ def grade_prefix(root, verifier_root, runtime, task, directory, game, original, 
     identity=freeze_prefix(original, public, selected)
     identity["capture_kind"]="shared_unbounded_campaign" if reused else "independent_bounded_session"
     verification = julia_command(root,runtime,root/"scripts/run.jl","--replay",str(public))
-    replay_env = julia_environment(runtime, writable_depot=directory/"receipt-replay-depot")
+    replay_env = julia_environment(runtime)
     with (directory/"offline-replay.log").open("wb") as stream:
         subprocess.run(verification,env=replay_env,cwd=root,stdout=stream,stderr=subprocess.STDOUT,check=True)
     ledger=audit_case(public,game,{})
@@ -116,7 +118,9 @@ def bounded_source(root,runtime,task,bundle,game,build,official):
     identity={"build":build,"profile":sha256_file(task["agent_config"]),"budget":budget,
               "catalog":official["catalog_sha256"],"game":official["games"][game]}
     key=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
-    cache=root/"runs/v14-bounded-public-prefixes"/key/game
+    relative=Path("v14-bounded-public-prefixes")/key/game
+    shared,*historical=public_run_roots(root)
+    cache=next((p/relative for p in historical if (p/relative/"capture").exists()),shared/relative)
     cache.mkdir(parents=True,exist_ok=True)
     with (cache/"capture.lock").open("a+b") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)

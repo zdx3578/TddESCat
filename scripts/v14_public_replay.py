@@ -6,11 +6,17 @@ import json
 import os
 import platform
 import statistics
+import sys
 import time
 from pathlib import Path
 
+if __name__ == "__main__":
+    source = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(source / "python/src"), str(source)]
+
 from tddesc_tools.run import runtime_paths, write_json
 from tddesc_tools.isolation import check_launch_access, run_native_solver
+from tddesc_tools.storage import record_disk_usage
 from scripts.v14_public_prefix import frozen_replay_tree, prefix_identity
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment
@@ -78,14 +84,20 @@ def main():
     parser.add_argument("--solver-root", type=Path, help="fixed controller checkout; the independent verifier is pinned separately")
     parser.add_argument("--controller", action="store_true", help="replay the production receipt reducer and each actual control choice")
     args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    with record_disk_usage(out):
+        cpus = sorted(os.sched_getaffinity(0))
+        cpu = cpus[0] if args.cpu is None else args.cpu
+        if cpu not in cpus or args.warm_repeats < 1:
+            parser.error("invalid CPU or number of warm repetitions")
+        return run_replay(args, out, cpu)
+
+
+def run_replay(args, out, cpu):
     verifier = Path(__file__).resolve().parents[1]
     root = (args.solver_root or verifier).resolve()
-    public, out = args.public.resolve(), args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    cpus = sorted(os.sched_getaffinity(0))
-    cpu = cpus[0] if args.cpu is None else args.cpu
-    if cpu not in cpus or args.warm_repeats < 1:
-        parser.error("invalid CPU or number of warm repetitions")
+    public = args.public.resolve()
     runtime = runtime_paths(root)
     original = (args.native_source or public).resolve()
     helper = verifier / "scripts/v14_public_prefix.py"

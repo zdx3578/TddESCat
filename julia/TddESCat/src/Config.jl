@@ -38,6 +38,25 @@ function config_path(root, value)
     return normpath(joinpath(root, value))
 end
 
+function runtime_home(root)
+    root = realpath(root)
+    git = Sys.which("git")
+    if !isnothing(git) && ispath(joinpath(root,".git"))
+        cmd = Cmd([git,"-C",root,"rev-parse","--path-format=absolute","--git-common-dir"])
+        common = strip(read(pipeline(ignorestatus(cmd);stderr=devnull),String))
+        isempty(common) || (root=dirname(realpath(common)))
+    end
+    return joinpath(dirname(root),".runtime","TddESCat")
+end
+
+function runtime_config(root)
+    selected = get(ENV,"TDDESC_RUNTIME_CONFIG","")
+    isempty(selected) || return abspath(selected)
+    shared = joinpath(runtime_home(root),"runtime.local.toml")
+    local_path = joinpath(root,"config","runtime.local.toml")
+    return ispath(shared) || !ispath(local_path) ? shared : local_path
+end
+
 function native_python_path(path)
     path isa String && isabspath(path) && isfile(path) && (filemode(path) & 0o111 != 0) ||
         throw(ArgumentError("Expected an absolute executable host Python: $path"))
@@ -62,7 +81,7 @@ end
 
 function configured_host_python(role="compute_python", supplied=nothing; root=normpath(joinpath(@__DIR__,"../../..")))
     role in ("python","compute_python") || throw(ArgumentError("Unknown Python role: $role"))
-    runtime = TOML.parsefile(joinpath(root,"config","runtime.local.toml"))
+    runtime = TOML.parsefile(runtime_config(root))
     version = TOML.parsefile(joinpath(root,"config","toolchains.toml"))["python"]["version"]
     runtime[role]["version"] == version || throw(ArgumentError("Native Python version differs from lock"))
     configured = native_python_path(runtime[role]["executable"])
@@ -216,7 +235,12 @@ function load_run_config(path::AbstractString)
             throw(ArgumentError("Factor role queries require compute.factor_kernel"))
         end
     end
-    return RunConfig(path,data["run_name"],config_path(dir,data["run_root"]),env,exec,learning,search,planning,compute)
+    root = normpath(joinpath(@__DIR__,"../../.."))
+    run_root = config_path(dir,data["run_root"])
+    if !isabspath(data["run_root"]) && normpath(run_root)==joinpath(root,"runs")
+        run_root=joinpath(runtime_home(root),"runs")
+    end
+    return RunConfig(path,data["run_name"],run_root,env,exec,learning,search,planning,compute)
 end
 
 function read_api_key(env)

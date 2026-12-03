@@ -28,7 +28,8 @@ function launch_supervisor(config, args; recovery=false,resume=false)
     options = recovery ? ["--recover-learning"] : resume ? ["--resume-online"] : String[]
     append!(options, ["--config", config.path])
     length(args) == 4 && append!(options, ["--public-dir", abspath(last(args))])
-    return run(ignorestatus(Cmd([python, "-m", "tddesc_tools.public_run", options...]))).exitcode
+    runner = joinpath(ROOT,"scripts","run.py")
+    return run(ignorestatus(Cmd([python,"-I","-B",runner,"public-run",options...]))).exitcode
 end
 
 function resume_session(config,public_dir)

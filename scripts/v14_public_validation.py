@@ -12,8 +12,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import statistics
+import sys
 from tempfile import NamedTemporaryFile
 import tomllib
+
+if __name__ == "__main__":
+    source = Path(__file__).resolve().parents[1]
+    sys.path[:0] = [str(source / "python/src"), str(source)]
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
@@ -26,6 +31,7 @@ from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
 from tests.bench.measurement_audit import original_play_counts, receipts
 from tddesc_tools.run import STATUS_EXIT, aggregate_status, read_task, runtime_paths, worktree_digest, write_json
+from tddesc_tools.storage import record_disk_usage
 
 
 def diagnostic_report_path(directory):
@@ -76,6 +82,11 @@ def diagnostic(root, args):
         raise ValueError("Unknown game or invalid action budget")
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
+    with record_disk_usage(out):
+        return run_diagnostic(root, args, suite, out)
+
+
+def run_diagnostic(root, args, suite, out):
     runtime = runtime_paths(root)
     template = args.agent.resolve()
     identity = {"git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),

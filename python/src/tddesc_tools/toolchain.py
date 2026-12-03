@@ -10,11 +10,49 @@ import tomllib
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 COMPUTE_PYTHON = "@compute_python"
+RUNTIME_CONFIG = "TDDESC_RUNTIME_CONFIG"
 PYTHON_IDENTITY = (
     "import json, sys, sysconfig; "
     "print(json.dumps([sys.executable, sys.prefix, sys.base_prefix, "
     "'.'.join(map(str,sys.version_info[:3])),sysconfig.get_path('purelib')]))"
 )
+
+
+def primary_checkout(root):
+    root = Path(root).resolve()
+    if not (root / ".git").exists():
+        return root
+    git = subprocess.run(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         capture_output=True, text=True)
+    return Path(git.stdout.strip()).resolve().parent if git.returncode == 0 else root
+
+
+def runtime_home(root=REPOSITORY):
+    return primary_checkout(root).parent / ".runtime/TddESCat"
+
+
+def runtime_config(root=REPOSITORY, path=None):
+    if selected := path or os.environ.get(RUNTIME_CONFIG):
+        return Path(selected).resolve()
+    shared = runtime_home(root) / "runtime.local.toml"
+    local = Path(root) / "config/runtime.local.toml"
+    return shared if shared.exists() or not local.exists() else local
+
+
+def runtime_config_environment():
+    if selected := os.environ.get(RUNTIME_CONFIG):
+        return {RUNTIME_CONFIG: str(Path(selected).resolve())}
+    return {}
+
+
+def run_output_root(root, config=None, setting=None):
+    if setting is not None:
+        setting = Path(setting)
+        configured = (config.parent / setting).resolve()
+        # Existing built-in profiles name the checkout's runs directory.
+        if setting.is_absolute() or configured != (Path(root) / "runs").resolve():
+            return configured
+    return runtime_home(root) / "runs"
 
 
 def host_executable(value):
@@ -62,10 +100,11 @@ def native_python(value, version):
 
 def configured_host_python(root=REPOSITORY, role="compute_python", value=None):
     root = Path(root)
-    runtime = tomllib.loads((root / "config/runtime.local.toml").read_text())
+    config = runtime_config(root)
+    runtime = tomllib.loads(config.read_text())
     lock = tomllib.loads((root / "config/toolchains.toml").read_text())
     if role not in runtime:
-        raise ValueError(f"Configure the native [{role}] interpreter in config/runtime.local.toml")
+        raise ValueError(f"Configure the native [{role}] interpreter in {config}")
     spec = runtime[role]
     if spec["version"] != lock["python"]["version"]:
         raise ValueError(f"Native Python version differs from config/toolchains.toml: {role}")
@@ -82,7 +121,7 @@ def load_runtime(root, path=None, *, require_depot=True, python_only=False):
     check_launcher()
     root = Path(root)
     lock = tomllib.loads((root / "config/toolchains.toml").read_text())
-    runtime = tomllib.loads((path or root / "config/runtime.local.toml").read_text())
+    runtime = tomllib.loads(runtime_config(root, path).read_text())
     checked = {}
     for role in ("python", "compute_python"):
         if role not in runtime:
