@@ -33,10 +33,13 @@ class QuestionEvidenceTest(unittest.TestCase):
             session.parent.mkdir()
             session.write_text(json.dumps({"source_semantics_version": 1}))
             self.assertFalse(tracks_cognitive_closure(public))
-            for version in (1, 21, 22, 23):
+            import re
+            entry = (Path(__file__).resolve().parents[2] / "scripts/run.jl").read_text()
+            current = int(re.search(r'"cognitive_closure_version"\s*=>\s*(\d+)',entry)[1])
+            for version in (1, 21, 22, 23, current):
                 session.write_text(json.dumps({"cognitive_closure_version": version}))
                 self.assertTrue(tracks_cognitive_closure(public))
-            for version in (0, 24, None, True, 22.0, "22"):
+            for version in (0, current+1, None, True, 22.0, "22"):
                 session.write_text(json.dumps({"cognitive_closure_version": version}))
                 with self.assertRaisesRegex(ValueError, "Unsupported cognitive closure version"):
                     tracks_cognitive_closure(public)
