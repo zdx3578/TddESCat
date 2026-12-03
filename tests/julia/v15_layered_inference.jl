@@ -173,6 +173,25 @@ end
     @test only(r for r in report.projections if r.mapping == (;positions=[1,2])).conditional.kl ≈ 0.0 atol=1e-12
 end
 
+@testset "Refits compare only aligned input values and output semantics" begin
+    action=Dict("id"=>"action","kind"=>"action","phase"=>"before","domain"=>[1,2])
+    read=Dict("id"=>"public-action-response","kind"=>"response","phase"=>"receipt","domain"=>[0,1,2,3])
+    effect=Dict("id"=>"effect","kind"=>"effect","phase"=>"receipt","domain"=>["old","new"])
+    before=Dict("schema"=>[action,read,effect],"posterior_contract"=>Dict("before"=>[0]))
+    ticket=Dict("conditions"=>[0],"random"=>[0],"targets"=>[read,effect],
+        "output_partitions"=>[(;position=0,classes=[0,0,1,1]),(;positions=[2])])
+    wider=merge(effect,Dict("domain"=>["old","new","another"]))
+    after=Dict("schema"=>[merge(action,Dict("domain"=>[2,1])),wider,
+                         merge(read,Dict("domain"=>[2,3,0,1]))])
+    aligned=Layered.align_circuit_fit_design(ticket,before,after)
+    @test aligned.evidence==[1,nothing,nothing] && aligned.random==[0]
+    @test aligned.positions==[1] && aligned.columns==[3] && aligned.domain_order==[[3,4,1,2]]
+    classes=Layered.output_partition_classes([4,2],(;positions=aligned.positions))
+    @test Layered.fit_comparison_partitions(ticket,aligned.positions,classes)==[(;classes=[0,0,1,1])]
+    missing=Dict("schema"=>[merge(action,Dict("domain"=>[2])),read])
+    @test Layered.align_circuit_fit_design(ticket,before,missing).status=="original_condition_unaligned"
+end
+
 @testset "Independent response disagreements retain the actual falsified models" begin
     event=Dict("event_id"=>"result","before_ref"=>"prefix","action"=>Dict("id"=>1),"command_ref"=>"command")
     design=(;before_ref="prefix",action=event["action"],command="command")

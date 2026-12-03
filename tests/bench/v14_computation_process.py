@@ -936,7 +936,7 @@ def checked_distribution_kl(before, after, got):
     return expected
 
 
-def checked_predictive_change(prediction, prior, posterior, record):
+def checked_predictive_change(prediction, prior, posterior, record, *, aligned_views=None):
     targets = prediction["targets"]
     dimensions = [len(t["domain"]) for t in targets]
     fine = checked_distribution_kl(prior, posterior, record["prediction"])
@@ -973,14 +973,178 @@ def checked_predictive_change(prediction, prior, posterior, record):
         projection = record["projection"]
         insist(projection["quotient"] == quotient, "Predictive divergence changed its public response quotient")
         check_partition(quotient, projection)
-    if "output_partitions" not in prediction:
+    if aligned_views is None and "output_partitions" not in prediction:
         insist("projections" not in record, "Learned predictive views were not frozen")
         return
-    views = frozen_predictive_partitions(prediction, quotient)
-    insist(prediction["output_partitions"] == views, "Frozen predictive views moved to different receipt ports")
+    views = frozen_predictive_partitions(prediction, quotient) if aligned_views is None else aligned_views
+    if aligned_views is None:
+        insist(prediction["output_partitions"] == views, "Frozen predictive views moved to different receipt ports")
     for mapping, projection in zip(views, record["projections"], strict=True):
         insist(projection["mapping"] == mapping, "Predictive divergence changed a frozen output partition")
         check_partition(mapping, projection)
+
+
+def aligned_circuit_fit_design(ticket, previous, job):
+    schema = job["schema"]
+    by_name = {(v["phase"],v["kind"],v["id"]): i for i,v in enumerate(schema)}
+    evidence = [None]*len(schema)
+    random = []
+    conditions = ticket.get("conditions")
+    previous_columns = previous["posterior_contract"]["before"]
+    if conditions is None or "random" not in ticket or len(conditions) != len(previous_columns):
+        return {"status":"original_design_unavailable"}
+    for i,(value,old_column) in enumerate(zip(conditions,previous_columns,strict=True)):
+        if value is None:
+            continue
+        old = previous["schema"][old_column]
+        j = by_name.get((old["phase"],old["kind"],old["id"]))
+        original_value = old["domain"][value]
+        if j is None or original_value not in schema[j]["domain"]:
+            return {"status":"original_condition_unaligned","condition":old["id"]}
+        evidence[j] = schema[j]["domain"].index(original_value)
+        if i in ticket["random"]:
+            random.append(j)
+    if len(random) != len(ticket["random"]):
+        return {"status":"original_random_condition_unaligned"}
+    positions, columns, order = [], [], []
+    for i,old in enumerate(ticket["targets"],1):
+        j = by_name.get((old["phase"],old["kind"],old["id"]))
+        if j is not None and len(old["domain"]) == len(schema[j]["domain"]) and all(
+                v in schema[j]["domain"] for v in old["domain"]):
+            positions.append(i)
+            columns.append(j+1)
+            order.append([schema[j]["domain"].index(v)+1 for v in old["domain"]])
+    if not positions:
+        return {"status":"no_common_output_carrier"}
+    return dict(status="aligned",evidence=evidence,random=sorted(random),positions=positions,columns=columns,domain_order=order)
+
+
+def checked_circuit_fit_comparison(ledger, blob, report, values):
+    job = report["job"]
+    source = job.get("comparison_source")
+    result = report.get("predictive_comparison")
+    if source is None:
+        insist(result is None, "A refit comparison has no original forecast")
+        return False
+    if result is None and report["state"] in ("queued","working"):
+        return False
+    eid = source["event"]
+    event, _ = ledger[eid]
+    decision, check, *_ = values(eid)
+    ticket = decision["circuit_prediction"]
+    old = blob(ticket["model_ref"])
+    feedback = blob(source["feedback"])
+    insist(eid in (r["event"] for r in job["samples"]) and eid not in old["job"]["construction_events"]
+           and all(ledger[read][0]["sequence"] < event["sequence"] for read in
+                   (*old["job"]["construction_events"], *ticket["weight_events"]))
+           and feedback == check["circuit_prediction_feedback"]
+           and (feedback["event"],feedback["model_ref"]) == (eid,ticket["model_ref"])
+           and feedback["qualification"] == "frozen_forecast_on_confirmed_intervention"
+           and ticket["digest"] == digest({k:v for k,v in ticket.items() if k!="digest"})
+           and ticket["provenance"] == "live_decision"
+           and ticket["targets"] == [old["job"]["schema"][i-1] for i in old["job"]["targets"]]
+           and (ticket["digest"],ticket["before_ref"],ticket["command"],ticket["action"]) ==
+               (feedback["prediction"],event["before_ref"],event["command_ref"],event["action"]),
+           "A refit comparison moved away from its original confirmed design")
+    proof = dict(event=eid,feedback=source["feedback"],forecast=ticket["digest"],fit=report["id"],
+                 fit_cutoff=job["snapshot"],old_model=ticket["model_ref"],before=ticket["before_ref"],
+                 command=ticket["command"],unit="nats")
+    insist(result and all(result.get(k)==v for k,v in proof.items()),"A refit comparison changed its fit or frozen design")
+    aligned = aligned_circuit_fit_design(ticket,old["job"],job)
+    if aligned["status"] != "aligned":
+        insist(result == {**proof, **aligned}, "An unaligned refit acquired a comparable output domain")
+        return False
+    insist(result["aligned"] == aligned, "Refit prediction read another input, output schema or covariate")
+    if result["status"] != "compared":
+        insist(result["status"] in ("original_prediction_unresolved","all_refitted_members_refuted","refitted_members_unresolved",
+               "refitted_condition_excluded","refitted_prediction_unresolved") and "prediction" not in result,
+               "An unresolved refit acquired a predictive comparison")
+        return False
+
+    def read(member, evidence, targets, random):
+        stored = blob(member["artifact"])["artifact"]
+        post = blob(member["posterior"])
+        insist(member["parameter_status"]=="qualified" and post["status"]=="qualified", "Unqualified fit supplied predictive KL")
+        return stored, enumerated(stored,post,evidence,targets,random)
+
+    original = old["job"]
+    dimensions = [len(t["domain"]) for t in ticket["targets"]]
+    before = []
+    evidence = ticket["conditions"]+[None]*(len(original["schema"])-len(ticket["conditions"]))
+    for m in ticket["members"]:
+        if m["weight_status"] == "excluded":
+            continue
+        _, values_read = read(old["members"][m["id"]],evidence,[t-1 for t in original["targets"]],ticket["random"])
+        insist(values_read is not None and m["weight_status"]=="supported", "Original fit comparison discarded unresolved evidence")
+        before.append((m["log_weight"],values_read[3]))
+    keep = aligned["positions"]
+    fibres = coordinate_fibres(dimensions,[i-1 for i in keep])
+    prior = [log_sum(w+row[i] for i in group for w,row in before) for group in fibres]
+
+    after = {}
+    excluded = []
+    conflicts = [s["identity"] for s in job["structures"]
+                 if report["members"][s["identity"]]["status"] == "conflict"]
+    insist(result["conflicts"] == conflicts,"Reported refit changed its structural exclusions")
+    columns = [t-1 for t in aligned["columns"]]
+    for s in job["structures"]:
+        identity = s["identity"]
+        if identity in conflicts:
+            continue
+        artifact, values_read = read(report["members"][identity],aligned["evidence"],columns,aligned["random"])
+        if values_read is None:
+            fixed = [None if i in aligned["random"] else v for i,v in enumerate(aligned["evidence"])]
+            insist(aligned["random"] and admitted(artifact["structure"],fixed) and
+                   not admitted(artifact["structure"],aligned["evidence"]), "Refit omitted an unresolved conditional member")
+            excluded.append(identity)
+            continue
+        score = s.get("log_prior", math.log(s["prior"])) + (values_read[2] if aligned["random"] else 0.0)
+        after[identity] = (score,values_read[3])
+    norm = log_sum(score for score,_ in after.values())
+    expected_ids = [s["identity"] for s in job["structures"] if s["identity"] not in conflicts]
+    insist([m["id"] for m in result["members"]]==expected_ids,"Refit silently dropped a competing structure")
+    for m in result["members"]:
+        identity = m["id"]
+        published = report["members"][identity]
+        insist((m["parameters"],m["posterior_ref"]) == (published["parameters"],published["posterior"]),
+               "Refit used another parameter checkpoint")
+        if identity in excluded:
+            insist(m["log_weight"] is None and m["weight_status"]=="excluded","Refit included a refuted random observation")
+        else:
+            insist(m["weight_status"]=="supported" and close(m["log_weight"],after[identity][0]-norm),
+                   "Refitted model reused later prospective scores or lost the original random weights")
+    used = result["members"]
+    scope = digest(dict(job=report["id"],members=[[m["id"],m["parameters"],m["posterior_ref"]] for m in used]))
+    version = digest(dict(generation=scope,weights=[[m["id"],m["log_weight"],m["weight_status"]] for m in used],
+                          prior_events=[]))
+    insist(result["weight_version"]==version,"Refit weight version changed its published member set")
+    refitted = []
+    for assignment in itertools.product(*aligned["domain_order"]):
+        cell = 0
+        for i,value in enumerate(assignment):
+            cell = cell*len(aligned["domain_order"][i])+value-1
+        refitted.append(log_sum(w-norm+row[cell] for w,row in after.values()))
+    targets = [ticket["targets"][i-1] for i in keep]
+    insist(result["scope"]=="refitted_prediction_on_original_input" and result["targets"]==targets
+           and all(close(a,b) if math.isfinite(a) else b is None
+                   for expected,reported in ((prior,result["before_prediction"]),(refitted,result["after_prediction"]))
+                   for a,b in zip(expected,reported,strict=True)),
+           "A refit prediction changed its original design or normalized output mass")
+    maps = ticket.get("output_partitions")
+    if maps is not None and len(keep) < len(dimensions):
+        retained = []
+        for mapping in maps:
+            labels = {}
+            for group,cells in enumerate(output_partition_fibres(mapping,dimensions)):
+                labels.update(dict.fromkeys(cells,group))
+            fibres_measures = [{labels[i] for i in group} for group in fibres]
+            if all(len(s)==1 for s in fibres_measures):
+                projected = {"classes":[next(iter(s)) for s in fibres_measures]}
+                if projected not in retained:
+                    retained.append(projected)
+        maps=retained
+    checked_predictive_change({"targets":targets},prior,refitted,result,aligned_views=maps)
+    return True
 
 
 def checked_postdictive_update(prediction, actual, member_logs, record):
@@ -1278,6 +1442,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     job = report["job"]
     if report["id"] not in cache:
         cache[report["id"]] = training(public,ledger,blob,report,values)
+    fit_key=("fit_comparison",p["model_ref"])
+    if fit_key not in cache:
+        cache[fit_key] = checked_circuit_fit_comparison(ledger,blob,report,values)
     sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"])
     insist(all(ledger[e][0]["sequence"] < event["sequence"] for e in sources), "Future leakage in model or weights")
     actual = [raw_class(ledger,eid) if t["kind"] == "response" else values(eid)[3].get(t["id"]) for t in p["targets"]]
@@ -1581,6 +1748,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "effect_abstraction":effect_abstraction,
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "parameter_predictive_update_verified":parameter_predictive,
+            "refitted_prediction_verified":cache[fit_key],
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 

@@ -556,9 +556,10 @@ circuit_blob(store,ref) = parse_json(String(read_blob(store,ref)))
 save_circuit_blob(store,value) = write_blob(store,Vector{UInt8}(codeunits(JSON.json(value))))
 circuit_job_path(store,id) = store_path(store,"learning","circuit-jobs",id*".json")
 
-function checkpoint_circuit_job!(store,job,members;state,worker=nothing)
+function checkpoint_circuit_job!(store,job,members;state,worker=nothing,predictive_comparison=nothing)
     id = response_digest(job)
     report = Dict("format"=>"circuit-job/v3","id"=>id,"job"=>job,"members"=>members,"state"=>state)
+    isnothing(predictive_comparison) || (report["predictive_comparison"]=predictive_comparison)
     ref = save_circuit_blob(store,report)
     path=circuit_job_path(store,id)
     previous=isfile(path) ? read_json(path) : nothing
@@ -704,7 +705,9 @@ function run_circuit_job!(memory,store,worker,id)
         end
         unresolved = [k for (k,m) in members if m["status"]!="conflict" && get(m,"parameter_status",nothing)!="qualified"]
         state = any(circuit_member_pending,values(members)) ? "continuation_required" : isempty(unresolved) ? "settled" : "unresolved"
-        ref = checkpoint_circuit_job!(store,job,members;state,worker)
+        comparison = haskey(job,"comparison_source") ?
+            circuit_fit_predictive_comparison(store,worker,job,members,id) : nothing
+        ref = checkpoint_circuit_job!(store,job,members;state,worker,predictive_comparison=comparison)
         for key in unresolved
             member=members[key]
             circuit_member_pending(member) && continue
@@ -743,21 +746,27 @@ function response_conflict_projection(targets,mass)
     return (;positions,rejected=nothing)
 end
 
-function response_conflict_source(store,feedback,ref)
-    event=feedback["event"]
-    source=circuit_blob(store,ref)
-    source==feedback && source["mass_status"]=="structural_zero" &&
-        source["structure_growth"] && source["qualification"]=="frozen_forecast_on_confirmed_intervention" ||
-        error("Directed circuit construction lost its confirmed conflict")
+function confirmed_circuit_ticket(store,source)
+    event=source["event"]
     receipt=read_json(store_path(store,"events",event*".json"))
     decision=read_json(store_path(store,"decisions",source["command"]*".json"))
     ticket=copy(decision["circuit_prediction"])
     forecast=pop!(ticket,"digest")
     response_digest(ticket)==forecast==source["prediction"] && ticket["provenance"]=="live_decision" &&
+        source["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
         receipt["event_id"]==event && receipt["command_ref"]==ticket["command"]==source["command"] &&
         receipt["before_ref"]==ticket["before_ref"]==source["before"] && receipt["action"]==ticket["action"] &&
         ticket["model_ref"]==source["model_ref"] && ticket["scope"]==source["scope"] &&
-        ticket["stratum"]==source["stratum"] || error("Circuit conflict lost its pre-action model")
+        ticket["stratum"]==source["stratum"] || error("Circuit feedback lost its pre-action model")
+    return ticket,forecast
+end
+
+function response_conflict_source(store,feedback,ref)
+    event=feedback["event"]
+    source=circuit_blob(store,ref)
+    source==feedback && source["mass_status"]=="structural_zero" &&
+        source["structure_growth"] || error("Directed circuit construction lost its confirmed conflict")
+    ticket,forecast=confirmed_circuit_ticket(store,source)
     path=store_path(store,"learning","circuit-obligations",event*".json")
     obligation=read_json(path)
     targets=ticket["targets"]
@@ -908,6 +917,13 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         history_definitions=[(;context,scope.width,scope.receipts) for (context,scope) in sort!(collect(agenda.history_scopes);by=first)],
         level,cursor=string(memory.frontier),next=string(next),fitting,worker_pin=worker.pin,worker.config_digest)
     isnothing(directed) || (job=merge(job,(;output_revision=directed)))
+    compared_event=isnothing(repair) ? latest : repair.event
+    if any(r->r.event==compared_event,rows)
+        before=get(memory.evaluations,compared_event,nothing)
+        if !isnothing(before) && before["qualification"]=="frozen_forecast_on_confirmed_intervention"
+            job=merge(job,(;comparison_source=(;event=compared_event,feedback=memory.evaluation_refs[compared_event])))
+        end
+    end
     id = response_digest(job)
     if !isfile(circuit_job_path(store,id))
         checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
@@ -935,22 +951,12 @@ function circuit_inputs_match(memory,agenda,job)
     return response_digest(rows)==job["events_digest"] && !last(agenda.samples).advanced
 end
 
-function activate_circuit!(memory,store,report,ref,agenda,worker)
-    job = report["job"]
-    isnothing(worker) && return false
-    job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest &&
-        circuit_inputs_match(memory,agenda,job) || return false
-    active = memory.ensemble
-    if !isnothing(active) && active.job["schema_digest"]==job["schema_digest"] &&
-            (length(active.job["construction_events"]),parse(BigInt,active.job["cursor"])) >
-            (length(job["construction_events"]),parse(BigInt,job["cursor"]))
-        return false
-    end
+function fitted_circuit_members(store,job,results)
     models=NamedTuple[]
     conflicts=String[]
     for s in job["structures"]
         id=s["identity"]
-        member=get(report["members"],id,Dict())
+        member=get(results,id,Dict())
         status=get(member,"status","unfinished")
         if status=="conflict"
             push!(conflicts,id)
@@ -968,10 +974,25 @@ function activate_circuit!(memory,store,report,ref,agenda,worker)
             parameters=get(member,"parameters",nothing),model,posterior_ref,posterior,parameter_status,
             parameter_checkpoint,parameter_reason=get(member,"parameter_reason",nothing)))
     end
-    fitted=filter(m->!isnothing(m.model),models)
-    isempty(fitted) && return false
     all(m->m.model["parameter_sha256"]==m.parameters &&
-        m.model["events"]==[s["event"] for s in job["samples"]],fitted) || error("Circuit member identity changed")
+        m.model["events"]==[s["event"] for s in job["samples"]],filter(m->!isnothing(m.model),models)) ||
+        error("Circuit member identity changed")
+    return (;models,conflicts)
+end
+
+function activate_circuit!(memory,store,report,ref,agenda,worker)
+    job = report["job"]
+    isnothing(worker) && return false
+    job["worker_pin"]==worker.pin && job["config_digest"]==worker.config_digest &&
+        circuit_inputs_match(memory,agenda,job) || return false
+    active = memory.ensemble
+    if !isnothing(active) && active.job["schema_digest"]==job["schema_digest"] &&
+            (length(active.job["construction_events"]),parse(BigInt,active.job["cursor"])) >
+            (length(job["construction_events"]),parse(BigInt,job["cursor"]))
+        return false
+    end
+    (;models,conflicts)=fitted_circuit_members(store,job,report["members"])
+    any(m->!isnothing(m.model),models) || return false
     read_scope = response_digest((;job=report["id"],members=[(m.id,m.parameters,m.posterior_ref) for m in models]))
     memory.scope==read_scope || empty!(memory.design_cache)
     memory.ensemble = (;job,models,conflicts,read_scope)
@@ -1398,14 +1419,14 @@ function response_stratum(scope,context,role,conditions,targets)
     return response_digest((;scope,context,role,conditions,targets))
 end
 
-function circuit_member_weights(memory,scope,stratum,models)
+function circuit_member_weights(evaluations,scope,stratum,models)
     losses = Dict(m.id=>get(m,:log_prior,log(m.prior)) for m in models)
     excluded = Set{String}()
     prior_events = String[]
     # Scores belong to the parameter generation that froze the prediction. A
     # later fit can cite its ancestors but starts its own prospective evidence.
-    for event in sort!(collect(keys(memory.evaluations)))
-        r = memory.evaluations[event]
+    for event in sort!(collect(keys(evaluations)))
+        r = evaluations[event]
         r["scope"]==scope && r["stratum"]==stratum || continue
         push!(prior_events,event)
         for outcome in r["members"]
@@ -1538,8 +1559,8 @@ function circuit_weight(log_weight)
     return (;log_weight=isfinite(log_weight) ? log_weight : nothing,weight=nothing,weight_status="numeric_unknown")
 end
 
-function circuit_design_members(read, memory, scope, stratum, models, random)
-    basis=circuit_member_weights(memory,scope,stratum,models)
+function circuit_design_members(read, evaluations, scope, stratum, models, random)
+    basis=circuit_member_weights(evaluations,scope,stratum,models)
     members=map(models) do m
         forecast=m.id in basis.excluded ? Dict("status"=>"revoked_in_scope") : read(m)
         merge((;m.id,m.parameters,m.parameter_status,m.parameter_checkpoint,m.parameter_reason,m.posterior_ref,forecast),
@@ -1564,6 +1585,130 @@ function circuit_design_members(read, memory, scope, stratum, models, random)
     return (;members,version,basis.prior_events)
 end
 
+function align_circuit_fit_design(ticket,original_job,job)
+    original_before = original_job["posterior_contract"]["before"].+1
+    conditions, random = get(ticket,"conditions",nothing),get(ticket,"random",nothing)
+    if isnothing(conditions) || isnothing(random) || length(conditions)!=length(original_before)
+        return (;status="original_design_unavailable")
+    end
+    schema = job["schema"]
+    variable(v) = (v["phase"],v["kind"],v["id"])
+    index = Dict(variable(v)=>i for (i,v) in enumerate(schema))
+    evidence = Any[nothing for _ in schema]
+    random_columns=Int[]
+    for (i,value) in enumerate(conditions)
+        isnothing(value) && continue
+        old = original_job["schema"][original_before[i]]
+        j = get(index,variable(old),0)
+        j>0 || return (;status="original_condition_unaligned",condition=old["id"])
+        cell=findfirst(isequal(old["domain"][value+1]),schema[j]["domain"])
+        isnothing(cell) && return (;status="original_condition_unaligned",condition=old["id"])
+        evidence[j]=cell-1
+        i-1 in random && push!(random_columns,j-1)
+    end
+    length(random_columns)==length(random) || return (;status="original_random_condition_unaligned")
+    positions, columns = Int[], Int[]
+    domain_order=Vector{Int}[]
+    for (i,old) in enumerate(ticket["targets"])
+        j=get(index,variable(old),0)
+        j>0 && length(old["domain"])==length(schema[j]["domain"]) || continue
+        order=[findfirst(isequal(value),schema[j]["domain"]) for value in old["domain"]]
+        all(!isnothing,order) || continue
+        push!(positions,i)
+        push!(columns,j)
+        push!(domain_order,order)
+    end
+    isempty(positions) && return (;status="no_common_output_carrier")
+    return (;status="aligned",evidence,random=sort!(random_columns),positions,columns,domain_order)
+end
+
+function fit_comparison_partitions(ticket,positions,classes)
+    original=get(ticket,"output_partitions",nothing)
+    isnothing(original) && return nothing
+    length(positions)==length(ticket["targets"]) && return original
+    sizes=[length(t["domain"]) for t in ticket["targets"]]
+    partitions=NamedTuple[]
+    for map in original
+        full=output_partition_classes(sizes,map)
+        coarse=fill(-1,maximum(classes)+1)
+        divides=true
+        for (source,cell) in zip(full,classes)
+            previous=coarse[cell+1]
+            if previous!=-1 && previous!=source
+                divides=false
+                break
+            end
+            coarse[cell+1]=source
+        end
+        divides && !( (;classes=coarse) in partitions) && push!(partitions,(;classes=coarse))
+    end
+    return partitions
+end
+
+function circuit_fit_predictive_comparison(store,worker,job,results,id)
+    source=job["comparison_source"]
+    feedback=circuit_blob(store,source["feedback"])
+    ticket,forecast=confirmed_circuit_ticket(store,feedback)
+    original_job=circuit_blob(store,ticket["model_ref"])["job"]
+    source["event"]==feedback["event"] &&
+        any(r->r["event"]==source["event"],job["samples"]) &&
+        source["event"] ∉ original_job["construction_events"] ||
+        error("Predictive comparison lost its observed fit source")
+    proof=(;event=source["event"],feedback=source["feedback"],forecast,fit=id,fit_cutoff=job["snapshot"],
+        old_model=ticket["model_ref"],before=ticket["before_ref"],command=ticket["command"],unit="nats")
+    aligned=align_circuit_fit_design(ticket,original_job,job)
+    aligned.status=="aligned" || return (;proof...,aligned...)
+    original=[m for m in ticket["members"] if m["weight_status"]!="excluded"]
+    finite(f)=get(f,"status",nothing)=="supported" && all(
+        !supported || logp isa Real && isfinite(logp) for (supported,logp) in
+        zip(f["structural_support"],f["log_probabilities"]))
+    !isempty(original) && all(m->m["weight_status"]=="supported" && finite(m["forecast"]),original) ||
+        return (;proof...,status="original_prediction_unresolved",aligned)
+    (;models,conflicts)=fitted_circuit_members(store,job,results)
+    isempty(models) && return (;proof...,status="all_refitted_members_refuted",aligned,conflicts)
+    pending=[m.id for m in models if isnothing(m.posterior)]
+    isempty(pending) || return (;proof...,status="refitted_members_unresolved",aligned,pending)
+    scope = response_digest((;job=id,members=[(m.id,m.parameters,m.posterior_ref) for m in models]))
+    # The fit may use the receipt as training data. The read still uses only
+    # the original before-action covariates, with no later prospective scores.
+    read=circuit_design_members(Dict{String,Any}(),scope,"",models,aligned.random) do m
+        payload=(;artifact=m.model["artifact"],evidence=[aligned.evidence],target=aligned.columns.-1,
+            random_evidence=[aligned.random],m.posterior,contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
+        reply=compute_request!(worker,scope,"query_circuit",payload;evidence_cutoff=job["snapshot"])
+        compute_has_value(reply) ? only(reply.value["rows"]) : Dict("status"=>"unknown","reason"=>reply.execution_status)
+    end
+    fitted=[m for m in read.members if m.weight_status!="excluded"]
+    failed=[(;m.id,status=m.weight_status,reason=get(m.forecast,"reason",nothing)) for m in fitted
+        if m.weight_status!="supported" || !finite(m.forecast)]
+    isempty(fitted) && return (;proof...,status="refitted_condition_excluded",aligned)
+    isempty(failed) || return (;proof...,status="refitted_prediction_unresolved",aligned,failed)
+    sizes=[length(t["domain"]) for t in ticket["targets"]]
+    raw=circuit_predictive_logs([m["log_weight"] for m in original],[m["forecast"] for m in original],prod(sizes))
+    classes=output_partition_classes(sizes,(;positions=aligned.positions))
+    before=projected_output_logs(raw,classes)
+    after=circuit_predictive_logs(getproperty.(fitted,:log_weight),getproperty.(fitted,:forecast),length(before))
+    order=Tuple.(aligned.domain_order)
+    if any(row->!issorted(row),order)
+        # Product visits the first Julia iterator fastest. The output carrier
+        # used by the worker visits its last coordinate fastest.
+        indices=Int[]
+        for values in Iterators.product(reverse(order)...)
+            cell=0
+            for (value,size) in zip(reverse(values),sizes[aligned.positions])
+                cell=cell*size+value-1
+            end
+            push!(indices,cell+1)
+        end
+        after=after[indices]
+    end
+    targets=ticket["targets"][aligned.positions]
+    partitions=fit_comparison_partitions(ticket,aligned.positions,classes)
+    change=circuit_predictive_change(before,after,targets,partitions)
+    members=[(;m.id,m.parameters,m.posterior_ref,m.log_weight,m.weight_status) for m in read.members]
+    return (;proof...,status="compared",scope="refitted_prediction_on_original_input",aligned,conflicts,targets,
+        members,weight_version=read.version,before_prediction=before,after_prediction=after,change...)
+end
+
 function circuit_weight_learning(memory,ticket,feedback)
     (isnothing(ticket) || isnothing(feedback)) && return nothing
     feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
@@ -1576,7 +1721,7 @@ function circuit_weight_learning(memory,ticket,feedback)
     original=response_field(ticket,:members)
     forecasts=Dict(response_field(m,:id)=>response_field(m,:forecast) for m in original)
     event=feedback["event"]
-    read=circuit_design_members(memory,scope,stratum,ensemble.models,response_field(ticket,:random)) do model
+    read=circuit_design_members(memory.evaluations,scope,stratum,ensemble.models,response_field(ticket,:random)) do model
         forecasts[model.id]
     end
     read.prior_events==sort!([response_field(ticket,:weight_events);event]) ||
@@ -1643,7 +1788,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     for inpt in inputs
         key = action_key(inpt.action)
         stratum = response_stratum(ensemble.read_scope,context,inpt.role,(inpt.conditions,inpt.random),targets)
-        read=circuit_design_members(memory,ensemble.read_scope,stratum,ensemble.models,inpt.random) do m
+        read=circuit_design_members(memory.evaluations,ensemble.read_scope,stratum,ensemble.models,inpt.random) do m
             if isnothing(m.model)
                 Dict("status"=>"unknown","reason"=>"unfinished_point_fit")
             elseif isnothing(m.posterior)

@@ -405,6 +405,8 @@ end
             @test prediction.receipt_parameter_conditioning
             event=Dict("event_id"=>"event-17","before_ref"=>prediction.before_ref,
                 "action"=>item.action,"command_ref"=>prediction.command)
+            T.atomic_json(T.store_path(store,"events","event-17.json"),event)
+            T.atomic_json(T.store_path(store,"decisions",prediction.command*".json"),(;circuit_prediction=prediction))
             record_state_sample!(agenda,memory,1,true;attempt=17)
             feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,worker)
             @test feedback["actual"]==[0]
@@ -414,6 +416,31 @@ end
             @test feedback["surprise"]["entries"]["postdictive.old"]["scope"]=="structure_and_parameters_on_original_input"
             @test only(feedback["members"])["direct"]["receipt_prediction"]["draws"]>0
             @test feedback == T.settle_circuit_prediction!(memory,store,prediction,agenda;event,worker)
+
+            # A later fit can add a structural outcome. Its prediction must
+            # still use the original action and original target definitions.
+            updated_structure=T.circuit_product([(;kind="indicator",variable=0,value=0),
+                T.circuit_mixture([(;kind="indicator",variable=1,value=c) for c in 0:2])])
+            updated_id=T.response_digest(updated_structure)
+            rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
+            refit=merge(job,(;snapshot=event["event_id"],construction_events=T.relation_ref.(agenda.samples),
+                structures=[(;identity=updated_id,tree=updated_structure,prior=1.0)],
+                samples=[(;r.event,r.values) for r in rows],events_digest=T.response_digest(rows),cursor="1",next="2",
+                comparison_source=(;event=event["event_id"],feedback=memory.evaluation_refs[event["event_id"]])))
+            T.checkpoint_circuit_job!(store,refit,Dict();state="queued",worker)
+            T.run_circuit_job!(memory,store,worker,T.response_digest(refit))
+            publication_ref=fetch(memory.job)
+            publication=T.circuit_blob(store,publication_ref)
+            comparison=publication["predictive_comparison"]
+            @test comparison["status"]=="compared"
+            @test comparison["forecast"]==prediction.digest && comparison["before"]==prediction.before_ref
+            @test comparison["aligned"]["evidence"]==[0,nothing] && comparison["targets"]==schema[[2]]
+            @test only(comparison["members"])["id"]==updated_id && updated_id != identity
+            @test isnothing(comparison["before_prediction"][3]) && isfinite(comparison["after_prediction"][3])
+            @test comparison["prediction"]["kl"]>0
+            @test T.activate_circuit!(memory,store,publication,publication_ref,agenda,worker)
+            refitted=only(values(current_designs(memory,agenda,worker,"before-event-18",[item])))
+            @test exp.(something.(comparison["after_prediction"],-Inf)) ≈ only(refitted.members).forecast["probabilities"]
         end
     finally
         close(worker)
