@@ -482,6 +482,22 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 row=merge(row,(prior_evidence=get(knowledge.query_feedback,(row.definition,row.qualification),nothing),))
             end
+            if hasproperty(q,:open_owner) && q.holds===true && status in (:supported,:refuted)
+                head=typed_output_interface(group.choice.model.effects[q.port])
+                expression=get(q,:expression,nothing)
+                actual_head=expression isa NamedTuple ? get(expression,:definition,nothing) :
+                    expression isa AbstractDict ? get(expression,"definition",nothing) : nothing
+                if !isnothing(head) && !isnothing(actual_head) && get(actual_head,"stable_id",nothing)==head
+                    reading=(;interface=head,operand=q.operand,value=actual,model=group.choice.model.id,
+                        port=q.port,query=q.query_ref,status)
+                    row=merge(row,(;typed_observation=reading))
+                    if learn
+                        observed=get!(Vector{NamedTuple},knowledge.access.output_events,effects.event_id)
+                        any(r->(r.model,r.port,r.interface,r.operand,r.value)==
+                            (reading.model,reading.port,head,reading.operand,actual),observed) || push!(observed,reading)
+                    end
+                end
+            end
             push!(checks,row)
             if learn && status in (:supported,:refuted)
                 knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = (;status,event=effects.event_id)

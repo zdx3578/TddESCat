@@ -546,8 +546,18 @@ mutable struct KnowledgeAccess
     active_owner::Any
     languages::Dict{Tuple{String,Symbol},NamedTuple}
     role_count::Int
+    output_events::Dict{String,Vector{NamedTuple}}
 end
-KnowledgeAccess()=KnowledgeAccess(AssociationOrders(),Dict(),Set(),Dict(),nothing,Dict(),-1)
+KnowledgeAccess()=KnowledgeAccess(AssociationOrders(),Dict(),Set(),Dict(),nothing,Dict(),-1,Dict())
+
+function typed_output_interface(effect)
+    rel=effect.output_relation
+    isnothing(rel) && return nothing
+    structure=get(rel,:structure,nothing)
+    isnothing(structure) && return nothing
+    definition=get(structure,:definition,nothing)
+    return isnothing(definition) ? nothing : get(definition,"stable_id",nothing)
+end
 
 function write_access!(access,kind,id,facets,reads)
     for (axis,members) in pairs(facets)
@@ -613,6 +623,7 @@ function producer_access!(knowledge)
         indexed && continue
         mechanisms=Any[("action",rule.action_id)]
         append!(mechanisms,[("effect",string(e.family)) for e in rule.effects])
+        append!(mechanisms,[("interface",head) for head in typed_output_interface.(rule.effects) if !isnothing(head)])
         facets=(mechanism=mechanisms,object=[(i-1,string(e.family),semantic_hash(e.template)) for (i,e) in enumerate(rule.effects)],
             set=rule.references)
         write_access!(access,"producer",rule.id,facets,[rule.training_event;rule.references])

@@ -100,6 +100,38 @@ end
         @test pred.expected==(10,0)
         @test pred.expression.kind=="typed_before_rows"
         @test twice["stable_id"] in rule.references
+        # Use the learned numerical relation as the preparation itself. No frame
+        # renderer supplies its joint output or its goal witness.
+        active=only(m for m in k.active if m.rule.id==rule.id)
+        choice=(;model=active,fragments=[pred],proofs=Dict("output"=>(reads=[rule.training_event],)))
+        goal_rows=[(interface=T.typed_output_interface(effect),operand=T.program_input(pred),value=(10,0))]
+        condition=(kind=:joint_effect_values,rows=goal_rows,phase=:final,producer=rule.id)
+        target=T.PublicPreparation("typed-goal",0,[1],Dict("id"=>1),condition,["first","second"],nothing)
+        item=(action=held.example.command,chosen=choice,effect_sources=[choice],forecasts=(),projection=nothing)
+        witness=T.projected_preparation(target,item,Int[];observation=held.origin.observation,memory=k.projections)
+        @test witness.control && witness.preimage.answer.guaranteed==T.proven && !witness.full_frame
+        @test only(witness.preimage.contracts).rows[1].interface==pred.expression.definition["stable_id"]
+        offers=T.public_goal_offers([target],T.RelationAgenda(),k,held.origin.observation,Int[],(ranked=[item],),1,(),2)
+        @test any(o->o.note["operation"]=="regress_public_goal" && o.note["status"]=="ready",offers)
+        o=only(filter(o->o.note["operation"]=="regress_public_goal",offers))
+        before=held.example.before
+        action=held.example.command
+        selected=T.candidate_evaluation(active,before,groups,T.enclosure_pairs(groups),action,[0])
+        declarations=T.frozen_effect_queries(active,selected,before,[0],T.relation_context(held.origin.observation),Dict();
+            source=held.example.before_ref,transients=nothing,components=T.color_components(before),action)
+        checks=T.settle_effect_queries!(k,[(choice=(model=rule,fragments=selected.fragments),claims=declarations)],
+            last(held.result.observation.frames),held.trial.effects,T.public_components(last(held.result.observation.frames));
+            boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation))
+        observed=[r.typed_observation for r in checks if hasproperty(r,:typed_observation)]
+        @test !isempty(observed) && T.confirmed_output_membership(goal_rows,observed)==T.proven
+        @test T.confirmed_output_membership(goal_rows,k.access.output_events["outside"])==T.proven
+        if haskey(ENV,"TD_TEST_PREIMAGE_EVIDENCE")
+            T.atomic_json(ENV["TD_TEST_PREIMAGE_EVIDENCE"],(;witness,goal=o.note["goal"],action,declarations,checks,
+                before=collect.(eachrow(before)),after=collect.(eachrow(last(held.result.observation.frames)))))
+        end
+        T.settle_public_goal!(o.note,held.example.command,held.origin.observation,held.result.observation,
+            "outside";typed_observations=observed)
+        @test o.note["public_goal_feedback"].query_status==:preparation_observed
         scalar=only([e for e in current.snapshot.entries if e["definition"]["result_sort"]=="Integer" &&
             twice["stable_id"] in e["definition"]["dependencies"]])
         # A genuinely new callable is read by the original posted type interest.

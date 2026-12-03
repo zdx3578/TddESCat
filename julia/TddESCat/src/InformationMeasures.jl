@@ -252,3 +252,173 @@ function input_partition_information(rows)
     after=clamp(after,0.0,before)
     return (;complete=true,total_weight=total,before,after,recovered=before-after,tolerance)
 end
+
+
+# All entries share one original event and before-action comparison domain.
+# Log-space values retain structural zeros separately from numerical underflow.
+# A change-point rate is a separately declared pre-action quantity. A reset
+# reference alone supplies an alternative likelihood, never a mixing rate.
+function propagated_surprise(ticket,feedback)
+    rate=get(ticket,"change_rate",nothing)
+    isnothing(rate) && return nothing
+    rate["before_ref"]==ticket["before_ref"] && rate["model_ref"]==ticket["model_ref"] &&
+        rate["status"]=="qualified" || return nothing
+    c=rate["probability"]
+    c isa Real && !(c isa Bool) && isfinite(c) && 0<=c<=1 || return nothing
+    reference=get(ticket,"change_hypothesis",nothing)
+    isnothing(reference) && return nothing
+    reference["status"]=="declared" || return nothing
+    reset=Dict(m["id"]=>m["log_weight"] for m in reference["members"])
+    members=ticket["members"]
+    Set(keys(reset))==Set(m["id"] for m in members) || return nothing
+    all(m->!isnothing(m["weight"]),members) || return nothing
+    length(members)==length(feedback.members) || return nothing
+    old=[m["weight"] for m in members]
+    alt=[isnothing(reset[m["id"]]) ? 0.0 : exp(reset[m["id"]]) for m in members]
+    any(isnothing,(normalized_probability_total(old),normalized_probability_total(alt))) && return nothing
+    mix=(1-c).*old.+c.*alt
+    terms=Union{Float64,Nothing}[]
+    for (m,o,w) in zip(members,feedback.members,mix)
+        m["id"]==o.id || return nothing
+        w>0 && o.status ∉ ("scored","structural_conflict") && return nothing
+        push!(terms,w==0 || o.status!="scored" ? nothing : log(w)+o.log_probability)
+    end
+    event=circuit_logsumexp(Float64[t for t in terms if !isnothing(t)])
+    logweights(p)=[v>0 ? log(v) : nothing for v in p]
+    isnothing(event) && return (;logp=nothing,weights=mix,posterior=nothing)
+    post=[isnothing(t) ? nothing : t-event for t in terms]
+    forecasts=[m["forecast"] for m in members]
+    width=prod(length(t["domain"]) for t in ticket["targets"])
+    any(f->!haskey(f,"structural_support") || length(f["structural_support"])!=width ||
+        any(i->f["structural_support"][i] && !(f["log_probabilities"][i] isa Real),1:width),forecasts) &&
+        return (;logp=event,weights=mix,posterior=nothing)
+    predictions=circuit_predictive_logs(post,forecasts,width)
+    compare(p)=begin
+        logs=logweights(p)
+        structure=compared_log_distributions(logs,post)
+        prediction=compared_log_distributions(circuit_predictive_logs(logs,forecasts,width),predictions)
+        (;structure,prediction)
+    end
+    return (;logp=event,weights=mix,posterior=(old=compare(old),mixed=compare(mix)))
+end
+
+function surprise_catalog(ticket,feedback)
+    field(r,k,d=nothing)=isnothing(r) ? d : response_field(r,k,d)
+    entries=Dict{String,NamedTuple}()
+    function save(key,status,reason,value=nothing;unit=nothing,scope=nothing)
+        entries[key]=(;status,reason,value,unit,scope)
+    end
+    status=feedback.mass_status
+    old=feedback.log_probability
+    propagated=propagated_surprise(ticket,feedback)
+    change=feedback.change_comparison
+    numeric=field(ticket,:numeric_encoding)
+    # Categorical response IDs have no metric. A numeric encoding must name a
+    # physical unit and one value per member of the frozen output carrier.
+    full=length(feedback.actual)==1 ? only(feedback.actual) : nothing
+    target=length(ticket["targets"])==1 ? only(ticket["targets"]) : nothing
+    errors=String[field(m,:status,"") for m in feedback.members]
+    failure=any(in(("failed","execution_error","worker_error")),errors)
+    missing_status=failure ? "failed" : "incomplete"
+    for variant in ("mixed","old")
+        mixed=variant=="mixed"
+        rate_missing=mixed && isnothing(propagated)
+        logp=mixed && !rate_missing ? propagated.logp : old
+        mass_status=mixed && !rate_missing ? (isnothing(logp) ? "structural_zero" : "supported") : status
+        for key in ("absolute_error","squared_error")
+            id=key*"."*variant
+            if isnothing(numeric)
+                save(id,"inapplicable","categorical_carrier_has_no_numeric_encoding")
+            elseif rate_missing
+                save(id,"unsupported","no_qualified_change_rate")
+            elseif isnothing(full) || isnothing(target) || mass_status ∉ ("supported","numeric_underflow")
+                save(id,missing_status,"unresolved_numeric_event_or_model")
+            else
+                domain=target["domain"]
+                values=field(numeric,:values)
+                index=findfirst(==(full),domain)
+                unit=field(numeric,:unit)
+                if isnothing(values) || length(values)!=length(domain) || isnothing(index) || isnothing(unit) ||
+                        !all(v->v isa Real && !(v isa Bool) && isfinite(v),values)
+                    save(id,"unsupported","undeclared_numeric_domain_or_unit")
+                else
+                    weights=mixed ? propagated.weights : [m["weight"] for m in ticket["members"]]
+                    mean=sum(w*sum(v*p for (v,p) in zip(values,m["forecast"]["probabilities"]))
+                        for (w,m) in zip(weights,ticket["members"]) if w>0)
+                    delta=values[index]-mean
+                    save(id,"qualified","frozen_numeric_expectation",key=="absolute_error" ? abs(delta) : delta^2;
+                        unit=key=="absolute_error" ? unit : string(unit,"^2"))
+                end
+            end
+        end
+        save("unsigned_reward_error."*variant,isnothing(field(ticket,:reward_contract)) ? "inapplicable" : "unsupported",
+            isnothing(field(ticket,:reward_contract)) ? "no_public_reward_value_discount_contract" : "missing_verified_reward_read")
+        for key in ("shannon","state_prediction_error")
+            id=key*"."*variant
+            if rate_missing
+                save(id,"unsupported","no_qualified_change_rate")
+            elseif mass_status=="structural_zero"
+                save(id,"qualified","structural_zero",key=="shannon" ? "positive_infinity" : 1;
+                    unit=key=="shannon" ? "nats" : "probability_error")
+            elseif mass_status in ("supported","numeric_underflow") && !isnothing(logp)
+                save(id,"qualified",mass_status,key=="shannon" ? -logp : -expm1(logp);
+                    unit=key=="shannon" ? "nats" : "probability_error")
+            else
+                save(id,missing_status,"unresolved_frozen_event_mass")
+            end
+        end
+        for (key,comparison,measure) in (("bayesian",feedback.bayesian_update,:kl),
+                                          ("postdictive",field(feedback.postdictive_update,:prediction),:kl))
+            id=key*"."*variant
+            if rate_missing
+                save(id,"unsupported","no_qualified_change_rate")
+            elseif !isnothing(propagated)
+                result=field(field(propagated.posterior,Symbol(variant)),key=="bayesian" ? :structure : :prediction)
+                kl=field(result,:kl)
+                why=field(result,:status,"unresolved_propagated_posterior")
+                extended=why=="support_excluded"
+                save(id,!isnothing(kl) || extended ? "qualified" : missing_status,why,extended ? "positive_infinity" : kl;
+                    unit="nats",scope=key=="bayesian" ? "structure_only" : "same_input_frozen_parameters")
+            else
+                value=field(comparison,measure)
+                scope=key=="postdictive" ? field(feedback.postdictive_update,:scope) : field(comparison,:scope)
+                why=field(comparison,:status,"missing_update_on_original_input")
+                if !isnothing(value)
+                    save(id,"qualified",why,value;unit="nats",scope)
+                elseif why=="support_excluded"
+                    save(id,"qualified",why,"positive_infinity";unit="nats",scope)
+                else
+                    save(id,isnothing(comparison) && status=="supported" ? "unsupported" : missing_status,why)
+                end
+            end
+        end
+    end
+    for ref in (:uniform,:reset)
+        c=field(feedback.confidence_comparison,ref)
+        id="confidence_corrected."*String(ref)
+        v=field(c,:structural_and_parameter_kl)
+        if !isnothing(v)
+            save(id,"qualified",field(c,:joint_qualification,"reference_posterior"),v;unit="nats",scope="structure_and_parameters")
+        elseif !isnothing(field(field(c,:structure),:kl))
+            save(id,"qualified","structure_marginal",field(c,:structure).kl;unit="nats",scope="structure_only")
+        else
+            save(id,isnothing(field(ticket,:confidence_references)) ? "unsupported" : missing_status,
+                field(c,:status,"missing_qualified_reference_prior"))
+        end
+    end
+    layers=field(change,:layers,())
+    factor=isempty(layers) ? nothing : field(last(layers),:log_bayes_factor)
+    if isnothing(factor)
+        save("bayes_factor",isnothing(field(ticket,:change_hypothesis)) ? "unsupported" : missing_status,
+            field(change,:status,"missing_same_domain_model_comparison"))
+    else
+        # A log representation also identifies ratios outside the floating range.
+        save("bayes_factor","qualified","changed_over_old",factor;unit="log_ratio")
+    end
+    variational=field(ticket,:variational_contract)
+    save("minimized_free_energy",isnothing(variational) ? "inapplicable" : "unsupported",
+        isnothing(variational) ? "no_variational_model_or_objective" : "missing_verified_optimum")
+    return (;version="surprise-definitions/v1",before=ticket["before_ref"],prediction=feedback.prediction,
+        model=ticket["model_ref"],command=ticket["command"],targets=ticket["targets"],weight_version=ticket["weight_version"],
+        comparison="original_action_conditional_prediction",entries)
+end

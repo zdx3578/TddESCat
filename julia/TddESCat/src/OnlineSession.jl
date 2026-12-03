@@ -431,9 +431,18 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         haskey(relations.history_scopes,context) ?
             confirmed_history_read(relations,resulting.observation,sample.event_id;context) : nothing
     end
-    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history)
+    typed_observations=[c.typed_observation for c in query_checks if hasproperty(c,:typed_observation)]
+    settle_public_goal!(policy_note,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
     if !isnothing(policy_note) && get(policy_note,"operation",nothing) == "observe_program_binding"
         settle_program_binding_observation!(policy_note,program_frontier,obs,effects,item.action,query_checks;store)
+    end
+    goal_readings=Dict{String,NamedTuple}()
+    for c in get(arbitration,:contracts,())
+        probe=get(c,:preparation_probe,nothing)
+        isnothing(probe) && continue
+        receipt=Dict{String,Any}("goal"=>probe.goal,"operation"=>probe.operation)
+        settle_public_goal!(receipt,item.action,obs,resulting.observation,sample.event_id;state_history=resulting_history,typed_observations)
+        goal_readings[c.question]=receipt["public_goal_feedback"]
     end
     program_binding_observations = NamedTuple[]
     for binding in get(arbitration,:program_binding_offers,())
@@ -712,7 +721,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
-        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
+        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -724,7 +733,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                 isnothing(ticket.prediction) ? [sample.before_id] : ticket.prediction.payload["event_reads"],
             "expected"=>isnothing(item.chosen) ? Dict() : item.chosen.expected,
             "actual"=>assessment.actual,"assessments"=>assessment.assessments,"revisions"=>revisions,"count_domain_refinements"=>count_refinements,
-            "public_outcome_facts"=>public_results,"effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
+            "goal_preimage_observations"=>goal_readings,"public_outcome_facts"=>public_results,"effect_query_checks"=>query_checks,"abstraction_feedback"=>abstraction_feedback,
             "question_settlement"=>service_result,
             "circuit_prediction_feedback"=>circuit_feedback,"history_prediction_feedback"=>history_feedback,
             "independent_response_feedback"=>model_comparison,
@@ -1376,10 +1385,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             contact_goal_domain(visual,spatial,obs)
         end
         shared_goals = relation_tasks ?
-            public_preparations(relations,obs,learned_goal,contact_domain) : PublicPreparation[]
+            public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access) : PublicPreparation[]
         remaining = remaining_public_actions(rec)
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
-            coordinates,meters,remaining)
+            coordinates,meters,remaining;before_ref=rec.before_ref)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
@@ -1719,7 +1728,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             append!(plan_reads,program.sources)
             isnothing(program.available_after) || push!(plan_reads,program.available_after)
             application = something(get(item,:program_application,nothing),(;))
-            append!(plan_reads,(r.event for r in get(application,:shared_inputs,())))
+            for channel in (:shared_inputs,:shared_roles)
+                append!(plan_reads,(r.event for r in get(application,channel,())))
+            end
             role=get(program_note,"command_role_read",nothing)
             isnothing(role) || append!(plan_reads,[role.before,role.event])
             numeric_program_step = get(program_note,"numeric_step",nothing)

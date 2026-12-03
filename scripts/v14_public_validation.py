@@ -2723,6 +2723,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
         elif c.get("program_numeric") and receipt is not None and prediction is not None:
             expected = checked_program_numeric(c,decision,check,prediction,event,prior,response,receipt)
+        elif c.get("preparation_probe"):
+            from tests.bench.v14_preimage_evidence import checked_preparation
+            expected = checked_preparation(c, check, event, prior, response, declarations, facts, question_effects or {}, receipt)
         elif (source == "public_goal" and (policy := decision.get("policy") or {}).get("support_preparation") and
               subject[0] == policy["goal"]["definition"]):
             from tests.bench.v14_numeric_process import components, shape
@@ -4583,6 +4586,8 @@ def audit_game(public, game):
                                 if v.get("domain_continuous")}
             selected_numeric={r for r in requested if r in declared_by_ref and
                               (declared_by_ref[r]["definition_version"],declared_by_ref[r]["semantic_digest"]) in previous_revisions}
+            if any(c.get("preparation_probe") for c in decision.get("question_contracts", ())):
+                selected_numeric.update(r["query_ref"] for r in future if r.get("typed_observation"))
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,

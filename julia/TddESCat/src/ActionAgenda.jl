@@ -152,6 +152,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control=g.note["status"] == "ready",contrast=g.note["status"] == "experimental")
         isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
+        if haskey(g.note,"preparation_query")
+            probe=(goal=g.note["goal"],preimage=g.note["preparation_query"],operation=g.note["operation"])
+            proposals[end]=merge(last(proposals),(;preparation_probe=probe))
+        end
         if g.note["operation"]=="regress_public_goal" && isnothing(scope)
             outputs=control_service_outputs(g.item,nothing)
             isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))

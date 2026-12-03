@@ -420,6 +420,98 @@ function induce_control_abstraction(model::PlanningModel{S,A,O},queries;max_work
     end
 end
 
+"""Check both paths from each concrete state and legal command through the common refinement."""
+function control_parent_paths(model,fine,parents,queries)
+    certificates=NamedTuple[]
+    for (id,parent) in parents
+        function check()
+            get(parent,:status,:unknown)==:qualified || return (;truth=unknown_truth,witness=:unfinished_parent)
+            own=verify_control_map(model,parent.quotient,parent.alpha,parent.rho,parent.labels,queries)
+            own.truth==proven || return own
+            alpha=Dict()
+            labels=Dict()
+            commands=Dict()
+            reads=Set{String}()
+            for s in sort!(collect(model.states);by=repr)
+                f=get(fine.alpha,s,nothing)
+                c=get(parent.alpha,s,nothing)
+                (isnothing(f) || isnothing(c)) && return (;truth=unknown_truth,witness=(;reason=:missing_common_state,state=s))
+                if get!(alpha,f,c)!=c
+                    return (;truth=disproven,witness=(;reason=:state_composition,state=s,fine=f,parent=c,previous=alpha[f]))
+                end
+                for o in model.observations[s]
+                    low,high=fine.labels[o],parent.labels[o]
+                    get!(labels,low,high)==high || return (;truth=disproven,witness=(;reason=:label_composition,state=s,observation=o))
+                end
+                for op in fine.quotient.enabled[f]
+                    actions=get(fine.rho,(s,op),())
+                    isempty(actions) && return (;truth=unknown_truth,witness=(;reason=:missing_fine_actions,state=s,op))
+                    for a in actions
+                        image=Set(k for k in parent.quotient.enabled[c] if a in get(parent.rho,(s,k),()))
+                        isempty(image) && return (;truth=unknown_truth,witness=(;reason=:missing_parent_action,state=s,action=a,op))
+                        previous=get!(commands,(f,op),image)
+                        previous==image || return (;truth=disproven,witness=(;reason=:action_composition,state=s,action=a,op,previous,image))
+                        union!(reads,transition_view(model,s,a).dependencies)
+                    end
+                end
+            end
+            rho=Dict()
+            for ((f,op),image) in commands, k in image
+                push!(get!(Set,rho,(f,k)),op)
+            end
+            projected=[Dict(f=>q[s] for (s,f) in fine.alpha) for q in queries]
+            square=verify_control_map(fine.quotient,parent.quotient,alpha,rho,labels,projected)
+            return merge(square,(;reads,alpha,rho))
+        end
+        result=check()
+        push!(certificates,(;parent=id,result))
+    end
+    return certificates
+end
+
+function planning_abstractions(model,queries,belief,goal,observation,query_reads)
+    fine=induce_control_abstraction(model,queries;observation,query_reads,roots=belief,goals=goal)
+    (length(queries)<2 || fine.status!=:qualified) && return fine
+    domain=task_abstraction_domain(model,belief,goal,queries,observation)
+    local_model=domain.local_model
+    parents=map(eachindex(queries)) do i
+        refs=i==1 || length(query_reads)!=length(queries)-1 ? query_reads : [query_reads[i-1]]
+        key=i==1 ? "goal" : "query-"*string(i-1)
+        key=>induce_control_abstraction(local_model,[domain.query_scope[i]];observation,query_reads=refs)
+    end
+    certificates=control_parent_paths(local_model,fine,parents,domain.query_scope)
+    chosen=fine
+    selected="common_refinement"
+    revisions=copy(fine.revisions)
+    for ((id,parent),c) in zip(parents,certificates)
+        if c.result.truth==proven
+            if length(parent.quotient.states)<=length(chosen.quotient.states)
+                chosen=parent
+                selected=id
+            end
+            continue
+        end
+        w=c.result.witness
+        c.result.truth==disproven && w isa NamedTuple && hasproperty(w,:left) && hasproperty(w,:right) || continue
+        left,right=w.left,w.right
+        # Re-open only a concrete command whose observable successor distinguishes
+        # the two members. Distinct names or two different marginals do not suffice.
+        actions=empty(domain.local_model.enabled[left])
+        for a in intersect(domain.local_model.enabled[left],domain.local_model.enabled[right])
+            l=transition_view(local_model,left,a)
+            r=transition_view(local_model,right,a)
+            image(x)=Set((fine.alpha[t],o) for t in x.states for o in local_model.observations[t])
+            l.complete && r.complete && !l.failed && !r.failed && image(l)!=image(r) && push!(actions,a)
+        end
+        push!(revisions,(;left,right,actions,source=left,reason=:parent_mapping_disagreement,
+            query=(;parent=id,witness=w)))
+    end
+    reads=union(fine.reads,chosen.reads)
+    return merge(chosen,(;reads,task_scope=fine.task_scope,revisions,parent_paths=certificates,
+        selected_parent=selected,common_refinement=fine.alpha,work=fine.work+sum(get(c.result,:work,0) for c in certificates)+
+            sum(get(last(p),:work,0) for p in parents)))
+end
+
 function lift_abstract_policy(model::PlanningModel{S,A,O},view,node,belief) where {S,A,O}
     !isempty(belief) && all(s->haskey(view.alpha,s) && view.alpha[s] in node.belief,belief) || return nothing
     certificate=get(view,:task_scope,nothing)

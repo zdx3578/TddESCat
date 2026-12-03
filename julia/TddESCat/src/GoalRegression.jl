@@ -29,14 +29,19 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
             base.truth == proven || continue
             gate = candidate_evaluation(model,view.frame,view.groups,view.enclosure,action,history;meters)
             gate.truth == proven && continue
-            patch = projection_patch((;model,base.fragments),view.frame)
-            isnothing(patch) && continue
-            after = projected_goal_relations(goal,(;frame=patch.frame,history=[history;action["id"]],available_actions=nothing))
-            establishes = [key for key in keys(facts) if getproperty(facts,key) != proven &&
-                getproperty(after,key) == proven]
-            isempty(establishes) && continue
             reads = unique([model.rule.training_event;guard_support_reads(model.condition);model.counterexamples])
+            contract=joint_effect_contract((;model,base.fragments),action,gate.truth,reads)
+            after = if goal isa PublicPreparation && goal.condition.kind==:joint_effect_values
+                (preparation=joint_output_membership(goal.condition.rows,contract.rows),)
+            else
+                patch = projection_patch((;model,base.fragments),view.frame)
+                isnothing(patch) && continue
+                projected_goal_relations(goal,(;frame=patch.frame,history=[history;action["id"]],available_actions=nothing))
+            end
+            establishes = [key for key in keys(facts) if getproperty(facts,key) != proven && getproperty(after,key)==proven]
+            isempty(establishes) && continue
             push!(needs,(rule=model.rule.id,action,truth=gate.truth,establishes,
+                contract,
                 relations=producer_relations(model.rule,base.fragments),
                 conditions=predicate_record.(model.condition.atoms),
                 effect=plan_channels(base.fragments),counterexamples=copy(model.counterexamples),reads))
@@ -75,8 +80,21 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 id in after.available_actions || continue
                 id == 6 && !checkbounds(Bool,after.frame,need.action["y"]+1,need.action["x"]+1) && continue
                 active = only(model for model in knowledge.active if model.rule.id == need.rule)
+                hasproperty(need,:contract) && active_id(active)!=need.contract.version && continue
                 result = candidate_evaluation(active,after.frame,groups,enclosure,need.action,after.history;meters)
                 result.truth == proven || continue
+                if goal isa PublicPreparation
+                    choices=ranked_public_actions(knowledge,after,after.history,Dict{ConcreteAction,Int}(),coordinates;
+                        composing=true,required_action=need.action,meters,state_history=after.state_history)
+                    selected=findfirst(r->r.action==need.action,choices.ranked)
+                    isnothing(selected) && continue
+                    w=projected_preparation(goal,choices.ranked[selected],after.history;observation=after,
+                        history_agenda,memory=knowledge.projections)
+                    (isnothing(w) || !w.control) && continue
+                    producer=(rule=need.rule,action=need.action,conditions=need.conditions,establishes=need.establishes,
+                        reads=unique([need.reads;w.reads]),preimage=w.preimage)
+                    break
+                end
                 projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),after.frame,after.history;
                     action=need.action,public_input=after)
                 next = projected_program_state(projection,after,[after.history;need.action["id"]];
@@ -279,12 +297,16 @@ end
 
 
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
-function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining)
+function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;before_ref=nothing)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     for goal in goals
         state_history=get(decision,:state_history,nothing)
         facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
+        if goal.condition.kind==:joint_effect_values
+            rows=isnothing(before_ref) ? () : get(knowledge.access.output_events,before_ref,())
+            facts=(preparation=confirmed_output_membership(goal.condition.rows,rows),)
+        end
         if all(==(proven),facts)
             index = findfirst(it->it.action == goal.outcome_action,decision.ranked)
             isnothing(index) && continue
@@ -293,6 +315,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
                     relation_history_key(agenda,relation_context(obs),agenda.samples[r].preceding) ==
                     relation_history_key(agenda,relation_context(obs),agenda.previous)]
             reads = unique([goal.reads;relation_ref.(agenda.samples[counter])])
+            goal.condition.kind==:joint_effect_values && !isnothing(before_ref) && push!(reads,before_ref)
             note = Dict("operation"=>"apply_public_goal_producer","status"=>isempty(counter) && goal.source_level == goal.level ? "ready" : "experimental",
                 "goal"=>goal_query_record(goal),"event_reads"=>reads,"counterexamples"=>relation_ref.(agenda.samples[counter]))
             push!(offers,(item=merge(decision.ranked[index],(reason="apply_public_goal_producer",)),note=note,cursor=nothing))
@@ -302,13 +325,14 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         remaining>1 || continue
         direct=false
         for it in decision.ranked
-            witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda)
+            witness=projected_preparation(goal,it,history;observation=obs,history_agenda=agenda,memory=knowledge.projections)
             isnothing(witness) && continue
-            direct=true
-            note=Dict("operation"=>"regress_public_goal","status"=>"ready","goal"=>goal_query_record(goal),
+            direct |= witness.control
+            operation=witness.control ? "regress_public_goal" : "observe_goal_preimage"
+            note=Dict("operation"=>operation,"status"=>witness.control ? "ready" : "experimental","goal"=>goal_query_record(goal),
                 "steps"=>[(;action=it.action,witness.projection)],"preparation_query"=>witness,
                 "event_reads"=>unique([goal.reads;witness.reads]))
-            push!(offers,(item=merge(it,(reason="regress_public_goal",)),note,cursor=nothing))
+            push!(offers,(item=merge(it,(reason=operation,)),note,cursor=nothing))
         end
         direct && continue
         any(it->!isnothing(it.projection),decision.ranked) || continue

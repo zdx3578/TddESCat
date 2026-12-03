@@ -827,6 +827,20 @@ function response_conflict_structure(schema,revision)
     return circuit_mixture([circuit_product(full),circuit_product(focused)])
 end
 
+# A qualified comparison can request the next ordinary fit on its own source.
+# The result of that fit still needs independent evidence before it can control.
+function same_design_refit(feedback,model)
+    !isnothing(model) && get(feedback,"model_ref",nothing)==model &&
+        get(feedback,"qualification",nothing)=="frozen_forecast_on_confirmed_intervention" || return nothing
+    metrics=get(feedback,"surprise",nothing)
+    isnothing(metrics) && return nothing
+    metrics["prediction"]==feedback["prediction"] && metrics["command"]==feedback["command"] ||
+        error("Surprise comparison moved to a different frozen prediction")
+    score=metrics["entries"]["bayes_factor"]
+    score["status"]=="qualified" && score["unit"]=="log_ratio" && score["value"]>0 || return nothing
+    return (;event=feedback["event"],prediction=feedback["prediction"],model,targets=metrics["targets"],log_ratio=score["value"])
+end
+
 function request_response_model!(memory,worker,agenda,snapshot,batch;policy=nothing,store,resume=false)
     isnothing(memory.job) && !isempty(agenda.samples) || return
     n = length(agenda.samples)
@@ -837,7 +851,9 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     last(agenda.samples).advanced && return
     repair=response_conflict_revision(memory,store,agenda,memory.schema)
     latest=relation_ref(last(agenda.samples))
-    urgent=n>memory.submitted && get(get(memory.evaluations,latest,Dict()),"structure_growth",false)
+    last_feedback=get(memory.evaluations,latest,Dict())
+    comparison=same_design_refit(last_feedback,memory.circuit_ref)
+    urgent=n>memory.submitted && (get(last_feedback,"structure_growth",false) || !isnothing(comparison))
     if n-memory.submitted<batch && !resume && !urgent && isnothing(repair)
         if !isempty(memory.unfinished) && worker.available
             id=first(memory.unfinished)
@@ -1911,7 +1927,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
     confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update) : nothing
-    row=(;format="circuit-feedback/v5",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
+    row=(;format="circuit-feedback/v6",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
         forecast_statistics=get(p,"statistics",nothing),
@@ -1920,6 +1936,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
+    metrics=surprise_catalog(p,row)
+    rejected=metrics.entries["shannon.old"].reason=="structural_zero"
+    row=merge(row,(;surprise=metrics,structure_growth=rejected))
     output=confirm_output_projection(memory,p,actual)
     isnothing(output.refinement) || (row=merge(row,(output_refinement=output.refinement,)))
     isnothing(output.observation) || (row=merge(row,(output_observation=output.observation,)))
@@ -3155,7 +3174,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
         for (id,saved) in memory.history.protocols) || error("Saved history protocol lost its remaining actions")
     for (event,ref) in pairs(response_field(refs,:evaluation_refs,Dict()))
         recovered = circuit_blob(store,ref)
-        recovered["format"] in ("circuit-feedback/v3","circuit-feedback/v4","circuit-feedback/v5") &&
+        recovered["format"] in ("circuit-feedback/v3","circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") &&
             recovered["event"]==event && event in observed ||
             error("Circuit evaluation lost its confirmed intervention")
         decision = read_json(store_path(store,"decisions",recovered["command"]*".json"))

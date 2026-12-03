@@ -169,6 +169,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
+        hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
         if haskey(bindings,id)
             note=bindings[id]
             binding=(;definition=note["program"],publication=note["publication"],step=note["step"],
@@ -412,12 +413,25 @@ function question_result(contract,checks,observations;event=nothing)
         end
     elseif source == :public_goal
         readings=get(observations,:program_bindings,nothing)
+        if hasproperty(contract,:preparation_probe)
+            reading=get(get(observations,:goal_readings,Dict()),contract.question,nothing)
+            isnothing(reading) && return (:pending,:awaiting_preparation_read)
+            reading.scope==first(contract.subject) && reading.action==contract.action && reading.event==event ||
+                error("Preparation observation changed its original goal, action or receipt")
+            status=reading.query_status
+            status==:preparation_observed && return (:resolved,status)
+            status==:preparation_absent && return contract.reason=="observe_goal_preimage" ?
+                (:resolved,status) : (:pending,status)
+            return (:pending,:awaiting_preparation_read)
+        end
         g = hasproperty(contract,:program_binding) && !isnothing(readings) ?
             get(readings,contract.question,nothing) : observations.goal
         if !isnothing(g) && get(g,:scope,nothing)==first(contract.subject)
             if contract.reason=="observe_program_binding"
                 g.query_status==:command_role_observed && g.before==contract.before_ref &&
                     g.action==contract.action && g.event==event && return (:resolved,:command_role_observed)
+            elseif contract.reason=="observe_goal_preimage" && g.query_status in (:preparation_absent,:preparation_observed) && g.action==contract.action && g.event==event
+                return (:resolved,g.query_status)
             elseif g.query_status in (:public_goal_observed,:preparation_observed)
                 if contract.reason in ("regress_public_endpoint","repair_program_interface") && !isempty(contract.queries) &&
                         (length(rows)!=length(contract.queries) || verdicts!=Set([:supported]))

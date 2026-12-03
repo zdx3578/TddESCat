@@ -103,7 +103,7 @@ end
 PublicPreparation(id,level,actions,action,condition,reads,domain) =
     PublicPreparation(id,level,actions,action,condition,reads,domain,level)
 
-function public_preparations(agenda,obs,learned,domain)
+function public_preparations(agenda,obs,learned,domain;access=nothing)
     goals = PublicPreparation[]
     function remember(action,condition,refs;model=nothing,source_level=obs.levels_completed)
         reads = unique(collect(String,refs))
@@ -136,6 +136,21 @@ function public_preparations(agenda,obs,learned,domain)
                 sample = agenda.samples[at]
                 sample.next_context == row.context || continue
                 refs = unique([relation_ref(sample);source;relation_ref.(agenda.samples[witness.comparisons])])
+                if !isnothing(access)
+                    recorded=get(access.output_events,relation_ref(sample),())
+                    for model in unique([r.model for r in recorded if r.status==:supported])
+                        rows=[(;r.interface,r.operand,r.value) for r in recorded if r.model==model && r.status==:supported]
+                        remember(action,(kind=:joint_effect_values,rows,phase=:final,producer=model),refs;source_level=row.level)
+                    end
+                end
+                # Preserve jointly observed output rows on the original producer and phase.
+                # A new definition can produce these rows independently of its operator family.
+                outputs=[e for e in sample.effects.effects if local_output_observed(sample.effects,e)]
+                cells=sort!(unique([cell for e in outputs for cell in e.after]))
+                if !isempty(cells)
+                    remember(action,(kind=:joint_public_rows,columns=("x","y","color"),rows=cells,
+                        phase=:final,producer),refs;source_level=row.level)
+                end
                 for effect in sample.effects.effects
                     local_output_observed(sample.effects,effect) || continue
                     !isempty(effect.after) && effect.family in (:translation,:pigment,:selection) || continue
@@ -166,12 +181,49 @@ goal_query_record(goal::PublicPreparation) = Dict("relation"=>"public_advancemen
     "preparation"=>goal.condition,"goal_action"=>goal.outcome_action,"reads"=>goal.reads,
     "outcome_query"=>"level_increased_or_win","source_level"=>goal.source_level,"level"=>goal.level)
 
+# Every required value must belong to the same original interpretation.
+function joint_output_membership(target,rows)
+    isempty(target) && return unknown_truth
+    missing=false
+    for wanted in target
+        found=[r.value for r in rows if r.interface==wanted.interface && r.operand==wanted.operand]
+        if isempty(found) || !allequal(found)
+            missing=true
+        elseif first(found)!=wanted.value
+            return disproven
+        end
+    end
+    return missing ? unknown_truth : proven
+end
+
+function confirmed_output_membership(target,rows)
+    answers=[joint_output_membership(target,[r for r in rows if r.model==model]) for model in unique([r.model for r in rows])]
+    return proven in answers ? proven : !isempty(answers) && all(==(disproven),answers) ? disproven : unknown_truth
+end
+
+function public_row_membership(frame,rows;pixels=nothing)
+    isempty(rows) && return unknown_truth
+    unread=false
+    for (x,y,color) in rows
+        if !checkbounds(Bool,frame,y+1,x+1) || !isnothing(pixels) && (x,y) ∉ pixels
+            unread=true
+        elseif frame[y+1,x+1]!=color
+            return disproven
+        end
+    end
+    return unread ? unknown_truth : proven
+end
+
 function observed_goal_relations(goal::PublicPreparation,frame,history=Int[];available_actions=goal.actions,state_history=nothing)
     c = goal.condition
     fact = if c.kind == :observed_context
         isnothing(available_actions) && return (preparation=unknown_truth,)
         current = relation_context((levels_completed=goal.level,frames=[frame],available_actions))
         current == c.context ? proven : disproven
+    elseif c.kind == :joint_effect_values
+        unknown_truth
+    elseif c.kind == :joint_public_rows
+        public_row_membership(frame,c.rows)
     elseif c.kind == :interface_query
         known=qualified_history_read(state_history)
         program_condition_value(c,program_interface_snapshot(frame;previous_action=isempty(history) ? nothing : last(history),state_history=known))
@@ -199,9 +251,8 @@ projected_goal_relations(goal::PublicPreparation,after) = observed_goal_relation
 
 # A component claim reads its support and adjacent pixels in the *same*
 # successor. Unknown cells in the cached rendering cannot prove an absence.
-function projected_preparation(goal::PublicPreparation,item,history;observation=nothing,history_agenda=nothing)
-    projection=get(item,:projection_contract,nothing)
-    isnothing(projection) && return nothing
+function preparation_observation(goal::PublicPreparation,item,projection,history;observation=nothing,history_agenda=nothing)
+    isnothing(projection) && return unknown_truth
     frame=projection.frame
     full=projection_allowed(projection)
     c=goal.condition
@@ -210,6 +261,8 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
         successor=projected_program_state(projection,prior,[history;item.action["id"]];
             action=item.action,state_history=get(item,:state_history,nothing),history_agenda)
         only(projected_goal_relations(goal,successor))
+    elseif c.kind==:joint_public_rows && projection.status in ("witnessed_base","conditioned_projection")
+        public_row_membership(frame,c.rows;pixels=projection.coverage.known_pixels)
     elseif c.kind==:role_output || c.kind==:solid_rectangle ||
             c.kind==:template_membership && c.present
         groups=public_components(frame)
@@ -231,9 +284,68 @@ function projected_preparation(goal::PublicPreparation,item,history;observation=
     else
         unknown_truth
     end
-    facts==proven || return nothing
-    return (projection=projection.version,query=c,full_frame=full,
-        next_action_known=projection.coverage.action_complete,reads=unique([projection.training;projection.reads;projection.coverage.reads]))
+    return facts
+end
+
+function joint_effect_contract(choice,action,gate,reads)
+    rule=choice.model.rule
+    rows=NamedTuple[]
+    for (port,(effect,fragment)) in enumerate(zip(rule.effects,choice.fragments))
+        head=typed_output_interface(effect)
+        (isnothing(head) || isnothing(fragment) || isnothing(fragment.expected)) && continue
+        push!(rows,(;interface=head,operand=program_input(fragment),value=fragment.expected,port))
+    end
+    return (;rule=rule.id,version=active_id(choice.model),action,gate,rows,
+        conditions=predicate_record.(choice.model.condition.atoms),parameters=producer_relations(rule,choice.fragments),
+        outputs=plan_channels(choice.fragments),definitions=copy(rule.references),reads=unique([rule.training_event;reads]))
+end
+
+function preparation_preimage(goal,item,projections,history;observation=nothing,history_agenda=nothing,
+                             contracts=(),open=String[],weights=nothing,threshold=nothing)
+    typed=goal.condition.kind==:joint_effect_values
+    readings=typed ? [joint_output_membership(goal.condition.rows,c.rows) for c in contracts] :
+        [preparation_observation(goal,item,p,history;observation,history_agenda) for p in projections]
+    reads=unique(vcat(String[],[r for c in contracts for r in c.reads],
+        [r for p in projections if !isnothing(p) for r in [p.training;p.reads;p.coverage.reads]]))
+    scope=SuccessorScope(Set(eachindex(readings)),proven,isempty(open),Set{String}(reads);weights)
+    answer=effect_preimage(scope,findall(==(proven),readings);unread=findall(==(unknown_truth),readings),threshold)
+    return (;answer,open,contracts,readings,reads,weights=isnothing(answer.mass) ? nothing : [weights[i] for i in eachindex(readings)],
+        projections=typed ? [c.version for c in contracts] : [isnothing(p) ? nothing : p.version for p in projections])
+end
+
+function projected_preparation(goal::PublicPreparation,item,history;observation=nothing,history_agenda=nothing,memory=nothing)
+    c=goal.condition
+    sources=get(item,:effect_sources,())
+    contracts=NamedTuple[]
+    open=String[]
+    projections=if !isnothing(memory) && !isempty(sources) && !isnothing(observation)
+        for s in sources
+            refs=unique([r for proof in values(s.proofs) for r in proof.reads])
+            push!(contracts,joint_effect_contract(s,item.action,proven,refs))
+        end
+        qualified=Set(c.rule for c in contracts)
+        for f in get(item,:forecasts,())
+            remaining=f.choice.model.id in qualified ? filter(q->isnothing(q.holds),f.claims) : f.claims
+            any(q->q.guard!="disproven",remaining) && push!(open,f.choice.model.id)
+        end
+        c.kind==:joint_effect_values ? fill(nothing,length(sources)) :
+            [projected_contract(memory,s,last(observation.frames),history;action=item.action,public_input=observation) for s in sources]
+    else
+        p=get(item,:projection_contract,nothing)
+        isnothing(p) && return nothing
+        append!(open,get(p.coverage,:open_models,()))
+        [p]
+    end
+    preimage=preparation_preimage(goal,item,projections,history;observation,history_agenda,contracts,open=unique(open),
+        threshold=get(c,:threshold,nothing))
+    quantifier=get(c,:quantifier,:guaranteed)
+    quantifier in (:possible,:guaranteed,:probability) || throw(ArgumentError("Unknown preparation quantifier"))
+    admissible=getproperty(preimage.answer,quantifier)==proven
+    (admissible || !isnothing(memory) && preimage.answer.possible==proven) || return nothing
+    return (;projection=isempty(preimage.answer.hits) ? nothing : preimage.projections[minimum(preimage.answer.hits)],
+        query=c,quantifier,control=admissible && quantifier!=:possible,preimage,
+        full_frame=all(projection_allowed,projections),next_action_known=isempty(open) &&
+            all(p->!isnothing(p) && p.coverage.action_complete,projections),reads=preimage.reads)
 end
 
 function preparation_template(condition)
@@ -387,7 +499,7 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
 end
 
 
-function settle_public_goal!(note,action,previous,next,event;state_history=nothing)
+function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=())
     isnothing(note) && return
     goal = get(note,"goal",nothing)
     goal isa AbstractDict && get(goal,"relation",nothing) == "public_advancement" || return
@@ -397,10 +509,16 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     local_window=query_window(receipt_query_boundary(previous,next),:final,-1;global_extent=true)
     status = if executed == "apply_public_goal_producer" && action == goal["goal_action"]
         advanced ? :public_goal_observed : :no_immediate_advancement
-    elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal")
+    elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal","observe_goal_preimage")
         frame = last(next.frames)
         if !local_window.readable
             :preparation_unknown
+        elseif query.kind == :joint_effect_values
+            v=confirmed_output_membership(query.rows,typed_observations)
+            v==proven ? :preparation_observed : v==disproven ? :preparation_absent : :preparation_unknown
+        elseif query.kind == :joint_public_rows
+            truth=public_row_membership(frame,query.rows)
+            truth==proven ? :preparation_observed : truth==disproven ? :preparation_absent : :preparation_unknown
         elseif query.kind == :interface_query
             known=qualified_history_read(state_history)
             answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"],state_history=known))
@@ -422,4 +540,9 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     end
     note["public_goal_feedback"] = (;scope=goal["definition"],event,action,query_status=status,
         observed_advance=advanced,terminal=next.state,binding_window=local_window,window=:this_receipt)
+    if query.kind==:interface_query && query.query.kind==:history_cell
+        cell=qualified_history_read(state_history)
+        history=isnothing(cell) ? nothing : (;cell.definition,cell.value,cell.reads,width=cell.scope.width,receipts=cell.scope.receipts)
+        note["public_goal_feedback"]=merge(note["public_goal_feedback"],(;history))
+    end
 end

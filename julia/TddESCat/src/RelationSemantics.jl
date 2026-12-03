@@ -120,19 +120,40 @@ function exact_goal_mass(scope,goal,total,worker)
     return isnothing(answer.value) ? nothing : answer.value/total
 end
 
-function transition_goal(scope::SuccessorScope,goal)
-    active = scope.domain == proven
-    possible = active && any(in(goal),scope.states)
-    closed = active && scope.complete && !scope.failed && !isempty(scope.states)
-    guaranteed = closed && issubset(scope.states,goal)
-    mass = nothing
-    if closed && !isnothing(scope.weights) && Set(keys(scope.weights)) == scope.states
-        total = normalized_probability_total(values(scope.weights))
-        if !isnothing(total)
-            mass = total isa Rational ? exact_goal_mass(scope,goal,total,RATIONAL_FACTOR_WORKER[]) :
-                sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
-        end
-    end
+"""Evaluate one declared target over whole successor worlds, retaining unknown observations.
+
+A counterexample to a guarantee is local. Excluding a possible witness or
+qualifying a probability additionally needs the complete legal domain.
+"""
+function effect_preimage(scope::SuccessorScope,goal;unread=(),threshold=nothing)
+    isnothing(threshold) || threshold isa Real && !(threshold isa Bool) && isfinite(threshold) &&
+        0<=threshold<=1 || throw(ArgumentError("Invalid goal probability threshold"))
+    hits=intersect(scope.states,goal)
+    unresolved=intersect(scope.states,unread)
+    isdisjoint(hits,unresolved) || throw(ArgumentError("Conflicting goal readings in one successor"))
+    misses=setdiff(scope.states,union(hits,unresolved))
+    closed=scope.complete && !scope.failed && scope.domain==proven && isempty(unresolved)
+    possible=scope.domain!=proven ? scope.domain : !isempty(hits) ? proven : closed ? disproven : unknown_truth
+    guaranteed=scope.domain!=proven ? scope.domain : !isempty(misses) || scope.complete && isempty(scope.states) && !scope.failed ?
+        disproven : closed ? proven : unknown_truth
+    mass=closed ? transition_goal_mass(scope,hits) : nothing
+    probability=isnothing(threshold) || isnothing(mass) ? unknown_truth : mass>=threshold ? proven : disproven
+    return (;possible,guaranteed,probability,mass,threshold,hits,misses,unresolved,reads=scope.dependencies)
+end
+
+function transition_goal_mass(scope,goal)
+    isempty(scope.states) && return nothing
+    isnothing(scope.weights) && return nothing
+    Set(keys(scope.weights))==scope.states || return nothing
+    total=normalized_probability_total(values(scope.weights))
+    isnothing(total) && return nothing
+    return total isa Rational ? exact_goal_mass(scope,goal,total,RATIONAL_FACTOR_WORKER[]) :
+        sum((p for (y,p) in scope.weights if y in goal);init=zero(total))/total
+end
+
+function transition_goal(scope::SuccessorScope,goal;threshold=nothing)
+    answer=effect_preimage(scope,goal;threshold)
+    possible,guaranteed,mass=answer.possible==proven,answer.guaranteed==proven,answer.mass
     if !isempty(scope.dependencies)
         record_operation!("transitions","goal",length(scope.states)+length(goal)) do
             weight(p) = p isa Rational ? [string(numerator(p)),string(denominator(p))] : p
@@ -142,7 +163,7 @@ function transition_goal(scope::SuccessorScope,goal)
                 possible,guaranteed,mass=weight(mass))
         end
     end
-    return (;possible,guaranteed,mass)
+    return (;possible,guaranteed,mass,preimage=answer)
 end
 
 function possible_precondition(relation::FiniteRelation,goal,enabled,known)

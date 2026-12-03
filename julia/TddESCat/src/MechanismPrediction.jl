@@ -551,7 +551,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         # All declarations in this ranking share the fixed public context.
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
-        return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history=qualified_state_history,
+        return (;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count))

@@ -28,18 +28,19 @@ function transition_view(model::PlanningModel{S,A,O},state,action) where {S,A,O}
     return scope
 end
 
-function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states) where {S,A,O}
+function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states,threshold=nothing) where {S,A,O}
     observations = Dict{O,Set{S}}()
     reads = Set{String}()
     reason = "exhausted"
     possible,guaranteed = Set{S}(),Set{S}()
     probabilities = Dict{S,Real}()
+    preimages = Dict{S,NamedTuple}()
     for state in belief
         scope = transition_view(model,state,action)
         union!(reads,scope.dependencies)
-        answer = transition_goal(scope,goal)
-        answer.possible && push!(possible,state)
-        answer.guaranteed && push!(guaranteed,state)
+        answer = preimages[state] = transition_goal(scope,goal;threshold).preimage
+        answer.possible==proven && push!(possible,state)
+        answer.guaranteed==proven && push!(guaranteed,state)
         isnothing(answer.mass) || (probabilities[state] = answer.mass)
         if scope.domain != proven || !scope.complete || scope.failed || isempty(scope.states)
             reason = !(action in get(model.enabled,state,Set{A}())) ? "action_unavailable" : "unknown_successor_scope"
@@ -53,7 +54,7 @@ function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=mo
         end
     end
     return (branches=observations,complete=!isempty(belief) && reason=="exhausted",reason,dependencies=reads,
-        possible,guaranteed,probabilities)
+        possible,guaranteed,probabilities,preimages)
 end
 
 function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[]) where {S,A,O}
@@ -71,7 +72,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             material = isnothing(ledger) ? "" : repr((model.states,model.enabled,model.effects,model.observations,
                 model.versions,belief,goal,depth,queries,query_reads,
                 [(o,observation(o)) for os in values(model.observations) for o in os]))
-            construct() = induce_control_abstraction(model,[query,queries...];observation,query_reads,roots=belief,goals=goal)
+            construct() = planning_abstractions(model,[query,queries...],belief,goal,observation,query_reads)
             build = isnothing(ledger) ? (;value=construct(),ns=0,bytes=0) : compression_view(construct,ledger,material)
             view = build.value
             isnothing(on_revision) || foreach(on_revision,view.revisions)

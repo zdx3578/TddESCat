@@ -315,6 +315,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex())
             elseif T===DependencyIndex && length(fields)==2
                 DependencyIndex((unpack(v) for v in fields)...)
+            elseif T===KnowledgeAccess && length(fields)==fieldcount(T)-1
+                KnowledgeAccess((unpack(v) for v in fields)...,Dict())
             elseif T===RelationConstructionBank && length(fields)==3
                 RelationConstructionBank((unpack(v) for v in fields)...,Dict(),Dict())
             elseif T===OnlineKnowledge && fieldcount(T)-4<=length(fields)<fieldcount(T)

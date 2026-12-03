@@ -952,7 +952,7 @@ function migrate_program_interface!(cursor,item,ports,previous,event,old_key)
     return migrated
 end
 
-function program_shared_numeric_inputs(cursor,item,ports)
+function program_confirmed_inputs(cursor,item,ports)
     stage=cursor.next_step
     stage==1 && return ()
     receipts=[r for r in values(cursor.receipts) if r.step==stage-1 && r.response=="advance"]
@@ -965,7 +965,6 @@ function program_shared_numeric_inputs(cursor,item,ports)
         target+=1
         checkbounds(Bool,ports,target) || continue
         fragment=fragments[ports[target]]
-        fragment.family in (:count,:measurement) || continue
         value=get(outputs,source+1,nothing)
         !isnothing(value) && value==program_input(fragment) || continue
         push!(inputs,(;event=prior.event,step=prior.step,source_port=source+1,target_port=target,
@@ -973,6 +972,9 @@ function program_shared_numeric_inputs(cursor,item,ports)
     end
     return unique!(inputs)
 end
+
+program_shared_numeric_inputs(cursor,item,ports) =
+    filter(r->r.family in (:count,:measurement),program_confirmed_inputs(cursor,item,ports))
 
 # This is a read-only preview. Output variables become available to a real
 # successor only after their own confirmed and readable public port settles.
@@ -1038,15 +1040,24 @@ function program_application(cursor,item,ports;interface_cache=nothing)
         get!(identity,interface_cache,(cursor.program,stage,action,role_domains,conditions,domain,numeric_inputs))
     end
     application=(;stage,inputs=input,outputs,output_roles,domains,interface)
-    shared=program_shared_numeric_inputs(cursor,item,ports)
-    return isempty(shared) ? application : merge(application,(;shared_inputs=shared))
+    shared=program_confirmed_inputs(cursor,item,ports)
+    numeric=filter(r->r.family in (:count,:measurement),shared)
+    roles=filter(r->r.family ∉ (:count,:measurement),shared)
+    isempty(numeric) || (application=merge(application,(shared_inputs=numeric,)))
+    isempty(roles) || (application=merge(application,(shared_roles=roles,)))
+    return application
 end
 
 function program_output_substitution(application,verified,event)
     assigned=Dict{String,NamedTuple}()
     for (name,row) in application.outputs
         haskey(verified,row.port) || continue
-        assigned[name]=merge(row,(kind=:step_output,event))
+        port=verified[row.port]
+        # A scalar output parameter currently denotes the pigment on the confirmed role.
+        # The same role can be produced by a later generation of the effect definition.
+        actual=unique([Int(cell[3]) for cell in port])
+        length(actual)==1 && only(actual)==row.value || return nothing
+        assigned[name]=merge(row,(value=only(actual),kind=:step_output,event))
     end
     for (name,ports) in application.output_roles
         known=[verified[p] for p in ports if haskey(verified,p)]

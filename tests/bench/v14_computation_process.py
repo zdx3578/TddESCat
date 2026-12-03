@@ -1188,7 +1188,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                               feedback.get("output_refinement") or feedback.get("output_observation")),
            "Output abstraction has no original projected posterior draws")
     structures={s["identity"]:s["tree"] for s in job["structures"]}
-    parameter_update = feedback["format"] == "circuit-feedback/v5"
+    parameter_update = feedback["format"] in ("circuit-feedback/v5","circuit-feedback/v6")
     if "construction_conflicts" in p:
         removed=set(p["construction_conflicts"])
         remaining=[m["id"] for m in p["members"]]
@@ -1418,12 +1418,15 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
         p["targets"], actual, p["members"], enumerated_members, refinement)
-    updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5") and checked_postdictive_update(
+    updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
         p, actual, enumerated_members, feedback["postdictive_update"])
     bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
     change = checked_change_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,
                                       feedback.get("change_comparison"))
     confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
+    if feedback["format"] == "circuit-feedback/v6" or "surprise" in feedback:
+        from tests.bench.v14_surprise_evidence import checked_surprise
+        checked_surprise(p, feedback)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,

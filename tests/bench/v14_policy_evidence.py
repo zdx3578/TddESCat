@@ -493,7 +493,11 @@ def inspect_macros(public,sequence,state,program_conditions=None):
         response=public_response(public,event)
         before,after=prior["frame"][-1],response["frame"][-1]
         pred=read(public/"predictions"/name)
-        if shared := params.get("shared_inputs"):
+        channels = (("shared_inputs", {"count", "measurement"}), ("shared_roles", {"translation", "pigment", "selection"}))
+        for name, families in channels:
+            shared = params.get(name)
+            if not shared:
+                continue
             previous_step=observed_steps.get((invocation,stage-1))
             verify(stage>1 and previous_step is not None,"Shared input has no preceding program receipt")
             predecessor,outputs=previous_step
@@ -505,11 +509,11 @@ def inspect_macros(public,sequence,state,program_conditions=None):
                     continue
                 family=domain["effect"].split("-",1)[0]
                 value=outputs.get(source+1)
-                if family in ("count","measurement") and value is not None and value==domain["role"]:
+                if family in families and value is not None and value==domain["role"]:
                     expected.append(dict(event=predecessor,step=stage-1,source_port=source+1,target_port=target+1,
                                          family=family,value=value))
             verify(shared==expected and predecessor in pred["event_reads"] and sequence[predecessor]<sequence[ref],
-                   "Program changed its confirmed shared numeric input")
+                   "Program changed its confirmed shared input")
             state.record("P36","local_variable",dict(proof,invocation=invocation,producer=predecessor))
             state.record("P36","qualified_output",dict(proof,event=predecessor,consumer=ref))
         numeric_ports={}
