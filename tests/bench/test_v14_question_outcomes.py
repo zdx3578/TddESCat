@@ -19,13 +19,25 @@ from tests.bench.v14_computation_process import (
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
-    checked_receipt_predictive_change, digest, frozen_event_mass_verifier, historical_output, history_test_definition,
-    information, response_context,
+    checked_receipt_predictive_change, digest, frozen_event_mass_verifier, frozen_predictive_partitions,
+    historical_output, history_test_definition, information, mapped_repair_scope, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_mapped_repair_leaves_an_unrelated_port_out_of_its_causal_scope(self):
+        targets = [dict(kind="effect",id="other",domain=["l","r"]),
+                   dict(kind="effect",id="related",domain=["a","b"]),
+                   dict(kind="response",id="public-action-response",domain=[0,1,2,3])]
+        p = dict(targets=targets,effect_abstraction={"positions":[2,3]})
+        p["output_partitions"] = frozen_predictive_partitions(p,{"position":2,"classes":[0,0,1,1]})
+        support = {(other,value,response) for other in ("l","r") for value,response in (("a",0),("b",1))}
+        rejected = mapped_repair_scope(p,["l","b",0],support,[2,0,1])
+        self.assertEqual(rejected["positions"],[2,3])
+        self.assertEqual(rejected["allowed_values"],[["b"],[0]])
+        self.assertIsNone(mapped_repair_scope(p,["l","b",1],support,[2,0,1]))
+
     def test_mapped_observation_keeps_an_unread_crossing_view_unresolved(self):
         targets = [dict(kind="response",id="public-action-response",domain=[0,1,2,3]),
                    dict(kind="effect",id="port",domain=["a","b"])]

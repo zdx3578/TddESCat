@@ -263,9 +263,17 @@ def checked_output_revision(public, ledger, blob, job, values):
             selected.append(i)
             if not any(allows(row,selected) for row in supported):
                 break
-    projection = [targets[i] for i in selected]
     positions = [i+1 for i in selected]
     rejected = dict(layer=layer,positions=positions) if layer else None
+    if frozen.get("mapped_conflict_contract")==1:
+        insist(feedback["layered_mass"].get("mapped_conflict_contract")==1,
+               "A structural repair changed its frozen projection contract")
+        mapped = mapped_repair_scope(frozen,actual,supported,selected)
+        if mapped is not None:
+            rejected = mapped
+            positions = mapped["positions"]
+            selected = [i-1 for i in positions]
+    projection = [targets[i] for i in selected]
     insist(claimed==dict(event=eid,source=revision["source"],scope=frozen["scope"],stratum=frozen["stratum"],
                          action=event["action"],targets=targets,conflict_projection=projection,rejected=rejected,
                          reason="all_declared_members_refuted_in_this_design",next="expand_structure_and_discriminate")
@@ -275,12 +283,15 @@ def checked_output_revision(public, ledger, blob, job, values):
            "Directed circuit chose a different output than the original scoped counterexample")
     sample = next(row["values"] for row in job["samples"] if row["event"]==eid)
     cells = []
-    for i in selected:
+    for index,i in enumerate(selected):
         t = targets[i]
         (j,) = (j for j,v in enumerate(job["schema"]) if
                 all(v[k]==t[k] for k in ("id","kind","phase")))
         d = job["schema"][j]["domain"]
-        values_here = fibre if i==position and layer in ("public_outcome","common_refinement") else [actual[i]]
+        if rejected and rejected["layer"] == "mapped_output":
+            values_here = rejected["allowed_values"][index]
+        else:
+            values_here = fibre if i==position and layer in ("public_outcome","common_refinement") else [actual[i]]
         insist(sample[j]==d.index(actual[i]),"Directed circuit did not train on the original response")
         cells.append(dict(index=j+1,values=[d.index(value) for value in values_here]))
     full = [dict(kind="category",variable=i) for i in range(len(job["schema"]))]
@@ -959,7 +970,7 @@ def frozen_predictive_partitions(prediction, quotient):
     return list(distinct.values())
 
 
-def checked_mapped_observation(prediction, actual, record, verify, *, change=False):
+def mapped_observation_fibres(prediction, actual):
     targets = prediction["targets"]
     dimensions = [len(t["domain"]) for t in targets]
     response = next((i for i,t in enumerate(targets) if t["id"]=="public-action-response"
@@ -968,21 +979,59 @@ def checked_mapped_observation(prediction, actual, record, verify, *, change=Fal
     partitions = frozen_predictive_partitions(prediction,quotient)
     insist(prediction["output_partitions"]==partitions,"Mapped observation changed its frozen output partitions")
     rows = list(itertools.product(*(t["domain"] for t in targets)))
-    whole = set(range(len(rows)))
     fine = {i for i,row in enumerate(rows) if all(v is None or v == y for v,y in zip(actual,row,strict=True))}
+    insist(fine,"Mapped observation is outside the frozen output carrier")
+    views = []
+    for mapping in partitions:
+        groups = [set(group) for group in output_partition_fibres(mapping,dimensions)]
+        match = next(((j,group) for j,group in enumerate(groups) if fine <= group),(None,None))
+        views.append((dict(mapping=mapping,value=match[0]),match[1]))
+    return rows,fine,views
+
+
+def mapped_repair_scope(prediction, actual, supported, original):
+    rows,_,views = mapped_observation_fibres(prediction,actual)
+    support = {i for i,row in enumerate(rows) if row in supported}
+    domains = [t["domain"] for t in prediction["targets"]]
+    best, rank = None, (len(original),0)
+    for i,(first_view,left) in enumerate(views):
+        if left is None:
+            continue
+        def candidates():
+            if not left & support:
+                yield [first_view],left
+                return
+            for second_view,right in views[i+1:]:
+                if right is None:
+                    continue
+                joint = left & right
+                if joint != left and joint != right and not joint & support:
+                    yield [first_view,second_view],joint
+        for mappings,group in candidates():
+            allowed = [[v for v in d if any(rows[j][column]==v for j in group)] for column,d in enumerate(domains)]
+            if len(group) != math.prod(map(len,allowed)):
+                continue
+            required = [col for col,(values,d) in enumerate(zip(allowed,domains,strict=True)) if len(values)<len(d)]
+            if required and len(required)<len(original) and set(required)<=set(original) and (len(required),-len(group))<rank:
+                best = dict(layer="mapped_output",positions=[c+1 for c in required],projections=mappings,
+                            allowed_values=[allowed[c] for c in required])
+                rank = (len(required),-len(group))
+    return best
+
+
+def checked_mapped_observation(prediction, actual, record, verify, *, change=False):
+    rows,fine,views = mapped_observation_fibres(prediction,actual)
+    whole = set(range(len(rows)))
     covered = {}
     insist(record is not None,"Mapped observation lost the frozen relation graph")
-    for index,(mapping,view) in enumerate(zip(partitions,record["views"],strict=True),1):
-        groups = [set(group) for group in output_partition_fibres(mapping,dimensions)]
-        match = next(((j,group) for j,group in enumerate(groups) if fine <= group),None)
-        insist(view["mapping"] == mapping,"Mapped observation used a different semantic partition")
-        if match is None:
+    for index,((expected,group),view) in enumerate(zip(views,record["views"],strict=True),1):
+        insist(view["mapping"] == expected["mapping"],"Mapped observation used a different semantic partition")
+        if group is None:
             insist(view["value"] is None and view["status"]=="unread" and
                    (view.get("comparison") is None if change else "event" not in view),
                    "An unread output partition acquired a measured value")
             continue
-        value, group = match
-        insist(view["value"]==value and view["status"]=="read" and (change or view["cardinality"]==len(group)),
+        insist(view["value"]==expected["value"] and view["status"]=="read" and (change or view["cardinality"]==len(group)),
                "Mapped observation changed the original observation fibre")
         scores = view["comparison"] if change else view
         verify(scores["event"],group,whole)

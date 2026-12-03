@@ -209,6 +209,29 @@ end
     @test isnothing(compare(merge(circuit,(;members=[unavailable])),3))
 end
 
+@testset "A rejected learned view localizes a circuit repair to its actual ports" begin
+    targets=[Dict("kind"=>"effect","id"=>"other","domain"=>["l","r"]),
+        Dict("kind"=>"effect","id"=>"relevant","domain"=>["a","b"]),
+        Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3])]
+    support=[mod(div(i,4),2)==mod(i,4) for i in 0:15]
+    forecast=Dict("status"=>"supported","structural_support"=>support,
+        "log_probabilities"=>[yes ? log(0.25) : nothing for yes in support])
+    members=[Dict("id"=>"a","weight_status"=>"supported","weight"=>1.0,"forecast"=>forecast)]
+    partitions=Layered.declared_output_partitions(targets,nothing,(;positions=[2,3]))
+    mass=Layered.nested_circuit_mass(members,targets,["l","b",0];partitions)
+    @test Layered.response_conflict_projection(targets,mass).positions==[3,1,2]
+    rejected=Layered.response_conflict_projection(targets,merge(mass,(mapped_conflict_contract=1,)))
+    @test rejected.positions==[2,3]
+    @test rejected.rejected.layer=="mapped_output" && rejected.rejected.allowed_values==[["b"],[0]]
+    cells=[(;index=i,values=[findfirst(isequal(v),targets[i]["domain"])-1 for v in values])
+        for (i,values) in zip(rejected.positions,rejected.rejected.allowed_values)]
+    structure=Layered.response_conflict_structure(targets,(;cells))
+    relevant=last(structure.children).children
+    @test first(relevant).kind=="category" && getproperty.(relevant[2:end],:value)==[1,0]
+    compatible=Layered.nested_circuit_mass(members,targets,["l","b",1];partitions)
+    @test isnothing(Layered.response_conflict_projection(targets,merge(compatible,(mapped_conflict_contract=1,))).rejected)
+end
+
 @testset "The reset hypothesis compares the same frozen nested receipt" begin
     targets = [Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]),
                Dict("kind"=>"effect","domain"=>[0,1])]

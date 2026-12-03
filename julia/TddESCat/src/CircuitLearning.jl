@@ -721,7 +721,7 @@ function run_circuit_job!(memory,store,worker,id)
     return
 end
 
-function response_conflict_projection(targets,mass)
+function observed_coordinate_conflict(targets,mass)
     isnothing(mass) && return (;positions=collect(eachindex(targets)),rejected=nothing)
     field(k) = response_field(mass,k)
     refinement=response_field(mass,:refinement)
@@ -744,6 +744,52 @@ function response_conflict_projection(targets,mass)
     positions=isnothing(first_conflict) ? collect(eachindex(targets)) :
         response_field(layers[first_conflict],:positions)
     return (;positions,rejected=nothing)
+end
+
+function mapped_output_conflict(targets,mass,original)
+    mapped=response_field(mass,:mapped)
+    (isnothing(mapped) || length(original.positions)<=1) && return original
+    sizes=[length(t["domain"]) for t in targets]
+    strides=[prod(sizes[i+1:end];init=1) for i in eachindex(sizes)]
+    views=response_field(mapped,:views)
+    selected=original
+    selected_cardinality=0
+    for (from,witness) in enumerate(views)
+        response_field(witness,:status)=="read" || continue
+        others=[link for link in response_field(mapped,:links) if response_field(link,:left)==from &&
+                response_field(link,:relation)=="crossing" &&
+                response_field(response_field(link,:joint_given_left),:status)=="structural_zero"]
+        candidates=Vector{Int}[]
+        response_field(response_field(witness,:event),:status)=="structural_zero" && push!(candidates,[from])
+        append!(candidates,[[from,response_field(link,:right)] for link in others])
+        for indices in candidates
+            mappings=[(;mapping=response_field(views[i],:mapping),value=response_field(views[i],:value)) for i in indices]
+            assignments=collect(1:prod(sizes))
+            for view in mappings
+                classes=output_partition_classes(sizes,view.mapping)
+                filter!(i->classes[i]==view.value,assignments)
+            end
+            allowed=[sort!(unique(mod(div(cell-1,strides[i]),sizes[i])+1 for cell in assignments)) for i in eachindex(sizes)]
+            # A product of value restrictions is a legal repair source only
+            # when it describes exactly the witnessed fibre.
+            length(assignments)==prod(length,allowed) || continue
+            positions=findall(i->length(allowed[i])<sizes[i],eachindex(sizes))
+            isempty(positions) && continue
+            length(positions)<length(original.positions) && issubset(positions,original.positions) || continue
+            (length(positions),-length(assignments)) < (length(selected.positions),-selected_cardinality) || continue
+            values=[targets[i]["domain"][allowed[i]] for i in positions]
+            rejected=(;layer="mapped_output",positions,projections=mappings,allowed_values=values)
+            selected=(;positions,rejected)
+            selected_cardinality=length(assignments)
+        end
+    end
+    return selected
+end
+
+function response_conflict_projection(targets,mass)
+    original=observed_coordinate_conflict(targets,mass)
+    return !isnothing(mass) && response_field(mass,:mapped_conflict_contract)==1 ?
+        mapped_output_conflict(targets,mass,original) : original
 end
 
 function confirmed_circuit_ticket(store,source)
@@ -799,7 +845,7 @@ function response_conflict_revision(memory,store,agenda,schema)
         repair.action==row.effects.action || error("The directed circuit changed its confirmed action")
         cells=NamedTuple[]
         encoded=response_encoding(memory,agenda,row)
-        for (position,variable) in zip(repair.positions,repair.targets)
+        for (index,(position,variable)) in enumerate(zip(repair.positions,repair.targets))
             i=findfirst(v->v.kind==variable["kind"] && v.id==variable["id"] &&
                 v.phase==variable["phase"],schema)
             isnothing(i) && break
@@ -808,7 +854,9 @@ function response_conflict_revision(memory,store,agenda,schema)
             code=findfirst(isequal(actual),schema[i].domain)
             isnothing(code) && break
             encoded.values[i]==code-1 || error("The circuit repair read a different observed output")
-            values = if !isnothing(repair.rejected) &&
+            values = if !isnothing(repair.rejected) && repair.rejected.layer=="mapped_output"
+                repair.rejected.allowed_values[index]
+            elseif !isnothing(repair.rejected) &&
                     repair.rejected.layer in ("public_outcome","common_refinement") && variable["kind"]=="response"
                 feedback["layered_mass"]["refinement"]["fiber"]["values"]
             else
@@ -1964,7 +2012,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing))
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1)
+        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=1)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -2187,6 +2235,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     mapped = get(p,"projection_mass_contract",nothing)==1
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
     layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing)
+    if !isnothing(layered_mass) && get(p,"mapped_conflict_contract",nothing)==1
+        layered_mass=merge(layered_mass,(mapped_conflict_contract=1,))
+    end
     if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"
         checked = last(layered_mass.layers).known_log_mass
         if !((isnothing(checked) && isnothing(mixture)) ||
