@@ -18,13 +18,30 @@ from tests.bench.v14_computation_process import (
     checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
-    checked_output_abstraction, checked_output_revision, checked_predictive_change, digest, historical_output,
-    history_test_definition, information, response_context,
+    checked_output_abstraction, checked_output_revision, checked_predictive_change, checked_receipt_predictive_change,
+    digest, historical_output, history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_conditional_prediction_requires_every_surviving_parameter_member(self):
+        member = {"id":"a","weight_status":"supported","log_weight":0.0}
+        prediction = {"targets":[{"id":"typed-output","kind":"effect","domain":[0,1]}],
+                      "members":[member],"receipt_parameter_conditioning":True}
+        change = {"members":[{"id":"a","log_weight":0.0}]}
+        scope = "structure_and_parameters_on_original_input"
+        old, new = [math.log(0.5)]*2, [math.log(0.68),math.log(0.32)]
+        record = {"scope":scope,"status":"supported","unit":"nats",
+                  "parameter_measure":"receipt_conditioned_frozen_posterior_draws",
+                  "projection":None,"prediction":{"outside":[],"status":"finite_estimate",
+                                                  "kl":0.5*math.log(0.5/0.68)+0.5*math.log(0.5/0.32)}}
+        self.assertTrue(checked_receipt_predictive_change(prediction,{"a":old},{"a":new},change,record))
+        with self.assertRaisesRegex(ValueError,"subset of members"):
+            checked_receipt_predictive_change(prediction,{"a":old},{},change,record)
+        debt = {"scope":scope,"status":"unresolved_parameter_prediction","unit":"nats","unavailable":["a"]}
+        self.assertFalse(checked_receipt_predictive_change(prediction,{"a":old},{},change,debt))
+
     def test_predictive_change_must_use_the_original_learned_output_partition(self):
         prior, posterior = (0.4,0.2,0.2,0.2), (0.2,0.4,0.3,0.1)
         public = {"position":0, "classes":[0,0,1,1]}

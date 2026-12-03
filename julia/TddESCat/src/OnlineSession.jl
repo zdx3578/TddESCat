@@ -388,7 +388,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     circuit_feedback = relation_tasks && haskey(decision_record,"circuit_prediction") ?
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
-            event,declarations=get(item,:forecasts,()),checks=query_checks,worker=get(backends,"circuit_python",nothing)) : nothing
+            event,declarations=get(item,:forecasts,()),checks=query_checks,
+            worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing))) : nothing
     circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),circuit_feedback)
     circuit_effect_gain=frozen ? nothing : circuit_effect_projection_learning(responses,
         get(decision_record,"circuit_prediction",nothing),circuit_feedback)

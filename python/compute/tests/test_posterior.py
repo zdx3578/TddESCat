@@ -48,6 +48,23 @@ class JointReceiptPosterior(unittest.TestCase):
         self.assertEqual(low_ess["diagnostic_status"],"unqualified")
         self.assertEqual(low_ess["kl"],update["kl"])
 
+    def test_predictive_update_reweights_draws_without_reusing_the_receipt_as_input(self):
+        distribution = np.tile([[0.8,0.2],[0.2,0.8]], (32,1))
+        base = {"status":"supported", "posterior":"fixture", "log_evidence":-0.3}
+        prior_weights = np.log(np.tile([0.25,0.75],32)/32)
+        update = posterior.receipt_conditioned_prediction(
+            base, np.log(distribution), prior_weights, [0], (4,16,2), self.policy)
+        self.assertAlmostEqual(update["event_probability"],0.35)
+        result = update["receipt_prediction"]
+        self.assertEqual(result["status"],"supported")
+        self.assertAlmostEqual(math.exp(result["log_probabilities"][0]), (4*0.8+3*0.2)/7)
+        self.assertAlmostEqual(math.exp(result["log_probabilities"][1]), (4*0.2+3*0.8)/7)
+        self.assertEqual(result["draws"],64)
+        weak = posterior.receipt_conditioned_prediction(
+            base, np.log(distribution), prior_weights, [0], (4,16,2), {**self.policy,"min_ess":64})
+        self.assertEqual(weak["receipt_prediction"]["status"],"unknown")
+        self.assertIsNone(weak["receipt_prediction"]["log_probabilities"])
+
     def test_training_masks_and_subset_share_one_target(self):
         target = posterior.CircuitTarget(self.artifact,self.samples,self.contract,self.policy["prior_scale"])
         self.assertEqual(target.sample_events,[r["event"] for r in self.samples])
@@ -87,6 +104,12 @@ class JointReceiptPosterior(unittest.TestCase):
         self.assertEqual((impossible["event_probability"],impossible["event_log_probability"],impossible["event_supported"]),
                          (0.0,None,False))
         self.assertNotIn("probabilities",admitted)
+        repeated, excluded = worker.dispatch("query_circuit",{**events,"predict_after_outcome":True})["rows"]
+        self.assertEqual(repeated["receipt_prediction"],
+                         {"status":"supported", "draws":0, "log_probabilities":[None,0.0,None,None]})
+        self.assertEqual(excluded["receipt_prediction"],{"status":"structural_zero"})
+        with self.assertRaisesRegex(ValueError,"explicitly observed receipt"):
+            worker.dispatch("query_circuit",{**query,"predict_after_outcome":True})
         with self.assertRaisesRegex(ValueError,"target order"):
             worker.dispatch("query_circuit",{**query,"outcome_evidence":[[0]]})
         relations = [{"disjoint":[[None,1],[1,0]]}, {"disjoint":[]}]

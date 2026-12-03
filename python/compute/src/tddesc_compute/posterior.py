@@ -1,13 +1,14 @@
 """Hamiltonian sampling on the free logits of the actual normalized CirKit model."""
 
 import hashlib
+import itertools
 import math
 
 import numpy as np
 import torch
 
 from .circuit_adapter import (
-    Mixture, checked_row, conditional, conditional_event, design_conditioning, encode_training,
+    Mixture, checked_outcome_relation, checked_row, conditional, conditional_event, design_conditioning, encode_training,
     event_probability, stable_bytes, supported_assignment,
 )
 
@@ -459,6 +460,44 @@ def conditional_parameter_updates(logs, mass, log_weights, shape, policy):
     return estimates
 
 
+def receipt_conditioned_prediction(forecast, log_rows, log_weights, cells, shape, policy):
+    """Read the next prediction at the original design after updating each draw by one receipt."""
+    rows = np.asarray(log_rows)
+    event = np.logaddexp.reduce(rows[:, cells], axis=1)
+    log_event = float(np.logaddexp.reduce(event + log_weights))
+    result = {k:forecast[k] for k in ("status", "posterior", "log_evidence")}
+    result["event_supported"] = math.isfinite(log_event)
+    result["event_log_probability"] = log_event if result["event_supported"] else None
+    result["event_probability"] = math.exp(log_event) if result["event_supported"] else 0.0
+    if not result["event_supported"]:
+        result["receipt_prediction"] = {"status":"structural_zero"}
+        result["conditional_parameter_updates"] = [None]
+        return result
+
+    weights = event + log_weights - log_event
+    predictive = np.logaddexp.reduce(rows + weights[:,None], axis=0)
+    predictive_logs = [float(v) if math.isfinite(v) else None for v in predictive]
+    if shape is None:
+        result["conditional_parameter_updates"] = [
+            {"expected_log_probability":log_event, "kl":0.0, "draws":0, "mcse_nats":0.0, "diagnostic_status":"exact"}]
+        result["receipt_prediction"] = {"status":"supported", "draws":0, "log_probabilities":predictive_logs}
+        return result
+
+    result["conditional_parameter_updates"] = conditional_parameter_updates(
+        event[:, None], [log_event], log_weights, shape, policy)
+    ess = math.exp(-float(np.logaddexp.reduce(2*weights)))
+    influence = np.exp(weights)[:,None] * len(weights) * (np.exp(rows) - np.exp(predictive))
+    diagnostics = chain_diagnostics(influence.reshape(shape))
+    supported = ess >= policy["min_ess"] and qualified(diagnostics,policy,probabilities=True)
+    result["receipt_prediction"] = {
+        "status":"supported" if supported else "unknown",
+        "draws":len(weights), "weight_ess":ess, "diagnostics":diagnostics,
+        "log_probabilities":predictive_logs if supported else None,
+        "reason":None if supported else "receipt_parameter_integral_unqualified",
+    }
+    return result
+
+
 def query(payload):
     posterior = payload["posterior"]
     contract = payload["contract"]
@@ -478,6 +517,9 @@ def query(payload):
     rows = payload["evidence"]
     random = payload.get("random_evidence",[[] for _ in rows])
     events = payload.get("outcome_evidence",[None for _ in rows])
+    update_prediction = payload.get("predict_after_outcome", False)
+    if type(update_prediction) is not bool or update_prediction and any(e is None for e in events):
+        raise ValueError("A parameter update needs an explicitly observed receipt")
     if projections and any(e is not None for e in events):
         raise ValueError("Projection information needs a complete output distribution")
     for row, columns in zip(rows,random,strict=True):
@@ -489,8 +531,14 @@ def query(payload):
     check_progress(posterior,base,target.dimension)
     output=[]
     for row, columns, observed in zip(rows,random,events,strict=True):
+        cells = None
+        if update_prediction:
+            alternatives = checked_outcome_relation(observed, dimensions)
+            cells = [i for i, values in enumerate(itertools.product(*(range(n) for n in dimensions)))
+                     if any(all(a is None or a == v for a,v in zip(alt,values,strict=True)) for alt in alternatives)]
+
         def prediction():
-            if observed is None:
+            if observed is None or update_prediction:
                 return conditional(target.model,row,payload["target"])
             return conditional_event(target.model,row,payload["target"],observed)
 
@@ -505,6 +553,11 @@ def query(payload):
                     forecast={"status":"unknown","reason":"random_evidence_mass_unavailable"}
                 else:
                     forecast.update(parameter_information=0.0,posterior=posterior["target"],log_evidence=log_evidence)
+                    if update_prediction:
+                        log_rows = [[v if v is not None else -math.inf for v in forecast["log_probabilities"]]]
+                        output.append(receipt_conditioned_prediction(
+                            forecast, log_rows, np.array([0.0]), cells, None, posterior["policy"]))
+                        continue
                     forecast["conditional_parameter_updates"] = [
                         {"expected_log_probability":value,"kl":0.0,"draws":0,"mcse_nats":0.0,"diagnostic_status":"exact"}
                         if value is not None else None for value in forecast["log_probabilities"]]
@@ -560,6 +613,9 @@ def query(payload):
                   "log_probabilities":[v if math.isfinite(v) else None for v in logs],
                   "structural_support":forecast["structural_support"],"log_evidence":lognormal-math.log(len(weights)),
                   "posterior":posterior["target"],"diagnostics":diagnostics}
+        if update_prediction:
+            output.append(receipt_conditioned_prediction(result, logrows, log_weights, cells, a.shape, posterior["policy"]))
+            continue
         result["conditional_parameter_updates"] = conditional_parameter_updates(
             logrows, logs, log_weights, a.shape, posterior["policy"])
         if observed is None:

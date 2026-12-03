@@ -397,28 +397,36 @@ def conditional(model, evidence, target):
         }
 
 
-def conditional_event(model, evidence, target, observed):
-    """Reduce a conjunction or a disjoint union without enumerating the target carrier."""
-    row = list(checked_row(evidence, model.dimensions))
-    columns = conditional_columns(row, target)
+def checked_outcome_relation(observed, dimensions):
     if isinstance(observed, dict):
         if set(observed) != {"disjoint"} or not isinstance(observed["disjoint"], list):
             raise ValueError("An event relation requires a list of disjoint target assignments")
         alternatives = observed["disjoint"]
     else:
         alternatives = [observed]
+    assignments = []
+    for values in alternatives:
+        if not isinstance(values, list) or len(values) != len(dimensions):
+            raise ValueError("Observed event must follow the declared target order")
+        assignments.append(checked_row(values, dimensions))
+    for index, left in enumerate(assignments):
+        if any(all(x is None or y is None or x == y for x, y in zip(left, right, strict=True))
+               for right in assignments[:index]):
+            raise ValueError("Observed event alternatives overlap")
+    return assignments
+
+
+def conditional_event(model, evidence, target, observed):
+    """Reduce a conjunction or a disjoint union without enumerating the target carrier."""
+    row = list(checked_row(evidence, model.dimensions))
+    columns = conditional_columns(row, target)
+    alternatives = checked_outcome_relation(observed, [model.dimensions[i] for i in columns])
     joints = []
     for values in alternatives:
-        if not isinstance(values, list) or len(values) != len(columns):
-            raise ValueError("Observed event must follow the declared target order")
         joint = row.copy()
         for i, value in zip(columns, values, strict=True):
             joint[i] = value
-        joints.append(list(checked_row(joint, model.dimensions)))
-    for index, left in enumerate(joints):
-        if any(all(x is None or y is None or x == y for x, y in zip(left, right, strict=True))
-               for right in joints[:index]):
-            raise ValueError("Observed event alternatives overlap")
+        joints.append(joint)
     if not supported_assignment(model.structure,row):
         return {"status":"out_of_domain","reason":"structurally_unsupported_input"}
     admitted = [joint for joint in joints if supported_assignment(model.structure, joint)]

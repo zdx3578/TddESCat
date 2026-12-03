@@ -118,6 +118,29 @@ end
     @test Layered.circuit_bayesian_update(active,(structure=(kl=nothing,),)).status=="support_excluded"
 end
 
+@testset "Receipt conditioning changes predictive KL with the same structure" begin
+    targets = [Dict("id"=>"public-action-response","kind"=>"response","domain"=>[0,1,2,3])]
+    forecast = Dict("log_probabilities"=>[log(0.5),log(0.5),nothing,nothing],
+        "structural_support"=>[true,true,false,false])
+    member = Dict("id"=>"unchanged-structure","log_weight"=>0.0,"weight"=>1.0,"forecast"=>forecast)
+    result = Dict("status"=>"supported","log_probabilities"=>[log(0.68),log(0.32),nothing,nothing])
+    direct = Dict("receipt_prediction"=>result)
+    observed = (;status="scored",log_probability=log(0.5),direct)
+    partitions = Layered.declared_output_partitions(targets,nothing,nothing)
+    active = [(member,observed)]
+    structural = Layered.circuit_postdictive_update(active,targets,log(0.5);partitions)
+    @test structural.prediction.kl == 0
+    full = Layered.circuit_parameter_predictive_update(active,targets,structural,partitions)
+    @test full.scope == "structure_and_parameters_on_original_input"
+    @test full.prediction.kl ≈ 0.5log(0.5/0.68) + 0.5log(0.5/0.32)
+    @test full.projection.outcome.kl == 0
+    @test full.projection.conditional.kl ≈ full.prediction.kl
+    unknown = [(member,merge(observed,(;direct=nothing)))]
+    debt = Layered.circuit_parameter_predictive_update(unknown,targets,structural,partitions)
+    @test debt.status == "unresolved_parameter_prediction"
+    @test debt.unavailable == [member["id"]]
+end
+
 @testset "The same predictive update is decomposed on learned and crossing output views" begin
     targets = [Dict("id"=>"public-action-response","kind"=>"response","domain"=>[0,1,2,3]),
                Dict("id"=>"typed-output","kind"=>"effect","domain"=>["absent","present"])]

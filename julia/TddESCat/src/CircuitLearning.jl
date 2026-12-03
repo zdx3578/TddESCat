@@ -1467,6 +1467,42 @@ function circuit_postdictive_update(active,targets,log_mass;partitions=nothing)
         structure=compared_log_distributions(prior,after),change...,unit="nats")
 end
 
+function receipt_conditioned_forecast(member, outcome)
+    direct = response_field(outcome, :direct)
+    isnothing(direct) && return nothing
+    result = get(direct,"receipt_prediction",nothing)
+    isnothing(result) && return nothing
+    result["status"] == "supported" || return nothing
+    original = member["forecast"]
+    logs, support = result["log_probabilities"], original["structural_support"]
+    length(logs) == length(support) &&
+        all(ok ? value isa Real && isfinite(value) : isnothing(value) for (ok,value) in zip(support,logs)) ||
+        error("Receipt conditioning changed the member's frozen output support")
+    normalizer = circuit_logsumexp(Float64[v for v in logs if !isnothing(v)])
+    !isnothing(normalizer) && abs(normalizer) <= 1e-8 ||
+        error("Receipt-conditioned member probabilities do not normalize")
+    return Dict("log_probabilities"=>logs, "structural_support"=>support)
+end
+
+function circuit_parameter_predictive_update(active,targets,weight_update,partitions)
+    isnothing(weight_update) && return nothing
+    scope = "structure_and_parameters_on_original_input"
+    before = Float64[get(m,"log_weight",log(m["weight"])) for (m,_) in active]
+    after = [member.log_weight for member in weight_update.members]
+    retained = findall(!isnothing,after)
+    forecasts = [receipt_conditioned_forecast(active[i]...) for i in retained]
+    unavailable = [weight_update.members[i].id for (i,f) in zip(retained,forecasts) if isnothing(f)]
+    if !isempty(unavailable)
+        return (;status="unresolved_parameter_prediction",scope,unavailable,unit="nats")
+    end
+    width = prod(length(t["domain"]) for t in targets)
+    frozen = circuit_predictive_logs(before,[m["forecast"] for (m,_) in active],width)
+    updated = circuit_predictive_logs(after[retained],forecasts,width)
+    comparison = circuit_predictive_change(frozen,updated,targets,partitions)
+    return (;status="supported",scope,parameter_measure="receipt_conditioned_frozen_posterior_draws",
+        unit="nats",comparison...)
+end
+
 function observed_parameter_update(forecast,direct,matches,log_probability,posterior)
     isnothing(log_probability) && return nothing
     source,index = length(matches)==1 ? (forecast,only(matches)) : (direct,1)
@@ -1753,11 +1789,11 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing))
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions)
+        output_partitions,receipt_parameter_conditioning=true)
     return (;prediction...,digest=response_digest(prediction))
 end
 
-function frozen_outcome_mass(worker,store,job,p,member,encoded,event)
+function frozen_outcome_mass(worker,store,job,p,member,encoded,event;predict_after_outcome=false)
     worker.pin==job["worker_pin"] && worker.config_digest==job["config_digest"] ||
         error("Event-mass worker differs from the frozen member")
     fit = circuit_blob(store,member["artifact"])
@@ -1766,6 +1802,7 @@ function frozen_outcome_mass(worker,store,job,p,member,encoded,event)
     payload = (;artifact=fit["artifact"],target=Int.(job["targets"]).-1,evidence,
         outcome_evidence=[(;disjoint=[encoded])],random_evidence=[p["random"]],posterior,
         contract=job["posterior_contract"],schema_sha256=job["schema_digest"])
+    predict_after_outcome && (payload=merge(payload,(;predict_after_outcome)))
     result = compute_request!(worker,p["scope"],"query_circuit",payload;evidence_cutoff=event)
     return compute_has_value(result) ? only(result.value["rows"]) :
         Dict("status"=>"unknown","reason"=>result.execution_status)
@@ -1878,7 +1915,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     actual = [t["kind"]=="response" ? response_class(row) : get(measured.post,t["id"],nothing) for t in p["targets"]]
     outside = any(!isnothing(value) && value ∉ t["domain"] for (value,t) in zip(actual,p["targets"]))
     partial = !outside && any(isnothing,actual) && any(!isnothing,actual)
-    encoded = partial ? [isnothing(value) ? nothing : findfirst(==(value),t["domain"])-1
+    parameter_conditioning = get(p,"receipt_parameter_conditioning",false) === true
+    encoded = !outside && (partial || parameter_conditioning) ? [isnothing(value) ? nothing : findfirst(==(value),t["domain"])-1
         for (value,t) in zip(actual,p["targets"])] : nothing
     sizes = [length(t["domain"]) for t in p["targets"]]
     matches = Int[]
@@ -1911,11 +1949,14 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
                 ("scored",circuit_logsumexp(Float64[f["log_probabilities"][i] for i in admitted]))
             end
         end
-        if partial && !isnothing(worker) && status in ("scored","structural_conflict") &&
+        condition_parameters = parameter_conditioning && status=="scored"
+        if (partial || condition_parameters) && !isnothing(worker) && status in ("scored","structural_conflict") &&
                 (isnothing(m["weight"]) || m["weight"]>0)
             member = publication["members"][m["id"]]
-            direct = frozen_outcome_mass(worker,store,job,p,member,encoded,id)
+            direct = frozen_outcome_mass(worker,store,job,p,member,encoded,id;predict_after_outcome=condition_parameters)
             if direct["status"]=="supported"
+                get(f,"posterior",nothing)==get(direct,"posterior",nothing) ||
+                    error("Event-mass query changed its frozen parameter law")
                 isapprox(direct["log_evidence"],f["log_evidence"];atol=1e-8,rtol=1e-8) ||
                     error("Frozen random evidence weighting changed during event scoring")
                 (status=="scored") == direct["event_supported"] ||
@@ -1961,6 +2002,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         partitions = expected
     end
     postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture;partitions) : nothing
+    parameter_predictive_update = parameter_conditioning ?
+        circuit_parameter_predictive_update(active,p["targets"],postdictive_update,partitions) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
     confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update) : nothing
     row=(;format="circuit-feedback/v6",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
@@ -1972,6 +2015,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         baseline_log_probability=baseline_probability>0 ? log(baseline_probability) : nothing,
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
+    parameter_conditioning && (row=merge(row,(;parameter_predictive_update)))
     metrics=surprise_catalog(p,row)
     rejected=metrics.entries["shannon.old"].reason=="structural_zero"
     row=merge(row,(;surprise=metrics,structure_growth=rejected))

@@ -73,7 +73,8 @@ PAYLOAD_FIELDS = {
     "solve": ({"variables", "assertions"}, set()),
     "synthesize_guard": ({"features", "samples"}, set()),
     "learn_history": ({"episodes"}, {"counterexamples", "prospective_tests"}),
-    "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence","contract","schema_sha256","outcome_evidence","projections"}),
+    "query_circuit": ({"artifact", "target", "evidence"}, {"posterior","random_evidence","contract","schema_sha256",
+                        "outcome_evidence","projections","predict_after_outcome"}),
     "sample_circuit": ({"artifact", "samples", "contract", "schema_sha256", "policy", "threads"}, {"resume"}),
     "train_circuit": ({"dimensions", "units", "steps", "samples"}, {"seed", "resume", "structure", "policy", "schema_sha256"}),
 }
@@ -96,6 +97,7 @@ def capabilities():
             "artifact": "normalized-categorical-circuit-v2",
             "event_carrier": "disjoint_partial_assignments",
             "output_projections": "categorical_axes_and_quotients",
+            "outcome_prediction": "same_input_parameter_conditioning",
         }
     except PackageNotFoundError:
         pass
@@ -126,7 +128,7 @@ def dispatch(operation, payload):
     if operation == "sample_circuit" or (operation == "query_circuit" and "posterior" in payload):
         from . import posterior
         return posterior.sample(payload) if operation == "sample_circuit" else posterior.query(payload)
-    if operation == "query_circuit" and any(k in payload for k in ("contract","schema_sha256","projections")):
+    if operation == "query_circuit" and any(k in payload for k in ("contract","schema_sha256","projections","predict_after_outcome")):
         raise ValueError("A joint receipt phase contract requires an identified posterior")
     if operation in ("train_circuit", "query_circuit"):
         from . import circuit_adapter

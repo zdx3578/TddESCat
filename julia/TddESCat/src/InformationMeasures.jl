@@ -351,14 +351,18 @@ function propagated_surprise(ticket,feedback)
     any(f->!haskey(f,"structural_support") || length(f["structural_support"])!=width ||
         any(i->f["structural_support"][i] && !(f["log_probabilities"][i] isa Real),1:width),forecasts) &&
         return (;logp=event,weights=mix,posterior=nothing)
-    predictions=circuit_predictive_logs(post,forecasts,width)
+    retained=findall(!isnothing,post)
+    updated=[receipt_conditioned_forecast(members[i],feedback.members[i]) for i in retained]
+    full = get(ticket,"receipt_parameter_conditioning",false) && all(!isnothing,updated)
+    predictions = full ? circuit_predictive_logs(post[retained],updated,width) : circuit_predictive_logs(post,forecasts,width)
+    prediction_scope = full ? "structure_and_parameters_on_original_input" : "same_input_frozen_parameters"
     compare(p)=begin
         logs=logweights(p)
         structure=compared_log_distributions(logs,post)
         prediction=compared_log_distributions(circuit_predictive_logs(logs,forecasts,width),predictions)
         (;structure,prediction)
     end
-    return (;logp=event,weights=mix,posterior=(old=compare(old),mixed=compare(mix)))
+    return (;logp=event,weights=mix,posterior=(old=compare(old),mixed=compare(mix)),prediction_scope)
 end
 
 function surprise_catalog(ticket,feedback)
@@ -379,6 +383,8 @@ function surprise_catalog(ticket,feedback)
     errors=String[field(m,:status,"") for m in feedback.members]
     failure=any(in(("failed","execution_error","worker_error")),errors)
     missing_status=failure ? "failed" : "incomplete"
+    joint_prediction = field(feedback,:parameter_predictive_update)
+    predictive = field(joint_prediction,:status)=="supported" ? joint_prediction : feedback.postdictive_update
     for variant in ("mixed","old")
         mixed=variant=="mixed"
         rate_missing=mixed && isnothing(propagated)
@@ -427,7 +433,7 @@ function surprise_catalog(ticket,feedback)
             end
         end
         for (key,comparison,measure) in (("bayesian",feedback.bayesian_update,:kl),
-                                          ("postdictive",field(feedback.postdictive_update,:prediction),:kl))
+                                          ("postdictive",field(predictive,:prediction),:kl))
             id=key*"."*variant
             if rate_missing
                 save(id,"unsupported","no_qualified_change_rate")
@@ -437,10 +443,10 @@ function surprise_catalog(ticket,feedback)
                 why=field(result,:status,"unresolved_propagated_posterior")
                 extended=why=="support_excluded"
                 save(id,!isnothing(kl) || extended ? "qualified" : missing_status,why,extended ? "positive_infinity" : kl;
-                    unit="nats",scope=key=="bayesian" ? "structure_only" : "same_input_frozen_parameters")
+                    unit="nats",scope=key=="bayesian" ? "structure_only" : field(propagated,:prediction_scope))
             else
                 value=field(comparison,measure)
-                scope=key=="postdictive" ? field(feedback.postdictive_update,:scope) : field(comparison,:scope)
+                scope=key=="postdictive" ? field(predictive,:scope) : field(comparison,:scope)
                 why=field(comparison,:status,"missing_update_on_original_input")
                 if !isnothing(value)
                     save(id,"qualified",why,value;unit="nats",scope)

@@ -445,7 +445,7 @@ def coordinate_fibres(shape, positions):
 
 
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
-               alternative_quotients=(), coordinate_projections=(), event_cells=None):
+               alternative_quotients=(), coordinate_projections=(), event_cells=None, repeat_prediction=False):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -523,21 +523,30 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
         return result
     event_logs=[log_sum(draw[i] for i in event_cells) for draw in log_means]
     if not all(math.isfinite(v) for v in event_logs):
-        return (*result,None)
+        return (*result,None,None) if repeat_prediction else (*result,None)
     expected=math.fsum(w*l for w,l in zip(weights,event_logs,strict=True))
     integrated=log_sum(logs[i] for i in event_cells)
     if draws[0] is None:
-        return (*result,(expected,0.,0,0.,"exact"))
+        update=(expected,0.,0,0.,"exact")
+        return (*result,update,(log_means[0],0,None,True)) if repeat_prediction else (*result,update)
     influence=[len(draws)*(math.exp(l+z-norm-integrated)-w*(1+l-expected))
                for w,l,z in zip(weights,event_logs,log_weights,strict=True)]
-    samples=[]
-    offset=0
-    for c in chain["chains"]:
-        length=len(c["draws"])
-        samples.append(influence[offset:offset+length])
-        offset+=length
-    error,status=scalar_chain_error(samples,chain["policy"])
-    return (*result,(expected,max(0.0,integrated-expected),len(draws),error,status))
+    boundaries=list(itertools.accumulate((len(c["draws"]) for c in chain["chains"]),initial=0))
+    def assess(values):
+        return scalar_chain_error([values[a:b] for a,b in itertools.pairwise(boundaries)],chain["policy"])
+    error,status=assess(influence)
+    update=(expected,max(0.0,integrated-expected),len(draws),error,status)
+    if not repeat_prediction:
+        return (*result,update)
+
+    updated=[l+z-norm-integrated for l,z in zip(event_logs,log_weights,strict=True)]
+    draw_ess=1.0 / math.fsum(math.exp(2*w) for w in updated)
+    predicted=[log_sum(w+row[i] for w,row in zip(updated,log_means,strict=True)) for i in range(len(supported))]
+    checks = [assess([len(draws)*math.exp(w)*(math.exp(row[i])-math.exp(q))
+                     for w,row in zip(updated,log_means,strict=True)]) for i,q in enumerate(predicted)]
+    qualifies = draw_ess >= chain["policy"]["min_ess"] and all(
+        s == "qualified" and e <= chain["policy"]["max_probability_mcse"] for e,s in checks)
+    return (*result,update,(predicted,len(draws),draw_ess,qualifies))
 
 
 def checked_projected_information(prediction, loss, weights, projections):
@@ -1012,6 +1021,28 @@ def checked_postdictive_update(prediction, actual, member_logs, record):
     return True
 
 
+def checked_receipt_predictive_change(prediction, original, conditioned, structure_update, record):
+    if not prediction.get("receipt_parameter_conditioning") or structure_update is None:
+        insist(record is None, "A receipt acquired a predictive parameter update without a qualified original design")
+        return False
+    scope = "structure_and_parameters_on_original_input"
+    after = [(m["id"],m["log_weight"]) for m in structure_update["members"] if m["log_weight"] is not None]
+    missing = [identity for identity,_ in after if identity not in conditioned]
+    if missing:
+        insist(record == dict(status="unresolved_parameter_prediction",scope=scope,unavailable=missing,unit="nats"),
+               "An incomplete parameter prediction was normalized over a subset of members")
+        return False
+    insist(record and record["scope"] == scope and record["status"] == "supported" and record["unit"] == "nats" and
+           record["parameter_measure"] == "receipt_conditioned_frozen_posterior_draws",
+           "Qualified draws lost their full predictive parameter comparison")
+    before = [(m["id"],m["log_weight"]) for m in prediction["members"] if m["weight_status"] == "supported"]
+    width = math.prod(len(t["domain"]) for t in prediction["targets"])
+    prior = [log_sum(w+original[identity][i] for identity,w in before) for i in range(width)]
+    posterior = [log_sum(w+conditioned[identity][i] for identity,w in after) for i in range(width)]
+    checked_predictive_change(prediction,prior,posterior,record)
+    return True
+
+
 def checked_structure_reference(hypothesis, active, job, random, member_logs, conditioning, *, uniform=False):
     priors = {} if uniform else {
         s["identity"]: s["log_prior"] if "log_prior" in s else math.log(s["prior"]) for s in job["structures"]
@@ -1171,25 +1202,43 @@ def checked_confidence_comparison(prediction, job, actual, member_logs, conditio
     return verified
 
 
-def checked_parameter_update(member, outcome, matching, store_model, chain, evidence, targets, random, cache, key):
+def checked_parameter_update(member, outcome, matching, store_model, chain, evidence, targets, random, cache, key,
+                             *, repeat_prediction):
     record = outcome["parameter_update"]
     metrics = member["forecast"] if len(matching) == 1 else outcome.get("direct")
     source = (metrics or {}).get("conditional_parameter_updates")
     index = matching[0] if len(matching) == 1 else 0
     expected = None if source is None or source[index] is None else {**source[index], "posterior": member["posterior_ref"]}
     insist(expected == record, "Conditional parameter update changed its original posterior or observed event")
-    if record is None:
+    receipt = (outcome.get("direct") or {}).get("receipt_prediction")
+    insist(repeat_prediction or receipt is None, "An unfrozen receipt update changed parameter predictions")
+    if record is None and receipt is None:
         return
-    identifier=("parameter_update",key,tuple(matching))
+    identifier=("parameter_update",key,tuple(matching),receipt is not None)
     if identifier not in cache:
-        cache[identifier]=enumerated(store_model["artifact"],chain,evidence,targets,random,event_cells=matching)[6]
-    measured=cache[identifier]
+        cache[identifier]=enumerated(store_model["artifact"],chain,evidence,targets,random,event_cells=matching,
+                                     repeat_prediction=receipt is not None)
+    measured=cache[identifier][6]
     insist(measured is not None,"An impossible event received a finite parameter update")
-    mean, kl, draws, error, diagnostic=measured
-    checked_error = record["mcse_nats"] is None if error is None else close(error,record["mcse_nats"])
-    insist(close(mean,record["expected_log_probability"]) and close(kl,record["kl"])
-           and draws==record["draws"] and diagnostic==record["diagnostic_status"] and checked_error,
-           "Parameter update differs from log expectations on the original draws")
+    if record is not None:
+        mean, kl, draws, error, diagnostic=measured
+        checked_error = record["mcse_nats"] is None if error is None else close(error,record["mcse_nats"])
+        insist(close(mean,record["expected_log_probability"]) and close(kl,record["kl"])
+               and draws==record["draws"] and diagnostic==record["diagnostic_status"] and checked_error,
+               "Parameter update differs from log expectations on the original draws")
+    if receipt is None:
+        return
+    logs,n,ess,qualified = cache[identifier][7]
+    insist(receipt["draws"]==n and (ess is None or close(ess,receipt["weight_ess"])),
+           "Receipt-conditioned prediction changed the frozen draw population")
+    if not qualified:
+        insist(receipt["status"]=="unknown" and receipt["log_probabilities"] is None,
+               "Unqualified receipt reweighting supplied a predictive distribution")
+        return
+    insist(receipt["status"]=="supported" and all(
+        close(p,q) if math.isfinite(p) else q is None for p,q in zip(logs,receipt["log_probabilities"],strict=True)),
+        "Receipt-conditioned prediction differs from reweighting the original draws")
+    return logs
 
 
 def checked_mixed_bayesian_update(prediction, feedback):
@@ -1249,6 +1298,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     weight_unknown=[]
     conditioning={}
     enumerated_members={}
+    conditioned_members={}
     excluded_by_random=set()
     parameter_info=[]
     projected=[]
@@ -1401,7 +1451,10 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         if outcome["status"]=="scored":
             insist(math.isfinite(probability) and close(probability,outcome["log_probability"]), "Public held-out likelihood differs")
             if parameter_update:
-                checked_parameter_update(member,outcome,matching,stored,post,evidence,targets,p["random"],cache,key)
+                repeat = checked_parameter_update(member,outcome,matching,stored,post,evidence,targets,p["random"],cache,key,
+                                                  repeat_prediction=p.get("receipt_parameter_conditioning",False))
+                if repeat is not None:
+                    conditioned_members[member["id"]]=repeat
         elif outcome["status"]=="structural_conflict":
             insist(not any(base[4][i] for i in matching) and probability==-math.inf,
                    "Numerical zero was promoted to a structural conflict")
@@ -1509,6 +1562,11 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         p["targets"], actual, p["members"], enumerated_members, refinement)
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
         p, actual, enumerated_members, feedback["postdictive_update"])
+    if p.get("receipt_parameter_conditioning") or "parameter_predictive_update" in feedback:
+        parameter_predictive = checked_receipt_predictive_change(p,enumerated_members,conditioned_members,
+            feedback["postdictive_update"],feedback.get("parameter_predictive_update"))
+    else:
+        parameter_predictive = False
     bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
     change = checked_change_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,
                                       feedback.get("change_comparison"))
@@ -1522,6 +1580,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "output_abstraction":output_abstraction,
             "effect_abstraction":effect_abstraction,
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
+            "parameter_predictive_update_verified":parameter_predictive,
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 

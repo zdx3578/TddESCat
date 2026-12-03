@@ -106,18 +106,31 @@ def checked_surprise(p, feedback):
                 at(name,None,unavailable="unsupported")
         elif mixed is None:
             at("bayesian",kl(feedback.get("bayesian_update") or {}))
-            at("postdictive",kl((feedback.get("postdictive_update") or {}).get("prediction") or {}))
+            full = feedback.get("parameter_predictive_update") or {}
+            predicted = full if full.get("status") == "supported" else (feedback.get("postdictive_update") or {})
+            at("postdictive",kl(predicted.get("prediction") or {}))
+            if predicted.get("scope") and entries["postdictive.old"]["scope"] != predicted["scope"]:
+                raise ValueError("Postdictive comparison misstates the updated parameter scope")
         else:
             forecasts = [m["forecast"] for m in p["members"]]
             width = math.prod(len(t["domain"]) for t in p["targets"])
             valid = posterior is not None and all(len(f.get("structural_support",()))==width and
                 all(not present or value is not None for present,value in zip(f["structural_support"],f["log_probabilities"]))
                 for f in forecasts)
-            def project(ws):
-                return [sum(w*math.exp(f["log_probabilities"][i]) for w,f in zip(ws,forecasts)
+            def project(ws, models):
+                return [sum(w*math.exp(f["log_probabilities"][i]) for w,f in zip(ws,models,strict=True)
                             if w and f["structural_support"][i]) for i in range(width)]
+            after = [(o.get("direct") or {}).get("receipt_prediction") for o in feedback["members"]]
+            full = valid and p.get("receipt_parameter_conditioning") and all(
+                not w or a and a["status"] == "supported" for w,a in zip(posterior,after,strict=True))
+            updated = [{**f, "log_probabilities":after[i]["log_probabilities"]} if posterior[i] else f
+                       for i,f in enumerate(forecasts)] if full else forecasts
             at("bayesian",divergence(weights,posterior) if valid else None)
-            at("postdictive",divergence(project(weights),project(posterior)) if valid else None)
+            at("postdictive",divergence(project(weights,forecasts),project(posterior,updated)) if valid else None)
+            if entries["postdictive."+suffix]["value"] is not None:
+                scope = "structure_and_parameters_on_original_input" if full else "same_input_frozen_parameters"
+                if entries["postdictive."+suffix]["scope"] != scope:
+                    raise ValueError("Propagated postdictive comparison misstates the parameter scope")
     for ref in ("uniform","reset"):
         scores = (feedback.get("confidence_comparison") or {}).get(ref) or {}
         value = scores.get("structural_and_parameter_kl")

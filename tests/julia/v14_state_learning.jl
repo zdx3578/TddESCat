@@ -364,6 +364,62 @@ end
     end
 end
 
+@testset "A receipt reweights the native parameter prediction at its original action" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            for i in 1:16
+                record_state_sample!(agenda,memory,1,isodd(i);attempt=i)
+            end
+            rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            @test [(v["kind"],v["phase"]) for v in schema]==[("action","before"),("response","receipt")]
+            dimensions=length.(getindex.(schema,"domain"))
+            structure=T.circuit_product([(;kind="indicator",variable=0,value=0),
+                T.circuit_mixture([(;kind="indicator",variable=1,value=c) for c in 0:1])])
+            identity=T.response_digest(structure)
+            params=T.response_training_policy((;steps=6,structure_work=1))
+            policy=merge(params.posterior,Dict("min_ess"=>8,"max_rhat"=>1.5,"max_probability_mcse"=>0.15))
+            fitting=merge(params,(;posterior=policy))
+            sources=T.relation_ref.(agenda.samples)
+            job=(;format="frozen-response-fit/v4",schema,schema_digest=T.response_digest(schema),dimensions,
+                targets=[2],posterior_contract=T.response_posterior_contract(schema),baseline=fill(0.25,4),
+                construction_events=sources,snapshot=last(sources),memory.level,structures=[(;identity,tree=structure,prior=1.0)],
+                worker_pin=worker.pin,worker.config_digest,samples=[(;r.event,r.values) for r in rows],
+                events_digest=T.response_digest(rows),cursor="0",next="1",fitting)
+            id=T.response_digest(job)
+            T.checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
+            T.run_circuit_job!(memory,store,worker,id)
+            report_ref=fetch(memory.job)
+            report=T.circuit_blob(store,report_ref)
+            @test report["members"][identity]["parameter_status"]=="qualified"
+            @test T.activate_circuit!(memory,store,report,report_ref,agenda,worker)
+            item=(;action=Dict("id"=>1))
+            decision=(;ranked=[item],groups=[])
+            designs=current_designs(memory,agenda,worker,"before-event-17",[item])
+            prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,
+                "before-event-17","c000000018",designs)
+            @test prediction.receipt_parameter_conditioning
+            event=Dict("event_id"=>"event-17","before_ref"=>prediction.before_ref,
+                "action"=>item.action,"command_ref"=>prediction.command)
+            record_state_sample!(agenda,memory,1,true;attempt=17)
+            feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,worker)
+            @test feedback["actual"]==[0]
+            @test feedback["postdictive_update"]["prediction"]["kl"]≈0.0 atol=1e-12
+            @test feedback["parameter_predictive_update"]["status"]=="supported"
+            @test feedback["parameter_predictive_update"]["prediction"]["kl"]>0
+            @test feedback["surprise"]["entries"]["postdictive.old"]["scope"]=="structure_and_parameters_on_original_input"
+            @test only(feedback["members"])["direct"]["receipt_prediction"]["draws"]>0
+            @test feedback == T.settle_circuit_prediction!(memory,store,prediction,agenda;event,worker)
+        end
+    finally
+        close(worker)
+    end
+end
+
 @testset "A confirmed joint output conflict directs the next ordinary circuit fit" begin
     T=StateLearn
     worker=response_worker()
