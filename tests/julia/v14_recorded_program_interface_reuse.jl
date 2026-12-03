@@ -141,15 +141,18 @@ function audit_interface_reuse(first_publication,second_publication,other_public
         (interface=legacy_key,confirmed=Dict{String,NamedTuple}(event=>common)))
     empty!(prior.interfaces)
     prior.interfaces[legacy_key]=legacy
-    T.program_interface_registry([prior,current])
     moved=recorded_interface_item(next,published.before,published.after)
-    legacy_view=T.program_interface_view(next,moved.application,decision,moved.item)
-    @assert moved.application.legacy_interfaces==[legacy_key] && legacy_view.ready && !legacy_view.qualified
-    @assert legacy_view.revision.origin.publication==prior.publication
-    legacy_view.revision.confirmed[event]=merge(common,(domain=visible.domain,interface=moved.application.interface))
-    @assert T.program_interface_view(next,moved.application,decision,moved.item).qualified
-    changed=merge(moved.application,(interface=input_reading,))
-    @assert !T.program_interface_view(next,changed,decision,moved.item).qualified
+    @assert isnothing(T.program_interface_view(next,moved.application,decision,moved.item))
+    # An archive containing only a manufactured assessment cannot migrate
+    # into production without the original bound counterexample receipt.
+    rejected=try
+        T.migrate_program_interface!(cursor,old.item,collect(eachindex(old.ports)),source.after,source.next,legacy_key)
+        false
+    catch err
+        err isa ErrorException || rethrow()
+        true
+    end
+    @assert rejected && haskey(prior.interfaces,legacy_key) && !haskey(prior.interfaces,moved.application.interface)
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition([prior,current]))))
     @assert restored[1].interfaces===restored[2].interfaces
     return (;definition=prior.definition,publications=[prior.publication,current.publication],
@@ -157,7 +160,7 @@ function audit_interface_reuse(first_publication,second_publication,other_public
         original_ports=[(family=p.part.family,value=p.observed) for p in old.ports],
         interface=revision.interface,version=revision.version,revision.origin,revision.reads,
         refuted_before=source.after.event["event_id"],qualified_domain=visible.domain,excluded_domain=outside.domain,
-        distinct_interfaces=(;binding,parameter,input_reading,guard),legacy=legacy_view.revision.origin,
+        distinct_interfaces=(;binding,parameter,input_reading,guard),legacy=(publication=prior.publication,interface=legacy_key,qualified=false),
         scope="interface_revocation_and_confirmation_regression_on_original_publications_and_receipts")
 end
 

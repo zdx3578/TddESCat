@@ -404,3 +404,57 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         served,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
+
+function open_repair_offers(knowledge,decision,obs,history,meters,before)
+    offers=NamedTuple[]
+    frame=last(obs.frames)
+    groups=decision.groups
+    enclosure=enclosure_pairs(groups)
+    group=("public-intervention",trial_domain(obs))
+    updates=[(kind=:range,space=group,values=(a,)) for a in obs.available_actions]
+    eligible=Set(h.id for h in affected_by(knowledge.dependencies;updates) if h.origin.kind==:open_repair)
+    for (id,owner) in sort!(collect(knowledge.open_repairs);by=first)
+        r=owner.request
+        rule=owner.duty.rule
+        actions=[row.action for row in decision.ranked if row.action["id"]==rule.action_id]
+        rule.action_id in obs.available_actions && r.action ∉ actions && push!(actions,r.action)
+        offered=false
+        if id in eligible
+            for action in actions
+                binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,
+                    history,before_ref=before)
+                binding.truth==proven && !any(isnothing,binding.fragments) || continue
+                isnothing(plan_channels(binding.fragments)) && continue
+                ports=freeze_open_repair_ports(rule,binding.fragments)
+                # The binding already contains all numeric, historical and relational output values.
+                # Source event names alone do not make the same input another experiment.
+                visible=[Base.structdiff(p,(;reads=nothing)) for p in ports]
+                scope=semantic_hash([id,action_key(action),frame_key(frame),parse_json(JSON.json(visible))])
+                haskey(owner.attempts,scope) && continue
+                slot=open_condition_slot(knowledge,rule.id)
+                prior=isnothing(slot) ? nothing : open_repair_consumer(first(slot)[last(slot)],frame,groups,
+                    action,history,meters,before)
+                observation=(;request=r,before,action,scope,ports,prior)
+                push!(offers,(;request=r,action,observation,fragments=binding.fragments))
+                offered=true
+            end
+        end
+        offered || push!(offers,(;request=r,action=r.action,observation=nothing,fragments=nothing))
+    end
+    return offers
+end
+
+function open_effect_questions(decision,feedback)
+    questions = NamedTuple[]
+    for row in decision.ranked, forecast in row.forecasts, q in forecast.claims
+        output = forecast.choice.model.effects[q.port].output_relation
+        isnothing(output) && continue
+        q.semantics==:sufficient && q.holds===true && q.guard=="proven" || continue
+        haskey(feedback,(q.definition,q.qualification)) && continue
+        # A real binding already visited under another vocabulary remains
+        # eligible for this prospectively frozen output question.
+        identity=(q.definition,q.qualification)
+        push!(questions,(;row.action,definition=q.definition,identity))
+    end
+    return unique!(questions)
+end

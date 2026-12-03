@@ -1,0 +1,229 @@
+function read_open_repair(knowledge,contract,fragments,event,effects,after,groups,boundary)
+    probe=contract.repair_probe
+    owner=knowledge.open_repairs[probe.request.id]
+    owner.request==probe.request && probe.before==contract.before_ref==event["before_ref"] &&
+        probe.action==contract.action==event["action"] || error("Open repair observation lost its original owner")
+    rule=owner.duty.rule
+    freeze_open_repair_ports(rule,fragments)==probe.ports || error("Open repair ports changed after dispatch")
+    measured=measure_joint((;model=rule,fragments),after;effects,groups,boundary)
+    outputs=[(;p.port,p.channel,actual=get(measured.actual,p.channel,nothing),status=measured.assessments[p.channel]) for p in probe.ports]
+    truth=joint_query_truth(measured.assessments)
+    return (;question=contract.question,request=probe.request.id,origin=probe.request.event,
+        event=event["event_id"],before=probe.before,scope=probe.scope,prior=probe.prior,truth,outputs)
+end
+
+function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry);previous=nothing)
+    event = entry.event
+    view.event == event["event_id"] || error("Grounding belongs to a different public receipt")
+    frames = [(frame=index-1,shared_frame=shared_public_frame!(store,entry.observation.frames[index]),
+        shape=size(regions.owner),regions=length(regions.groups),
+        shared_boundaries=length(regions.boundaries),boundary_sha256=region_boundary_digest(regions),
+        members_sha256=region_membership_digest(regions),changed_pixels=view.differences[index],
+        topology=view.topology[index])
+        for (index,regions) in enumerate(view.frames)]
+    source_semantics = isnothing(view.pattern) ? nothing : consume_receipt_pattern(view.pattern,previous,entry)
+    atomic_json(store_path(store,"grounding",view.event * ".json"),
+        (;schema_version=1,event=view.event,before=event["before_ref"],frames,
+            transient_colors=isnothing(view.transients) ? nothing : sort!(collect(view.transients)),
+            response_blob=event["response_blob"],source_semantics))
+    knowledge.receipt = view
+    return view
+end
+
+public_components(frame) = sort!(color_components(frame).groups; by=shape->(length(shape),anchor(shape)))
+
+function screen_color(frame, (x,y))
+    return checkbounds(Bool,frame,y+1,x+1) ? Int(frame[y+1,x+1]) : nothing
+end
+
+function support_relation_truth(before, outputs, operation)
+    unread = false
+    for (point,observed) in outputs
+        expected=support_output_color(before,operation,point)
+        if isnothing(expected) || isnothing(observed)
+            unread=true
+        elseif expected!=observed
+            return disproven
+        end
+    end
+    return unread ? unknown_truth : proven
+end
+
+"""Compare a compact observed relation with the entire read domain.
+
+Each edit stores x, y, old, new in column-major coordinate order. The read
+rectangle outside the edits is an identity relation over the before frame.
+"""
+function verify_receipt_window(window::ReceiptWindow,before,after)
+    window.before_size == (isnothing(before) ? nothing : size(before)) &&
+        window.after_size == size(after) || error("Receipt window changed its read extent")
+    edits = window.edits
+    if window.alignment != :aligned
+        isempty(edits) || error("Unaligned receipt has a cross-phase edit")
+        return nothing
+    end
+    size(before) == size(after) && length(edits) % 4 == 0 || error("Malformed screen transition")
+    i = 1
+    for x in axes(after,2), y in axes(after,1)
+        old,new = before[y,x],after[y,x]
+        old == new && continue
+        i+3 <= length(edits) && (x-1,y-1,old,new) == (edits[i],edits[i+1],edits[i+2],edits[i+3]) ||
+            error("Receipt pattern does not reconstruct an observed edit")
+        i += 4
+    end
+    i == length(edits)+1 || error("Receipt pattern contains an unobserved edit")
+    return (changed=length(edits) ÷ 4,held=length(after)-length(edits) ÷ 4)
+end
+
+"""Read a finite set of screen addresses in one original receipt window.
+
+A transition uses either the previous frame or the pre-action frame. When
+continuity breaks the after colors are still observations, while the requested
+transition has an open domain. The finite-domain witness is local to the
+requested addresses and phase.
+"""
+function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,points;from_before=false,signature=nothing)
+    frames = entry.observation.frames
+    entry.event["event_id"]==pattern.event && entry.event["before_ref"]==pattern.before &&
+        (isnothing(prior) || prior.event["event_id"]==pattern.before) &&
+        length(frames)==length(pattern.windows) || error("Receipt query requires its original sources")
+    checkbounds(frames,index+1)
+    right = frames[index+1]
+    # In-memory adjacent observations may only carry their predecessor link.
+    # The ordinal gates reads inside this evaluation and is never published as a receipt sequence.
+    numbered=haskey(entry.event,"sequence")
+    isnothing(prior) || haskey(prior.event,"sequence")==numbered ||
+        error("Receipt pair mixes numbered and unnumbered sources")
+    position=numbered ? entry.event["sequence"] : 1
+    sequence=Dict(pattern.event=>position)
+    read_prior = from_before || index==0
+    left = if read_prior
+        isnothing(prior) ? nothing : last(prior.observation.frames)
+    else
+        frames[index]
+    end
+    first_window = from_before ? 1 : index+1
+    prior_obs=isnothing(prior) ? nothing : prior.observation
+    boundary=receipt_source_boundary(prior_obs,entry.observation)
+    pattern.boundary==boundary && pattern.before_phase==(isnothing(prior_obs) ? nothing : length(prior_obs.frames)-1) ||
+        error("Receipt query changed its original boundary")
+    reason=:aligned
+    for i in first_window:index+1
+        previous_size=i>1 ? size(frames[i-1]) : isnothing(prior_obs) ? nothing : size(last(prior_obs.frames))
+        w=pattern.windows[i]
+        alignment=i==1 && boundary!=:continuous ? boundary : previous_size==size(frames[i]) ? :aligned : :changed_global_extent
+        (w.before_size,w.after_size,w.alignment)==(previous_size,size(frames[i]),alignment) ||
+            error("Receipt query changed its window domain")
+        reason==:aligned && (reason=alignment)
+    end
+    aligned = reason==:aligned
+    aligned && (isnothing(left) || size(left)!=size(right)) && error("Aligned screen read lost its input")
+    reads = copy(sequence)
+    if aligned && read_prior
+        predecessor=numbered ? prior.event["sequence"] : 0
+        predecessor<position || error("Pre-action relation source is out of order")
+        reads[pattern.before]=predecessor
+    end
+    addresses = sort!(unique!(collect(Pixel,points)))
+    isempty(addresses) && throw(ArgumentError("Receipt query needs a declared pixel domain"))
+    for (x,y) in addresses
+        checkbounds(right,y+1,x+1)
+    end
+    # Stable legacy names for ordinary single-address reads. A larger requested
+    # range and a net read have distinct identities even on identical frames.
+    suffix = length(addresses)==1 ? join(only(addresses),"-") : semantic_hash(addresses)
+    scope_key = from_before ? "pre-action-to-$index" : string(index)
+    isnothing(signature) || (scope_key *= "-"*suffix)
+    scope(phase) = RelationScope(entry.observation.guid,pattern.event,scope_key,"receipt-source",phase)
+    columns = [("Integer","timeless"),("Integer","timeless"),("Color","before"),("Color","after")]
+    name = isnothing(signature) ? "screen_transition-"*suffix : "screen_transition"
+    transition = RelationEvaluation(scope("transition"),reads,position+1)
+    rows = aligned ? [(x,y,Int(left[y+1,x+1]),Int(right[y+1,x+1])) for (x,y) in addresses] : Tuple[]
+    observe_relation!(transition,name,columns,rows;event_reads=keys(reads),domain_complete=aligned,enumerated=aligned)
+    table = read_relation_range!(transition,name,(nothing,nothing,nothing,nothing))
+    expression = isnothing(signature) ? nothing : relation_atom!(signature,name,columns;phase="transition")
+    binding=(;evaluation=transition,expression,transition=table)
+    if aligned
+        return (;binding...,observed=table,read=only(values(transition.reads)),sources=sort!(collect(keys(reads))),reason)
+    end
+    after = RelationEvaluation(scope("after"),sequence,position+1)
+    name = "screen_read-"*suffix
+    observe_relation!(after,name,columns[[1,2,4]],[(x,y,Int(right[y+1,x+1])) for (x,y) in addresses];
+        event_reads=keys(sequence),domain_complete=true)
+    observed = read_relation_range!(after,name,(nothing,nothing,nothing))
+    return (;binding...,observed,read=only(values(after.reads)),sources=[pattern.event],reason)
+end
+
+function receipt_pixel_query(pattern::ReceiptPattern,index,prior,entry,x,y)
+    material=receipt_relation_material(pattern,index,prior,entry,[(x,y)])
+    return (;row=only(keys(material.observed.rows)),material.read,material.sources)
+end
+
+function consume_receipt_pattern(pattern::ReceiptPattern,prior,entry)
+    before = isnothing(prior) ? nothing : last(prior.observation.frames)
+    boundary = receipt_source_boundary(isnothing(prior) ? nothing : prior.observation,entry.observation)
+    before_phase = isnothing(prior) ? nothing : length(prior.observation.frames)-1
+    length(pattern.windows)==length(entry.observation.frames) &&
+        pattern.boundary==boundary && pattern.before_phase==before_phase &&
+        pattern.public_after==receipt_public_reads(entry.observation) &&
+        isequal(pattern.public_before,isnothing(prior) ? nothing : receipt_public_reads(prior.observation)) ||
+        error("Receipt pattern is missing real observations")
+    windows = map(enumerate(entry.observation.frames)) do (i,after)
+        window = pattern.windows[i]
+        alignment = i==1 && boundary!=:continuous ? boundary :
+            size(before)==size(after) ? :aligned : :changed_global_extent
+        window.alignment==alignment || error("Receipt pattern changed the public alignment boundary")
+        coverage = verify_receipt_window(window,before,after)
+        x,y = isempty(window.edits) ? (0,0) : (Int(window.edits[1]),Int(window.edits[2]))
+        query = receipt_pixel_query(pattern,i-1,prior,entry,x,y)
+        last(query.row) == after[y+1,x+1] || error("Source relation does not return the observed pixel")
+        before = after
+        (;phase=i-1,before_size=window.before_size,after_size=window.after_size,
+            window.alignment,edits=bytes2hex(window.edits),coverage,query)
+    end
+    return (;schema_version=1,pattern.event,pattern.before,pattern.before_phase,pattern.boundary,
+        pattern.public_before,pattern.public_after,windows)
+end
+
+const BEFORE_ROLE_COLUMN = ("RoleBefore","before")
+const BEFORE_COLOR_COLUMN = ("Color","timeless")
+
+open_role_geometry(shape) = semantic_hash(sort!(position_offsets(shape)))
+open_effect_reader(family,bound,other) = family==:pigment ? Int(first(other)[3]) : anchor(other).-anchor(bound)
+
+function nearest_open_role(basis,groups)
+    isempty(groups) && return nothing
+    distance(shape)=sum(abs,anchor(shape).-basis)
+    nearest=minimum(distance,groups)
+    hits=filter(shape->distance(shape)==nearest,groups)
+    return length(hits)==1 ? only(hits) : nothing
+end
+
+function open_effect_rows(family,bound,groups)
+    named = Dict{String,Vector{MotionShape}}()
+    for shape in groups
+        shape==bound && continue
+        selector=open_role_geometry(shape)
+        push!(get!(Vector{MotionShape},named,selector),shape)
+    end
+    values = Dict{String,Any}()
+    basis=anchor(bound)
+    for (geometry,alternatives) in named
+        if length(alternatives)==1
+            values[geometry]=open_effect_reader(family,bound,only(alternatives))
+        end
+        nearest=nearest_open_role(basis,alternatives)
+        isnothing(nearest) || (values["nearest/"*geometry]=open_effect_reader(family,bound,nearest))
+        directions=Dict{Tuple{Int,Int},Vector{MotionShape}}()
+        for shape in alternatives
+            direction=sign.(anchor(shape).-basis)
+            push!(get!(Vector{MotionShape},directions,direction),shape)
+        end
+        for ((dx,dy),local_roles) in directions
+            nearest=nearest_open_role(basis,local_roles)
+            isnothing(nearest) || (values["nearest/"*string(dx)*"/"*string(dy)*"/"*geometry]=
+                open_effect_reader(family,bound,nearest))
+        end
+    end
+    return values
+end

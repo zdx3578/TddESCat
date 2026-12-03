@@ -584,7 +584,11 @@ function stable_intervention_owners(owners,phase,previous,event)
     isnothing(writes) && return nothing
     isnothing(previous) && return nothing
     previous["event"]==event["event_id"] && haskey(owners,:run) || return nothing
-    return Base.IdSet(owner for (name,owner) in pairs(owners.run.state) if name ∉ writes)
+    stable=Base.IdSet()
+    for (name,owner) in pairs(owners.run.state)
+        name in writes || push!(stable,owner)
+    end
+    return stable
 end
 
 function knowledge_release(owners,tx,previous)

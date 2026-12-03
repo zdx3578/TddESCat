@@ -85,7 +85,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
         prior = TddESCat.prior_trials(config)
         TddESCat.before_session!(rec,prior.events)
         knowledge = TddESCat.OnlineKnowledge()
-        merge!(knowledge.observations,prior.observations)
+        TddESCat.initialize_trial_evidence!(knowledge,prior)
         prepared = nothing
         frozen = collect_only || get(config.execution,"frozen_evaluation",false)
         if !isnothing(config.learning)
@@ -95,7 +95,6 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>23))
         end
         if !isempty(prior.trials)
-            append!(knowledge.trials,prior.trials)
             prepared = Base.invokelatest(TddESCat.online_learn!,knowledge,config,store,prior.pairs,ROOT)
             frozen && isnothing(prepared) && error("Frozen evaluation has no proved publication")
             get(config.learning,"association",false) &&
@@ -172,7 +171,6 @@ function explore!(rec)
             copy(confirmation.action)
         end
         id = action["id"]
-        xy = id == 6 ? (x=action["x"],y=action["y"]) : (;)
         command = TddESCat.command_id(rec.next_sequence)
         decision = Dict("schema_version" => 1, "command_id" => command,
             "before_ref" => rec.before_ref,
@@ -180,15 +178,15 @@ function explore!(rec)
             "available_actions" => available, "action" => copy(action))
         isnothing(confirmation) || (decision["repeat_confirmation"] = confirmation)
         TddESCat.atomic_json(TddESCat.store_path(rec.store, "decisions", command * ".json"), decision)
-        result = submit_action!(rec, id; xy...)
-        if result["completion"] != "confirmed"
+        dispatched = TddESCat.dispatch_recorded_action!(rec,entry.event["event_id"],action)
+        result = dispatched.command
+        if isnothing(dispatched.resulting)
             TddESCat.persist_effect_confirmation!(rec.store,
                 TddESCat.interrupt_effect_confirmation!(confirmations,result["completion"];
                     command=result["command_id"],status=:blocked))
             break
         end
-        after = (event=TddESCat.read_json(TddESCat.store_path(rec.store,"events",rec.before_ref * ".json")),
-            observation=rec.observation)
+        after = dispatched.resulting
         feedback = TddESCat.observe_effect_confirmation!(confirmations,entry,after,action;selected=confirmation,history)
         push!(history,id)
         TddESCat.persist_effect_confirmation!(rec.store,feedback)

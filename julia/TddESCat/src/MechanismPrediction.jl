@@ -1,0 +1,692 @@
+function open_repair_consumer(model,frame,groups,action,history,meters,before;transients=nothing)
+    result=candidate_evaluation(model,frame,groups,enclosure_pairs(groups),action,history;
+        source=before,meters,transients,components=color_components(frame))
+    return (;version=active_id(model),meaning=mechanism_digest(model),model.condition.feasible,
+        truth=result.truth,reason=result.reason)
+end
+
+function effect_key_values(model)
+    if !isnothing(model.output_relation)
+        return model.family==:pigment ? [first(model.values)] : Int[]
+    end
+    return model.family in (:selection,:count,:measurement) ? Int[] : model.values
+end
+
+function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
+                              observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,rule=active.rule)
+    binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
+        parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
+    role_condition = role_boundary_condition(active.condition)
+    if source isa GuardQueryFrame
+        source.frame === before || error("Open prediction belongs to another before frame")
+    end
+    before_ref=source isa GuardQueryFrame ? source.event : source
+    result = evaluate_joint_rule(rule,before,groups,enclosure,action;
+        meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history,before_ref)
+    assessable_binding(result) || return result
+    scope = measured_scope(result.fragments)
+    if !isnothing(scope) && scope ∉ active.meter_scopes
+        return (truth=unknown_truth,fragments=result.fragments,reason="measurement_interaction_unproved")
+    end
+    active.condition.feasible ||
+        return (truth=unknown_truth,fragments=result.fragments,reason="unresolved_condition")
+    truth = effect_condition_truth(active.condition.atoms,result.fragments,before,history;transients,source,components)
+    truth == proven && return result
+    return (truth, fragments=result.fragments, reason=
+        truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
+end
+
+function effect_qualification_withdrawal(feedback,definition,qualification)
+    previous=get(feedback,(definition,qualification),nothing)
+    return !isnothing(previous) && previous.status==:refuted ? previous.event : nothing
+end
+
+function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
+                                    relation_reads,scope)
+    (;version,digest,context,before_ref,action,qualification_prefix) = scope
+    definition_prefix = query_hash_prefix(p.definition_head,guard_bytes,",")
+    for outcome in p.alternatives
+        expression_prefix = copy(definition_prefix)
+        SHA.update!(expression_prefix,outcome.encoding)
+        all_reads = isnothing(outcome.reads) || all(ref->ref in reads,outcome.reads) ?
+            reads : union(reads,outcome.reads)
+        combined = !p.scoped ? unknown_truth : disproven in (truth,outcome.applicability) ? disproven :
+            unknown_truth in (truth,outcome.applicability) ? unknown_truth : proven
+        guard = string(combined)
+        for semantics in (:sufficient,:total)
+            definition = complete_query_hash(expression_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
+            qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
+            cause=effect_qualification_withdrawal(feedback,definition,qualification)
+            revoked=!isnothing(cause)
+            revoked && isnothing(retired) && continue
+            holds = isnothing(outcome.value) ? nothing : combined==proven ? true :
+                combined==disproven && semantics==:total ? false : nothing
+            query_ref = frozen_query_ref(p.frozen_scope,definition)
+            query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
+                action,p.operand,window=:final,phase=-1,predicate,semantics,p.channel,context,guard,holds,
+                value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
+                expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
+            isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
+            if revoked
+                push!(retired,(;query,cause))
+            else
+                push!(queries,query)
+            end
+        end
+    end
+end
+
+# Each declaration owns one effect query. A sufficient rule with a false guard
+# abstains, while a total rule with the same guard predicts absence of this effect.
+function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
+                               origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
+                               retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active))
+    parts, rule = selected.fragments, active.rule
+    active.condition.feasible && length(parts)==length(rule.effects) || return NamedTuple[]
+    partial = selected.reason=="incomplete_effect_binding"
+    partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
+        "learned_condition_unknown","competing_measurement_successors","measurement_interaction_unproved")) || return NamedTuple[]
+    default = default_effect_port(rule.effects)
+    local_slices() = [independent_effect_slice(rule,slot,origin,source_frame) for slot in eachindex(parts)]
+    need_slices = partial || length(parts)>1
+    slices = if need_slices
+        if all(isnothing,parts)
+            fill(nothing,length(parts))
+        else
+            isnothing(slice_cache) ? local_slices() : get!(local_slices,slice_cache,rule.id)
+        end
+    end
+    witnesses = need_slices ? [partial_effect_witness(part,model,frame,slice) for (part,model,slice) in zip(parts,rule.effects,slices)] : nothing
+    channels = [isnothing(p) ? nothing : scope_key(p) for p in parts]
+    operands = [isnothing(p) ? nothing : program_input(p) for p in parts]
+    before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
+    queries = NamedTuple[]
+    history_cell = history_read_binding(state_history)
+    scope=(;version,digest,context,before_ref,action,
+        qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
+    qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
+    ports=map(eachindex(parts)) do slot
+        part=parts[slot]
+        channel=isnothing(part) ? string("unbound:",rule.id,":",slot) : channels[slot]
+        slice=need_slices ? slices[slot] : nothing
+        witness=need_slices ? witnesses[slot] : nothing
+        scoped=!partial || (!isnothing(slice) && !isnothing(witness) && count(==(channel),channels)==1)
+        images=isnothing(part) ? nothing : get(part,:images,nothing)
+        expected=isnothing(part) ? nothing : part.expected
+        expression=isnothing(part) ? nothing : get(part,:expression,nothing)
+        options=isnothing(images) ? [(;expression,value=expected)] : images
+        alternatives=map(options) do outcome
+            (;expression=outcome.expression,value=outcome.value,encoding=JSON.json(Vector{UInt8},outcome.expression),
+                applicability=get(outcome,:applicable,proven),reads=get(outcome,:reads,nothing),
+                definitions=union(rule.references,get(outcome,:definitions,())))
+        end
+        operand=operands[slot]
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,
+            open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
+            numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel]),
+            reads=isnothing(part) ? String[] : get(part,:reads,String[]),
+            slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
+            definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
+            qualification_tail=sha_input(string(qual_scope,canonical_bytes(operand),"]")),
+            frozen_scope=frozen_port_scope(version,operand,before_ref,action,context,slot))
+    end
+    for terms in guard_alternatives(active.condition.atoms)
+        witnesses_for_guard=guard_witnesses(active.condition,terms)
+        reads_by_port=[unique([rule.training_event;witnesses_for_guard;active.condition.excluded;p.reads;p.slice_reads])
+            for p in ports]
+        for branch in effect_guard_predictions(terms,parts,frame,history;source,transients,parts=components,default)
+            guard_bytes=JSON.json(Vector{UInt8},branch.guard)
+            predicate=content_hash(guard_bytes)
+            relation_reads=get(branch,:relations,())
+            for p in ports
+                append_effect_port_queries!(queries,retired,feedback,p,reads_by_port[p.slot],guard_bytes,predicate,
+                    branch.truth,relation_reads,scope)
+            end
+        end
+    end
+    return queries
+end
+
+"""Record only the necessary ports actually read by the winning controller."""
+function surviving_control_proofs(expected,claims,retired,source,sequences)
+    proofs = Dict{String,NamedTuple}()
+    matches(q) = q.holds===true && haskey(expected,q.channel) && isequal(q.value,expected[q.channel])
+    for q in claims
+        matches(q) && get!(proofs,q.channel,q)
+    end
+    rejected = filter(r->matches(r.query),retired)
+    (isempty(rejected) || isnothing(sequences) || isnothing(source)) && return proofs
+    cutoff=get(sequences,source,0)+1
+    all(q->all(ref->get(sequences,ref,cutoff)<cutoff,q.reads),Iterators.flatten((values(proofs),(r.query for r in rejected)))) ||
+        return Dict{String,NamedTuple}()
+    scope=RelationScope("control",source,"required_effects","bound_action","before")
+    evaluation=RelationEvaluation(scope,sequences,cutoff)
+    ports=Dict(channel=>String[] for channel in keys(expected))
+    choices=Dict{String,NamedTuple}()
+    function witness(q)
+        id=relation_witness!(evaluation,"control_claim",();detail=(q.definition,q.qualification),events=q.reads)
+        push!(ports[q.channel],id)
+        return id
+    end
+    for q in claims
+        if matches(q) && all(ref->get(sequences,ref,cutoff)<cutoff,q.reads)
+            choices[witness(q)]=q
+        end
+    end
+    removals=[(witness(r.query),r.cause) for r in rejected]
+    any(isempty,values(ports)) && return Dict{String,NamedTuple}()
+    joined=[relation_witness!(evaluation,"or",nodes;detail=channel) for (channel,nodes) in ports]
+    root=relation_witness!(evaluation,"and",joined;detail=sort!(collect(keys(ports))))
+    for (id,cause) in removals
+        withdraw_relation_premises!(evaluation,[id];cause)
+    end
+    memo=Dict{String,NamedTuple}()
+    relation_support(evaluation,root;memo).valid || return Dict{String,NamedTuple}()
+    empty!(proofs)
+    for (channel,nodes) in ports
+        alternative=findfirst(id->haskey(choices,id) && relation_support(evaluation,id;memo).valid,nodes)
+        isnothing(alternative) || (proofs[channel]=choices[nodes[alternative]])
+    end
+    return proofs
+end
+
+function required_effect_queries(choice,ports,action;before_ref=nothing)
+    hasproperty(choice,:proofs) || return NamedTuple[]
+    queries=NamedTuple[]
+    for i in ports
+        part=choice.fragments[i]
+        isnothing(part) && return NamedTuple[]
+        q=get(choice.proofs,scope_key(part),nothing)
+        isnothing(q) && return NamedTuple[]
+        q.port==i && q.action==action && (isnothing(before_ref) || q.before_ref==before_ref) ||
+            error("A required effect port belongs to a different public dispatch")
+        push!(queries,q)
+    end
+    return queries
+end
+
+function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task)
+    selected.control && selected.action == item.action || return NamedTuple[]
+    result = NamedTuple[]
+    operation = isnothing(goal_note) ? nothing : get(goal_note,"operation",nothing)
+    if selected.source == :public_goal && endpoint_preparation_note(goal_note)
+        needed = Dict((t.key,t.version,t.signature)=>Set(t.required_ports) for t in goal_note["endpoint_queries"])
+        !isempty(needed) && !any(isempty,values(needed)) || error("A ready endpoint goal has no required output proof")
+        for t in get(something(relation_task,(;)),:transitions,())
+            required=get(needed,(t.key,t.version,t.signature),nothing)
+            isnothing(required) && continue
+            found=Set{Tuple}()
+            for q in get(t,:query_refs,())
+                q.window==:final && q.operand in required || continue
+                q.before_ref==before_ref && q.domain_ref==t.domain_ref && endpoint_port_qualified(t,q) ||
+                    error("A required endpoint proof belongs to a different control domain")
+                push!(found,q.operand)
+                proof=(;kind=:endpoint,q.query_ref,q.definition_version,q.semantic_digest,
+                    q.operand,q.before_ref,q.context,q.phase,q.window,q.domain_ref,action=item.action,
+                    consumer=selected.source,question=selected.question)
+                hasproperty(q,:variable) && (proof=merge(proof,(;q.variable,q.predicted_value)))
+                hasproperty(q,:slot) && (proof=merge(proof,(;q.slot)))
+                push!(result,proof)
+            end
+            found==required || error("A selected endpoint goal lost a necessary query")
+            delete!(needed,(t.key,t.version,t.signature))
+        end
+        isempty(needed) || error("A selected endpoint goal has an incomplete dispatch ticket")
+        return result
+    end
+    selected.source in (:base,:program,:public_goal) || return result
+    if selected.source == :base
+        selected.reason in ("published_joint_effects","establishes_observed_condition","revalidated_policy_step") ||
+            return result
+    elseif selected.source == :public_goal
+        operation == "regress_public_goal" || return result
+    end
+    choice = selected.source == :program ? program_choice(item) : item.chosen
+    isnothing(choice) && return result
+    ports = selected.source == :program ? get(item,:program_ports,eachindex(choice.fragments)) : eachindex(choice.fragments)
+    for q in required_effect_queries(choice,ports,item.action;before_ref)
+        push!(result,(;kind=:effect,q.query_ref,q.definition,q.qualification,q.definition_version,q.semantic_digest,q.channel,
+            q.port,q.operand,q.before_ref,q.context,q.phase,q.window,q.action,
+            consumer=selected.source,question=selected.question))
+    end
+    return result
+end
+
+query_value_uses_hash_equality(value) = value isa Union{Integer,AbstractString,Nothing} ||
+    value isa Union{AbstractVector,Tuple,NamedTuple} && all(query_value_uses_hash_equality,value)
+
+query_identity(q) = (get(q,:definition,q),get(q,:context,nothing))
+
+query_disagreement(queries) = query_disagreement(queries,query_identity,Any)
+
+function query_disagreement(queries,identify,::Type{Key}) where Key
+    domains=Dict{String,Dict{Key,Union{Nothing,Tuple{Any,Any}}}}()
+    for q in queries
+        statements=get!(Dict{Key,Union{Nothing,Tuple{Any,Any}}},domains,q.channel)
+        identity=identify(q)
+        answer=(q.holds,q.value)
+        prior=get!(statements,identity,answer)
+        !isnothing(prior) && prior!=answer && (statements[identity]=nothing)
+    end
+    best=0
+    for statements in values(domains)
+        counts=Dict{Any,Tuple{Int,Int}}()
+        positives=0
+        for answer in values(statements)
+            (isnothing(answer) || isnothing(first(answer))) && continue
+            holds,value=answer
+            yes,no=get(counts,value,(0,0))
+            counts[value]=(yes+holds,no+!holds)
+            positives+=holds
+        end
+        isempty(counts) && continue
+        # With an unseen outcome all positive claims fail. Matching this
+        # outcome removes its positive failures and adds its negative ones.
+        # Keep the old equality semantics even for values such as signed zero.
+        worst=if all(query_value_uses_hash_equality,keys(counts))
+            y,n=get(counts,nothing,(0,0))
+            positives+min(n-y,minimum(negative-positive for (positive,negative) in values(counts)))
+        else
+            outcomes=Iterators.flatten(((nothing,),keys(counts)))
+            minimum(sum(v==value ? no : yes for (value,(yes,no)) in counts) for v in outcomes)
+        end
+        best=max(best,worst)
+    end
+    return best
+end
+
+independent_effect_port(q) = get(q,:independent_port,
+    !isnothing(get(q,:source_slice,nothing)) && !isnothing(get(q,:binding,nothing)))
+
+function public_action_candidates(observation, max_action_coordinates;object_probes=false,regions=nothing)
+    frame = last(observation.frames)
+    groups = isnothing(regions) ? public_components(frame) :
+        sort(last(regions.frames).groups; by=shape->(length(shape),anchor(shape)))
+    enclosure = enclosure_pairs(groups)
+    actions = Dict{String,Int}[]
+    click_count = 0
+    for id in observation.available_actions
+        if id != 6
+            push!(actions,Dict("id"=>id))
+            continue
+        end
+        hinted = [position_offsets(item.target) for item in enclosure]
+        visually_bound = sort(groups; by=s->(any(item->item.target == s,enclosure),
+            position_offsets(s) ∉ hinted,length(s),anchor(s)))
+        coordinates = unique(object_probes ? component_probe(shape) : (first(shape)[1],first(shape)[2])
+            for shape in visually_bound)
+        isempty(coordinates) && (coordinates = Pixel[(0,0)])
+        for (x,y) in Iterators.take(coordinates,max_action_coordinates)
+            push!(actions,Dict("id"=>6,"x"=>x,"y"=>y))
+            click_count += 1
+        end
+    end
+    return (; frame,groups,enclosure,actions,click_count)
+end
+
+action_key(a) = (a["id"],get(a,"x",-1),get(a,"y",-1))
+
+function enabled_condition(knowledge, item, current, history; meters=())
+    selected = filter(part -> part.family == :pigment, item.fragments)
+    isempty(selected) && return nothing
+    result = copy(current.frame)
+    for part in selected, (x,y,_) in part.basis
+        result[y+1,x+1] = UInt8(part.expected)
+    end
+    groups = public_components(result)
+    enclosures = enclosure_pairs(groups)
+    for other in knowledge.active
+        isempty(other.condition.atoms) && continue
+        for action in current.actions
+            other.rule.action_id == action["id"] || continue
+            original = candidate_evaluation(other,current.frame,current.groups,current.enclosure,action,history;meters)
+            original.reason == "learned_condition_false" || continue
+            hypothetical = candidate_evaluation(other,result,groups,enclosures,action,[history;item.model.rule.action_id];meters)
+            hypothetical.truth == proven || continue
+            target = plan_channels(hypothetical.fragments)
+            isnothing(target) || return (; action, model=other, expected=target)
+        end
+    end
+    return nothing
+end
+
+function resource_binding(rule, fragments)
+    movers = [item for item in fragments if !isnothing(item) && item.family == :translation]
+    isempty(movers) && return nothing
+    [item.value for item in movers] == rule.anchors || return nothing
+    return Tuple(sort!(scope_key.(movers)))
+end
+
+"""Queries for which the live alternatives prevent a definite control prediction."""
+function disputed_control_channels(supports,forecasts)
+    values = Dict{String,Any}()
+    disputed = Set{String}()
+    for choice in supports, (channel,value) in choice.expected
+        known = get!(values,channel,value)
+        isequal(known,value) || push!(disputed,channel)
+    end
+    for group in forecasts, claim in group.claims
+        haskey(values,claim.channel) || continue
+        if isnothing(claim.holds)
+            # A sufficient condition can abstain. An unresolved total
+            # prediction still supplies a competing successor on this query.
+            claim.semantics == :total && push!(disputed,claim.channel)
+        elseif isnothing(claim.value) || isequal(values[claim.channel],claim.value) != claim.holds
+            push!(disputed,claim.channel)
+        end
+    end
+    return disputed
+end
+
+function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
+        composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
+        program_continuations=(),include_program_starts=isnothing(program_cursor),
+        object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing)
+    qualified_state_history=qualified_history_read(state_history)
+    values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
+    transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
+    guard_components = isnothing(regions) ? nothing : last(regions.frames)
+    if programs_pending
+        for action in program_click_actions(knowledge,program_cursor,values.groups,observation.available_actions;
+                continuations=program_continuations,include_starts=include_program_starts)
+            action in values.actions || push!(values.actions,action)
+        end
+    end
+    if !isnothing(required_action) && required_action ∉ values.actions
+        required_action["id"] in observation.available_actions || error("Unavailable experiment action")
+        push!(values.actions,required_action)
+    end
+    models_by_action = Dict{Int,Vector{ActiveMechanism}}()
+    published = Set(relation_condition_key(model.rule) for model in knowledge.active)
+    for model in Iterators.flatten((knowledge.active,
+            (m for (key,m) in knowledge.observed_conditions if key ∉ published)))
+        push!(get!(Vector{ActiveMechanism},models_by_action,model.rule.action_id),model)
+    end
+    scene = hasproperty(observation,:levels_completed) ? relation_context(observation) :
+        content_hash(JSON.json([frame_key(values.frame),sort(observation.available_actions)]))
+    history_key = history_read_binding(qualified_state_history)
+    context = content_hash(JSON.json([scene,last(history,min(length(history),goal_history_width(knowledge))),history_key]))
+    versions = Dict{String,String}()
+    version(model) = get!(() -> active_id(model),versions,model.rule.id)
+    digests = Dict{String,String}()
+    digest(model) = get!(() -> mechanism_digest(model),digests,model.rule.id)
+    click_roles = Dict{String,NamedTuple}()
+    click_bindings = IdDict{Vector{ColorCell},NamedTuple}()
+    role_index = EffectRoleIndex(competition)
+    frame_regions = isnothing(regions) ? nothing : last(regions.frames)
+    no_models = ActiveMechanism[]
+    slice_cache = Dict{String,Any}()
+    source_frames = Ref{Union{Nothing,Dict}}(nothing)
+    function source_frame(rule,selected)
+        (length(rule.effects)>1 || selected.reason=="incomplete_effect_binding") && any(!isnothing,selected.fragments) || return nothing
+        if isnothing(source_frames[])
+            source_frames[]=Dict(t.sample.event_id=>t.sample.before for t in knowledge.trials)
+        end
+        return get(source_frames[],rule.training_event,nothing)
+    end
+    function evaluate_action(action)
+        action["id"] in observation.available_actions || error("Unavailable public action")
+        supports = []
+        forecasts = NamedTuple[]
+        meter_predictions = NamedTuple[]
+        reasons = String[]
+        blocked_parents = Set{String}()
+        blocked_resources = Set{Tuple}()
+        rejected = false
+        relation_reads = []
+        first_comparison = length(role_index.comparisons)+1
+        models = get(models_by_action,action["id"],no_models)
+        observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
+            role_at_click(values.groups,(action["x"],action["y"]),frame_regions,click_bindings) : nothing
+        for model in models
+            scope = model.rule.click
+            trained_click = isnothing(scope) ? nothing : get!(
+                () -> click_role_signature(click_support_signature(scope.support),scope.point),click_roles,model.rule.id)
+            selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
+                transients,meters,observed_click,trained_click,role_index,
+                source=guard_source,components=guard_components)
+            selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
+            retired = NamedTuple[]
+            claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;
+                source=guard_source,transients,components=guard_components,
+                origin=get(knowledge.observations,model.rule.training_event,nothing),
+                source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
+                version=version(model),digest=digest(model))
+            if !isnothing(qualified_state_history)
+                with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
+                claims = with_history.(claims)
+                retired = [merge(r,(;query=with_history(r.query))) for r in retired]
+            end
+            isempty(claims) || push!(forecasts,(choice=(model=model.rule,fragments=selected.fragments),claims,qualification=selected.reason))
+            for term in model.condition.atoms, atom in guard_leaves(term)
+                inner_predicate(atom) isa RelationPredicate || continue
+                selected.reason in ("published_joint_effects","learned_condition_false","learned_condition_unknown") || continue
+                push!(relation_reads,merge(predicate_record(atom),Dict("truth"=>string(selected.truth),
+                    "model"=>version(model))))
+            end
+            push!(reasons,selected.reason)
+            rejected |= selected.truth == disproven
+            selected.reason == "resource_precondition" && push!(blocked_parents,model.rule.id)
+            if composing && any(effect->effect.family in (:count,:measurement) && only(effect.values) < 0,model.rule.effects) &&
+                selected.reason in ("resource_precondition","incomplete_effect_binding","measurement_interaction_unproved")
+                binding = resource_binding(model.rule,selected.fragments)
+                isnothing(binding) || push!(blocked_resources,binding)
+            end
+            selected.truth == proven && relation_condition_key(model.rule) in published || continue
+            expected = plan_channels(selected.fragments)
+            isnothing(expected) && continue
+            # A refuted declaration is excluded from the frozen set above.
+            # Each positive effect used for control needs a surviving declaration.
+            prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
+            proofs = surviving_control_proofs(expected,claims,retired,prefix,sequence_by_event)
+            issubset(keys(expected),keys(proofs)) || continue
+            open_outputs_confirmed(model.rule,selected.fragments,proofs,knowledge.query_feedback) || continue
+            push!(supports,(;model,selected.fragments,expected,proofs))
+        end
+        filter!(choice -> isnothing(choice.model.rule.parent) || choice.model.rule.parent ∉ blocked_parents,supports)
+        if !isempty(blocked_resources)
+            filter!(supports) do choice
+                movers = filter(item->item.family == :translation,choice.fragments)
+                Tuple(sort!(scope_key.(movers))) ∉ blocked_resources
+            end
+            push!(reasons,"shared_resource_binding_unproved")
+        end
+        sort!(supports;by=choice->(-length(choice.expected),version(choice.model)))
+        disputed = disputed_control_channels(supports,forecasts)
+        eligible = isempty(disputed) ? supports : filter(s->isdisjoint(keys(s.expected),disputed),supports)
+        agreed = !isempty(eligible) && (!composing || isempty(disputed))
+        reason = isempty(supports) ? (isempty(reasons) ? "uncovered" : join(sort!(unique(reasons)),",")) :
+            agreed ? "published_joint_effects" : "competing_predictions"
+        chosen = agreed ? first(eligible) : nothing
+        projection = nothing
+        projection_contract = nothing
+        projection_probe = nothing
+        projection_conflicts = NamedTuple[]
+        if composing && !isnothing(chosen)
+            agreed = all(other->issubset(keys(other.expected),keys(chosen.expected)),supports)
+            if agreed
+                evaluated = compatible_frame_projection(supports,chosen.expected,values.frame;
+                    memory=knowledge.projections,history,action,public_input=observation,forecasts)
+                projection_probe = evaluated.probe
+                projection_conflicts = get(evaluated,:conflicts,NamedTuple[])
+                if evaluated.conflict
+                    agreed = false
+                    reason = "competing_frame_projections"
+                elseif isnothing(evaluated.choice)
+                    agreed = false
+                    reason = isnothing(projection_probe) ? "unproved_frame_projection" : last(projection_probe).status
+                else
+                    chosen,projection = evaluated.choice,evaluated.frame
+                    projection_contract = evaluated.contract
+                end
+            else
+                reason = "uncombined_effect_scopes"
+            end
+            agreed || (chosen = nothing)
+        end
+        follow = nothing
+        priority = agreed ? 1 : rejected ? 4 : 3
+        trial_count = get(attempts,action_key(action),0)
+        experiment = nothing
+        if isnothing(chosen) && length(supports) > 1
+            split = distinguish_predictions([choice.expected for choice in supports])
+            if split.separated > 0
+                experiment = Dict("mechanism_versions"=>[version(choice.model) for choice in supports],
+                    "witnesses"=>split.witnesses,"complete"=>split.complete,"work"=>split.work)
+                trial_count == 0 && (priority = 2)
+                reason = "discriminates_competing_predictions"
+            end
+        end
+        if !isnothing(chosen) && !composing
+            follow = enabled_condition(knowledge,chosen,values,history;meters)
+            if !isnothing(follow)
+                priority = 0
+                reason = "establishes_observed_condition"
+            elseif any(part->part.family == :selection,chosen.fragments) && 6 ∉ history
+                priority = 0
+                reason = "tests_changed_role_selection"
+            end
+        elseif isnothing(chosen) && action["id"] == 6 && last(history) == 6
+            priority += 1
+        end
+        # All declarations in this ranking share the fixed public context.
+        separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
+        return (;action,chosen,reason,rejected,follow,experiment,forecasts,meter_predictions,state_history=qualified_state_history,
+            separation,unvisited=trial_count==0,projection,projection_contract,
+            projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
+            rank=(priority,trial_count))
+    end
+    judged = [evaluate_action(action) for action in values.actions]
+    sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
+    return (;ranked=judged,values.click_count,values.groups,evaluate_action,
+        public_observation=observation,public_history=history,state_history)
+end
+
+function recovery_reads(rec, model)
+    own_sources = [model.rule.training_event; guard_support_reads(model.condition); model.counterexamples]
+    for p in model.condition.atoms, atom in guard_leaves(p)
+        atom isa RoleBoundary && append!(own_sources,atom.reads)
+    end
+    count = maximum((atom isa HistorySuffix ? length(atom.actions) : atom isa RecentAction ? 1 : 0
+        for p in model.condition.atoms for atom in guard_leaves(p));init=0)
+    recent = min(count,length(rec.confirmed_refs))
+    tail = @view rec.confirmed_refs[end-recent+1:end]
+    return sort!(unique([rec.before_ref; own_sources; tail]))
+end
+
+function relation_condition_view(knowledge,rec,history,obs)
+    models = Dict{String,Vector{ActiveMechanism}}()
+    for model in knowledge.active
+        push!(get!(Vector{ActiveMechanism},models,relation_condition_key(model.rule)),model)
+    end
+    for (key,model) in knowledge.observed_conditions
+        haskey(models,key) || (models[key] = [model])
+    end
+    receipts = Dict{String,Vector{String}}()
+    reads(model) = get!(() -> recovery_reads(rec,model),receipts,model.rule.id)
+    components=isnothing(knowledge.receipt) || knowledge.receipt.event!=rec.before_ref ? nothing : last(knowledge.receipt.frames)
+    return (;models,history,reads,source=rec.before_ref,components,
+        transients=isnothing(knowledge.receipt) ?
+        receipt_transient_colors(obs.frames) : knowledge.receipt.transients)
+end
+
+function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing)
+    choice = item.chosen
+    if isnothing(choice)
+        isnothing(intervention_goal) && return nothing
+        return (before_ref=rec.before_ref,payload=Dict("model_version"=>intervention_goal.model,
+            "binding"=>[Dict("slot"=>0,"ref"=>rec.before_ref * "-clicked-object")],
+            "action"=>item.action,"guard_truth"=>true,"query_scope"=>["public_advancement"],
+            "predicted_values"=>Dict{String,Any}("public_advancement"=>true),
+            "event_reads"=>sort!(unique([rec.before_ref;plan_reads])),"enumeration_complete"=>false,
+            "assumptions"=>[item.reason]))
+    end
+    measurements = String[ref for part in choice.fragments if part.family == :measurement
+        for ref in (part.binding.face.source,part.binding.calibrated_at)]
+    reads = sort!(unique([recovery_reads(rec,choice.model);plan_reads;measurements]))
+    binding = [
+        Dict("slot"=>i-1,"ref"=>rec.before_ref * "-query-" * key)
+        for (i,key) in enumerate(sort!(collect(keys(choice.expected))))
+    ]
+    values = copy(choice.expected)
+    if !isnothing(intervention_goal)
+        values["public_advancement"] = true
+        push!(binding,Dict("slot"=>length(binding),"ref"=>rec.before_ref * "-clicked-object"))
+    end
+    return (before_ref=rec.before_ref,payload=Dict("model_version"=>active_id(choice.model),
+        "binding"=>binding,"action"=>item.action,"guard_truth"=>true,
+        "query_scope"=>sort!(collect(keys(values))),"predicted_values"=>values,
+        "event_reads"=>reads,"enumeration_complete"=>choice.model.condition.complete,
+        "assumptions"=>[item.reason]))
+end
+
+function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing)
+    value=nothing
+    bindings=NTuple{5,Int}[]
+    basis=anchor(bound)
+    for selector in relation.structure.selectors
+        fields=split(selector,'/')
+        candidates=filter(!=(bound),matching_supports(index,groups,:geometry_sha256,last(fields)))
+        if length(fields)==4
+            direction=(parse(Int,fields[2]),parse(Int,fields[3]))
+            filter!(shape->sign.(anchor(shape).-basis)==direction,candidates)
+        end
+        other=length(fields)==1 ? (length(candidates)==1 ? only(candidates) : nothing) :
+            nearest_open_role(basis,candidates)
+        isnothing(other) && return nothing
+        if hasproperty(relation,:image)
+            push!(bindings,(basis...,anchor(other)...,Int(first(other)[3])))
+            continue
+        end
+        read=open_effect_reader(relation.family,bound,other)
+        (isnothing(value) || value==read) || return nothing
+        value=read
+    end
+    if hasproperty(relation,:image)
+        relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
+        table=evaluate_relation_effect(relation.image,bindings,before_ref)
+        complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
+        complete && length(table.rows)==1 || return nothing
+        rows=collect(keys(table.rows))
+        value=relation.family==:pigment ? only(only(rows)) : only(rows)
+        return (;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
+    end
+    return isnothing(value) ? nothing : (;value,expression=relation.structure)
+end
+
+function open_joint_output(part)
+    if part.family==:translation
+        dx,dy=part.expected
+        return ColorCell[(x+dx,y+dy,c) for (x,y,c) in part.basis]
+    elseif part.family==:pigment
+        return ColorCell[(x,y,UInt8(part.expected)) for (x,y,_) in part.basis]
+    elseif part.family==:selection
+        return part.basis
+    end
+    return nothing
+end
+
+function open_joint_bindings_agree(rule,fragments)
+    for model in rule.effects
+        isnothing(model.output_relation) && continue
+        for link in get(model.output_relation.structure,:joint_links,())
+            left,right=fragments[link.left],fragments[link.right]
+            roles=link.phase=="before" ? (left.basis,right.basis) : (open_joint_output(left),open_joint_output(right))
+            any(isnothing,roles) && return false
+            sort(roles[1])==sort(roles[2]) || return false
+        end
+    end
+    return true
+end
+
+function open_outputs_confirmed(rule,fragments,proofs,feedback)
+    for (m,part) in zip(rule.effects,fragments)
+        relation = m.output_relation
+        isnothing(relation) && continue
+        claim = get(proofs,scope_key(part),nothing)
+        isnothing(claim) && return false
+        row = get(feedback,(claim.definition,claim.qualification),nothing)
+        !isnothing(row) && row.status==:supported && row.event ∉ relation.sources || return false
+    end
+    return true
+end

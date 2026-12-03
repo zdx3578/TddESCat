@@ -540,3 +540,69 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     push!(state.receipts,event["event_id"])
     return (;event=event["event_id"],before,after=sort!(collect(keys(state.pending))),questions=results)
 end
+
+function freeze_open_repair_ports(rule,fragments)
+    return map(eachindex(fragments)) do i
+        part=fragments[i]
+        numeric=part.family in (:count,:measurement) ? numeric_read_contract(rule.effects[i],part;value_only=true) : nothing
+        (;port=i,channel=scope_key(part),operand=program_input(part),expected=part.expected,numeric,
+            expected_rows=get(part,:expected_rows,nothing),complete=get(part,:output_complete,true),
+            expression=get(part,:expression,nothing),reads=get(part,:reads,String[]))
+    end
+end
+
+"""A suspended fit can ask for a new joint response even when its old guard abstains."""
+
+"""Identity of a single question frozen against the prefix preceding a command."""
+function frozen_query_ref(definition_version, obligation, binding, before_ref, action, context, window, phase)
+    material = (;definition_version,obligation,binding,before_ref,action,context,window=string(window),phase)
+    return semantic_hash(JSON.parse(JSON.json(material)))
+end
+
+# An independent copy of a SHA-256 prefix can finish each definition using
+# the exact original bytes, including its bound scope.
+function query_hash_prefix(chunks...)
+    ctx=SHA.SHA256_CTX()
+    for chunk in chunks
+        SHA.update!(ctx,sha_input(chunk))
+    end
+    return ctx
+end
+
+function complete_query_hash(prefix, chunks...)
+    ctx=copy(prefix)
+    for chunk in chunks
+        SHA.update!(ctx,sha_input(chunk))
+    end
+    return bytes2hex(SHA.digest!(ctx))
+end
+
+function frozen_port_scope(version,binding,before_ref,action,context,port)
+    # These are exactly the sorted canonical fields before "obligation".
+    # Preserve JSON lowering for all protocol operands, including custom types.
+    common=(;action,before_ref,binding,context,definition_version=version)
+    body=canonical_bytes(JSON.parse(JSON.json(common)))
+    head=query_hash_prefix(chop(body;tail=1),",\"obligation\":{\"definition\":\"")
+    tail=string("\",\"port\":",port,"},\"phase\":-1,\"window\":\"final\"}")
+    return (;head,tail)
+end
+
+# Internal fixed-port overload. The inserted value is always a SHA-256 hex digest.
+frozen_query_ref(scope,definition) = complete_query_hash(scope.head,definition,scope.tail)
+
+function freeze_effect_values!(values,forecasts)
+    for group in forecasts
+        for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
+            q=first(q for q in group.claims if q.port==port)
+            m,part=group.choice.model.effects[port],group.choice.fragments[port]
+            values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part)
+        end
+        for q in group.claims
+            record=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
+                q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
+                q.numeric_scope,q.expression,q.definition_reads,relation_reads=get(q,:relation_reads,()))
+            values["claim-"*q.query_ref]=hasproperty(q,:open_owner) ? merge(record,(;q.open_owner)) : record
+        end
+    end
+    return values
+end

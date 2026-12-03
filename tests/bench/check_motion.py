@@ -1,53 +1,41 @@
-"""Verify learned public motion, an actual counterexample, and the next decisions."""
+"""Read bound displacement and revision evidence from the public solver or a retained fixture."""
 
+import argparse
 import json
-import sys
 from pathlib import Path
 
-from tddesc_env.bench.build import materialize, read_plan, scenes
-from tddesc_env.bench.grade import finite_engine_check, hand_checks, http_trace
 from tddesc_tools.contracts import Contracts, schema_id
-from tddesc_tools.isolation import environment_server, isolation_probe
-from tddesc_tools.run import (
-    append_assertion,
-    read_task,
-    runtime_paths,
-    write_json,
-)
-from tddesc_tools.stitch import build_identity, run_worker
-from tests.bench.check_evidence import solver_process
+from scripts.v14_public_prefix import read_public_file
+from scripts.v14_public_validation import audit_game
 
 
-def run_julia(root, runtime, public, stage, config, request):
-    result = solver_process(
-        root,
-        runtime,
-        public,
-        stage,
-        config,
-        public,
-        request,
-        script=root / "scripts/motion.jl",
-        extra_read=tuple(
-            root / path
-            for path in (
-                "third_party/egg-stitch/UPSTREAM.toml",
-                "Cargo.lock",
-                "rust-toolchain.toml",
-                "config/stitch.toml",
-            )
-        ),
-    )
-    (public / (stage[2:] + ".log")).write_text(result.stdout + result.stderr)
-    if result.returncode:
-        raise RuntimeError(result.stderr)
+def verify_current(public, game):
+    audit = audit_game(public, game)
+    bound = []
+    translations = set()
+    for step in audit["obligation_ledger"]:
+        event = json.loads(read_public_file(public, "events/" + step["event"] + ".json")[0])
+        decision = json.loads(read_public_file(public, "decisions/" + event["command_ref"] + ".json")[0])
+        declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+        for row in step["verified_ports"]:
+            query = declarations.get(row["ref"])
+            if query and query["channel"].startswith("translation-"):
+                translations.add(row["ref"])
+                bound.append(dict(event=step["event"], before=step["before"], action=step["action"],
+                                  definition=row["version"], query=row["ref"], support=row["support"],
+                                  adopted=row["adopted"], status=row["status"]))
+    changes = [w for w in audit["P24_confirmed_revisions"] if w["old_query"] in translations]
+    later = [w for w in audit["P45_confirmed_revisions"] if w["adopted_query"] in translations
+             and w["refuted_query"] in translations and w["prior_query"] in translations]
+    return dict(game=game, ordinary_actions=audit["ordinary_actions"], bound_displacements=bound,
+                changed_next_commands=changes, later_revised_uses=later)
 
 
 def records(folder):
     return [json.loads(path.read_bytes()) for path in sorted(folder.glob("*.json"))]
 
 
-def verify(root, public, routed, by_variant):
+def verify_legacy(root, public, routed, by_variant):
     contracts = Contracts(root / "protocol/v1")
     training = public / "training"
     recorded = [
@@ -142,89 +130,25 @@ def verify(root, public, routed, by_variant):
     }
 
 
-def main(task_path, run):
-    root = Path.cwd()
-    run = run.resolve()
-    task = read_task(task_path)
-    public, private = run / "public", run / "private"
-    binary = root / "target/release/tddesc-stitch"
-    write_json(public / "engine-identity.json", build_identity(root, binary))
-    runtime = runtime_paths(root)
-    plan = read_plan(task["judge_config"])
-    selected = scenes(plan, plan["training_seeds"][0])
-    by_variant = {scene.variant: scene for scene in selected}
-    training_names = ("panel-open", "panel-unrelated")
-    targets = ("panel-toggle", "panel-position-heldout", "panel-cropped-closed")
-    for name in (*training_names, *targets):
-        counts = finite_engine_check(by_variant[name])
-        assert counts["transitions"] > 0
-    materialize(private / "games", selected)
-    request = public / "request.json"
-    write_json(
-        request,
-        {
-            "training_games": [
-                by_variant[name].public_id for name in training_names for _ in range(4)
-            ],
-            "control_game": by_variant[targets[0]].public_id,
-            "evaluation_games": [by_variant[name].public_id for name in targets[1:]],
-        },
-    )
-    template = task["agent_config"].read_text()
-    config = public / "agent.toml"
-    with environment_server(
-        root,
-        runtime,
-        task["environment_config"],
-        private / "games",
-        private / "server",
-        private / "environment.log",
-    ) as (url, pid):
-        checks = isolation_probe(
-            root,
-            url,
-            private / "games" / by_variant[targets[0]].public_id / "scene.json",
-            private,
-            pid,
-        )
-        write_json(private / "isolation.json", checks)
-        routed = {}
-        for scene in selected:
-            frames, trace = http_trace(url, scene)
-            routed[scene.variant] = frames
-            write_json(private / "traces" / (scene.variant + ".json"), trace)
-        hand_checks(by_variant, routed)
-        config.write_text(
-            template.replace("http://127.0.0.1:43191", url).replace(
-                "max_public_commands = 2", "max_public_commands = 4"
-            )
-        )
-        run_julia(root, runtime, public, "--collect", config, request)
-        code = run_worker(
-            root,
-            public / "learn-input",
-            public / "learn-output",
-            root / "target/release/tddesc-stitch",
-        )
-        if code != 0:
-            raise RuntimeError(f"Actual E-Stitch stopped with status {code}")
-        run_julia(root, runtime, public, "--publish", config, request)
-        run_julia(root, runtime, public, "--control", config, request)
-    result = verify(root, public, routed, by_variant)
-    write_json(public / "verified-motion.json", result)
-    append_assertion(
-        run,
-        "conditional_motion",
-        True,
-        [
-            "public/verified-motion.json",
-            "public/control/checks",
-            "public/learn-output",
-            "public/motion-summary.json",
-            "private/isolation.json",
-        ],
-    )
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("public", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--game")
+    source.add_argument("--archived-fixture", type=Path, metavar="SCENARIOS")
+    args = parser.parse_args()
+    if args.game:
+        report = verify_current(args.public, args.game)
+    else:
+        from tddesc_env.bench.build import read_plan, scenes
+        plan = read_plan(args.archived_fixture)
+        by_variant = {s.variant: s for s in scenes(plan, plan["training_seeds"][0])}
+        trace = json.loads((args.public.parent / "private/traces/panel-toggle.json").read_bytes())
+        routed = {"panel-toggle": [row["response"]["frame"][-1] for row in trace if row["path"].startswith("/api/cmd/")]}
+        root = Path(__file__).resolve().parents[2]
+        report = verify_legacy(root, args.public, routed, by_variant)
+    print(json.dumps(report, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    main(*(Path(arg) for arg in sys.argv[1:]))
+    main()

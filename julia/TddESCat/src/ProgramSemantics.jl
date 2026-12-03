@@ -271,11 +271,8 @@ function program_interface_registry(programs)
     for program in programs
         table=get!(tables,program.definition,program.interfaces)
         for (scope,revision) in program.interfaces
-            if !hasproperty(revision,:origin)
-                revision=merge(revision,(legacy_publication=program.publication,
-                    origin=(;publication=program.publication,definition=program.definition,event=revision.event)))
-                program.interfaces[scope]=revision
-            end
+            hasproperty(revision,:origin) && revision.interface==scope ||
+                error("Historical program interface must be migrated from its original receipt before activation")
             get!(table,scope,revision)
         end
     end
@@ -914,20 +911,45 @@ function program_step_interface(program,stage,action,roles,conditions,command;nu
     return semantic_hash(parse_json(JSON.json(material)))
 end
 
-function legacy_program_interfaces(program,stage,action,roles,conditions)
-    isempty(program.interfaces) && return String[]
-    publications=Set([program.publication])
-    for revision in values(program.interfaces)
-        source=get(revision,:legacy_publication,nothing)
-        isnothing(source) || push!(publications,source)
+"""Migrate one archived interface using its original typed application and confirmed receipt."""
+function migrate_program_interface!(cursor,item,ports,previous,event,old_key)
+    program=cursor.program
+    revision=get(program.interfaces,old_key,nothing)
+    isnothing(revision) && error("Missing archived interface revision")
+    recorded=event.event
+    recorded["before_ref"]==previous.event["event_id"] && recorded["action"]==item.action &&
+        recorded["event_id"] in get(revision,:failures,[revision.event]) ||
+        error("Interface migration must replay the original failed intervention")
+    cursor.next_step==revision.step && revision.interface==old_key ||
+        error("Archived revision belongs to another step or interface")
+    choice=program_choice(item)
+    receipt=get(cursor.receipts,recorded["event_id"],nothing)
+    bindings=[(program_query(item,choice.fragments[i]),choice.fragments[i].expected) for i in ports]
+    !isnothing(receipt) && receipt.response=="effect_refuted" && receipt.interface==old_key &&
+        receipt.before==recorded["before_ref"] && receipt.action==recorded["action"] &&
+        receipt.binding==bindings && any(c->c.result=="refuted" && c.raw_effect===false,receipt.checks) ||
+        error("Migration lacks the archived bound counterexample receipt")
+    conditions=choice.model.condition.atoms
+    roles=map(enumerate(ports)) do (port,index)
+        model,part=choice.model.rule.effects[index],choice.fragments[index]
+        role=model.family in (:count,:measurement) ? part.instance : shape_template(part.basis)
+        (port,model.family,role,model.position,model.enclosed,program_operands(model,part,item.action))
     end
-    terms=predicate_record.(conditions)
-    scopes=String[]
-    for publication in publications
-        key=content_hash(JSON.json((publication,program.definition,stage,action,roles,terms)))
-        haskey(program.interfaces,key) && push!(scopes,key)
-    end
-    return sort!(scopes)
+    original=content_hash(JSON.json((program.publication,program.definition,revision.step,
+        item.action["id"],roles,predicate_record.(conditions))))
+    original==old_key || error("Original publication and bound roles do not reproduce the archived identity")
+    application=program_application(cursor,item,ports)
+    isnothing(application) && error("Archived inputs cannot bind the current typed program")
+    key=application.interface
+    haskey(program.interfaces,key) && error("Current interface already has a revision")
+    origin=get(revision,:origin,(;publication=program.publication,definition=program.definition,event=revision.event))
+    migration=(;from=old_key,publication=program.publication,definition=program.definition,
+        event=recorded["event_id"],response=recorded["response_blob"],before=recorded["before_ref"])
+    version=semantic_hash([key,revision.version,migration.response])
+    migrated=merge(revision,(;interface=key,version,origin,parent=revision.version,migration))
+    program.interfaces[key]=migrated
+    delete!(program.interfaces,old_key)
+    return migrated
 end
 
 function program_shared_numeric_inputs(cursor,item,ports)
@@ -1008,19 +1030,14 @@ function program_application(cursor,item,ports;interface_cache=nothing)
     # Other coordinates remain independent when a fixed binding is part of the model.
     conditions=choice.model.condition.atoms
     action=item.action["id"]
-    function interface_versions()
-        interface=program_step_interface(cursor.program,stage,action,role_domains,conditions,command;numeric_inputs)
-        legacy_interfaces=haskey(cursor.program.interfaces,interface) ? String[] :
-            legacy_program_interfaces(cursor.program,stage,action,role_domains,conditions)
-        return (;interface,legacy_interfaces)
-    end
-    versions = if isnothing(interface_cache)
-        interface_versions()
+    identity()=program_step_interface(cursor.program,stage,action,role_domains,conditions,command;numeric_inputs)
+    interface=if isnothing(interface_cache)
+        identity()
     else
-        domain = isnothing(command) ? nothing : command.contract
-        get!(interface_versions,interface_cache,(cursor.program,stage,action,role_domains,conditions,domain,numeric_inputs))
+        domain=isnothing(command) ? nothing : command.contract
+        get!(identity,interface_cache,(cursor.program,stage,action,role_domains,conditions,domain,numeric_inputs))
     end
-    application=(;stage,inputs=input,outputs,output_roles,domains,versions...)
+    application=(;stage,inputs=input,outputs,output_roles,domains,interface)
     shared=program_shared_numeric_inputs(cursor,item,ports)
     return isempty(shared) ? application : merge(application,(;shared_inputs=shared))
 end
@@ -1132,13 +1149,10 @@ end
 function program_interface_view(cursor,application,decision,item)
     interfaces=cursor.program.interfaces
     revision=get(interfaces,application.interface,nothing)
-    legacy=get(application,:legacy_interfaces,String[])
-    isnothing(revision) && isempty(legacy) && return nothing
-    conflict=isnothing(revision) && length(legacy)>1
-    isnothing(revision) && (revision=interfaces[first(legacy)])
+    isnothing(revision) && return nothing
     facts=program_decision_snapshot(decision,item)
     domain=program_interface_domain(get(decision,:public_observation,nothing))
-    (isnothing(facts) || conflict) && return (;revision,domain,cell=Truth[],ready=false,qualified=false)
+    isnothing(facts) && return (;revision,domain,cell=Truth[],ready=false,qualified=false)
     cell=program_interface_cell(revision,facts)
     supported=any(values(get(revision,:confirmed,Dict()))) do confirmation
         confirmation.event in revision.failures && return false
@@ -1729,7 +1743,6 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
     receipt = (;response,event,step,checks,outputs,verified_outputs,domains,before=observed.before_id,
         action=copy(item.action),binding=frozen_bindings,use_ref,
         interface=isnothing(application) ? nothing : application.interface,
-        legacy_interfaces=isnothing(application) ? String[] : get(application,:legacy_interfaces,String[]),
         substitution=copy(cursor.substitution))
     return cursor.receipts[event] = isnothing(command_key) ? receipt : merge(receipt,(command_role=command_key,))
 end
@@ -1807,10 +1820,6 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     step = cursor.program.steps[judgment.step]
     haskey(step,"interface_inputs") || return nothing
     earlier=get(cursor.program.interfaces,stage_key,nothing)
-    legacy=get(judgment,:legacy_interfaces,String[])
-    if isnothing(earlier) && length(legacy)==1
-        earlier=get(cursor.program.interfaces,only(legacy),nothing)
-    end
     error_queries = [c.query for c in judgment.checks if c.result == "refuted"]
     failure=program_interface_snapshot(last(obs.frames);previous_action=hasproperty(obs,:action) ? obs.action["id"] : nothing,state_history)
     facts(row)=get(row,"interface_observation",String.(row["interface_inputs"]))

@@ -146,3 +146,22 @@ P24 在发生实际采用反驳且已有连续下一回执时，逐一核对受�
 在线库写入先生成不可变块，认知 manifest 同时登记库引用、依赖代次与原消费者的待办。新增原生进程中断专项，用同一测试运行的原始帧、已保存根和逐个重解释身份核对提交前、提交后及部分执行后的恢复。
 
 14:43 验证。原生 Julia 子进程在暂存、切根、部分消费三处实际收到 SIGKILL。恢复专项通过 21 条断言，分别核对未提交块不可见、两个原来源待办、部分执行后只余一项，以及同类型但不能回代的旧问题不重开。独立前缀冻结和 Julia 回放副本按所选回执的发布根复制不可变库块及祖先，验证摘要并排除旁支。Python 回归现在通过 101 项，含未提交日志指针的拒绝用例。程序、认知进度、关联查询和 ExpectedRows 专项日志在工作树的 .runtime/mece-1c/。
+
+## 1D　模型、观测、计算及命令责任归位
+
+15:00 进展。原版 ls20 两动作诊断首次运行在第一个普通动作确认后暴露了 IdSet 迭代构造错误。已改为按对象身份逐个登记，并在独立源码快照重跑。同一普通动作的修订、问题合同、回执材料和数学计算分别迁到下表的责任文件。正常在线控制和只采集配置汇入同一个已记录命令派发入口；保留公开 API 的前态、合法动作、参数、预算检查。
+
+| 责任 | 写入入口 | 后续读取或恢复 |
+|---|---|---|
+| G 公开观测 | ReceiptRelations.jl 的 publish_receipt_regions!、receipt_relation_material 读取每个真实窗口和边界 | W、C 和独立回放使用原前态、相位、绑定和支持域 |
+| W 模型及修订 | MechanismLearning.jl 的 archive_trial!、fit_joint_condition、repair_open_effect_condition!、activate_relation_publications! | MechanismPrediction.jl 的 candidate_evaluation、frozen_effect_queries 读取同一条件、原证据和资格 |
+| C 科学提案和控制 | ActionAgenda.jl 的 task_arbitration、open_repair_offers 归并同命令可执行问题 | F 用原轮次、问题身份和端口冻结并结算 |
+| K 影响及发布 | KnowledgeDependencies.jl 登记三类依赖，Library.jl 暂存不可变块，CognitiveStore.jl 核准父根后切换可见根 | 普通消费者及中断恢复按同一发布根读取 |
+| A 数学 | ConceptAlgebra.jl 计算三值关系的闭包和因子；InformationMeasures.jl 计算冻结载体上的分布、投影、互信息与损失 | W 读取结构见证，C 读取信息量，F 保存实际采用的合同 |
+| F 真实事务 | QuestionContracts.jl 的 freeze_question_contracts、settle_service!；OnlineSession.jl 的 dispatch_recorded_action!、settle_confirmed_intervention! | 原问题取得回执，认知图持久化原票据、写入范围和后续待办 |
+
+历史 scripts/motion.jl 独立选令脚本已退出生产。tests/bench/check_motion.py 使用普通在线运行的原始回执核对位移、连续下一动作和修订后真实采用，另保留对旧证据目录的只读核验。普通程序实例按当前接口身份读取；旧身份的显式迁移需要原失败回执、绑定、发布及程序步骤。
+
+原版复验完成。修正 IdSet 后，ls20 两个普通动作均完成裁决，独立检查器与求解器进程退出码均为 0。隔离到冻结前缀的独立原生 Julia 进程恢复两张派发票据，两个动作的作用、资格、程序和决策反馈与原始检查逐项相同，消费者摘要为 30a54c790656be99d6277ab283076c341c3fb8ea9731e944183ee1e74357671f。独立位移核验重新读出 68 项有完整公开像素支持的位移查询，此两步未触发原反例改令或修订后再次采用。
+
+1D 的生产入口候选另跑原版 ls20，源码首尾摘要均为 3dabab2a8d0ff74eca02438feb0f437d153603bf199cd7668b78cee08d8f1a5a，2 个普通动作全部判 L，账本在这两步内闭合。该运行之后仅将原试验归档分支整体移入 W 函数。九组 Julia 工程专项共通过 719 条断言，Python 回归 101 项全部通过。源码目录的应用层实际提交动作只余 dispatch_recorded_action! 一处。日志与原版材料保存在 .runtime/mece-1c/ 与 .runtime/mece-1d/。正式 M1/M2 同构建验收留到工程二。

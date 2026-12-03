@@ -205,31 +205,6 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
     return nothing
 end
 
-function activate_relation_publications!(knowledge)
-    rewrite(p::MotionPredicate) = p
-    rewrite(p::EffectPortPredicate) = EffectPortPredicate(p.port,rewrite(p.predicate))
-    rewrite(g::CompetingGuards) = CompetingGuards([MotionPredicate[rewrite(p) for p in terms] for terms in g.alternatives])
-    function rewrite(p::RelationPredicate)
-        state=relation_learning_state(knowledge,p.certificate_sha)
-        return published_relation_predicate(p,state.active)
-    end
-    function activate(model)
-        g = model.condition
-        atoms = MotionPredicate[rewrite(p) for p in g.atoms]
-        local_support = Dict{String,Vector{String}}()
-        for (before,after) in zip(guard_alternatives(g.atoms),guard_alternatives(atoms))
-            extra = get(g.local_support,guard_identity(before),String[])
-            isempty(extra) || (local_support[guard_identity(after)] = copy(extra))
-        end
-        condition = GuardSearch(atoms,g.support,g.excluded,g.unresolved,
-            g.complete,g.feasible,g.visited,g.frontier,local_support)
-        return ActiveMechanism(model.rule,condition,model.counterexamples,model.unknown,model.meter_scopes)
-    end
-    map!(activate,knowledge.active,knowledge.active)
-    for (key,model) in knowledge.observed_conditions
-        knowledge.observed_conditions[key] = activate(model)
-    end
-end
 
 function collect_relation_learning!(knowledge,store,prepared,status)
     (;key,job,snapshot,manifest,corpus) = prepared

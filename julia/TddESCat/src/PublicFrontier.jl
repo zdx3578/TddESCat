@@ -227,47 +227,6 @@ function frontier_history_probe(search,agenda,obs,context)
     return nothing
 end
 
-function input_partition_information(rows)
-    isempty(rows) && throw(ArgumentError("Input information requires a fixed population"))
-    allunique(row.event for row in rows) || throw(ArgumentError("Duplicate intervention in input partition"))
-    all(row->row.weight isa Real && !(row.weight isa Bool) && isfinite(row.weight) && row.weight>=0,rows) ||
-        throw(ArgumentError("Invalid intervention weight"))
-    total=sum(row->Float64(row.weight),rows)
-    isfinite(total) && total>0 || throw(ArgumentError("Invalid total intervention weight"))
-    gaps=NamedTuple[]
-    for row in rows, field in (:fine,:old,:refined,:action,:output)
-        value=getproperty(row,field)
-        (ismissing(value) || isnothing(value)) && push!(gaps,(;row.event,field))
-    end
-    isempty(gaps) || return (;complete=false,gaps,total_weight=total)
-    projections=Dict()
-    old_cells=Dict()
-    for row in rows
-        get!(projections,row.fine,(row.old,row.refined))==(row.old,row.refined) &&
-            get!(old_cells,row.refined,row.old)==row.old ||
-            throw(ArgumentError("Input partitions are not nested on the fixed fine carrier"))
-    end
-    function entropy(field)
-        masses=Dict{Tuple,Float64}()
-        outputs=Dict{Tuple,Float64}()
-        for row in rows
-            row.weight==0 && continue
-            cell=(getproperty(row,field),row.action)
-            masses[cell]=get(masses,cell,0.0)+row.weight
-            joint=(cell,row.output)
-            outputs[joint]=get(outputs,joint,0.0)+row.weight
-        end
-        return sum((n/total)*(log(masses[first(key)])-log(n)) for (key,n) in outputs)
-    end
-    fine,old,refined=entropy(:fine),entropy(:old),entropy(:refined)
-    tolerance=1e-10
-    before,after=old-fine,refined-fine
-    min(after,before-after)>=-tolerance || error("History information violated its frozen partition refinement")
-    before=max(0.0,before)
-    after=clamp(after,0.0,before)
-    return (;complete=true,total_weight=total,before,after,recovered=before-after,tolerance)
-end
-
 function frontier_input_information(agenda,visits,context,old,candidate)
     rows=agenda.samples[visits]
     fine=RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)

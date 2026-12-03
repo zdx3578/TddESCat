@@ -117,6 +117,25 @@ end
     local_key,remote_key = T.scope_key(fragments[2]),T.scope_key(fragments[1])
     assessment = (actual=Dict(local_key=>(1,0),remote_key=>(0,0)),
         assessments=Dict(local_key=>"supported",remote_key=>"refuted"))
+    # Explicitly migrate a publication-keyed failure with its archived
+    # receipt. An ordinary lookup in the new domain must not search old keys.
+    archive=deepcopy(cursor)
+    roles=[(1,:translation,T.shape_template(agent),nothing,false,T.program_operands(model(agent),fragment(agent),action))]
+    old_key=T.content_hash(T.JSON.json((program.publication,program.definition,1,action["id"],roles,[])))
+    bad=(actual=Dict(local_key=>(0,0)),assessments=Dict(local_key=>"refuted"))
+    result=T.program_receipt!(archive,selected,bad,observed)
+    archive.receipts[observed.event_id]=merge(result,(interface=old_key,))
+    archive.program.interfaces[old_key]=(interface=old_key,step=1,event=observed.event_id,version="old-version",
+        failures=[observed.event_id],reads=[observed.before_id],confirmed=Dict())
+    @test isnothing(T.program_interface_view(archive,selected.program_application,(;),selected))
+    previous=(event=Dict("event_id"=>observed.before_id),)
+    failed=(event=Dict("event_id"=>observed.event_id,"action"=>action,"before_ref"=>observed.before_id,
+        "response_blob"=>T.content_hash("migration-fixture")),)
+    @test_throws ErrorException T.migrate_program_interface!(archive,selected,[1],previous,failed,old_key)
+    restored=T.migrate_program_interface!(archive,selected,[2],previous,failed,old_key)
+    @test restored.interface==selected.program_application.interface && restored.parent=="old-version"
+    @test restored.migration.response==failed.event["response_blob"] && restored.failures==[observed.event_id]
+    @test Set(keys(archive.program.interfaces))==Set([restored.interface])
     first_result = T.program_receipt!(cursor,selected,assessment,observed)
     @test first_result.response == "advance"
     @test [c.query for c in first_result.checks] == [local_key]
