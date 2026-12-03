@@ -17,6 +17,14 @@ struct RelationTable
     domain_complete::Bool
     witnesses_complete::Bool
     completion_ref::Union{Nothing,String}
+    role::Symbol
+end
+RelationTable(columns,scope,rows,enumerated,domain_complete,witnesses_complete,completion_ref) =
+    RelationTable(columns,scope,rows,enumerated,domain_complete,witnesses_complete,completion_ref,:observation)
+
+function relation_result_role(tables)
+    any(t->t.role==:prediction,tables) && return :prediction
+    return any(t->t.role==:input,tables) ? :input : :observation
 end
 
 struct RelationRead
@@ -29,7 +37,7 @@ end
 RelationRead(name,scope,pattern,digest) = RelationRead(name,scope,pattern,digest,nothing)
 
 function copy_relation_table(t::RelationTable)
-    return RelationTable(copy(t.columns),t.scope,copy(t.rows),t.enumerated,t.domain_complete,t.witnesses_complete,t.completion_ref)
+    return RelationTable(copy(t.columns),t.scope,copy(t.rows),t.enumerated,t.domain_complete,t.witnesses_complete,t.completion_ref,t.role)
 end
 
 struct RelationPostings
@@ -169,7 +177,7 @@ function live_relation_table(evaluation,table)
         live_relation_witness!(evaluation,table.completion_ref,memo)
     complete = !isnothing(completion) && length(rows)==length(table.rows)
     return RelationTable(table.columns,table.scope,rows,table.enumerated && complete,
-        table.domain_complete && complete,table.witnesses_complete,complete ? completion : nothing)
+        table.domain_complete && complete,table.witnesses_complete,complete ? completion : nothing,table.role)
 end
 
 function relation_columns(values)
@@ -308,7 +316,7 @@ function relation_count_distinct!(signature, operand, domain; groups, distinct)
     return (;term=Call(head,operand.term,domain.term),sort)
 end
 
-function finite_relation_result(evaluation, kind, header, rows, tables; detail=nothing)
+function finite_relation_result(evaluation, kind, header, rows, tables; detail=nothing,role=relation_result_role(tables))
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),tables) ||
         error("Cannot mix relation evaluation scopes")
     enumerated = all(table->table.enumerated,tables)
@@ -317,7 +325,7 @@ function finite_relation_result(evaluation, kind, header, rows, tables; detail=n
     completion = complete ? relation_witness!(evaluation,kind * "_complete",
         [table.completion_ref for table in tables];detail) : nothing
     return RelationTable(header,evaluation.scope,emit_relation_rows(evaluation,rows),enumerated,
-        domain_complete,all(table->table.witnesses_complete,tables),completion)
+        domain_complete,all(table->table.witnesses_complete,tables),completion,role)
 end
 
 function record_relation_operation!(evaluation,operation,tables,layout,result,backend)
@@ -375,7 +383,7 @@ function exact_count_distinct(evaluation,input,domain,layout)
     all(table->scope_identity(table.scope) == scope_identity(evaluation.scope),(input,domain)) ||
         error("Cannot count across different relation scopes")
     if isnothing(input.completion_ref) || isnothing(domain.completion_ref)
-        return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing)
+        return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
     end
     grouped = Dict{Tuple,Dict{Tuple,Vector{String}}}()
     for (row,ref) in input.rows
@@ -401,6 +409,143 @@ function exact_count_distinct(evaluation,input,domain,layout)
     end
     table = finite_relation_result(evaluation,"count_distinct",header,rows,[input,domain];detail=layout)
     return record_relation_operation!(evaluation,"CountDistinct",[input,domain],layout,table,"finite")
+end
+
+function pure_scalar_ports(name, sorts)
+    integer = "Integer"
+    boolean = "Boolean"
+    if name in ("add","subtract","multiply","less","less_equal")
+        sorts == [integer,integer] || error("Expected two integer scalar inputs")
+        return name in ("less","less_equal") ? boolean : integer
+    elseif name == "equal"
+        length(sorts)==2 && allequal(sorts) || error("Equality requires two inputs of the same sort")
+        return boolean
+    elseif name == "choose"
+        length(sorts)==3 && first(sorts)==boolean && sorts[2]==sorts[3] || error("Invalid scalar choice")
+        return sorts[2]
+    end
+    arity = name in ("true","false") ? 0 : name=="not" ? 1 : name in ("and","or") ? 2 :
+        error("Unsupported scalar relation operation")
+    length(sorts)==arity && all(==(boolean),sorts) || error("Invalid Boolean scalar inputs")
+    return boolean
+end
+
+function pure_scalar_operator!(signature,name,inputs)
+    output = pure_scalar_ports(name,inputs)
+    for sort in union(inputs,[output])
+        if sort in ("Integer","Boolean") && !any(s->s["id"]==sort,signature["sorts"])
+            push!(signature["sorts"],Dict("id"=>sort))
+        end
+    end
+    return semantic_operator!(signature,inputs,output,Dict("kind"=>"PureScalar","operation"=>name);
+        version="relation-scalar-v1")
+end
+
+function expected_scalar_dependencies(wires,params,registry,definitions)
+    dependencies = Set{String}()
+    function validate(node)
+        kind = node["kind"]
+        if kind == "Const"
+            value = node["value"]
+            node["sort"]!="Boolean" && relation_value(node["sort"],value) || error("Invalid scalar constant")
+            name = wire_text(node)
+            !haskey(registry[name],"descriptor") && !haskey(definitions,name) ||
+                error("Computed values require a scalar call")
+        elseif kind == "Call"
+            name = node["operator"]
+            if haskey(definitions,name)
+                if name ∉ dependencies
+                    push!(dependencies,name)
+                    validate(definitions[name]["body"])
+                end
+            else
+                op = registry[name]
+                descriptor = get(op,"descriptor",nothing)
+                !isnothing(descriptor) && descriptor["kind"]=="PureScalar" &&
+                    pure_scalar_ports(descriptor["operation"],op["inputs"])==op["output"] ||
+                    error("Non-scalar call in a predicted row")
+            end
+            foreach(validate,node["args"])
+        elseif kind != "Param"
+            error("Scalar relation expressions may only read row parameters")
+        end
+    end
+    for wire in wires
+        wire_sort(wire,registry;params)
+        validate(wire)
+    end
+    return sort!(collect(dependencies))
+end
+
+function validate_expected_rows_descriptor!(signature,op,registry,definitions)
+    layout = op["descriptor"]["layout"]
+    Set(keys(layout)) == Set(("version","result_role","parameter_sorts","head","constraint","scalar_dependencies")) &&
+        strict_integer(layout["version"]) && layout["version"]==1 && layout["result_role"]=="prediction" ||
+        error("Invalid ExpectedRows descriptor")
+    isempty(op["inputs"]) && error("ExpectedRows requires an input binding")
+    params = [c[1] for sort in op["inputs"] for c in query_columns(signature,sort)]
+    params == layout["parameter_sorts"] || error("ExpectedRows parameter sorts differ from its inputs")
+    output = first.(query_columns(signature,op["output"]))
+    sorts=Set(s["id"] for s in signature["sorts"])
+    all(in(sorts),params) && all(in(sorts),output) || error("Undeclared scalar sort in ExpectedRows")
+    heads, constraint = layout["head"], layout["constraint"]
+    [wire_sort(w,registry;params) for w in heads] == output &&
+        wire_sort(constraint,registry;params)=="Boolean" || error("ExpectedRows result sort differs")
+    expected_scalar_dependencies([heads;[constraint]],params,registry,definitions)==layout["scalar_dependencies"] ||
+        error("ExpectedRows scalar dependencies differ from the actual calls")
+    return nothing
+end
+
+function expected_rows_operator!(signature,operands,columns,head,constraint;library=[])
+    inputs = [operand.sort for operand in operands]
+    params = [c[1] for sort in inputs for c in query_columns(signature,sort)]
+    registry,definitions = registry_from(signature,library)
+    dependencies = expected_scalar_dependencies([head;[constraint]],params,registry,definitions)
+    layout = Dict("version"=>1,"result_role"=>"prediction","parameter_sorts"=>params,"head"=>head,
+        "constraint"=>constraint,"scalar_dependencies"=>dependencies)
+    output = query_sort!(signature,columns)
+    validate_expected_rows_descriptor!(signature,Dict("inputs"=>inputs,"output"=>output,
+        "descriptor"=>Dict("layout"=>layout)),registry,definitions)
+    name = relation_operator!(signature,"ExpectedRows",inputs,output;layout)
+    return (;term=Call(name,(op.term for op in operands)...),sort=output)
+end
+
+function evaluate_pure_scalar_wire(node,params,registry,definitions)
+    kind = node["kind"]
+    kind=="Param" && return params[node["index"]+1]
+    kind=="Const" && return node["value"]
+    kind=="Call" || error("Invalid scalar wire node")
+    name = node["operator"]
+    args = Tuple(evaluate_pure_scalar_wire(child,params,registry,definitions) for child in node["args"])
+    haskey(definitions,name) && return evaluate_pure_scalar_wire(definitions[name]["body"],args,registry,definitions)
+    operation = registry[name]["descriptor"]["operation"]
+    operation=="true" && return true
+    operation=="false" && return false
+    operation=="add" && return Base.Checked.checked_add(args...)
+    operation=="subtract" && return Base.Checked.checked_sub(args...)
+    operation=="multiply" && return Base.Checked.checked_mul(args...)
+    operation=="equal" && return args[1]==args[2]
+    operation=="less" && return args[1]<args[2]
+    operation=="less_equal" && return args[1]<=args[2]
+    operation=="not" && return !only(args)
+    operation=="and" && return args[1] && args[2]
+    operation=="or" && return args[1] || args[2]
+    operation=="choose" && return ifelse(args...)
+    error("Unsupported scalar relation operation")
+end
+
+function exact_expected_rows(evaluation,tables,op,header,registry,definitions)
+    layout = op["descriptor"]["layout"]
+    rows = Dict{Tuple,Vector{String}}()
+    for bindings in Iterators.product((t.rows for t in tables)...)
+        params = Tuple(Iterators.flatten(first.(bindings)))
+        evaluate_pure_scalar_wire(layout["constraint"],params,registry,definitions) || continue
+        output = Tuple(evaluate_pure_scalar_wire(w,params,registry,definitions) for w in layout["head"])
+        all(relation_value(column[1],v) for (column,v) in zip(header,output)) || error("Invalid predicted row")
+        ref = relation_witness!(evaluation,"predicted_row",last.(bindings);detail=[op["symbol"],params,output])
+        push!(get!(Vector{String},rows,output),ref)
+    end
+    return finite_relation_result(evaluation,"expected_rows",header,rows,tables;detail=op["symbol"],role=:prediction)
 end
 
 function apply_relation_operator(evaluation, operation, args, layout)
@@ -449,7 +594,7 @@ function apply_relation_operator(evaluation, operation, args, layout)
         domain = last(args)
         domain.columns == header || error("Negation domain columns differ")
         all(table->!isnothing(table.completion_ref),args) ||
-            return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing)
+            return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,relation_result_role((input,domain)))
         issubset(keys(input.rows),keys(domain.rows)) || error("Negation input escaped the declared domain")
         for (row,ref) in domain.rows
             haskey(input.rows,row) && continue
@@ -521,15 +666,17 @@ function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     return (;execution="completed",coverage,rows=rows[offset+1:stop],cursor=next)
 end
 
-function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing)
+function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation)
+    purpose in (:observation,:prediction) || error("Invalid relation evaluation purpose")
+    purpose == :prediction && evaluation.scope.phase != "before" && error("Prediction requires a before scene")
     registry, definitions = registry_from(signature,library)
     wire = decode_program(term isa AbstractString ? term : render_term(term),registry)
     wire_sort(wire,registry;slots)
     memo = isnothing(COMPRESSION_RUN[]) ? nothing : evaluation.expressions
     # Type checking verifies each operator and library ID against its meaning.
     # The term already supplies the identities of every definition it can call.
-    identity = isnothing(memo) ? "" : semantic_hash([evaluation.slot,slots])
-    same(a,b) = a.columns == b.columns && a.rows == b.rows &&
+    identity = isnothing(memo) ? "" : semantic_hash([evaluation.slot,slots,String(purpose)])
+    same(a,b) = a.role == b.role && a.columns == b.columns && a.rows == b.rows &&
         a.enumerated == b.enumerated && a.domain_complete == b.domain_complete &&
         a.witnesses_complete == b.witnesses_complete && a.completion_ref == b.completion_ref
     function record!(reads,parent)
@@ -593,12 +740,20 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
                 evaluation.reads[(name,pattern)] = RelationRead(name,evaluation.scope,pattern,nothing)
                 RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing)
             end
+            (table.role==:observation || purpose==:prediction && table.role==:input) ||
+                error("An observed atom requires public evidence")
             key = (name,pattern)
             isnothing(reads) || (reads[key] = evaluation.reads[key])
             table
         else
+            operation=="ExpectedRows" && purpose!=:prediction && error("ExpectedRows requires a prediction consumer")
             args = [evaluate(child,reads) for child in node["args"]]
-            live_relation_table(evaluation,apply_relation_operator(evaluation,operation,args,layout))
+            table = if operation == "ExpectedRows"
+                exact_expected_rows(evaluation,args,op,header,registry,definitions)
+            else
+                apply_relation_operator(evaluation,operation,args,layout)
+            end
+            live_relation_table(evaluation,table)
         end
         result.columns == header || error("Relation evaluator returned a different header")
         return result

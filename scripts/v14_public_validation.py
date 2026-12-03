@@ -204,11 +204,52 @@ def directly_read_recolor(operand,before,after):
 OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement"}
 
 
+def open_role_row_program(kind):
+    """Rebuild the frozen image from the public port and ordered before binding."""
+    from tests.bench.v14_numeric_process import digest
+
+    def header(columns):
+        return "rel_" + digest(dict(kind="relation", version="relation-columns-v1", columns=columns))
+
+    def operator(inputs, output, descriptor, version="relation-operators-v1"):
+        return "op_" + digest(["operator-v1", inputs, output, list(range(len(inputs))), version, descriptor])
+
+    def scalar(name, inputs, output):
+        return operator(inputs, output, dict(kind="PureScalar", operation=name), "relation-scalar-v1")
+
+    params = ["Integer"] * 4 + ["Color"]
+    binding = header([(sort, "before") for sort in params])
+    atom = operator(["SceneBefore"], binding, dict(kind="Atom", layout=dict(name="open-role-pair", phase="before")))
+    def param(i):
+        return dict(kind="Param", index=i)
+
+    if kind == "unique_before_role_color":
+        head = [param(4)]
+        columns = [("Color", "after")]
+    elif kind == "unique_before_role_displacement":
+        subtract = scalar("subtract", ["Integer", "Integer"], "Integer")
+        head = [dict(kind="Call", operator=subtract, args=[param(i+2), param(i)]) for i in (0, 1)]
+        columns = [("Integer", "after")] * 2
+    else:
+        raise ValueError("No before binding for declared open output")
+    constraint = dict(kind="Call", operator=scalar("true", [], "Boolean"), args=[])
+    layout = dict(version=1, result_role="prediction", parameter_sorts=params, scalar_dependencies=[],
+                  head=head, constraint=constraint)
+    image = operator([binding], header(columns), dict(kind="ExpectedRows", layout=layout))
+    return f"({image} ({atom} $0))"
+
+
 def read_open_effect_value(expression,operand,before,cache):
     from tests.bench.v14_numeric_process import components
 
     if expression.get("kind") not in OPEN_ROLE_OUTPUTS:
         raise ValueError("Unsupported declared open output expression")
+    if "row_program" in expression:
+        key=("row_program",expression["kind"])
+        if key not in cache:
+            cache[key]=open_role_row_program(expression["kind"])
+        if cache[key]!=expression["row_program"]:
+            raise ValueError("Open output differs from its typed before-row program")
     old={tuple(c) for c in operand}
     if not old or not has_public_component(before,old):
         raise ValueError("Open output did not bind its visible input role")

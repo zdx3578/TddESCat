@@ -83,7 +83,8 @@ function decode_node(node, registry, mode, arity=0)
     haskey(registry, name) || error("Unknown operator " * name)
     ports = registry[name]
     length(children) == length(ports["inputs"]) || error("Invalid arity")
-    if isempty(children) && !(startswith(name, "lib_") || startswith(name, "fn_"))
+    if isempty(children) && !(startswith(name, "lib_") || startswith(name, "fn_") ||
+            get(get(ports,"descriptor",Dict()),"kind",nothing)=="PureScalar")
         sort = ports["output"]
         prefix = get(Dict("Integer" => "i", "Color" => "color"), sort, nothing)
         value = isnothing(prefix) || !startswith(name, prefix) ? nothing :
@@ -136,17 +137,12 @@ function decode_definition(definition, registry)
     from_pattern == from_lambda == definition["body"] || error("Definition parameter order differs")
     wire_sort(from_pattern, registry; params) == definition["result_sort"] || error("Result sort mismatch")
     used = Set{Int}()
-    prerequisites = Set{String}()
     walk_wire(from_pattern) do term, _
         term["kind"] == "Param" && push!(used, term["index"])
-        if term["kind"] == "Call"
-            name = term["operator"]
-            (startswith(name, "fn_") || startswith(name, "lib_")) && push!(prerequisites, name)
-        end
     end
     sort!(collect(used)) == definition["parameter_reads"] == collect(0:arity-1) ||
         error("Definition reads differ")
-    sort!(collect(prerequisites)) == definition["dependencies"] || error("Definition dependencies differ")
+    definition_dependencies(from_pattern,registry) == definition["dependencies"] || error("Definition dependencies differ")
     wire_cost(from_pattern) == decimal_cost(definition["body_cost"]) || error("Definition cost differs")
     return from_pattern
 end

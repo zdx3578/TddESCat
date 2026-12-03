@@ -101,15 +101,45 @@ function semantic_operator!(signature, inputs, output, descriptor; version="rela
     return id
 end
 
+# Scalar expressions embedded in a relation operator have their own parameter
+# scope. They contribute meanings and dependencies, never outer parameter reads.
+function walk_operator_meanings(f,body,registry)
+    expanded = Set{String}()
+    function visit(node,embedded)
+        kind=node["kind"]
+        kind in ("Call","Const") || return
+        name = kind=="Call" ? node["operator"] : wire_text(node)
+        f(name)
+        port=registry[name]
+        desc=get(port,"descriptor",nothing)
+        if !isnothing(desc) && desc["kind"]=="ExpectedRows" && name ∉ expanded
+            push!(expanded,name)
+            layout=desc["layout"]
+            foreach(w->visit(w,true),layout["head"])
+            visit(layout["constraint"],true)
+        elseif embedded && haskey(port,"definition_body") && name ∉ expanded
+            push!(expanded,name)
+            visit(port["definition_body"],true)
+        end
+        kind=="Call" && foreach(child->visit(child,embedded),node["args"])
+        return nothing
+    end
+    visit(body,false)
+end
+
+function definition_dependencies(body,registry)
+    names=Set{String}()
+    walk_operator_meanings(body,registry) do name
+        (startswith(name,"lib_") || startswith(name,"fn_")) && push!(names,name)
+    end
+    return sort!(collect(names))
+end
+
 function definition_semantics(body, registry)
     used = Set{String}()
-    walk_wire(body) do term, _
-        kind = term["kind"]
-        if kind in ("Call","Const")
-            key = kind == "Call" ? term["operator"] : wire_text(term)
-            op = registry[key]
-            push!(used,haskey(op,"semantic_digest") ? op["semantic_digest"] : operator_digest(op))
-        end
+    walk_operator_meanings(body,registry) do name
+        op = registry[name]
+        push!(used,haskey(op,"semantic_digest") ? op["semantic_digest"] : operator_digest(op))
     end
     return semantic_hash(sort!(collect(used)))
 end

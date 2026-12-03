@@ -424,6 +424,7 @@ function prepare_program_learning!(knowledge,config,store,repo_root,corpus;retry
     base = isnothing(current) ? LibrarySnapshot() : current.snapshot
     isnothing(current) || merge_semantic_signature!(corpus.signature,published_signature(current))
     library = scoped_search_library(base,corpus.signature,corpus.programs,corpus.slots)
+    corpus = merge(corpus,(;signature=scoped_prediction_signature(corpus.signature,library.entries,corpus.programs)))
     refs = sort!(unique!([ref for scope in corpus.scopes for ref in scope["events"]]))
     key = program_corpus_key(corpus)
     snapshot = "sequence-" * key

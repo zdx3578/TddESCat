@@ -131,7 +131,7 @@ function evaluate_joint_trial(rule, trial)
         groups = public_components(row.before)
         meters = isnothing(trial.effects) ? MeterBinding[] : trial_meters(trial.effects)
         evaluation = evaluate_joint_rule(rule,row.before,groups,enclosure_pairs(groups),trial.action;
-            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions)
+            meters,relative_transfer=true,measurement_transfer=true,history=row.previous_actions,before_ref=row.before_id)
         assessable_binding(evaluation) || return nothing
         assessed = measure_joint((model=rule,fragments=evaluation.fragments),row.after;effects=trial.effects)
         verdict = joint_query_truth(assessed.assessments)
@@ -180,7 +180,7 @@ function role_contrasts(rule,trial)
             delta=if isnothing(model.output_relation)
                 Tuple(model.values)
             else
-                value=open_effect_value(model.output_relation,shape,groups)
+                value=open_effect_value(model.output_relation,shape,groups;before_ref=sample.before_id)
                 isnothing(value) && continue
                 value.value
             end
@@ -576,8 +576,12 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
         parts -> effect_condition_truth(active.condition.atoms,parts,before,history;transients,source,components,default=default_effect_port(rule.effects))
     role_condition = role_boundary_condition(active.condition)
+    if source isa GuardQueryFrame
+        source.frame === before || error("Open prediction belongs to another before frame")
+    end
+    before_ref=source isa GuardQueryFrame ? source.event : source
     result = evaluate_joint_rule(rule,before,groups,enclosure,action;
-        meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history)
+        meters,observed_click,trained_click,role_index,relative_transfer,binding_guard,role_condition,history,before_ref)
     assessable_binding(result) || return result
     scope = measured_scope(result.fragments)
     if !isnothing(scope) && scope ∉ active.meter_scopes

@@ -1,7 +1,5 @@
 use crate::{
-    codec::{
-        Definition, LibraryEntry, Registry, Term, definitions, dependencies, program, stable_id,
-    },
+    codec::{Definition, LibraryEntry, Registry, Term, definitions, program, stable_id},
     protocol::Config,
     resources::{self, Phase},
     search_checkpoint::SaveSchedule,
@@ -29,7 +27,7 @@ pub fn import(
     let mut library = Library::new();
     let mut order = Vec::new();
     let mut total = 0u64;
-    for item in entries {
+    for item in registry.order_entries(entries)? {
         let d = item.definition;
         ensure!(
             item.stable_id == stable_id(&d)?,
@@ -47,6 +45,7 @@ pub fn import(
         order.push(item.stable_id.clone());
         library.insert(item.stable_id, d);
     }
+    registry.validate_images()?;
     Ok((library, order, total))
 }
 
@@ -490,7 +489,7 @@ pub fn search(
             result_sort,
             body_cost: body.cost().to_string(),
             semantic_digest: registry.definition_semantics(&body)?,
-            dependencies: dependencies(&body),
+            dependencies: registry.dependencies(&body),
             body,
             pattern_text,
             closed_lambda_text,

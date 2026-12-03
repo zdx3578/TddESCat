@@ -41,6 +41,60 @@ function open_effect_rows(family,bound,groups)
     return values
 end
 
+# Compile a row over two geometrically bound before roles. The after receipt
+# remains outside the signature and supplies the independent public read.
+function compile_relation_effect(family)
+    sig = Dict{String,Any}("schema_version"=>3,"signature_id"=>"bound-role-image-v1",
+        "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],
+        "operators"=>Dict{String,Any}[])
+    input = [fill(("Integer","before"),4);[("Color","before")]]
+    binding = relation_atom!(sig,"open-role-pair",input)
+    yes = pure_scalar_operator!(sig,"true",String[])
+    if family == :translation
+        subtract = pure_scalar_operator!(sig,"subtract",["Integer","Integer"])
+        head = [wire_call(subtract,[wire_parameter(i+2),wire_parameter(i)]) for i in 0:1]
+        columns = fill(("Integer","after"),2)
+    elseif family == :pigment
+        head = [wire_parameter(4)]
+        columns = [("Color","after")]
+    else
+        error("No public verification query for this relation output")
+    end
+    query = expected_rows_operator!(sig,[binding],columns,head,wire_call(yes,[]))
+    return (;signature=sig,program=render_term(query.term))
+end
+
+function evaluate_relation_effect(image,bindings,before_ref)
+    name="open-role-pair"
+    # Planning may evaluate a projected state with no real event. Its input
+    # witness has no event support and cannot be used as an observation.
+    hypothetical=isnothing(before_ref)
+    scene=hypothetical ? semantic_hash(bindings) : before_ref
+    scope=RelationScope(hypothetical ? "hypothetical-frame" : "visible-frame",scene,
+        "components-exact",name,"before")
+    evaluation=RelationEvaluation(scope,hypothetical ? Dict{String,Int}() : Dict(scene=>0),1)
+    atom=only(op for op in image.signature["operators"] if get(op["descriptor"],"kind","")=="Atom")
+    header=query_columns(image.signature,atom["output"])
+    if hypothetical
+        rows=Dict(row=>relation_witness!(evaluation,"supplied_input",();detail=[name,row]) for row in bindings)
+        complete=relation_witness!(evaluation,"supplied_domain",values(rows);detail=[name,sort!(collect(keys(rows)))])
+        evaluation.atoms[name]=RelationTable(header,scope,rows,true,true,true,complete,:input)
+    else
+        observe_relation!(evaluation,name,header,bindings;event_reads=[scene],domain_complete=true)
+    end
+    return evaluate_relation(image.program,evaluation,image.signature;slots=["SceneBefore"],purpose=:prediction)
+end
+
+function measure_relation_effect(part,value)
+    isnothing(value) && return "unknown"
+    if hasproperty(part,:expected_rows)
+        part.output_complete || return "unknown"
+        row=value isa Tuple ? value : (value,)
+        return row in part.expected_rows ? "supported" : "refuted"
+    end
+    return isnothing(part.expected) ? "unknown" : value==part.expected ? "supported" : "refuted"
+end
+
 function compile_open_effect_relation(examples)
     length(examples)>=2 || return nothing
     family=first(examples).effect.family
@@ -67,11 +121,21 @@ function compile_open_effect_relation(examples)
         right=[string.(exact.factor.right[i,:]) for i in axes(exact.factor.right,1)])
     reads=sort!(unique!([sources;String[x.before_ref for x in examples]]))
     structure=(;kind=family==:pigment ? "unique_before_role_color" : "unique_before_role_displacement",selectors)
-    return (;family,structure,sources,reads,certificate)
+    image=compile_relation_effect(family)
+    structure=merge(structure,(;row_program=image.program))
+    relation=(;family,structure,sources,reads,certificate,image)
+    # Reconstruct each measured source with just its before roles and the
+    # compiled expression before making this model available for prediction.
+    for (example,answer) in zip(examples,actual)
+        result=open_effect_value(relation,example.effect.before,public_components(example.before);before_ref=example.before_ref)
+        (isnothing(result) || result.value!=answer) && return nothing
+    end
+    return relation
 end
 
-function open_effect_value(relation,bound,groups,index=nothing)
+function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing)
     value=nothing
+    bindings=NTuple{5,Int}[]
     basis=anchor(bound)
     for selector in relation.structure.selectors
         fields=split(selector,'/')
@@ -83,9 +147,22 @@ function open_effect_value(relation,bound,groups,index=nothing)
         other=length(fields)==1 ? (length(candidates)==1 ? only(candidates) : nothing) :
             nearest_open_role(basis,candidates)
         isnothing(other) && return nothing
+        if hasproperty(relation,:image)
+            push!(bindings,(basis...,anchor(other)...,Int(first(other)[3])))
+            continue
+        end
         read=open_effect_reader(relation.family,bound,other)
         (isnothing(value) || value==read) || return nothing
         value=read
+    end
+    if hasproperty(relation,:image)
+        relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
+        table=evaluate_relation_effect(relation.image,bindings,before_ref)
+        complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
+        complete && length(table.rows)==1 || return nothing
+        rows=collect(keys(table.rows))
+        value=relation.family==:pigment ? only(only(rows)) : only(rows)
+        return (;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
     end
     return isnothing(value) ? nothing : (;value,expression=relation.structure)
 end

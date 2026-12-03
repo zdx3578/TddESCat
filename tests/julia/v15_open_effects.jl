@@ -24,6 +24,12 @@ const OpenEffects = TddESCat
     @test fitted.expected==0x0b
     @test fitted.reads==["before-one","before-two","one","two"]
     @test fitted.expression.kind=="unique_before_role_color"
+    @test fitted.expression.row_program==relation.image.program
+    @test fitted.expected_rows==[(11,)] && fitted.output_complete
+    @test OpenEffects.measure_relation_effect(fitted,11)=="supported"
+    @test OpenEffects.measure_relation_effect(fitted,4)=="refuted"
+    @test OpenEffects.measure_relation_effect(fitted,nothing)=="unknown"
+    @test OpenEffects.measure_relation_effect(merge(fitted,(;output_complete=false)),11)=="unknown"
     ambiguous=copy(held.before)
     ambiguous[8:10,3].=0x06
     @test isnothing(OpenEffects.open_effect_value(relation,held.effect.before,OpenEffects.public_components(ambiguous)))

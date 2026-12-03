@@ -8,11 +8,34 @@ LibrarySnapshot() = LibrarySnapshot("library-empty", Dict{String,Any}[])
 library_version(entries) = isempty(entries) ? "library-empty" :
     "library-" * content_hash(JSON.json([entry["stable_id"] for entry in entries]))
 
+# A frozen worker receives only the image descriptors used by its input terms
+# or selected library. Unrelated publications must not introduce scalar reads.
+function scoped_prediction_signature(signature,entries,programs)
+    images=Set(op["symbol"] for op in signature["operators"]
+        if get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows")
+    isempty(images) && return signature
+    used=Set{String}()
+    for text in programs
+        union!(used,intersect(images,stitch_tokens(text)))
+    end
+    for entry in entries
+        walk_wire(entry["definition"]["body"]) do n,_
+            n["kind"]=="Call" && n["operator"] in images && push!(used,n["operator"])
+        end
+    end
+    used==images && return signature
+    return merge(signature,Dict("operators"=>[op for op in signature["operators"]
+        if op["symbol"] ∉ images || op["symbol"] in used]))
+end
+
 function scoped_search_library(base, signature, programs, slots)
     registry,_ = registry_from(signature,base.entries)
     sorts = Set{String}()
+    required = Set{String}()
     for program in programs
-        walk_wire(decode_program(program,registry)) do node,_
+        term=decode_program(program,registry)
+        union!(required,definition_dependencies(term,registry))
+        walk_wire(term) do node,_
             kind = node["kind"]
             sort = kind == "Call" ? registry[node["operator"]]["output"] :
                 kind == "Slot" ? slots[node["index"]+1]["sort"] : node["sort"]
@@ -21,19 +44,24 @@ function scoped_search_library(base, signature, programs, slots)
     end
     selected = Set(entry["stable_id"] for entry in base.entries
         if entry["definition"]["result_sort"] in sorts)
-    for entry in Iterators.reverse(base.entries)
-        entry["stable_id"] ∈ selected && union!(selected,entry["definition"]["dependencies"])
-    end
-    entries = filter(entry->entry["stable_id"] in selected,base.entries)
+    union!(selected,required)
+    entries=dependency_entries(base.entries,selected)
     return LibrarySnapshot(base.version,entries)
 end
 
 function definition_depths(entries)
-    depths = Dict{String,Int}()
-    for entry in entries
-        dependencies = entry["definition"]["dependencies"]
-        depths[entry["stable_id"]] = 1 + maximum((depths[id] for id in dependencies); init=0)
+    depths=Dict{String,Int}()
+    by_id=Dict(entry["stable_id"]=>entry["definition"]["dependencies"] for entry in entries)
+    visiting=Set{String}()
+    function depth(id)
+        haskey(depths,id) && return depths[id]
+        id in visiting && error("Cyclic library definitions")
+        push!(visiting,id)
+        value=1+maximum(depth,by_id[id];init=0)
+        delete!(visiting,id)
+        return depths[id]=value
     end
+    foreach(depth,keys(by_id))
     return depths
 end
 
@@ -69,15 +97,50 @@ function registry_from(signature, entries)
             all(in(sorts),op["inputs"]) && op["output"] in sorts || error("Invalid semantic operator")
         if haskey(op,"descriptor")
             name == "op_" * operator_digest(op) || error("Operator descriptor digest differs")
+            desc=op["descriptor"]
+            if desc["kind"]=="PureScalar"
+                op["semantic_version"]=="relation-scalar-v1" &&
+                    pure_scalar_ports(desc["operation"],op["inputs"])==op["output"] || error("Invalid scalar signature")
+            end
         elseif startswith(name,"op_")
             error("Missing descriptor on a semantic operator")
         end
         registry[name] = op
     end
-    for entry in entries
+    images = [op for op in values(registry) if get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows"]
+    ordered = entries
+    if !isempty(images)
+        # The pending view exposes bodies for dependency discovery only.
+        pending = copy(registry)
+        for entry in entries
+            name=entry["stable_id"]
+            haskey(pending,name) && error("Duplicate pending definition")
+            pending[name]=Dict("definition_body"=>entry["definition"]["body"])
+        end
+        ordered = eltype(entries)[]
+        done,visiting = Set{String}(),Set{String}()
+        by_id = Dict(e["stable_id"]=>e for e in entries)
+        function order!(entry)
+            id=entry["stable_id"]
+            id in done && return
+            id in visiting && error("Cyclic relation definition dependency")
+            push!(visiting,id)
+            for dependency in definition_dependencies(entry["definition"]["body"],pending)
+                order!(by_id[dependency])
+            end
+            delete!(visiting,id)
+            push!(done,id)
+            push!(ordered,entry)
+        end
+        foreach(order!,entries)
+    end
+    for entry in ordered
         id, definition = entry["stable_id"], entry["definition"]
         id == definition_id(definition) || error("Library definition ID differs")
         check_register!(registry, definitions, id, definition)
+    end
+    for op in images
+        validate_expected_rows_descriptor!(signature,op,registry,definitions)
     end
     return registry, definitions
 end
@@ -89,7 +152,7 @@ function check_register!(registry, definitions, id, definition)
     digest = definition_semantics(definition["body"],registry)
     definition["semantic_digest"] == digest || error("Definition semantic digest differs")
     registry[id] = Dict("inputs" => definition["parameter_sorts"], "output" => definition["result_sort"],
-        "semantic_digest"=>digest)
+        "semantic_digest"=>digest,"definition_body"=>definition["body"])
     definitions[id] = definition
 end
 
@@ -204,13 +267,10 @@ end
 function constructed_definition(pattern,sorts,result_sort,registry)
     body=decode_node(encoded_syntax(render_term(pattern)),registry,:pattern)
     arity=length(sorts)
-    deps=String[]
-    walk_wire(body) do term,_
-        term["kind"]=="Call" && startswith(term["operator"],"lib_") && push!(deps,term["operator"])
-    end
+    deps=definition_dependencies(body,registry)
     def=Dict("temporary_name"=>"fn_0","arity"=>arity,"parameter_sorts"=>sorts,
         "result_sort"=>result_sort,"parameter_reads"=>collect(0:arity-1),"body"=>body,
-        "dependencies"=>sort!(unique!(deps)),"pattern_text"=>wire_text(body),
+        "dependencies"=>deps,"pattern_text"=>wire_text(body),
         "closed_lambda_text"=>lambda_text(body,arity),"body_cost"=>string(wire_cost(body)),
         "semantic_digest"=>definition_semantics(body,registry))
     return Dict("stable_id"=>definition_id(def),"definition"=>def)

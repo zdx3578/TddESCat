@@ -1,7 +1,15 @@
 function dependency_entries(entries,used)
     required=Set{String}(used)
-    for entry in Iterators.reverse(entries)
-        entry["stable_id"] in required && union!(required,entry["definition"]["dependencies"])
+    pending=collect(required)
+    by_id=Dict(e["stable_id"]=>e["definition"]["dependencies"] for e in entries)
+    while !isempty(pending)
+        id=pop!(pending)
+        haskey(by_id,id) || error("Relation input lost a published definition")
+        for parent in by_id[id]
+            parent in required && continue
+            push!(required,parent)
+            push!(pending,parent)
+        end
     end
     result=filter(entry->entry["stable_id"] in required,entries)
     length(result)==length(required) || error("Relation input lost a published definition")
@@ -20,9 +28,14 @@ end
 function selected_relation_corpus(predicate)
     comparisons=predicate.certificate["comparison"]
     (isempty(comparisons) || isempty(predicate.programs)) && return nothing
-    signature=deepcopy(predicate.signature)
-    used=Set(name for text in predicate.programs for name in stitch_tokens(text) if startswith(name,"lib_"))
+    signature=scoped_prediction_signature(deepcopy(predicate.signature),predicate.library,predicate.programs)
+    full_registry,_=registry_from(signature,predicate.library)
+    used=Set{String}()
+    for text in predicate.programs
+        union!(used,definition_dependencies(decode_program(text,full_registry),full_registry))
+    end
     entries=dependency_entries(predicate.library,used)
+    signature=scoped_prediction_signature(signature,entries,predicate.programs)
     registry,_=registry_from(signature,entries)
     slots=[Dict("index"=>i-1,"sort"=>"SceneBefore","time_role"=>"before","role_constraints"=>[]) for i in eachindex(comparisons)]
     programs,origins,roots=String[],Dict{String,Any}[],Int[]
@@ -66,9 +79,7 @@ function relation_work_library(predicate,signature,base)
     for program in predicate.programs
         term=decode_program(program,registry)
         push!(source_programs,wire_text(term))
-        walk_wire(term) do node,_
-            node["kind"]=="Call" && haskey(definitions,node["operator"]) && push!(required,node["operator"])
-        end
+        union!(required,definition_dependencies(term,registry))
         # Match across existing inlining, while the frozen worker still receives
         # the original calls and verifies fold/unfold steps on their source sites.
         walk_wire(expand_library_term(term,definitions)) do node,_
@@ -130,6 +141,7 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
         isnothing(current) && (current=current_learning_library(directory;head=pointer))
         isnothing(current.signature) || merge_semantic_signature!(corpus.signature,current.signature)
         search=relation_work_library(predicate,corpus.signature,current.snapshot)
+        corpus=merge(corpus,(;signature=scoped_prediction_signature(corpus.signature,search.library.entries,corpus.programs)))
         checked=(;head,programs=copy(predicate.programs),work=search.work)
         knowledge.relation_publications[key]=merge(state,(;checked))
         haskey(state.attempts,search.work) && continue

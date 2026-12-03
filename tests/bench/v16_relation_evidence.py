@@ -8,37 +8,72 @@ from tests.bench.v14_numeric_process import digest, load, term_text, unpack_term
 
 def guard_registry(packet, entry):
     ops = {op["symbol"]: op for op in packet["signature"]["operators"]}
+    entries = [*packet["definition_library"], entry]
+    pending = {item["stable_id"]: item["definition"] for item in entries}
     definitions = {}
-    for item in [*packet["definition_library"], entry]:
-        ref, definition = item["stable_id"], item["definition"]
-        names, meanings = set(), set()
+    visiting = set()
 
-        def visit(node):
-            if node["kind"] == "Param":
+    def register(ref):
+        if ref in definitions:
+            return definitions[ref]
+        if ref in visiting:
+            raise ValueError("Cyclic relation definition")
+        visiting.add(ref)
+        definition = pending[ref]
+        names, meanings, expanded = set(), set(), set()
+
+        def visit(node, scalar=False, expand=False):
+            kind = node["kind"]
+            if kind == "Param":
                 return
-            if node["kind"] != "Call":
+            if kind == "Const" and scalar:
+                name = term_text(node)
+            elif kind == "Call":
+                name = node["operator"]
+            else:
                 raise ValueError("Relation guard uses a nonrelational operand")
-            name = node["operator"]
-            if name in definitions:
+            if name in pending:
+                prerequisite = register(name)
                 names.add(name)
-                meanings.add(definitions[name]["semantic_digest"])
+                meanings.add(prerequisite["semantic_digest"])
+                if expand and name not in expanded:
+                    expanded.add(name)
+                    visit(prerequisite["body"], True, True)
             else:
                 op = ops[name]
+                desc = op.get("descriptor")
                 material = ["operator-v1", op["inputs"], op["output"], op["read_rule"],
-                            op["semantic_version"], op["descriptor"]]
-                if name != "op_" + digest(material):
-                    raise ValueError("Relation operator meaning changed")
-                meanings.add(digest(material))
-            for arg in node["args"]:
-                visit(arg)
+                            op["semantic_version"], desc]
+                if desc is None:
+                    if kind != "Const" or not scalar or op["inputs"] or node["sort"] != op["output"]:
+                        raise ValueError("Expected a registered scalar constant")
+                    meanings.add(digest([name, material]))
+                else:
+                    if name != "op_" + digest(material):
+                        raise ValueError("Relation operator meaning changed")
+                    meanings.add(digest(material))
+                    if scalar and desc["kind"] != "PureScalar":
+                        raise ValueError("Non-scalar operation in a predicted row")
+                    if desc["kind"] == "ExpectedRows":
+                        layout = desc["layout"]
+                        for wire in [*layout["head"], layout["constraint"]]:
+                            visit(wire, True, True)
+            for arg in node.get("args", []):
+                visit(arg, scalar, expand)
 
-        visit(definition["body"])
+        # A scalar helper can itself refer to a registered typed constant.
+        visit(definition["body"], definition["result_sort"] in ("Integer", "Color", "Boolean"))
         material = [definition["parameter_sorts"], definition["result_sort"],
                     term_text(definition["body"]), digest(sorted(meanings))]
         if (definition["semantic_digest"] != material[-1] or ref != "lib_" + digest(material)
                 or definition["dependencies"] != sorted(names)):
             raise ValueError("Guard body differs from its published dependencies")
+        visiting.remove(ref)
         definitions[ref] = definition
+        return definition
+
+    for item in entries:
+        register(item["stable_id"])
     return ops, definitions
 
 

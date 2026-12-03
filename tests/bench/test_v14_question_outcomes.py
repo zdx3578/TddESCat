@@ -1367,6 +1367,17 @@ class QuestionEvidenceTest(unittest.TestCase):
         after["frame"][0][0][1] = 4
         self.assertIsNone(transition_condition_effect(domain,self.event,prior,after,scene))
 
+    def test_joint_row_program_is_bound_to_its_public_output(self):
+        from scripts.v14_public_validation import open_role_row_program, read_open_effect_value
+        frame=[[0,1,0,4,4]]
+        role=[[1,0,1]]
+        expression=dict(kind="unique_before_role_displacement",selectors=[semantic_digest([[0,0],[1,0]])])
+        expression["row_program"]=open_role_row_program(expression["kind"])
+        self.assertEqual(read_open_effect_value(expression,role,frame,{}),[2,0])
+        expression["row_program"]=open_role_row_program("unique_before_role_color")
+        with self.assertRaisesRegex(ValueError,"typed before-row"):
+            read_open_effect_value(expression,role,frame,{})
+
     def test_open_output_counterexample_requires_a_complete_guard_certificate(self):
         event=dict(self.event,command_ref="c000000003",sequence=3)
         prior=dict(self.prior,frame=[[[0,1,0,4,4]]])

@@ -135,6 +135,7 @@ function prepare_policy_learning!(knowledge,config,store,root,control;
     base = isnothing(current) ? LibrarySnapshot() : current.snapshot
     isnothing(current) || merge_semantic_signature!(corpus.signature,published_signature(current))
     library = scoped_search_library(base,corpus.signature,corpus.programs,corpus.slots)
+    corpus = merge(corpus,(;signature=scoped_prediction_signature(corpus.signature,library.entries,corpus.programs)))
     knowledge.learning_jobs += 1
     job = store_path(store,"learning","job-" * lpad(knowledge.learning_jobs,6,'0'))
     cutoff = isnothing(entries) ? 0 : length(control.samples)

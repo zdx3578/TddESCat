@@ -305,6 +305,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             fields=entry[3]
             if T===TransitionMemory && length(fields)==fieldcount(T)-1
                 TransitionMemory((unpack(v) for v in fields)...,SupportRelationSearch())
+            elseif T===RelationTable && length(fields)==7
+                RelationTable((unpack(v) for v in fields)...,:observation)
             else
                 length(fields)==fieldcount(T) || error("Cognitive field schema changed for $T")
                 T((unpack(v) for v in fields)...)

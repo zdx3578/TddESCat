@@ -585,12 +585,12 @@ function motion_role_bindings(rule,movers,groups,enclosure,index;join_pairs=exac
     return rows
 end
 
-function motion_fragment(model,bound,index,relative;groups=nothing)
+function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing)
     if !isnothing(model.output_relation)
-        solved = open_effect_value(model.output_relation,bound,groups,index)
+        solved = open_effect_value(model.output_relation,bound,groups,index;before_ref)
         isnothing(solved) && return nothing
-        return (;family=:translation,basis=bound,expected=solved.value,value=anchor(bound),relative,
-            expression=solved.expression,reads=model.output_relation.reads)
+        return merge(solved,(;family=:translation,basis=bound,expected=solved.value,value=anchor(bound),relative,
+            reads=model.output_relation.reads))
     end
     unit = indexed_grid(model.template,index).unit
     scaled = model.values .* indexed_grid(bound,index).unit
@@ -606,9 +606,9 @@ function destination_colors(frame,movers)
 end
 
 function joint_motion_fragments(rule,movers,frame,groups,enclosure,index,guard;
-                                base,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
+                                base,before_ref=nothing,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
     isempty(rows) && return nothing
-    fragments = [[motion_fragment(rule.effects[id],shape,index,true;groups) for (id,shape) in zip(movers,row)] for row in rows]
+    fragments = [[motion_fragment(rule.effects[id],shape,index,true;groups,before_ref) for (id,shape) in zip(movers,row)] for row in rows]
     length(rows) == 1 && return any(isnothing,only(fragments)) ? nothing : only(fragments)
     colors = [any(isnothing,parts) ? nothing : destination_colors(frame,parts) for parts in fragments]
     observed = findall(!isnothing,colors)
@@ -658,11 +658,11 @@ function model_count(model, frame, groups; visibility=model.visibility,meters=()
 end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
-                      position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing)
+                      position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing)
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
-        return motion_fragment(model,bound,role_index,!isnothing(position);groups)
+        return motion_fragment(model,bound,role_index,!isnothing(position);groups,before_ref)
     elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
@@ -697,10 +697,10 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         length(seen) == 1 || return nothing
         bound = only(seen)
         if !isnothing(model.output_relation)
-            solved = open_effect_value(model.output_relation,bound,groups,role_index)
+            solved = open_effect_value(model.output_relation,bound,groups,role_index;before_ref)
             isnothing(solved) && return nothing
-            return (;family=:pigment,basis=bound,expected=solved.value,value=Int(before[y+1,x+1]),
-                expression=solved.expression,reads=model.output_relation.reads)
+            return merge(solved,(;family=:pigment,basis=bound,expected=solved.value,value=Int(before[y+1,x+1]),
+                reads=model.output_relation.reads))
         end
         return (family=:pigment, basis=bound, expected=last(model.values), value=Int(before[y+1,x+1]))
     elseif model.family != :selection
@@ -747,7 +747,7 @@ end
 
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
                              measurement_transfer=false,observed_click=nothing, trained_click=nothing,
-                             role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing)
+                             role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing)
     clicked = nothing
     support = nothing
     relative = false
@@ -780,7 +780,7 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     end
     positions = relative ? [isnothing(offset) ? nothing : anchor(support) .+ offset for offset in rule.click.offsets] :
         fill(nothing,length(rule.effects))
-    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history)
+    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history,before_ref)
         for (effect,position) in zip(rule.effects,positions)]
     if !isnothing(role_condition)
         model = only(rule.effects)
@@ -789,12 +789,12 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
         shapes = [s for s in domain if length(s) == length(model.template) &&
             position_offsets(s) == position_offsets(model.template)]
         rows = [[s] for s in shapes]
-        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;base=fragments,rows)
+        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;base=fragments,rows,before_ref)
         fragments[1] = isnothing(bound) ? nothing : merge(only(bound),(;contrast_binding=true))
     elseif !relative && any(isnothing,fragments)
         movers = findall(effect->effect.family == :translation,rule.effects)
         if any(i->isnothing(fragments[i]),movers)
-            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard;base=fragments)
+            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard;base=fragments,before_ref)
             if !isnothing(bound)
                 for (i,part) in zip(movers,bound)
                     fragments[i] = part
@@ -966,8 +966,7 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
         end
         actual[name] = value
         reasons[name] = isnothing(value) ? :unobserved_role : :observed
-        assessments[name] = isnothing(value) || isnothing(part.expected) ? "unknown" :
-            value == part.expected ? "supported" : "refuted"
+        assessments[name] = measure_relation_effect(part,value)
     end
     if !isnothing(effects)
         for (slot,part) in enumerate(choice.fragments)
@@ -978,7 +977,7 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
             displacement = Tuple(only(changes).values)
             actual[name] = displacement
             reasons[name] = :observed
-            assessments[name] = displacement == part.expected ? "supported" : "refuted"
+            assessments[name] = measure_relation_effect(part,displacement)
         end
     end
     return (;actual,assessments,reasons,unresolved_ports=unresolved)

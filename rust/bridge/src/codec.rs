@@ -123,6 +123,17 @@ impl Operator {
     }
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectedLayout {
+    version: u32,
+    parameter_sorts: Vec<String>,
+    head: Vec<Term>,
+    constraint: Term,
+    scalar_dependencies: Vec<String>,
+    result_role: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Registry {
     pub sorts: Vec<String>,
@@ -130,6 +141,10 @@ pub struct Registry {
     pub slots: Vec<u32>,
     semantics: BTreeMap<String, String>,
     constructed: BTreeSet<String>,
+    scalar_ops: BTreeMap<String, String>,
+    images: BTreeMap<String, ExpectedLayout>,
+    relation_headers: BTreeMap<String, Value>,
+    bodies: BTreeMap<String, Term>,
 }
 
 impl Registry {
@@ -153,6 +168,15 @@ impl Registry {
                 _ => bail!("missing or unexpected sort descriptor"),
             }
         }
+        let relation_headers = signature
+            .sorts
+            .iter()
+            .filter_map(|sort| {
+                let descriptor = sort.descriptor.as_ref()?;
+                (descriptor["kind"] == "relation")
+                    .then(|| (sort.id.clone(), descriptor["columns"].clone()))
+            })
+            .collect();
         let sorts = signature
             .sorts
             .into_iter()
@@ -170,6 +194,10 @@ impl Registry {
             slots: Vec::new(),
             semantics: BTreeMap::new(),
             constructed: BTreeSet::new(),
+            scalar_ops: BTreeMap::new(),
+            images: BTreeMap::new(),
+            bodies: BTreeMap::new(),
+            relation_headers,
         };
         for o in signature.operators {
             ensure!(
@@ -193,6 +221,34 @@ impl Registry {
             r.register(&o.symbol, &o.inputs, &o.output)?;
             if o.descriptor.as_ref().is_some_and(|d| d["kind"] != "Atom") {
                 r.constructed.insert(o.symbol.clone());
+            }
+            if let Some(d) = &o.descriptor {
+                if d["kind"] == "ExpectedRows" {
+                    r.images.insert(
+                        o.symbol.clone(),
+                        serde_json::from_value(d["layout"].clone())?,
+                    );
+                } else if d["kind"] == "PureScalar" {
+                    let name = d["operation"]
+                        .as_str()
+                        .context("missing scalar operation")?;
+                    let args: Vec<&str> = o.inputs.iter().map(String::as_str).collect();
+                    let result = match (name, args.as_slice()) {
+                        ("true" | "false", [])
+                        | ("and" | "or", ["Boolean", "Boolean"])
+                        | ("not", ["Boolean"]) => "Boolean",
+                        ("equal", [a, b]) if a == b => "Boolean",
+                        ("add" | "subtract" | "multiply", ["Integer", "Integer"]) => "Integer",
+                        ("less" | "less_equal", ["Integer", "Integer"]) => "Boolean",
+                        ("choose", ["Boolean", a, b]) if a == b => *a,
+                        _ => bail!("invalid pure scalar operation"),
+                    };
+                    ensure!(
+                        result == o.output && o.semantic_version == "relation-scalar-v1",
+                        "invalid scalar signature"
+                    );
+                    r.scalar_ops.insert(o.symbol.clone(), name.to_owned());
+                }
             }
             r.semantics.insert(o.symbol, semantic_digest);
         }
@@ -226,26 +282,197 @@ impl Registry {
             .and_then(|i| Ok(u32::try_from(i)?))
     }
 
-    pub fn definition_semantics(&self, body: &Term) -> Result<String> {
-        let mut used = BTreeSet::new();
-        let mut missing = false;
-        body.walk(&mut Vec::new(), &mut |_, term| {
-            let op = match term {
-                Term::Call { operator, .. } => std::borrow::Cow::Borrowed(operator.as_str()),
-                Term::Const { .. } => std::borrow::Cow::Owned(term.show("?#")),
-                _ => return,
-            };
-            if let Some(signature) = self.semantics.get(op.as_ref()) {
-                used.insert(signature);
-            } else {
-                missing = true;
+    fn operator_names(&self, body: &Term, embedded: bool) -> BTreeSet<String> {
+        let mut expanded = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        let mut pending = vec![(body, embedded)];
+        while let Some((node, scalar)) = pending.pop() {
+            match node {
+                Term::Call { operator, args } => {
+                    names.insert(operator.clone());
+                    pending.extend(args.iter().map(|a| (a, scalar)));
+                    if let Some(image) = self.images.get(operator) {
+                        if expanded.insert(operator) {
+                            pending.extend(
+                                image
+                                    .head
+                                    .iter()
+                                    .chain([&image.constraint])
+                                    .map(|w| (w, true)),
+                            );
+                        }
+                    } else if scalar
+                        && let Some(def) = self.bodies.get(operator)
+                        && expanded.insert(operator)
+                    {
+                        pending.push((def, true));
+                    }
+                }
+                Term::Const { .. } => {
+                    names.insert(node.show("?#"));
+                }
+                _ => {}
             }
-        });
-        ensure!(
-            !missing,
-            "definition uses an operation without semantic identity"
-        );
+        }
+        names
+    }
+
+    pub fn dependencies(&self, body: &Term) -> Vec<String> {
+        self.operator_names(body, false)
+            .into_iter()
+            .filter(|n| n.starts_with("fn_") || n.starts_with("lib_"))
+            .collect()
+    }
+
+    pub fn definition_semantics(&self, body: &Term) -> Result<String> {
+        let used = self
+            .operator_names(body, false)
+            .into_iter()
+            .map(|name| {
+                self.semantics
+                    .get(&name)
+                    .context("definition uses an operation without semantic identity")
+            })
+            .collect::<Result<BTreeSet<_>>>()?;
         Ok(digest(&serde_json::to_vec(&used)?))
+    }
+
+    pub fn order_entries(&self, entries: Vec<LibraryEntry>) -> Result<Vec<LibraryEntry>> {
+        if self.images.is_empty() {
+            return Ok(entries);
+        }
+        let mut pending = self.clone();
+        for e in &entries {
+            ensure!(
+                pending
+                    .bodies
+                    .insert(e.stable_id.clone(), e.definition.body.clone())
+                    .is_none(),
+                "duplicate pending definition"
+            );
+        }
+        let mut outstanding = entries
+            .into_iter()
+            .map(|e| (pending.dependencies(&e.definition.body), e))
+            .collect::<Vec<_>>();
+        let mut order = Vec::new();
+        let mut ready = BTreeSet::new();
+        while !outstanding.is_empty() {
+            let previous = outstanding.len();
+            let mut rest = Vec::new();
+            for (deps, e) in outstanding {
+                if deps.iter().all(|id| ready.contains(id)) {
+                    ready.insert(e.stable_id.clone());
+                    order.push(e);
+                } else {
+                    rest.push((deps, e));
+                }
+            }
+            outstanding = rest;
+            ensure!(
+                previous != outstanding.len(),
+                "missing or cyclic relation dependency"
+            );
+        }
+        Ok(order)
+    }
+
+    pub fn validate_images(&self) -> Result<()> {
+        let columns = |sort: u32| -> Result<Vec<u32>> {
+            self.relation_headers
+                .get(&self.sorts[sort as usize])
+                .and_then(Value::as_array)
+                .context("missing relation header")?
+                .iter()
+                .map(|c| {
+                    let c = c.as_array().context("invalid relation column")?;
+                    ensure!(
+                        c.len() == 2
+                            && matches!(c[1].as_str(), Some("before" | "after" | "timeless")),
+                        "invalid column phase"
+                    );
+                    self.sort_id(c[0].as_str().context("invalid column sort")?)
+                })
+                .collect()
+        };
+        for (name, image) in &self.images {
+            let ports = &self.ports[name];
+            ensure!(
+                !ports.inputs.is_empty() && image.version == 1 && image.result_role == "prediction",
+                "invalid predicted relation"
+            );
+            let params = ports
+                .inputs
+                .iter()
+                .map(|s| columns(*s))
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            ensure!(
+                image
+                    .parameter_sorts
+                    .iter()
+                    .map(|s| self.sort_id(s))
+                    .collect::<Result<Vec<_>>>()?
+                    == params,
+                "scalar parameters differ from relation inputs"
+            );
+            let outputs = image
+                .head
+                .iter()
+                .map(|wire| self.infer(wire, Some(&params)))
+                .collect::<Result<Vec<_>>>()?;
+            ensure!(
+                outputs == columns(ports.output)?
+                    && self.infer(&image.constraint, Some(&params))? == self.sort_id("Boolean")?,
+                "wrong predicted row sort"
+            );
+            let mut deps = BTreeSet::new();
+            let mut pending = image
+                .head
+                .iter()
+                .chain([&image.constraint])
+                .collect::<Vec<_>>();
+            while let Some(node) = pending.pop() {
+                match node {
+                    Term::Call { operator, args } => {
+                        if let Some(body) = self.bodies.get(operator) {
+                            if deps.insert(operator.clone()) {
+                                pending.push(body);
+                            }
+                        } else {
+                            ensure!(
+                                self.scalar_ops.contains_key(operator),
+                                "non-scalar call in predicted row"
+                            );
+                        }
+                        pending.extend(args);
+                    }
+                    Term::Param { .. } => {}
+                    Term::Const { sort, value } => {
+                        let valid = match sort.as_str() {
+                            "Integer" => value.as_i64().is_some(),
+                            "Color" => value.as_i64().is_some_and(|n| (0..=15).contains(&n)),
+                            "Boolean" => false,
+                            _ => value.as_str().is_some_and(identifier),
+                        };
+                        let symbol = node.show("?#");
+                        ensure!(
+                            valid && !self.constructed.contains(&symbol),
+                            "invalid scalar constant"
+                        );
+                    }
+                    Term::Slot { .. } => bail!("predicted row reads an undeclared scene slot"),
+                }
+            }
+            ensure!(
+                deps.into_iter()
+                    .eq(image.scalar_dependencies.iter().cloned()),
+                "incorrect scalar dependencies"
+            );
+        }
+        Ok(())
     }
 
     pub fn register_definition(&mut self, name: &str, definition: &Definition) -> Result<()> {
@@ -253,6 +480,7 @@ impl Registry {
         self.semantics
             .insert(name.to_owned(), definition.semantic_digest.clone());
         self.constructed.insert(name.to_owned());
+        self.bodies.insert(name.to_owned(), definition.body.clone());
         Ok(())
     }
 
@@ -430,7 +658,7 @@ fn decode(node: Syntax<'_>, r: &Registry, mode: Mode) -> Result<Term> {
         "arity mismatch at {}",
         node.head
     );
-    if node.children.is_empty() && operator(node.head) {
+    if node.children.is_empty() && operator(node.head) && !r.scalar_ops.contains_key(node.head) {
         let sort = r.sorts[ports.output as usize].clone();
         let prefix = match sort.as_str() {
             "Integer" => "i",
@@ -523,18 +751,6 @@ pub fn stable_id(def: &Definition) -> Result<String> {
     ))
 }
 
-pub fn dependencies(body: &Term) -> Vec<String> {
-    let mut names = BTreeSet::new();
-    body.walk(&mut Vec::new(), &mut |_, term| {
-        if let Term::Call { operator, .. } = term
-            && (operator.starts_with("fn_") || operator.starts_with("lib_"))
-        {
-            names.insert(operator.clone());
-        }
-    });
-    names.into_iter().collect()
-}
-
 impl Definition {
     pub fn check(&self, r: &Registry) -> Result<()> {
         let name = self
@@ -568,7 +784,7 @@ impl Definition {
             "definition does not preserve parameter reads"
         );
         ensure!(
-            self.dependencies == dependencies(&body) && self.body_cost == body.cost().to_string(),
+            self.dependencies == r.dependencies(&body) && self.body_cost == body.cost().to_string(),
             "definition dependencies or cost mismatch"
         );
         ensure!(
