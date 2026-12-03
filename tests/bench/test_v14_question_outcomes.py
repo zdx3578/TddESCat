@@ -24,6 +24,23 @@ from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_advertised_closure_version_cannot_skip_the_receipt_audit(self):
+        from scripts.v14_public_prefix import tracks_cognitive_closure
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            session = public / "learning/session.json"
+            self.assertFalse(tracks_cognitive_closure(public))
+            session.parent.mkdir()
+            session.write_text(json.dumps({"source_semantics_version": 1}))
+            self.assertFalse(tracks_cognitive_closure(public))
+            for version in (1, 21, 22):
+                session.write_text(json.dumps({"cognitive_closure_version": version}))
+                self.assertTrue(tracks_cognitive_closure(public))
+            for version in (0, 23, None, True, 22.0, "22"):
+                session.write_text(json.dumps({"cognitive_closure_version": version}))
+                with self.assertRaisesRegex(ValueError, "Unsupported cognitive closure version"):
+                    tracks_cognitive_closure(public)
+
     def test_endpoint_support_experiment_checks_origin_selection_and_control(self):
         from scripts.v14_public_validation import checked_endpoint_support_experiments
         request=dict(kind="supporting_endpoint_response",scope="owner",event="negative",before_ref="previous",

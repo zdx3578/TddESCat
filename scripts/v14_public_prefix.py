@@ -60,8 +60,16 @@ def tracks_source_semantics(public):
 
 
 def tracks_cognitive_closure(public):
-    path=Path("learning/session.json")
-    return (public/path).is_file() and json.loads(read_public_file(public,path)[0]).get("cognitive_closure_version") in range(1,22)
+    path = Path("learning/session.json")
+    if not (public / path).is_file():
+        return False
+    session = json.loads(read_public_file(public, path)[0])
+    if "cognitive_closure_version" not in session:
+        return False
+    version = session["cognitive_closure_version"]
+    if type(version) is not int or not 1 <= version <= 22:
+        raise ValueError(f"Unsupported cognitive closure version: {version!r}")
+    return True
 
 
 def live_cognitive_progress(public):
