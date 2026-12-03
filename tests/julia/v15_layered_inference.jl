@@ -245,6 +245,26 @@ end
     @test impossible.status=="both_structural_zero"
     @test isnothing(last(impossible.layers).log_bayes_factor)
     @test Layered.circuit_change_hypothesis(job,members,[],[]).status=="no_prospective_weight_evidence"
+    partitions=Layered.declared_output_partitions(targets,nothing,nothing)
+    observed=Layered.nested_circuit_mass(members,targets,[0,0];partitions)
+    crossing=only(e for e in observed.mapped.links if (e.left,e.right)==(1,3))
+    @test crossing.relation=="crossing" && crossing.cardinality==2
+    @test crossing.joint_given_left.conditional_surprise≈log(0.56/0.36)
+    @test crossing.joint_given_right.conditional_surprise≈log(0.70/0.36)
+    @test observed.mapped.views[1].event.conditional_surprise+crossing.joint_given_left.conditional_surprise+
+        crossing.observed_given_joint.conditional_surprise≈-log(0.26)
+    @test observed.mapped.views[3].event.conditional_surprise+crossing.joint_given_right.conditional_surprise+
+        crossing.observed_given_joint.conditional_surprise≈-log(0.26)
+    partial=Layered.nested_circuit_mass(members,targets,[0,nothing];partitions)
+    @test partial.mapped.views[3].status=="unread" && isnothing(partial.mapped.views[3].value)
+    prediction=Dict("members"=>members,"targets"=>targets,"output_partitions"=>partitions,"projection_mass_contract"=>1,
+        "change_hypothesis"=>Layered.parse_json(Layered.JSON.json(fixed)))
+    update=Layered.circuit_change_comparison(prediction,[0,0],observed)
+    route=only(e for e in update.mapped.links if (e.left,e.right)==(1,3))
+    @test update.mapped.views[1].comparison.event.log_bayes_factor+route.joint_given_left.increment+
+        route.observed_given_joint.increment≈log(0.20/0.26)
+    @test update.mapped.views[3].comparison.event.log_bayes_factor+route.joint_given_right.increment+
+        route.observed_given_joint.increment≈log(0.20/0.26)
     b["forecast"] = Dict("status"=>"unknown")
     @test freeze([])==(;status="reset_member_unresolved",member="b")
 end

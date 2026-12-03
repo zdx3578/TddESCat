@@ -784,6 +784,53 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
                 positions=column(positions),before=coarse,after=result))
 
 
+def frozen_event_mass_verifier(members, enumerated_members):
+    eligible = [m for m in members if m["weight_status"] != "excluded"]
+    insist(eligible and all(type(m["weight"]) in (int,float) and m["weight"]>=0 for m in eligible)
+           and close(math.fsum(m["weight"] for m in eligible),1.0),
+           "Unresolved model weights supplied a numeric refinement")
+
+    def readable(member):
+        f = member.get("forecast", {})
+        return member["id"] in enumerated_members and all(
+            not supported or log_mass is not None and math.isfinite(log_mass)
+            for supported,log_mass in zip(f.get("structural_support",()),f.get("log_probabilities",()),strict=True))
+
+    qualified = [m for m in eligible if m["weight"] > 0 and readable(m)]
+    debt = math.fsum(m["weight"] for m in eligible if m not in qualified)
+    exact = not debt
+
+    def mass(cell):
+        return log_sum(m["log_weight"] + enumerated_members[m["id"]][i] for m in qualified for i in cell)
+
+    def same_number(value, expected):
+        return value is None if expected is None else close(value, expected)
+
+    def check(got, child, parent):
+        insist(child <= parent, "Observable projection is not nested within its claimed parent")
+        a, b = mass(parent), mass(child)
+        upper = math.exp(b) + debt
+        insist(all(close(x, y) for x, y in zip(got["mass"], (math.exp(b), min(1., upper)), strict=True))
+               and same_number(got["known_log_mass"], b if math.isfinite(b) else None)
+               and same_number(got["parent_log_mass"], a if math.isfinite(a) else None),
+               "Common refinement mass differs from the frozen-member enumeration")
+        log_debt = math.log(debt) if debt else -math.inf
+        upper_parent = log_sum((a, log_debt))
+        if math.isfinite(upper_parent):
+            interval = (math.exp(b - upper_parent), math.exp(log_sum((b, log_debt)) - upper_parent))
+            insist(all(close(x, min(1., y)) for x, y in zip(got["conditional"], interval, strict=True)),
+                   "Layered bounds used independent uncertainty for linked events")
+        else:
+            insist(got["conditional"] is None, "A zero-mass parent acquired a conditional probability")
+        expected = max(0., a - b) if exact and math.isfinite(a) and math.isfinite(b) else None
+        status = ("bounded_member_mass" if not exact else "zero_parent" if not math.isfinite(a)
+                  else "structural_zero" if not math.isfinite(b)
+                  else "numeric_underflow" if math.exp(b) == 0 else "estimate")
+        insist(same_number(got["conditional_surprise"], expected) and got["status"] == status,
+               "Layered surprise differs from the same-event likelihood ratio")
+    return check
+
+
 def checked_response_refinement(targets, actual, members, enumerated_members, refinement):
     response, = (i for i, t in enumerate(targets) if t["id"] == "public-action-response"
                  and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3])
@@ -803,46 +850,13 @@ def checked_response_refinement(targets, actual, members, enumerated_members, re
     effect_cells = {i for i, row in enumerate(rows) if all(row[j] == actual[j] for j in remaining)}
     joint = public_cells & effect_cells
     fine = {i for i in effect_cells if rows[i][response] == actual[response]}
-    eligible = [m for m in members if m["weight_status"] != "excluded"]
-    insist(all(isinstance(m["weight"], (int, float)) for m in eligible),
-           "Unresolved model weights supplied a numeric refinement")
-    qualified = [m for m in eligible if m["id"] in enumerated_members and m["weight"] > 0]
-    debt = sum(m["weight"] for m in eligible if m["id"] not in enumerated_members)
-    exact = not any(m["weight"] > 0 for m in eligible if m["id"] not in enumerated_members)
-
-    def mass(cell):
-        return log_sum(m["log_weight"] + enumerated_members[m["id"]][i] for m in qualified for i in cell)
-
-    def same_number(value, expected):
-        return value is None if expected is None else close(value, expected)
-
+    verify = frozen_event_mass_verifier(members,enumerated_members)
     for name, parent, child in (
         ("public_event", root, public_cells), ("effects_event", root, effect_cells),
         ("joint_given_public", public_cells, joint), ("joint_given_effects", effect_cells, joint),
         ("exact_given_joint", joint, fine),
     ):
-        insist(child <= parent, "Observable projection is not nested within its claimed parent")
-        a, b = mass(parent), mass(child)
-        upper = math.exp(b) + debt
-        got = refinement[name]
-        insist(all(close(x, y) for x, y in zip(got["mass"], (math.exp(b), min(1., upper)), strict=True))
-               and same_number(got["known_log_mass"], b if math.isfinite(b) else None)
-               and same_number(got["parent_log_mass"], a if math.isfinite(a) else None),
-               "Common refinement mass differs from the frozen-member enumeration")
-        log_debt = math.log(debt) if debt else -math.inf
-        upper_parent = log_sum((a, log_debt))
-        if math.isfinite(upper_parent):
-            interval = (math.exp(b - upper_parent), math.exp(log_sum((b, log_debt)) - upper_parent))
-            insist(all(close(x, min(1., y)) for x, y in zip(got["conditional"], interval, strict=True)),
-                   "Layered bounds used independent uncertainty for linked events")
-        else:
-            insist(got["conditional"] is None, "A zero-mass parent acquired a conditional probability")
-        expected = max(0., a - b) if exact and math.isfinite(a) and math.isfinite(b) else None
-        status = ("bounded_member_mass" if not exact else "zero_parent" if not math.isfinite(a)
-                  else "structural_zero" if not math.isfinite(b)
-                  else "numeric_underflow" if math.exp(b) == 0 else "estimate")
-        insist(same_number(got["conditional_surprise"], expected) and got["status"] == status,
-               "Layered surprise differs from the same-event likelihood ratio")
+        verify(refinement[name],child,parent)
     return True
 
 
@@ -943,6 +957,48 @@ def frozen_predictive_partitions(prediction, quotient):
         fibres = output_partition_fibres(mapping, dimensions)
         distinct.setdefault(tuple(tuple(cells) for cells in fibres), mapping)
     return list(distinct.values())
+
+
+def checked_mapped_observation(prediction, actual, record, verify, *, change=False):
+    targets = prediction["targets"]
+    dimensions = [len(t["domain"]) for t in targets]
+    response = next((i for i,t in enumerate(targets) if t["id"]=="public-action-response"
+                     and t["kind"]=="response" and t["domain"]==[0,1,2,3]),None)
+    quotient = {"position":response,"classes":[0,0,1,1]} if response is not None else None
+    partitions = frozen_predictive_partitions(prediction,quotient)
+    insist(prediction["output_partitions"]==partitions,"Mapped observation changed its frozen output partitions")
+    rows = list(itertools.product(*(t["domain"] for t in targets)))
+    whole = set(range(len(rows)))
+    fine = {i for i,row in enumerate(rows) if all(v is None or v == y for v,y in zip(actual,row,strict=True))}
+    covered = {}
+    insist(record is not None,"Mapped observation lost the frozen relation graph")
+    for index,(mapping,view) in enumerate(zip(partitions,record["views"],strict=True),1):
+        groups = [set(group) for group in output_partition_fibres(mapping,dimensions)]
+        match = next(((j,group) for j,group in enumerate(groups) if fine <= group),None)
+        insist(view["mapping"] == mapping,"Mapped observation used a different semantic partition")
+        if match is None:
+            insist(view["value"] is None and view["status"]=="unread" and
+                   (view.get("comparison") is None if change else "event" not in view),
+                   "An unread output partition acquired a measured value")
+            continue
+        value, group = match
+        insist(view["value"]==value and view["status"]=="read" and (change or view["cardinality"]==len(group)),
+               "Mapped observation changed the original observation fibre")
+        scores = view["comparison"] if change else view
+        verify(scores["event"],group,whole)
+        verify(scores["observed_given_view"],fine,group)
+        covered[index] = group
+    pairs = [(li,ri) for li,ri in itertools.combinations(covered,2) if covered[li]!=covered[ri]]
+    for (li,ri),link in zip(pairs,record["links"],strict=True):
+        left,right = covered[li],covered[ri]
+        joint = left & right
+        relation = "left_refines_right" if joint==left else "right_refines_left" if joint==right else "crossing"
+        insist((link["left"],link["right"],link["relation"])==(li,ri,relation) and
+               (change or link["cardinality"]==len(joint)), "Mapped observation used a different common refinement")
+        verify(link["joint_given_left"],joint,left)
+        verify(link["joint_given_right"],joint,right)
+        verify(link["observed_given_joint"],fine,joint)
+    return True
 
 
 def checked_distribution_kl(before, after, got):
@@ -1326,6 +1382,8 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
         verify(coarse["event"], public, whole)
         verify(coarse["joint_given_public"], joint, public)
         verify(coarse["exact_given_joint"], parent, joint)
+    if prediction.get("projection_mass_contract") == 1:
+        checked_mapped_observation(prediction,actual,record.get("mapped"),verify,change=True)
     return True
 
 
@@ -1749,6 +1807,14 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
         p["targets"], actual, p["members"], enumerated_members, refinement)
+    mass = feedback.get("layered_mass") or {}
+    mapped = False
+    if p.get("projection_mass_contract") == 1 and mass.get("status") in (
+            "finite_posterior_estimate","bounds_on_frozen_member_estimates"):
+        mapped = checked_mapped_observation(p,actual,mass.get("mapped"),
+                                            frozen_event_mass_verifier(p["members"],enumerated_members))
+    else:
+        insist("mapped" not in mass,"An unqualified output carrier supplied a mapped event calculation")
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
         p, actual, enumerated_members, feedback["postdictive_update"])
     if p.get("receipt_parameter_conditioning") or "parameter_predictive_update" in feedback:
@@ -1770,7 +1836,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "effect_abstraction":effect_abstraction,
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "parameter_predictive_update_verified":parameter_predictive,
-            "refitted_prediction_verified":cache[fit_key],
+            "refitted_prediction_verified":cache[fit_key],"mapped_event_mass_verified":mapped,
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 

@@ -1964,7 +1964,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing))
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions,receipt_parameter_conditioning=true)
+        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -1992,7 +1992,8 @@ function circuit_change_comparison(p,actual,previous)
     weights = Dict(m["id"]=>m["log_weight"] for m in hypothesis["members"])
     reset = [merge(m,Dict(string(k)=>v for (k,v) in pairs(circuit_weight(get(weights,m["id"],nothing)))))
         for m in p["members"]]
-    alternative = nested_circuit_mass(reset,p["targets"],actual)
+    partitions=hasproperty(previous,:mapped) ? get(p,"output_partitions",nothing) : nothing
+    alternative = nested_circuit_mass(reset,p["targets"],actual;partitions)
     alternative.status=="finite_posterior_estimate" || return (;status=alternative.status)
     function compare(a,b)
         old_log,reset_log = a.known_log_mass,b.known_log_mass
@@ -2011,8 +2012,23 @@ function circuit_change_comparison(p,actual,previous)
           exact_given_joint=compare(current_map.exact_given_joint,reset_map.exact_given_joint),
           joint_given_public=compare(current_map.joint_given_public,reset_map.joint_given_public))
     end
-    return (;status=last(layers).status,unit="nats",layers,coarse,
+    result=(;status=last(layers).status,unit="nats",layers,coarse,
         change_probability=nothing,change_probability_status="no_qualified_change_rate")
+    isnothing(partitions) && return result
+    views=map(previous.mapped.views,alternative.mapped.views) do old,changed
+        old.value==changed.value && old.status==changed.status || error("Change hypothesis used another output partition")
+        (;old.mapping,old.value,old.status, comparison=old.status=="read" ?
+            (;event=compare(old.event,changed.event),
+                observed_given_view=compare(old.observed_given_view,changed.observed_given_view)) : nothing)
+    end
+    links=map(previous.mapped.links,alternative.mapped.links) do old,changed
+        (old.left,old.right,old.relation)==(changed.left,changed.right,changed.relation) ||
+            error("Change hypothesis used a different joint observation")
+        (;old.left,old.right,old.relation,joint_given_left=compare(old.joint_given_left,changed.joint_given_left),
+            joint_given_right=compare(old.joint_given_right,changed.joint_given_right),
+            observed_given_joint=compare(old.observed_given_joint,changed.observed_given_joint))
+    end
+    return merge(result,(mapped=(;views,links),))
 end
 
 function circuit_confidence_comparison(references,active,bayesian)
@@ -2161,20 +2177,22 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             baseline_brier=sum((v-(k==correct))^2 for (k,v) in enumerate(p["baseline"])),
             confidence=maximum(full),correct=argmax(full)==correct)
     end
-    layered_mass = nested_circuit_mass(p["members"],p["targets"],actual)
-    if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"
-        checked = last(layered_mass.layers).known_log_mass
-        if !((isnothing(checked) && isnothing(mixture)) ||
-                (!isnothing(checked) && !isnothing(mixture) && isapprox(checked,mixture;atol=2e-5,rtol=1e-6)))
-            error("Finer event mass changed the original frozen event score")
-        end
-    end
     partitions = get(p,"output_partitions",nothing)
     if !isnothing(partitions)
         expected = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
             get(p,"effect_abstraction",nothing))
         partitions == parse_json(JSON.json(expected)) || error("Frozen output views changed their receipt semantics")
         partitions = expected
+    end
+    mapped = get(p,"projection_mass_contract",nothing)==1
+    mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
+    layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing)
+    if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"
+        checked = last(layered_mass.layers).known_log_mass
+        if !((isnothing(checked) && isnothing(mixture)) ||
+                (!isnothing(checked) && !isnothing(mixture) && isapprox(checked,mixture;atol=2e-5,rtol=1e-6)))
+            error("Finer event mass changed the original frozen event score")
+        end
     end
     postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture;partitions) : nothing
     parameter_predictive_update = parameter_conditioning ?

@@ -112,8 +112,34 @@ function frozen_event_layer(parent,child,log_debt;exact)
         conditional_surprise)
 end
 
-"""Compile observed coordinates and the public response map on the same frozen carrier."""
-function nested_circuit_mass(members,targets,actual)
+function frozen_projection_layers!(cells,sizes,partitions,fine)
+    function event_index(group)
+        existing=findfirst(==(group),cells)
+        isnothing(existing) || return existing
+        push!(cells,group)
+        return length(cells)
+    end
+    views=map(partitions) do mapping
+        classes=output_partition_classes(sizes,mapping)
+        observed=unique(classes[cells[fine]])
+        length(observed)==1 || return (;mapping,value=nothing,event=nothing)
+        value=only(observed)
+        return (;mapping,value,event=event_index(findall(==(value),classes)))
+    end
+    links=NamedTuple[]
+    for (i,left) in enumerate(views), j in i+1:length(views)
+        right=views[j]
+        (isnothing(left.event) || isnothing(right.event) || left.event==right.event) && continue
+        joint=event_index(intersect(cells[left.event],cells[right.event]))
+        relation=joint==left.event ? "left_refines_right" :
+            joint==right.event ? "right_refines_left" : "crossing"
+        push!(links,(;left=i,right=j,relation,joint))
+    end
+    return (;views,links)
+end
+
+"""Compile observed coordinates and the declared output maps on the same frozen carrier."""
+function nested_circuit_mass(members,targets,actual;partitions=nothing)
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     sizes = [length(t["domain"]) for t in targets]
     positions = sort!([i for i in eachindex(actual) if !isnothing(actual[i])];
@@ -127,6 +153,7 @@ function nested_circuit_mass(members,targets,actual)
     for i in positions
         push!(cells,filter(k->digit(k,i)==observed[i],last(cells)))
     end
+    fine=length(cells)
     fiber=public_response_fiber(targets,actual)
     common = if !isnothing(fiber)
         r=fiber.position
@@ -143,6 +170,7 @@ function nested_circuit_mass(members,targets,actual)
         append!(cells,[pub,effects,joint])
         (;fiber,other_positions=others,public_index=start+1,effect_index=start+2,joint_index=start+3)
     end
+    mapped=isnothing(partitions) ? nothing : frozen_projection_layers!(cells,sizes,partitions,fine)
     active = [m for m in members if m["weight_status"]!="excluded"]
     weights = [m["weight"] for m in active]
     identities = [m["id"] for m in active]
@@ -181,8 +209,22 @@ function nested_circuit_mass(members,targets,actual)
             joint_given_public=score(a,c),joint_given_effects=score(b,c),
             exact_given_joint=score(c,length(positions)+1))
     end
-    return (;status=isempty(unresolved) ? "finite_posterior_estimate" : "bounds_on_frozen_member_estimates",
+    result=(;status=isempty(unresolved) ? "finite_posterior_estimate" : "bounds_on_frozen_member_estimates",
         unresolved_members=unresolved,layers,refinement)
+    isnothing(mapped) && return result
+    views=map(mapped.views) do view
+        mapping,value=view.mapping,view.value
+        isnothing(view.event) && return (;mapping,value,status="unread")
+        return (;mapping,value,status="read",cardinality=length(cells[view.event]),
+            event=score(1,view.event),observed_given_view=score(view.event,fine))
+    end
+    links=map(mapped.links) do link
+        (;left,right,relation,joint)=link
+        return (;left,right,relation,cardinality=length(cells[joint]),
+            joint_given_left=score(mapped.views[left].event,joint),joint_given_right=score(mapped.views[right].event,joint),
+            observed_given_joint=score(joint,fine))
+    end
+    return merge(result,(mapped=(;views,links),))
 end
 
 function circuit_logsumexp(xs)

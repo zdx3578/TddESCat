@@ -18,13 +18,50 @@ from tests.bench.v14_computation_process import (
     checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
-    checked_output_abstraction, checked_output_revision, checked_predictive_change, checked_receipt_predictive_change,
-    digest, historical_output, history_test_definition, information, response_context,
+    checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
+    checked_receipt_predictive_change, digest, frozen_event_mass_verifier, historical_output, history_test_definition,
+    information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_mapped_observation_keeps_an_unread_crossing_view_unresolved(self):
+        targets = [dict(kind="response",id="public-action-response",domain=[0,1,2,3]),
+                   dict(kind="effect",id="port",domain=["a","b"])]
+        public = {"position":0,"classes":[0,0,1,1]}
+        response, effect = {"positions":[1]}, {"positions":[2]}
+        joint = {"parts":[public,effect]}
+        distributions = {"a":[math.log(0.125)]*8}
+        members = [dict(id="a",weight_status="supported",log_weight=0.,weight=1.)]
+        p = dict(targets=targets,output_partitions=[public,response,effect,joint])
+
+        def measure(parent, child):
+            return dict(status="estimate",mass=[child,child],conditional=[child/parent]*2,
+                        parent_log_mass=math.log(parent),known_log_mass=math.log(child),
+                        conditional_surprise=-math.log(child/parent))
+
+        record = dict(views=[
+            dict(mapping=public,value=0,status="read",cardinality=4,event=measure(1.,0.5),
+                 observed_given_view=measure(0.5,0.25)),
+            dict(mapping=response,value=0,status="read",cardinality=2,event=measure(1.,0.25),
+                 observed_given_view=measure(0.25,0.25)),
+            dict(mapping=effect,value=None,status="unread"),
+            dict(mapping=joint,value=None,status="unread")],
+            links=[dict(left=1,right=2,relation="right_refines_left",cardinality=2,
+                        joint_given_left=measure(0.5,0.25),joint_given_right=measure(0.25,0.25),
+                        observed_given_joint=measure(0.25,0.25))])
+        verify = frozen_event_mass_verifier(members,distributions)
+        self.assertTrue(checked_mapped_observation(p,[0,None],record,verify))
+        altered = deepcopy(record)
+        altered["views"][3]["value"] = 0
+        with self.assertRaisesRegex(ValueError,"unread output partition"):
+            checked_mapped_observation(p,[0,None],altered,verify)
+        altered = deepcopy(record)
+        altered["links"][0]["joint_given_left"] = measure(1.,0.25)
+        with self.assertRaisesRegex(ValueError,"same-event likelihood|frozen-member enumeration"):
+            checked_mapped_observation(p,[0,None],altered,verify)
+
     def test_conditional_prediction_requires_every_surviving_parameter_member(self):
         member = {"id":"a","weight_status":"supported","log_weight":0.0}
         prediction = {"targets":[{"id":"typed-output","kind":"effect","domain":[0,1]}],
