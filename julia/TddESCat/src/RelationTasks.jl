@@ -1466,6 +1466,15 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             definitions = Set(p.subject)
             [q.query_ref for f in get(item,:forecasts,()) for q in f.claims
                 if !isnothing(q.holds) && q.definition in definitions]
+        elseif hasproperty(p,:model_outputs)
+            effect_queries=Dict(q.query_ref=>q for f in item.forecasts for q in f.claims)
+            for output in p.model_outputs
+                q=get(effect_queries,output.query_ref,nothing)
+                !isnothing(q) && q.before_ref==before_ref && q.action==item.action && q.holds===true &&
+                    all(k->getproperty(q,k)==getproperty(output,k),keys(output)) ||
+                    error("Base model service lost a necessary pre-action effect query")
+            end
+            [q.query_ref for q in p.model_outputs]
         elseif p.source == :endpoint
             ids = Set(p.subject[3])
             [q.query_ref for t in endpoints if t.key in ids for q in get(t,:query_refs,()) if !hasproperty(q,:variable)]
@@ -1842,9 +1851,18 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             contrast=true,measure=q.definition,identity=q.identity)
     end
     base = program ? :program : :base
-    model_control = !isnothing(get(item,:chosen,nothing)) && item.reason=="published_joint_effects"
-    add(base,item.action,item.reason,(item.reason,action_key(item.action));control=program || conditional || model_control,unvisited=get(item,:unvisited,false),
-        separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
+    model_outputs = if base==:base && item.reason=="published_joint_effects" && !isnothing(get(item,:chosen,nothing))
+        [(;q.port,q.channel,q.definition,q.definition_version,q.semantic_digest,q.query_ref) for q in
+            required_effect_queries(item.chosen,eachindex(item.chosen.fragments),item.action)]
+    else
+        NamedTuple[]
+    end
+    subject=(item.reason,action_key(item.action))
+    identity=isempty(model_outputs) ? subject :
+        (subject,[(q.port,q.channel,q.definition,q.definition_version,q.semantic_digest) for q in model_outputs])
+    add(base,item.action,item.reason,subject;identity,control=program || conditional || !isempty(model_outputs),
+        unvisited=get(item,:unvisited,false),separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
+    isempty(model_outputs) || (proposals[end]=merge(last(proposals),(;model_outputs)))
     baseline = last(proposals)
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     ticket_key(p) = (p.question,action_key(p.action))

@@ -98,6 +98,39 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
 
+    def test_shared_base_model_contract_retains_its_original_joint_ports(self):
+        from scripts.v14_public_validation import check_base_model_service
+        subject=["published_joint_effects",[5,-1,-1]]
+        outputs=[dict(port=i,channel=f"object-{i}",definition=f"d{i}",definition_version="model",semantic_digest="joint",
+                      query_ref=f"ref-{i}") for i in (1,2)]
+        declarations={r["query_ref"]:dict(r,before_ref="previous",action=self.action,guard="proven",holds=True) for r in outputs}
+        def proposal(outputs):
+            identity=[[r[k] for k in ("port","channel","definition","definition_version","semantic_digest")] for r in outputs]
+            return dict(source="base",reason=subject[0],subject=subject,action=self.action,control=True,
+                        model_outputs=outputs,question=semantic_digest(["base",[subject,identity]]))
+        def verify(base,rows,refs):
+            contract=dict(source="base",reason=subject[0],subject=subject,question=base["question"],queries=refs)
+            check_base_model_service(dict(baseline=base,candidates=[base]),contract,rows,self.event,required=True)
+        base=proposal(outputs)
+        verify(base,declarations,["ref-1","ref-2"])
+        with self.assertRaisesRegex(ValueError,"joint outputs"):
+            verify(proposal(outputs[:1]),declarations,["ref-1"])
+        with self.assertRaisesRegex(ValueError,"unrelated frozen effect"):
+            verify(base,dict(declarations,**{"ref-2":dict(declarations["ref-2"],before_ref="other")}),["ref-1","ref-2"])
+        missing=dict(base)
+        missing.pop("model_outputs")
+        with self.assertRaisesRegex(ValueError,"original model proposal"):
+            verify(missing,declarations,[])
+        contract=dict(question=base["question"],source="base",subject=subject,reason=subject[0],
+                      before_ref="previous",action=self.action,queries=["ref-1","ref-2"])
+        def result(status,reason,votes):
+            row=dict(contract,event="observed",attempted=True,status=status,reason=reason)
+            return checked_question_outcomes(dict(question_contracts=[contract]),dict(question_settlement=dict(questions=[row])),
+                self.event,self.prior,self.response,[],[],question_effects=votes)
+        self.assertTrue(result("resolved","declared_action_outputs_checked",{"ref-1":"refuted","ref-2":"supported"}))
+        self.assertTrue(result("pending","requires_further_evidence",{"ref-1":"refuted","ref-2":"unknown"}))
+        self.assertFalse(result("resolved","declared_action_outputs_checked",{"ref-1":"supported"}))
+
     def test_history_information_carrier_is_bound_to_the_original_receipts(self):
         from tests.bench.v14_computation_process import frontier_information_observation, canonical
         trace={}

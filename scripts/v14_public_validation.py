@@ -377,7 +377,39 @@ def check_joint_open_reads(queries):
                 raise ValueError("Joint open effect changed a shared role binding")
 
 
-def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None, require_image=False):
+def check_base_model_service(arbitration, contract, declarations, event, *, required=False):
+    if contract["source"] != "base" or contract.get("reason") != "published_joint_effects":
+        return
+    base=arbitration.get("baseline") or {}
+    outputs=base.get("model_outputs")
+    if outputs is None and not required:
+        return
+    from tests.bench.v14_computation_process import action_key
+
+    subject=["published_joint_effects",action_key(event["action"])]
+    if (not outputs or base.get("source")!="base" or base.get("control") is not True or
+            base.get("action")!=event["action"] or base.get("subject")!=subject or contract["subject"]!=subject or
+            base.get("reason")!=subject[0] or base not in arbitration["candidates"]):
+        raise ValueError("Published base service lost its original model proposal")
+    columns=("port","channel","definition","definition_version","semantic_digest")
+    identity=[[r[k] for k in columns] for r in outputs]
+    question=semantic_digest(["base",[subject,identity]])
+    refs=[r["query_ref"] for r in outputs]
+    owners={(r["definition_version"],r["semantic_digest"]) for r in outputs}
+    required_ports={q["port"] for q in declarations.values() if (q["definition_version"],q["semantic_digest"]) in owners}
+    if (base["question"]!=question or contract["question"]!=question or contract["queries"]!=sorted(refs) or
+            len(owners)!=1 or [r["port"] for r in outputs]!=list(range(1,len(outputs)+1)) or
+            len({r["channel"] for r in outputs})!=len(outputs) or required_ports!=set(range(1,len(outputs)+1))):
+        raise ValueError("Published base service changed its required joint outputs")
+    for record in outputs:
+        q=declarations.get(record["query_ref"])
+        if (not q or any(record[k]!=q[k] for k in columns) or q["before_ref"]!=event["before_ref"] or
+                q["action"]!=event["action"] or q["guard"]!="proven" or q["holds"] is not True):
+            raise ValueError("Published base service used an unrelated frozen effect")
+
+
+def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
+                            require_image=False, require_base_outputs=False):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -423,6 +455,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     surveys={p["question"]:p["survey_scope"] for p in (decision.get("task_arbitration") or {}).get("candidates",())
              if "survey_scope" in p and p["action"]==event["action"]}
     for c in decision.get("question_contracts",()):
+        check_base_model_service(decision.get("task_arbitration") or {},c,queries,event,required=require_base_outputs)
         if c["question"] in surveys:
             probe=c.get("spatial_probe") or {}
             if c["reason"]!="inspect_unseen_neighborhood" or not probe.get("survey") or probe.get("scope")!=surveys[c["question"]]:
@@ -2600,8 +2633,12 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                     expected = ("resolved", "distinguished_predictions")
                 else:
                     expected = ("pending", "requires_further_evidence")
-        elif source == "base" and c["queries"] and set(c["queries"]) <= facts.keys():
-            expected = ("resolved", "declared_action_outputs_checked")
+        elif source == "base" and c["queries"]:
+            votes={ref:facts[ref]["status"] for ref in c["queries"] if ref in facts}
+            votes.update({ref:question_effects[ref] for ref in c["queries"] if ref in (question_effects or {})})
+            if len(votes)==len(c["queries"]):
+                expected=(("resolved","declared_action_outputs_checked") if all(
+                    value in ("supported","refuted") for value in votes.values()) else ("pending","requires_further_evidence"))
         elif source == "repeat_confirmation" and receipt is not None and c["reason"] == "confirm_changed_action":
             expected = checked_sequential_repeat(c,decision,check,event,receipt,decision_at=decision_at)
         elif legal and isinstance(subject, list) and len(subject) >= 2 and subject[1] == public_key:
@@ -3881,6 +3918,9 @@ def audit_game(public, game):
     image_version=closure_session.get("relation_image_version",0)
     if type(image_version) is not int or image_version not in (0,1):
         raise ValueError("Unsupported relation image version")
+    base_version=closure_session.get("base_model_service_version",0)
+    if type(base_version) is not int or base_version not in (0,1):
+        raise ValueError("Unsupported base model service version")
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
@@ -4049,7 +4089,7 @@ def audit_game(public, game):
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
-                                                 question_effects=question_effects,require_image=image_version==1)
+                                                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}

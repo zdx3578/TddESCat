@@ -33,6 +33,31 @@ const T = TddESCat
     @test length(state.pending)==3
 end
 
+@testset "A co-served base forecast freezes all its own ports without control credit" begin
+    action=Dict("id"=>2)
+    parts=[(;family=:translation,value=(x,2),expected=(0,1)) for x in (3,5)]
+    qs=[(;port=i,channel=T.scope_key(part),definition="def-$i",definition_version="v1",semantic_digest="joint",
+        query_ref="ref-$i",value=part.expected,holds=true,before_ref="before",action) for (i,part) in pairs(parts)]
+    proofs=Dict(q.channel=>q for q in qs)
+    item=(;action,reason="published_joint_effects",chosen=(;fragments=parts,proofs),forecasts=[(;claims=qs)])
+    spatial=(id=2,reason="inspect_unseen_neighborhood")
+    ticket=T.task_arbitration(item,spatial,nothing,nothing,nothing;
+        program=false,conditional=false,continuing_contact=false,object_probes=false)
+    @test ticket.choice.source==:spatial && :base in ticket.sources
+    adopted=T.adopted_control_proofs(ticket.choice,item,"before",nothing,nothing)
+    @test isempty(adopted)
+    contracts=T.freeze_question_contracts(ticket,item,"before",adopted,nothing)
+    contract=only(c for c in contracts if c.source==:base)
+    @test contract.queries==["ref-1","ref-2"]
+    checks=Dict(q.query_ref=>(status=v,) for (q,v) in zip(qs,(:supported,:refuted)))
+    @test T.question_result(contract,checks,(;))==(:resolved,:declared_action_outputs_checked)
+    delete!(checks,"ref-2")
+    @test T.question_result(contract,checks,(;))==(:pending,:requires_further_evidence)
+    @test_throws "lost a necessary" T.freeze_question_contracts(ticket,merge(item,(forecasts=[(;claims=qs[1:1])],)),
+        "before",adopted,nothing)
+    @test_throws "lost a necessary" T.freeze_question_contracts(ticket,item,"other",adopted,nothing)
+end
+
 @testset "Irreducible noise and unknown predictions earn no separation" begin
     @test T.model_information([0.5,0.5],[[0.5,0.5],[0.5,0.5]]) == 0
     @test T.model_information([0.5,0.5],[[1.,0.],[0.,1.]]) ≈ log(2)

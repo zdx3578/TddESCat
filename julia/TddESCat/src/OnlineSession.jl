@@ -761,6 +761,21 @@ function surviving_control_proofs(expected,claims,retired,source,sequences)
     return proofs
 end
 
+function required_effect_queries(choice,ports,action;before_ref=nothing)
+    hasproperty(choice,:proofs) || return NamedTuple[]
+    queries=NamedTuple[]
+    for i in ports
+        part=choice.fragments[i]
+        isnothing(part) && return NamedTuple[]
+        q=get(choice.proofs,scope_key(part),nothing)
+        isnothing(q) && return NamedTuple[]
+        q.port==i && q.action==action && (isnothing(before_ref) || q.before_ref==before_ref) ||
+            error("A required effect port belongs to a different public dispatch")
+        push!(queries,q)
+    end
+    return queries
+end
+
 function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task)
     selected.control && selected.action == item.action || return NamedTuple[]
     result = NamedTuple[]
@@ -800,14 +815,7 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     choice = selected.source == :program ? program_choice(item) : item.chosen
     isnothing(choice) && return result
     ports = selected.source == :program ? get(item,:program_ports,eachindex(choice.fragments)) : eachindex(choice.fragments)
-    for i in ports
-        part = choice.fragments[i]
-        isnothing(part) && return NamedTuple[]
-        hasproperty(choice,:proofs) || return NamedTuple[]
-        q = get(choice.proofs,scope_key(part),nothing)
-        isnothing(q) && return NamedTuple[]
-        q.before_ref == before_ref && q.action == item.action && q.port == i ||
-            error("A required control port belongs to a different public dispatch")
+    for q in required_effect_queries(choice,ports,item.action;before_ref)
         push!(result,(;kind=:effect,q.query_ref,q.definition,q.qualification,q.definition_version,q.semantic_digest,q.channel,
             q.port,q.operand,q.before_ref,q.context,q.phase,q.window,q.action,
             consumer=selected.source,question=selected.question))
