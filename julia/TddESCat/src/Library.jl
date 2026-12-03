@@ -280,6 +280,7 @@ function constructed_source_record(schema)
     row=Dict{String,Any}("stable_id"=>schema.ref,"events"=>schema.sources,
         "inputs"=>schema.inputs,"substitutions"=>schema.substitutions,"slot_sorts"=>schema.slot_sorts,"ports"=>schema.ports)
     isempty(get(schema,:residual_sources,())) || (row["residual_sources"]=schema.residual_sources)
+    hasproperty(schema,:guard_certificate) && (row["guard_certificate"]=schema.guard_certificate)
     return row
 end
 

@@ -266,7 +266,8 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
             index = isnothing(knowledge) ? AssociationIndex() :
                 scoped_associations!(knowledge.association_indexes,association_scope,rule.id,slot,examples)
             !isempty(support) && issubset(indices,bound) || continue
-            query = construct_relation(examples;index,registered=!isnothing(knowledge))
+            query = construct_relation(examples;index,registered=!isnothing(knowledge),
+                operands=published_guard_operands(knowledge),port=slot)
             isnothing(query) && continue
             all(i->evaluate_relation_predicate(query,rows[i].before,chosen[i].roles[slot].relation_binding,
                 rows[i].before_id) == chosen[i].verdict,indices) || continue
@@ -1655,7 +1656,7 @@ function collect_effect_learning!(knowledge,config,store,prepared,status)
     current_models = Dict(model.rule.id=>model for model in knowledge.active)
     knowledge.active = [get(() -> fit_joint_condition(rule,knowledge.trials,limits;knowledge),current_models,rule.id)
         for rule in knowledge.rules]
-    persist_relation_certificates!(store,knowledge.active)
+    persist_relation_certificates!(store,knowledge.active;knowledge)
     learning_assessment!(job,batch,"published"; complete, status, termination_reason, fixed_point,
         publication=digest, definitions=published.bundle["new_definition_ids"],
         current_mechanisms=active_id.(knowledge.active))
@@ -2197,7 +2198,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     frozen || continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
     !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
     frozen || persist_relation_certificates!(store,
-        Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))))
+        Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)));knowledge)
     revisions = []
     pairs_to_check = Iterators.flatten((((get(old,m.rule.id,nothing),m) for m in knowledge.active),
         ((get(old_observed,k,nothing),m) for (k,m) in knowledge.observed_conditions)))

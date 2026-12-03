@@ -758,8 +758,8 @@ function invent_path_conditions(contexts,examples,connectivity;max_depth=typemax
     end
 end
 
-function relation_definition(program,signature)
-    registry,_ = registry_from(signature,[])
+function relation_definition(program,signature,library=[])
+    registry,_ = registry_from(signature,library)
     input = decode_program(program,registry)
     sort = wire_sort(input,registry;slots=["SceneBefore"])
     function parameterize(term)
@@ -768,11 +768,7 @@ function relation_definition(program,signature)
         return wire_call(term["operator"],parameterize.(term["args"]))
     end
     body = parameterize(input)
-    data = Dict("temporary_name"=>"fn_0","arity"=>1,"parameter_sorts"=>["SceneBefore"],
-        "result_sort"=>sort,"parameter_reads"=>[0],"body"=>body,"pattern_text"=>wire_text(body),
-        "closed_lambda_text"=>lambda_text(body,1),"dependencies"=>String[],
-        "body_cost"=>string(wire_cost(body)),"semantic_digest"=>definition_semantics(body,registry))
-    return Dict("stable_id"=>definition_id(data),"definition"=>data)
+    return constructed_definition(registered_pattern(body),["SceneBefore"],sort,registry)
 end
 
 function relation_truth(program, signature, observed, connectivity; library=[],read_set=nothing)
@@ -784,7 +780,99 @@ function relation_truth(program, signature, observed, connectivity; library=[],r
     return (; verdict,witness)
 end
 
-function construct_relation(examples;index=AssociationIndex(),registered=false)
+# Only a currently used relation with a published callable body supplies a
+# construction operand. Its earlier verdicts never label the new examples.
+function published_guard_operands(knowledge)
+    result = NamedTuple[]
+    isnothing(knowledge) && return result
+    seen = Set{Tuple}()
+    for (certificate,p) in sort!(collect(current_relation_predicates(knowledge));by=first)
+        domain = get(p.certificate,"count_domain",nothing)
+        for (program,record) in zip(p.programs,p.certificate["candidates"])
+            haskey(record,"entry") || continue
+            original = record["entry"]
+            ref = original["stable_id"]
+            if haskey(knowledge.definition_depths,ref)
+                available = unique(e->e["stable_id"],[p.library;[original]])
+            else
+                # The worker can have folded the entire guard to a different
+                # stable ID. An inner call alone does not identify this guard.
+                tokens = stitch_tokens(program)
+                length(tokens)==4 && tokens[1]=="(" && tokens[3]==wire_text(wire_slot(0)) &&
+                    tokens[4]==")" && tokens[2] in p.macro_refs || continue
+                ref = tokens[2]
+                available = p.library
+            end
+            key = (ref,record["connectivity"],domain)
+            key in seen && continue
+            entries = dependency_entries(available,[ref])
+            def = only(e["definition"] for e in entries if e["stable_id"]==ref)
+            def["parameter_sorts"]==["SceneBefore"] || continue
+            query_columns(p.signature,def["result_sort"])==[BEFORE_ROLE_COLUMN] || continue
+            push!(seen,key)
+            push!(result,(;ref,connectivity=key[2],domain,certificate,entries,signature=p.signature,
+                sort=def["result_sort"]))
+        end
+    end
+    return result
+end
+
+function compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,examples,port)
+    positive = findall(e->e.verdict==proven,examples)
+    negative = findall(e->e.verdict==disproven,examples)
+    domain = first(examples).binding isa CountRelationBinding ? first(examples).binding.instance : nothing
+    library = Dict{String,Any}[]
+    length(negative)>=2 && !isempty(positive) || return library
+    useful(answers) = all(i->answers[i]==proven,positive) && any(i->answers[i]==proven,negative) &&
+        any(i->answers[i]==disproven,negative)
+    for connectivity in (4,8)
+        clauses = NamedTuple[]
+        for operand in operands
+            operand.domain==domain && operand.connectivity==connectivity || continue
+            query = (;term=Call(operand.ref,Slot(0)),operand.sort)
+            answers = [relation_truth(render_term(query.term),operand.signature,ctx,connectivity;
+                library=operand.entries).verdict for ctx in contexts]
+            useful(answers) || continue
+            push!(clauses,(;query,answers,operand))
+        end
+        published = length(clauses)
+        iszero(published) && continue
+        counts = [observed_neighbor_counts(ctx,connectivity) for ctx in contexts]
+        for c in 0:15
+            answers = [isnothing(row) ? unknown_truth : row[c+1]>0 ? proven : disproven for row in counts]
+            useful(answers) || continue
+            query = relation_condition!(signature,connectivity,c)
+            push!(clauses,(;query,answers,operand=nothing))
+        end
+        for i in 1:published, j in i+1:length(clauses)
+            left,right = clauses[i],clauses[j]
+            all(k->left.answers[k]==disproven || right.answers[k]==disproven,negative) || continue
+            parents = filter(!isnothing,[left.operand,right.operand])
+            for parent in parents
+                merge_semantic_signature!(signature,parent.signature)
+            end
+            entries = unique(e->e["stable_id"],reduce(vcat,[p.entries for p in parents]))
+            query = relation_join!(signature,left.query,right.query;shared=[(0,0)],output=[0])
+            term = render_term(query.term)
+            haskey(generated_by,term) && continue
+            judged = [relation_truth(term,signature,ctx,connectivity;library=entries) for ctx in contexts]
+            all(k->judged[k].verdict==examples[k].verdict,[positive;negative]) || continue
+            entry = relation_definition(term,signature,entries)
+            composition = Dict("port"=>port,"definitions"=>[p.ref for p in parents],
+                "certificates"=>[p.certificate for p in parents],
+                "operands"=>[render_term(x.query.term) for x in (left,right)],
+                "comparisons"=>[(;event=e.sample.event_id,before=e.sample.before_id,left=string(left.answers[k]),
+                    right=string(right.answers[k])) for (k,e) in enumerate(examples)])
+            generated_by[term] = Set(["published_relation_join"])
+            push!(candidates,(;term,entry,connectivity,pigment=nothing,judged,neighbor_count=nothing,
+                depth=1,membership=false,composition))
+            append!(library,entries)
+        end
+    end
+    return unique(e->e["stable_id"],library)
+end
+
+function construct_relation(examples;index=AssociationIndex(),registered=false,operands=(),port=1)
     isempty(examples) && return nothing
     registered || foreach(example->index_association!(index,example),examples)
     for (axis,domain) in keys(index.orders.domains)
@@ -823,9 +911,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
         incidence = Dict((i,c)=>(isnothing(counts[i]) ? unknown_truth : counts[i][c+1]>0 ? proven : disproven) for i in eachindex(counts) for c in 0:15)
         seeds = [positive,([i] for i in positive)...]
         view = relational_factors(eachindex(counts),0:15,incidence,seeds)
-        operands=[(;event=r.sample.event_id,before=r.sample.before_id,port=association_port(r),support=r.binding.support)
+        source_operands=[(;event=r.sample.event_id,before=r.sample.before_id,port=association_port(r),support=r.binding.support)
             for r in recalled]
-        push!(factorizations,(;connectivity,operands,view=factor_certificate(view,incidence,seeds)))
+        push!(factorizations,(;connectivity,operands=source_operands,view=factor_certificate(view,incidence,seeds)))
         for concept in view.concepts
             length(concept.intent)>1 && issubset(positive,concept.extent) && isdisjoint(negative,concept.extent) || continue
             test_candidate(connectivity,Tuple(concept.intent);generator="incidence_closure")
@@ -877,6 +965,8 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
             end
         end
     end
+    library = isempty(operands) ? Dict{String,Any}[] :
+        compose_guard_conditions!(candidates,generated_by,signature,operands,contexts,recalled,port)
     isempty(candidates) && return nothing
     certificate = Dict("kind"=>"constructed-query",
         "closed_intensions"=>closures,"incidence_views"=>factorizations,
@@ -889,7 +979,9 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
             certificate = Dict("program"=>candidate.term,"entry"=>candidate.entry,
                 "connectivity"=>candidate.connectivity,"path_length"=>candidate.depth,
                 "generators"=>sort!(collect(generated_by[candidate.term])))
-            if candidate.pigment isa Tuple
+            if hasproperty(candidate,:composition)
+                certificate["composition"] = candidate.composition
+            elseif candidate.pigment isa Tuple
                 certificate["pigments"] = collect(candidate.pigment)
             else
                 certificate["pigment"] = candidate.pigment
@@ -901,18 +993,52 @@ function construct_relation(examples;index=AssociationIndex(),registered=false)
     count_subject && (certificate["count_domain"] = first(recalled).binding.instance)
     return RelationPredicate([candidate.entry["stable_id"] for candidate in candidates],
         [candidate.term for candidate in candidates],signature,certificate,semantic_hash(certificate),
-        Dict{String,Any}[],String[])
+        library,[entry["stable_id"] for entry in library])
 end
 
-function persist_relation_certificates!(store, models)
+function persist_relation_certificates!(store, models;knowledge=nothing)
     for model in models, term in model.condition.atoms, atom in guard_leaves(term)
         predicate = inner_predicate(atom)
         predicate isa RelationPredicate || continue
         path = store_path(store,"publication","constructed",predicate.certificate_sha * ".json")
-        isfile(path) && continue
-        registry_from(predicate.signature,[candidate["entry"] for candidate in predicate.certificate["candidates"]])
-        atomic_json(path,Dict("certificate"=>predicate.certificate,"signature"=>predicate.signature,
-            "certificate_sha256"=>predicate.certificate_sha))
+        records = predicate.certificate["candidates"]
+        composed = findall(row->haskey(row,"composition"),records)
+        recorded = isfile(path)
+        state = isnothing(knowledge) ? nothing : relation_learning_state(knowledge,predicate.certificate_sha)
+        if recorded && (isempty(composed) || (!isnothing(state) && get(state,:guard_sources_published,false)))
+            continue
+        end
+        entries = [row["entry"] for row in records]
+        required = [id for entry in entries for id in entry["definition"]["dependencies"]]
+        parents = dependency_entries(predicate.library,required)
+        registry_from(predicate.signature,unique(e->e["stable_id"],[parents;entries]))
+        schemas = NamedTuple[]
+        for i in composed
+            record = records[i]
+            comparisons = filter(row->row["verdict"] in ("proven","disproven") &&
+                !isnothing(row["witnesses"][i]),predicate.certificate["comparison"])
+            rows = unique(row->row["event_ref"],comparisons)
+            length(unique(row["verdict"] for row in rows))==2 || continue
+            port = record["composition"]["port"]
+            sources = [row["event_ref"] for row in rows]
+            push!(schemas,(ref=record["entry"]["stable_id"],entry=record["entry"],sources,
+                guard_certificate=predicate.certificate_sha,
+                inputs=fill(record["program"],length(rows)),substitutions=fill([render_term(Slot(0))],length(rows)),
+                slot_sorts=fill(["SceneBefore"],length(rows)),ports=fill(port,length(rows))))
+        end
+        if !recorded
+            packet = Dict{String,Any}("certificate"=>predicate.certificate,"signature"=>predicate.signature,
+                "certificate_sha256"=>predicate.certificate_sha)
+            isempty(parents) || (packet["definition_library"]=parents)
+            atomic_json(path,packet)
+        end
+        if !isempty(schemas)
+            head = publish_constructed_definitions!(store_path(store,"publication"),schemas,predicate.signature)
+            if !isnothing(knowledge)
+                merge!(knowledge.definition_depths,definition_depths(head.snapshot.entries))
+                knowledge.relation_publications[predicate.certificate_sha] = merge(state,(guard_sources_published=true,))
+            end
+        end
     end
 end
 
