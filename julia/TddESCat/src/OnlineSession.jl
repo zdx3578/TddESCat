@@ -857,7 +857,7 @@ function resume_intervention_writes!(store,before,resulting,state,work;commit,li
         elseif ex isa RequiredEndpointFitFailure
             work=record_endpoint_fit_failure(store,state,event,work,ex)
             save_intervention_work!(resulting,state,work,commit)
-            defer && !isnothing(endpoint_failure_evidence(work)) && return nothing
+            defer && work.frozen && !isnothing(endpoint_failure_evidence(work)) && return nothing
         end
         rethrow()
     end
@@ -1230,7 +1230,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     epoch = isnothing(restored) ? CognitiveEpoch() : restored.epoch
     function checkpoint(entry,ticket=nothing;state=current_state(),intervention=nothing)
         checkpoint_cognition!(rec.store,entry.event,(;run=(;state,jobs=current_jobs(),ticket,intervention,
-            track_source_prefix=true)),
+            track_source_prefix=true,enforce_ordinary_closure=!frozen)),
             build;response_refs=response_artifact_refs(responses),epoch)
     end
     commit_intervention(entry,state,work) = checkpoint(entry;state,intervention=work)
@@ -1241,7 +1241,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     while public_budget_available(rec) && !rec.frozen
         if !isempty(intervention_closure.unfinished)
             state=current_state()
-            probe=raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
+            may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
+            probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else

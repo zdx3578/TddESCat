@@ -71,6 +71,18 @@ class OriginalGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validation.action_closure_totals(dict(counts,N=4))
 
+    def test_live_dispatch_gate_uses_measured_original_timeout(self):
+        limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
+        def check(f,**work):
+            return validation.checked_ordinary_dispatch_gate(dict(counts=dict(F=f),open={"original":work} if work else {}))
+        self.assertIsNone(check(0))
+        self.assertIsNone(check(0,status="T",failure=limit))
+        self.assertIsNone(check(0,status="O",endpoint_timeout=limit))
+        for f,w in ((1,{}),(0,dict(status="O")),(0,dict(status="F",endpoint_timeout=limit)),
+                    (0,dict(status="T",failure=dict(limit,elapsed_seconds=0.2)))):
+            with self.assertRaises(ValueError):
+                check(f,**w)
+
     def test_pending_original_identity_and_failure_type(self):
         import json
         from collections import Counter

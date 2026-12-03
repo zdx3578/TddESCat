@@ -24,6 +24,10 @@ end
         TC.result_model(model,frame,groups,[],Dict("id"=>1);position=(31,31))
 
     count = TC.EffectModel(:count,TC.shape_template(source),nothing,[1],TC.ColorCell[(10,10,4)],false)
+    unseen = TC.result_model(count,frame,groups,[],Dict("id"=>1);role_index=roles)
+    @test unseen.value == 2 && isnothing(unseen.expected)
+    # Keep the +1 assertion tied to a witnessed output at this original count.
+    TC.observe_numeric!(count.numeric,"count-training",2,3,unseen.numeric_state)
     measured = TC.result_model(count,frame,groups,[],Dict("id"=>1);role_index=roles)
     @test measured == TC.result_model(count,frame,groups,[],Dict("id"=>1))
     @test measured.value == 2 && measured.expected == 3
@@ -59,7 +63,10 @@ end
     @test all(==("supported"),values(TC.measure_joint(choice,after;effects).assessments))
     @test all(==("refuted"),values(TC.measure_joint(choice,before).assessments))
 
-    projection = (model=(;rule,condition=(complete=true,)),fragments=admitted.fragments)
+    trial = TC.PublicTrial(TC.motion_example(initial,next;history=[0]),action,effects)
+    limits = (context_radii=(1,),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    active = TC.fit_joint_condition(rule,[trial],limits)
+    projection = (model=active,fragments=admitted.fragments)
     predicted = TC.project_frame(projection,before)
     @test predicted == after
     outputs = TC.projected_program_ports(projection,predicted)

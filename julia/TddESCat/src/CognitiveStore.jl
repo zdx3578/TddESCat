@@ -570,6 +570,11 @@ function cognitive_progress(event,phase,previous,parent,run,work)
         end
     end
     Set(keys(pending))==Set(keys(closure.unfinished)) || error("Checkpoint lost a required work root")
+    if phase=="dispatch" && get(run,:enforce_ordinary_closure,false) && run.ticket.kind==:action
+        totals["F"]==0 || error("Ordinary dispatch blocked by a failed confirmed intervention (F)")
+        all(r->timed_dispatch_exception(r["failure"],get(r,"endpoint_timeout",nothing),r["status"]),values(pending)) ||
+            error("Ordinary dispatch requires completed cognition or a measured optimization timeout")
+    end
     if phase=="dispatch" && !isempty(pending)
         independent=get(run.ticket,:cognitive_independence,nothing)
         !isnothing(independent) && independent.before==ref && independent.decision==run.ticket.decision_sha256 &&

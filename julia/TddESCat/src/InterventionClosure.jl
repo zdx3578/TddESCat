@@ -65,6 +65,23 @@ function intervention_work_status(work)
     return get(work.failure,:reason,nothing)=="required_cognition_deadline" ? "T" : "F"
 end
 
+# A scheduler slice or a failed endpoint cannot authorize another ordinary action.
+# O can be a partially resumed real timeout, whose original timing remains durable.
+function timed_dispatch_exception(failure,prior,status)
+    status in ("T","O") || return false
+    original=status=="T" ? failure : prior
+    isnothing(original) && return false
+    response_field(original,:reason,nothing)=="required_cognition_deadline" &&
+        response_field(original,:owner,nothing)=="event_fit" || return false
+    elapsed=response_field(original,:elapsed_seconds,nothing)
+    limit=response_field(original,:limit_seconds,nothing)
+    return elapsed isa Real && !(elapsed isa Bool) && limit isa Real && !(limit isa Bool) &&
+        isfinite(elapsed) && isfinite(limit) && elapsed>=limit>0
+end
+
+timed_dispatch_exception(work) = timed_dispatch_exception(work.failure,get(work,:endpoint_timeout,nothing),
+    intervention_work_status(work))
+
 const RAW_INTERVENTION_SOURCES = (:base,:frontier,:experiment)
 const COGNITIVE_DISPATCH_READS = ("effect_declarations","definition_refs","adopted_proofs",
     "circuit_prediction","history_prediction","state_definition","mechanism_version","public_relation_task",
@@ -250,7 +267,7 @@ function resume_closed_source_fits!(store,entry,state,commit;except=nothing,limi
                 work=record_endpoint_fit_failure(store,state,event,work,ex)
                 closure.unfinished[ref]=work
                 advance()
-                interleave && !isnothing(endpoint_failure_evidence(work)) && continue
+                interleave && work.frozen && !isnothing(endpoint_failure_evidence(work)) && continue
                 rethrow()
             end
             timed=ex isa RequiredCognitionTimeout

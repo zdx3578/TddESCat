@@ -8,6 +8,7 @@ from functools import lru_cache
 import gzip
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -3132,8 +3133,25 @@ def earlier_cognitive_status(public,dispatch,ref,sequence,status,fields):
     return False
 
 
+def checked_ordinary_dispatch_gate(progress):
+    if progress["counts"]["F"]:
+        raise ValueError("Ordinary dispatch followed a failed confirmed intervention")
+    for work in progress["open"].values():
+        status = work["status"]
+        proof = work.get("failure") if status=="T" else work.get("endpoint_timeout") if status=="O" else None
+        elapsed, limit = (proof or {}).get("elapsed_seconds"), (proof or {}).get("limit_seconds")
+        if (not proof or proof.get("reason")!="required_cognition_deadline" or proof.get("owner")!="event_fit" or
+                type(elapsed) not in (int,float) or type(limit) not in (int,float) or
+                not math.isfinite(elapsed) or not math.isfinite(limit) or not elapsed>=limit>0):
+            raise ValueError("Ordinary dispatch used work without a measured optimization timeout")
+
+
 def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     p=dispatch["cognitive_progress"]
+    if (public/"learning/session.json").is_file():
+        metadata=json.loads(read_public_file(public,Path("learning/session.json"))[0])
+        if metadata.get("cognitive_closure_version",0)>=24 and not metadata["frozen"]:
+            checked_ordinary_dispatch_gate(p)
     if p["completed"]==dispatch["event"]:
         return
     independent=p.get("independent")
