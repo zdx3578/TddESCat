@@ -2969,7 +2969,43 @@ def required_endpoint_revisions(decision, check, frozen, *, public=None, event=N
             in ("EdgeDisplacement", "EdgeExpression") and active.intersection(r["revision"]["refuted_queries"])}
 
 
-def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening):
+def checked_endpoint_support_experiments(decision, prediction, earlier, waiting):
+    task = decision.get("public_relation_task") or {}
+    frozen = prediction["predicted_values"]
+    chosen = (decision.get("task_arbitration") or {}).get("choice") or {}
+    selected = {q for c in decision.get("question_contracts", ()) if c["question"] == chosen.get("question")
+                and c["source"] == "endpoint" for q in c["queries"]}
+    adopted = {p["query_ref"] for p in decision.get("adopted_proofs", ())}
+    consumed = []
+    expected_keys = set()
+    for trial in task.get("transitions", ()):
+        key = trial["key"]
+        field = "endpoint-support-requests-" + key
+        if trial.get("scope") != "support_experiment":
+            if "support_requests" in trial:
+                raise ValueError("Endpoint support request appeared outside its experiment")
+            continue
+        expected_keys.add(field)
+        requests = trial.get("support_requests")
+        ports = {q["query_ref"] for q in trial["query_refs"] if q["window"] != "recovery"
+                 and q["independent"] and q["expected"] is not None}
+        if (not requests or requests != frozen.get(field) or not ports or
+                {q["query_ref"] for q in trial["query_refs"]} & adopted or
+                trial["supported_here"] is not False or trial["contrast"] is not True or
+                not trial["domain_definition"]["restricted"] or len({r["event"] for r in requests}) != len(requests)):
+            raise ValueError("Pending endpoint support did not freeze an unqualified measurable experiment")
+        for request in requests:
+            reads = {request["event"], request["before_ref"]}
+            if (waiting.get((key, request["event"])) != request or not reads <= earlier or
+                    not reads <= set(trial["reads"]) or not reads <= set(prediction["event_reads"])):
+                raise ValueError("Endpoint support experiment lost its verified original refutation")
+            consumed.append(dict(scope=key, origin=request["event"], selected=bool(ports & selected)))
+    if {k for k in frozen if k.startswith("endpoint-support-requests-")} != expected_keys:
+        raise ValueError("Frozen endpoint support experiment differs from its dispatched trial")
+    return consumed
+
+
+def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, opening, *, require_support_request=False):
     from tests.bench.v14_construction_process import check_factored_guard_subsets, check_guard_clause_family, valid_groups
 
     requested=required_endpoint_revisions(decision,check,proof["frozen"],public=public,event=event)
@@ -2991,6 +3027,15 @@ def checked_revised_endpoint_fits(public, ref, event, decision, check, proof, op
                 or fit["status"] != ("finite_scope_evaluated" if anchors else "awaiting_supporting_response")
                 or [f["ref"] for f in fit["frontiers"]] != anchors):
             raise ValueError("Endpoint closure collapsed a supporting or refuting scope")
+        if require_support_request:
+            expected = None
+            if not anchors:
+                phase = revision["replacement_meaning"]["phase"]
+                expected = dict(kind="supporting_endpoint_response", scope=fit["scope"], event=ref,
+                                before_ref=event["before_ref"], ticket=revision["withdrawn_ticket"],
+                                window="indexed" if phase else "final", phase=phase-1)
+            if fit.get("next_query") != expected:
+                raise ValueError("Missing or mismatched experiment for the original endpoint refutation")
         observed = {}
         for eid in anchors + negatives:
             row, response = receipt(eid)
@@ -3423,7 +3468,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         seen[signature]=ref
     repairs_learned=False
     if session["cognitive_closure_version"] >= 3:
-        checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+        checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
+                                      require_support_request=session["cognitive_closure_version"]>=22)
         repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
     if session["cognitive_closure_version"] >= 11:
         checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
@@ -3494,6 +3540,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["changed_context_learning"]=context_gain is not None
     if session["cognitive_closure_version"] >= 9:
         result["frontier_binding_learning"]=binding_gain is not None
+    if session["cognitive_closure_version"]>=22:
+        result["endpoint_support_requests"]=[fit["next_query"] for fit in proof["repairs"] if not fit["anchors"]]
     if program_condition is not None:
         result["program_condition"]=program_condition
     if circuit_gain is not None:
@@ -3679,6 +3727,7 @@ def audit_game(public, game):
     verified_support_relations = set()
     confirmed_support = {}
     support_prediction_uses = []
+    endpoint_waiting = {}
     preceding_pending = None
     ledger_events = {}
     unverified_questions = []
@@ -3895,10 +3944,17 @@ def audit_game(public, game):
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
                 weights,projection=(None,None) if check_circuit_learning is None else check_circuit_learning(
                     decision,check,event,effect=effect_learning)
+                consumed = (checked_endpoint_support_experiments(decision, prediction, earlier, endpoint_waiting)
+                            if closure_session["cognitive_closure_version"]>=22 else [])
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                     decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
                     endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
                     circuit_gain=weights,circuit_effect_gain=projection))
+                closed = closure_verdicts[-1]
+                for request in closed.get("endpoint_support_requests", ()):
+                    endpoint_waiting[request["scope"], ref] = request
+                if consumed:
+                    closed["endpoint_support_experiments"] = consumed
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
             if preceding_pending is not None:

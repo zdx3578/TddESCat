@@ -646,6 +646,16 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             end
         end
     end
+    for (i,repair) in enumerate(repairs)
+        repair.status=="awaiting_supporting_response" || continue
+        # A restored partial fit can contain a receipt from before explicit requests.
+        if !hasproperty(repair,:next_query)
+            witness=memory.candidates[repair.scope].condition.rows[ref]
+            repair=merge(repair,(next_query=endpoint_support_request(witness),))
+            repairs[i]=repair
+        end
+        install_endpoint_support!(live,repair.next_query)
+    end
     history_gain = get(fit,:history_gain,nothing)
     endpoint_gains = get(fit,:endpoint_gains,NamedTuple[])
     context_gain = get(fit,:context_gain,nothing)

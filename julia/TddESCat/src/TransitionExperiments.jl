@@ -481,6 +481,36 @@ function finish_condition_frontier!(memory,condition,index)
     memory.condition_cursor=index>length(memory.condition_queue) ? 1 : index
 end
 
+function endpoint_support_request(row)
+    return (;kind="supporting_endpoint_response",scope=row.definition,event=row.event,before_ref=row.source,
+        ticket=get(row,:ticket,row.version),window=string(row.window),row.phase)
+end
+
+function install_endpoint_support!(memory,request)
+    condition=memory.candidates[request.scope].condition
+    row=condition.rows[request.event]
+    row.outcome.truth==:refuted && endpoint_support_request(row)==request ||
+        error("Endpoint support search lost its original refuted ticket")
+    condition.rows[request.event]=merge(row,(support_request=request,))
+end
+
+function pending_endpoint_support(candidate,context,signature,history)
+    rows=candidate.condition.rows
+    if !candidate.restricted || isnothing(rows) || !isnothing(candidate.condition.construction)
+        return ()
+    end
+    pending=NamedTuple[]
+    for row in values(rows)
+        row.outcome.truth==:supported && return ()
+        if row.context==context && get(row,:input_signature,signature)==signature &&
+                endpoint_history_binding(row.observation.history)==endpoint_history_binding(history)
+            return ()
+        end
+        hasproperty(row,:support_request) && push!(pending,row.support_request)
+    end
+    return sort!(pending;by=r->r.event)
+end
+
 function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
         explicit_search=false,start_explicit_search=()->nothing)
     candidate=memory.candidates[key]
@@ -495,7 +525,8 @@ function fit_revised_endpoint!(memory,key,event,advance;optimize=run->run(),
         if haskey(reads,row.event) && !isempty(endpoint_receipt_keys(row.observation.history)))
     receipt=(;scope=key,version=get(witness,:ticket,witness.version),refutation=event,
         anchors=matching,negatives,reads,receipt_reads)
-    isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response")
+    isempty(matching) && return (;receipt...,frontiers=NamedTuple[],status="awaiting_supporting_response",
+        next_query=endpoint_support_request(witness))
     advance()
     factored = explicit_search ? nothing : optimize(()->factored_transition_guards(condition,256;clause_families=true))
     if !isnothing(factored)
@@ -736,9 +767,12 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         outside=!isnothing(guard) && guard.truth==disproven
         tested=guard_question && any(r->r.context==context &&
             endpoint_history_binding(r.observation.history)==endpoint_history_binding(history),values(candidate.condition.rows))
+        requests = joint_excluded || outside || inferred || guard_question || numeric_applicability!=proven ?
+            () : pending_endpoint_support(candidate,context,signature,history)
+        support_question=!isempty(requests)
         joint_applicable = (!joint_excluded || inferred) && !outside &&
-            (!conflicted || !isnothing(local_witness) || inferred || guard_question) &&
-            (!candidate.restricted || haskey(candidate.observed,signature) || inferred || guard_question)
+            (!conflicted || !isnothing(local_witness) || inferred || guard_question || support_question) &&
+            (!candidate.restricted || haskey(candidate.observed,signature) || inferred || guard_question || support_question)
         if !joint_applicable && !(rule isa SlotTransfer)
             continue
         end
@@ -770,18 +804,22 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         if candidate.phase > 0
             expected = merge(expected,(frame_index=candidate.phase-1,recovery=recovery_ports(rule,input,expected,view)))
         end
+        support_question && !any(p->p.independent && !isnothing(p.expected),endpoint_ports(rule,expected)) && continue
         support_relation=get(memory.support_relations.proofs,isnothing(transfer) ? key : transfer.source,nothing)
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial || !isnothing(support_relation)) ||
             !joint_applicable && any(s->!isnothing(s) && isnothing(s.evidence),slots) ||
-            guard_question && !tested
+            guard_question && !tested || support_question
         reads = copy(candidate.witnesses)
+        for request in requests
+            append!(reads,(request.before_ref,request.event))
+        end
         seen = conflicted ? local_witness : get(candidate.observed,signature,nothing)
         isnothing(seen) || push!(reads,seen)
         isnothing(local_witness) || push!(reads,local_witness)
         conflicted && push!(reads,candidate.blocked[signature])
         scope = !joint_applicable ? :independent_slots : inferred ? :inferred_context :
-            guard_question ? :condition_experiment : conflicted ? :observed_context :
+            support_question ? :support_experiment : guard_question ? :condition_experiment : conflicted ? :observed_context :
             candidate.restricted ? :observed_input : :hypothesis
         joint_applicable && (inferred || guard_question) && append!(reads,guard.reads)
         rule isa SlotTransfer && append!(reads,slot_reads)
@@ -825,6 +863,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         end
         # Variation in the proof or guard belongs to the frozen interpretation.
         material=isnothing(condition_proof) ? clauses : (clauses,condition_proof.id)
+        support_question && (material=requests)
         version = candidate.restricted || !isempty(residual_origins) ?
             semantic_hash([candidate.version,string(scope),signature,material,sort(copy(reads)),residual_origins]) : candidate.version
         endpoint=rule isa Union{EdgeTransform,SlotTransfer}
@@ -838,10 +877,11 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             candidate.supported && (!candidate.restricted && isnothing(transfer) ||
                 signature in candidate.checked && !isnothing(local_witness))
         end
-        supported_here=joint_applicable && numeric_applicability==proven &&
+        supported_here=!support_question && joint_applicable && numeric_applicability==proven &&
             (residual_covers_prediction || local_confirmation || general_support)
         trial=(;key,version,signature,expected,contrast,scope,reads,clauses,transfer,supported_here,numeric_applicability,
             edge=rule isa EdgeTransform ? rule.edge : 0)
+        support_question && (trial=merge(trial,(support_requests=requests,)))
         isnothing(support_relation) || (trial=merge(trial,(;support_relation)))
         isnothing(validation) || (trial=merge(trial,(support_validation=validation,)))
         isnothing(condition_proof) || (trial=merge(trial,(;condition_proof)))
@@ -1243,7 +1283,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
             (;trial.signature,expression=semantic_hash(trial.support_relation),queries=sort!([q.query_ref for q in ports]))
         end
         record_transition_condition!(memory,trial.key,candidate,condition_before(),outcome,context,(before_ref,event);
-            ticket=trial.version,queries=refs,support_confirmation)
+            ticket=trial.version,queries=refs,support_confirmation,input_signature=trial.signature)
         return outcome
     end
     after = changed ? EndpointView(right,isnothing(after_groups) ? public_components(right) : after_groups) : before
@@ -1472,7 +1512,7 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
                 output=endpoint_expectation(candidate.rule,example.input,before,binding.origin)
                 if !isnothing(output)
                     outcome=endpoint_agreement(candidate.rule,output,before,target;phase=phase-1)
-                    label!(candidate,(;key,candidate.version),outcome.status,outcome.queries)
+                    label!(candidate,(;key,candidate.version,signature=semantic_hash(example.input)),outcome.status,outcome.queries)
                 end
             end
         end

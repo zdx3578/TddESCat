@@ -24,6 +24,29 @@ from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_endpoint_support_experiment_checks_origin_selection_and_control(self):
+        from scripts.v14_public_validation import checked_endpoint_support_experiments
+        request=dict(kind="supporting_endpoint_response",scope="owner",event="negative",before_ref="previous",
+                     ticket="ticket",window="indexed",phase=1)
+        reads=["previous","negative"]
+        trial=dict(key="owner",scope="support_experiment",support_requests=[request],supported_here=False,
+                   contrast=True,domain_definition=dict(restricted=True),reads=reads,
+                   query_refs=[dict(query_ref="port",window="indexed",expected=3,independent=True)])
+        decision=dict(public_relation_task=dict(transitions=[trial]),task_arbitration=dict(choice=dict(question="q")),
+                      question_contracts=[dict(question="q",source="endpoint",queries=["port"])])
+        pred=dict(predicted_values={"endpoint-support-requests-owner":[request]},event_reads=reads)
+        waiting={("owner","negative"):request}
+        def check(current=decision, history=waiting):
+            return checked_endpoint_support_experiments(current,pred,set(reads),history)
+        self.assertEqual(check(),[dict(scope="owner",origin="negative",selected=True)])
+        self.assertFalse(check(dict(decision,question_contracts=[]))[0]["selected"])
+        with self.assertRaisesRegex(ValueError,"verified original"):
+            check(history={("owner","negative"):dict(request,phase=0)})
+        with self.assertRaisesRegex(ValueError,"unqualified"):
+            check(dict(decision,adopted_proofs=[dict(query_ref="port")]))
+        with self.assertRaisesRegex(ValueError,"differs from its dispatched trial"):
+            check(dict(decision,public_relation_task=None))
+
     def test_triggered_revision_is_graded_against_its_continuous_successor(self):
         from tests.bench.check_v14_process import process_grade
         from tests.bench.v14_program_process import p24_continuation_failures
@@ -1112,6 +1135,16 @@ class QuestionEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"dropped a requested"):
                 checked_revised_endpoint_fits(public,event["event_id"],event,decision,check,
                                               dict(frozen=False,repairs=[]),dict(required_endpoints=[]))
+            repairs=[dict(scope=k, version=named[k]["version"], refutation=ref, anchors=[], negatives=[ref],
+                          reads={ref:[]}, status="awaiting_supporting_response", frontiers=[]) for k in writes]
+            proof=dict(frozen=False,repairs=repairs)
+            opening=dict(required_endpoints=writes)
+            with self.assertRaisesRegex(ValueError,"Missing or mismatched experiment"):
+                checked_revised_endpoint_fits(public,ref,event,decision,check,proof,opening,require_support_request=True)
+            for fit in repairs:
+                fit["next_query"]=dict(kind="supporting_endpoint_response",scope=fit["scope"],event=ref,
+                                       before_ref="previous",ticket=fit["version"],window="final",phase=-1)
+            checked_revised_endpoint_fits(public,ref,event,decision,check,proof,opening,require_support_request=True)
             settled[0].pop("revision")
             with self.assertRaisesRegex(ValueError,"did not withdraw"):
                 required_endpoint_revisions(decision,check,False,public=public,event=event)

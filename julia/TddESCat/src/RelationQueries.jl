@@ -668,7 +668,13 @@ function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,poi
         length(frames)==length(pattern.windows) || error("Receipt query requires its original sources")
     checkbounds(frames,index+1)
     right = frames[index+1]
-    sequence = Dict(pattern.event=>entry.event["sequence"])
+    # In-memory adjacent observations may only carry their predecessor link.
+    # The ordinal gates reads inside this evaluation and is never published as a receipt sequence.
+    numbered=haskey(entry.event,"sequence")
+    isnothing(prior) || haskey(prior.event,"sequence")==numbered ||
+        error("Receipt pair mixes numbered and unnumbered sources")
+    position=numbered ? entry.event["sequence"] : 1
+    sequence=Dict(pattern.event=>position)
     read_prior = from_before || index==0
     left = if read_prior
         isnothing(prior) ? nothing : last(prior.observation.frames)
@@ -693,7 +699,9 @@ function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,poi
     aligned && (isnothing(left) || size(left)!=size(right)) && error("Aligned screen read lost its input")
     reads = copy(sequence)
     if aligned && read_prior
-        reads[pattern.before] = prior.event["sequence"]
+        predecessor=numbered ? prior.event["sequence"] : 0
+        predecessor<position || error("Pre-action relation source is out of order")
+        reads[pattern.before]=predecessor
     end
     addresses = sort!(unique!(collect(Pixel,points)))
     isempty(addresses) && throw(ArgumentError("Receipt query needs a declared pixel domain"))
@@ -708,7 +716,7 @@ function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,poi
     scope(phase) = RelationScope(entry.observation.guid,pattern.event,scope_key,"receipt-source",phase)
     columns = [("Integer","timeless"),("Integer","timeless"),("Color","before"),("Color","after")]
     name = isnothing(signature) ? "screen_transition-"*suffix : "screen_transition"
-    transition = RelationEvaluation(scope("transition"),reads,entry.event["sequence"]+1)
+    transition = RelationEvaluation(scope("transition"),reads,position+1)
     rows = aligned ? [(x,y,Int(left[y+1,x+1]),Int(right[y+1,x+1])) for (x,y) in addresses] : Tuple[]
     observe_relation!(transition,name,columns,rows;event_reads=keys(reads),domain_complete=aligned,enumerated=aligned)
     table = read_relation_range!(transition,name,(nothing,nothing,nothing,nothing))
@@ -717,7 +725,7 @@ function receipt_relation_material(pattern::ReceiptPattern,index,prior,entry,poi
     if aligned
         return (;binding...,observed=table,read=only(values(transition.reads)),sources=sort!(collect(keys(reads))),reason)
     end
-    after = RelationEvaluation(scope("after"),sequence,entry.event["sequence"]+1)
+    after = RelationEvaluation(scope("after"),sequence,position+1)
     name = "screen_read-"*suffix
     observe_relation!(after,name,columns[[1,2,4]],[(x,y,Int(right[y+1,x+1])) for (x,y) in addresses];
         event_reads=keys(sequence),domain_complete=true)

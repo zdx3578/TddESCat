@@ -2275,6 +2275,8 @@ function relation_prediction(rec,item,prediction,task;role_proof=nothing,resourc
             (values["transition-condition-" * trial.key]=trial.condition_proof)
         hasproperty(trial,:support_relation) &&
             (values["endpoint-relation-" * trial.key]=trial.support_relation)
+        hasproperty(trial,:support_requests) &&
+            (values["endpoint-support-requests-" * trial.key]=trial.support_requests)
         hasproperty(trial,:support_validation) &&
             (values["endpoint-confirmation-" * trial.key]=trial.support_validation)
         claim.known == 0 && continue

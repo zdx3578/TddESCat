@@ -429,3 +429,59 @@ end
     @test !any(r->r.key=="rule",attempts((actions=(5,),reads=("real-predecessor",))))
     @test !any(r->r.key=="rule",attempts(T.EMPTY_ENDPOINT_HISTORY))
 end
+
+@testset "A refutation without an anchor survives recovery and measures a new legal binding" begin
+    agenda=T.RelationAgenda()
+    memory=agenda.transitions
+    key="support-owner"
+    rule=T.SupportTransform(3,6,[T.support_selector("color")],("paint",0,0),false)
+    candidate=T.TransitionCandidate(rule,T.TransitionCondition(),0,"original-ticket",["training"],
+        Dict(),Dict(),Dict(),Set(),false,Set(),false)
+    memory.candidates[key]=candidate
+    T.index_transition!(memory,(0,3,T.primitive_profile(3)),key)
+    memory.actions[0]=Set([T.action_key(COMMAND)])
+    frame=board(true,false)
+    obs=screen(frame)
+    original=T.bind_transition_trials(agenda,nothing,obs,COMMAND,view(frame).groups;before_ref="before-negative")
+    trial=only(original.transitions)
+    negative=only(T.observe_transitions!(memory,obs,obs,"negative","before-negative",original,
+        view(frame).groups,view(frame).groups).checks)
+    @test negative.status==:refuted && negative.revision.withdrawn_ticket==trial.version
+    closure=T.InterventionClosure()
+    fit=(;roots=(),control=String[],check="checked",required_endpoints=[key])
+    work=(;fit,fit.required_endpoints,source=(;learned=true),frozen=false,ticket=(;decision_sha256="decision"),
+        endpoint_fit_memory=T.isolated_endpoint_fits(memory,[key]))
+    closure.unfinished["negative"]=work
+    state=(;intervention_closure=closure,relations=(;transitions=memory))
+    mktempdir() do path
+        result=T.adjudicate_intervention!(T.RunStore(path),state,Dict("event_id"=>"negative"),work)
+        request=only(result.repairs).next_query
+        @test request==(;kind="supporting_endpoint_response",scope=key,event="negative",
+            before_ref="before-negative",ticket=trial.version,window="final",phase=-1)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+        current=restored.transitions.candidates[key]
+        @test current.condition.rows["negative"].support_request==request
+        @test isnothing(T.bind_transition_trials(restored,nothing,obs,COMMAND,view(frame).groups))
+        fresh=board(true,true)
+        next_obs=screen(fresh)
+        offer=T.transition_experiment(restored,next_obs,(groups=view(fresh).groups,ranked=[]),T.relation_context(next_obs))
+        @test offer.intent==:test_endpoint_transform && offer.action==COMMAND
+        bound=T.bind_transition_trials(restored,offer,next_obs,COMMAND,view(fresh).groups;before_ref="before-positive")
+        follow=only(bound.transitions)
+        @test follow.scope==:support_experiment && follow.contrast && !follow.supported_here
+        @test follow.support_requests==[request] && Set(["negative","before-negative"]) ⊆ Set(bound.reads)
+        @test all(p->!T.endpoint_port_qualified(follow,p),follow.query_refs)
+        predicted=T.relation_prediction((before_ref="before-positive",),(action=COMMAND,),nothing,T.relation_task_record(bound))
+        @test predicted.payload["predicted_values"]["endpoint-support-requests-"*key]==[request]
+        target=copy(fresh)
+        target[fresh.==3].=6
+        again=only(T.observe_transitions!(restored.transitions,next_obs,screen(target),"positive","before-positive",
+            bound,view(fresh).groups,view(target).groups).checks)
+        @test again.status==:established && current.condition.rows["positive"].ticket==follow.version
+        @test key in restored.transitions.condition_queue
+        @test T.fit_revised_endpoint!(restored.transitions,key,"negative",()->nothing).anchors==["positive"]
+        later=board(true,true;extra=9)
+        @test all(t->!hasproperty(t,:support_requests),T.transition_trials(restored.transitions,screen(later),
+            COMMAND,view(later),T.relation_context(screen(later))))
+    end
+end

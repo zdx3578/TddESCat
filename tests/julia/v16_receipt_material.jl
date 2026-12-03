@@ -17,6 +17,12 @@ const T = TddESCat
     @test T.relation_member(change.transition,(2,1,0,2))==T.proven
     @test T.relation_member(change.transition,(0,0,0,0))==T.proven
     @test change.sources==["event-2","event-3"]
+    compact(e)=merge(e,(event=filter(pair->first(pair)!="sequence",e.event),))
+    small=T.receipt_relation_material(pattern,0,compact(before),compact(after),[(2,1),(0,0)];from_before=true)
+    @test keys(small.transition.rows)==keys(change.transition.rows) && small.sources==change.sources
+    @test_throws ErrorException T.receipt_relation_material(pattern,0,compact(before),after,[(2,1)])
+    reordered=merge(before,(event=merge(before.event,Dict("sequence"=>3)),))
+    @test_throws ErrorException T.receipt_relation_material(pattern,0,reordered,after,[(2,1)])
     signature=T.typed_motion_signature([])
     bound=T.receipt_relation_material(pattern,0,before,after,[(2,1),(0,0)];from_before=true,signature)
     typed=T.evaluate_relation(bound.expression.term,bound.evaluation,signature;slots=["ReceiptTransition"])
