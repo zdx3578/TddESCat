@@ -834,3 +834,35 @@ function disproved_projection(memory,obs,state,action,rule,version,frame)
     end
     return nothing
 end
+
+"""Describe the evidence needed by this particular goal or program step."""
+function describe_control_evidence(owner,item,use,choice,indices,missing,frame)
+    ports=[(;port=i,channel=isnothing(choice.fragments[i]) ? nothing : scope_key(choice.fragments[i]),
+        input=isnothing(choice.fragments[i]) ? nothing : program_input(choice.fragments[i])) for i in indices]
+    reads=unique([r for i in indices for r in get(something(choice.fragments[i],(;)),:reads,())])
+    outputs=NamedTuple[]
+    # A resource limit concerns the actual successor of a calibrated public meter.
+    # A receipt about that successor cannot discharge an unbound input role.
+    if missing==:resource_output
+        required=[r.port for r in ports if choice.fragments[r.port].family==:measurement]
+        for q in required_effect_queries(choice,required,item.action)
+            push!(outputs,(;q.port,q.channel,q.query_ref,q.definition,q.definition_version,q.semantic_digest))
+        end
+    end
+    roles=NamedTuple[]
+    if missing==:role_binding && !isnothing(frame)
+        for i in indices
+            part=choice.fragments[i]
+            isnothing(part) && break
+            cells=get(part,:token_support,nothing)
+            isnothing(cells) && (cells=get(part,:basis,nothing))
+            cells isa AbstractVector && !isempty(cells) && all(c->c isa ColorCell,cells) || break
+            all(c->checkbounds(Bool,frame,c[2]+1,c[1]+1),cells) || break
+            support=sort!(unique(cells))
+            push!(roles,(;port=i,channel=scope_key(part),support,
+                prior=[frame[y+1,x+1] for (x,y,_) in support]))
+        end
+        length(roles)==length(indices) || empty!(roles)
+    end
+    return (;owner,subject=use,missing,ports,outputs,roles,reads,wake=:recheck_bound_control_proof)
+end

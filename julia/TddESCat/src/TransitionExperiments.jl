@@ -958,7 +958,7 @@ end
 
 transition_separation(trials) = maximum((r.separation for r in endpoint_comparisons(trials));init=0)
 
-function transition_experiments(agenda,obs,decision,context;service=nothing)
+function transition_experiments(agenda,obs,decision,context;service=nothing,before_ref=nothing)
     memory=agenda.transitions
     actions=get(memory.actions,obs.levels_completed,Set{PublicActionKey}())
     view=EndpointView(last(obs.frames),decision.groups)
@@ -973,13 +973,13 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
         end
     end
     offers=NamedTuple[]
-    history=endpoint_history(agenda,context)
+    history=endpoint_history(agenda,context;before_ref)
     condition_views=Dict{Pixel,NamedTuple}()
     for key in candidates
         first(key) in obs.available_actions || continue
         observed_failure(agenda,context,key,agenda.previous) && continue
         action=concrete_action(key)
-        trials=transition_trials(memory,obs,action,view,context;history,condition_views)
+        trials=transition_trials(memory,obs,action,view,context;history,condition_views,before_ref)
         item=get(ranked,key,nothing)
         measurements=isnothing(item) ? () : get(item,:meter_predictions,())
         comparisons=endpoint_comparisons(trials,measurements)
@@ -990,6 +990,9 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
         bound_readings=Set(m.id for m in measurements if hasproperty(m,:binding))
         offered=false
         other=NamedTuple[]
+        # Build the index once per command, only when a producer needs to freeze a port.
+        frozen_claims=Ref{Union{Nothing,Dict{Tuple,Tuple}}}(nothing)
+        supports=Set(c.scope for c in comparisons if first(c.scope)=="support")
         for comparison in comparisons
             reading=first(comparison.scope)=="reading" &&
                 all(p->isnothing(p.value) || p.version in bound_readings,comparison.options)
@@ -1012,8 +1015,17 @@ function transition_experiments(agenda,obs,decision,context;service=nothing)
                 else
                     unique([ref for t in trials if t.key in selected for ref in t.reads])
                 end
-                push!(offers,(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
-                    comparisons=[declared],reads,obligation,transitions=trials,measurements))
+                offer=(;action,intent=:test_endpoint_transform,tests=NamedTuple[],separation,
+                    comparisons=[declared],reads,obligation,transitions=trials,measurements)
+                if !isnothing(before_ref)
+                    if !reading && isnothing(frozen_claims[])
+                        frozen=(freeze_endpoint_trial(memory,t,context,before_ref,action) for t in trials)
+                        frozen_claims[]=endpoint_observation_index(frozen,before_ref,supports)
+                    end
+                    observation=endpoint_observation(obligation,frozen_claims[],measurements,before_ref,action)
+                    offer=merge(offer,(endpoint_ready=!isnothing(observation),))
+                end
+                push!(offers,offer)
                 offered=true
             end
             support=first(comparison.scope)=="support"

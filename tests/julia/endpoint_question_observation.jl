@@ -28,7 +28,7 @@ function dispatch(agenda,obs,service,before)
     ranked=[(;action=ACTION,rank=(0,),reason="uncovered")]
     decision=(;ranked,groups=groups(obs))
     context=T.relation_context(obs)
-    offers=T.transition_experiments(agenda,obs,decision,context;service)
+    offers=T.transition_experiments(agenda,obs,decision,context;service,before_ref=before)
     chosen=T.task_arbitration(only(ranked),nothing,nothing,nothing,nothing;
         program=false,continuing_contact=false,conditional=false,object_probes=false,endpoint=offers,service)
     relation=T.bind_transition_trials(agenda,chosen.relation_offer,obs,ACTION,decision.groups;

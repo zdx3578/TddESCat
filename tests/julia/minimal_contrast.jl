@@ -1,50 +1,5 @@
-using Test
-
-# Execute the production algorithms and concrete sample/frontier types without
-# loading external compute backends. Full public-observation integration lives
-# in minimal_contrast_integration.jl and public_frontier.jl.
-module ContrastAlgorithms end
-const TC = ContrastAlgorithms
-const SOURCE = normpath(joinpath(@__DIR__,"..","..","julia","TddESCat","src"))
-
-function declaration_name(expression)
-    expression isa Expr || return nothing
-    expression.head == :macrocall && return declaration_name(last(expression.args))
-    expression.head == :struct && return expression.args[2]
-    expression.head == :const && return declaration_name(only(expression.args))
-    expression.head in (:function,:(=)) || return nothing
-    name = first(expression.args)
-    while name isa Expr && name.head in (:where,:(::))
-        name = first(name.args)
-    end
-    return name isa Expr && name.head == :call ? first(name.args) : name isa Symbol ? name : nothing
-end
-
-function load_production(file,names)
-    expected = Set(Symbol.(names))
-    loaded = Set{Symbol}()
-    for expression in Meta.parseall(read(joinpath(SOURCE,file),String)).args
-        name = declaration_name(expression)
-        name in expected || continue
-        Core.eval(TC,expression)
-        push!(loaded,name)
-    end
-    loaded == expected || error("Missing production definitions: $(setdiff(expected,loaded))")
-end
-
-load_production("Contexts.jl",[:Pixel,:ColorCell,:Window])
-load_production("Mechanisms.jl",[:MotionShape])
-load_production("Measurement.jl",[:MeterFace,:MeterBinding])
-load_production("VisualFields.jl",[:VisualValue,:VisualField])
-load_production("ContactLearning.jl",[:VisualSite,:ContactFacts,:ContactSample])
-load_production("LocalEffects.jl",[:LocalEffect,:PublicEffects,:SHARED_SCENE_TRANSLATION,:scene_translation_unresolved])
-load_production("AssociationScheduler.jl",[:PublicActionKey,:concrete_action])
-Base.include(TC,joinpath(SOURCE,"PublicFrontier.jl"))
-load_production("OnlineSession.jl",[:action_key])
-load_production("RelationUse.jl",[:RelationUseIndex,:compatible_omission_history,:omission_evidence_refs,
-    :omission_priority,:omission_order,:omitted_preparation_experiment])
-load_production("RelationTasks.jl",[:RelationSample,:relation_ref,:relation_refs,:relation_trial_origin,
-    :previous_key,:observed_failure,:verified_instance,:matches_outcome_binding,:task_arbitration])
+using Test, TddESCat
+const TC = TddESCat
 
 function agenda_fixture()
     return (;samples=TC.RelationSample[],confirmation_groups=Dict{Int,String}(),
@@ -167,11 +122,16 @@ end
 @testset "Mandatory confirmation retains the single action arbitration" begin
     base = (;action=Dict("id"=>2),reason="ordinary")
     recovery = (;action=Dict("id"=>3),intent=:recover_confirmed_progress)
-    confirmation = (;action=Dict("id"=>6,"x"=>17,"y"=>29))
-    choice = TC.task_arbitration(base,nothing,nothing,recovery,nothing;
-        program=true,continuing_contact=false,conditional=false,object_probes=true,confirmation)
+    confirmation = (;action=Dict("id"=>6,"x"=>17,"y"=>29),origin="previous-receipt")
+    choose(service)=TC.task_arbitration(base,nothing,nothing,recovery,nothing;
+        program=true,continuing_contact=false,conditional=false,object_probes=true,confirmation,service)
+    service=TC.ServiceRound()
+    round=choose(service)
+    question=only(p.question for p in round.candidates if p.source==:repeat_confirmation)
+    push!(service.remaining,question)
+    choice=choose(service)
     @test choice.choice.source == :repeat_confirmation
     @test choice.choice.action == confirmation.action
-    @test choice.baseline.source == :relation
+    @test choice.baseline.action == base.action && choice.served==[question]
     @test count(row->row.source == :repeat_confirmation,choice.candidates) == 1
 end

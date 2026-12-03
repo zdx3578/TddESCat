@@ -942,9 +942,12 @@ class Fairness:
             question = offer["question"]
             attempt = semantic_digest([obligation["context"], obligation["models"]])
             waiting = self.endpoint_pending.get(question) == attempt
-            verify(offer["ready"] is (not waiting), "Endpoint readiness differs from its frozen pending observation")
+            bound = offer.get("endpoint_ready", True)
+            verify(offer["ready"] is (bound and not waiting), "Endpoint readiness differs from its frozen pending observation")
             if waiting:
                 blockers[question] = "unchanged_endpoint_evidence"
+            elif not bound:
+                blockers[question] = "endpoint_binding_or_models_unavailable"
         return blockers
 
     def consume(self,event,decision,check,state):
@@ -968,7 +971,14 @@ class Fairness:
         expected.update(priority)
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
-        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys()
+        control = {p["question"]:p["control_request"] for p in candidates if "control_request" in p and p["question"] not in current}
+        verify(arb.get("control_blocked",{})==control, "Missing control evidence lost its original owner or wake scope")
+        for q,e in control.items():
+            verify(e["owner"] in ("program","public_goal") and e["wake"]=="recheck_bound_control_proof" and
+                   e["original"]==q and any(p["question"]==q and p["source"]==e["owner"] and
+                   p["subject"]==e["subject"] and not p["ready"] and not p["control"] for p in candidates),
+                   "A blocked control use claims a dispatchable contract")
+        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys() | control.keys()
         verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
         choice = select_frozen_offer(offers,frozen,arb["service_index"],priority=priority)

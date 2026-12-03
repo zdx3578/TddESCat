@@ -2550,7 +2550,55 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if observation := c.get("observation"):
+        if evidence := c.get("evidence"):
+            outputs=evidence["outputs"]
+            refs={p["query_ref"] for p in outputs}
+            candidates=(decision.get("task_arbitration") or {}).get("candidates",())
+            if (not legal or evidence["owner"] not in ("public_goal","program") or evidence["subject"]!=subject
+                    or source!="control_observation"
+                    or refs!=set(c["queries"]) or len(refs)!=len(outputs) or row.get("evidence")!=evidence
+                    or not any(p["question"]==c["question"] and p["action"]==action and p.get("ready")
+                               and not p["control"] and p.get("evidence")==evidence for p in candidates)):
+                raise ValueError("A control evidence request lost its owner or necessary public outputs")
+            original=(decision["task_arbitration"].get("control_blocked") or {}).get(evidence["original"])
+            if original!={k:v for k,v in evidence.items() if k!="signature"}:
+                raise ValueError("Evidence receipt did not retain the blocked original control request")
+            roles=evidence["roles"]
+            if roles:
+                if (outputs or evidence["missing"]!="role_binding" or
+                        [(r["port"],r["channel"]) for r in roles]!=[(r["port"],r["channel"]) for r in evidence["ports"]]):
+                    raise ValueError("Role observation lost a required binding")
+                before,after=prior["frame"][-1],response["frame"][-1]
+                measured=[]
+                for role in roles:
+                    cells=role["support"]
+                    if (not cells or any(not 0<=x<len(before[0]) or not 0<=y<len(before) for x,y,_ in cells)
+                            or role["prior"]!=[before[y][x] for x,y,_ in cells]):
+                        raise ValueError("Role observation substituted a different public input")
+                    values=None
+                    if receipt_boundary(event,prior,response)=="continuous" and all(
+                            0<=x<len(after[0]) and 0<=y<len(after) for x,y,_ in cells):
+                        values=[after[y][x] for x,y,_ in cells]
+                    measured.append(dict(port=role["port"],values=values))
+                if row.get("role_readings")!=measured:
+                    raise ValueError("Role reading differs from the confirmed public frame")
+                expected=(("resolved","required_role_observed") if all(r["values"] is not None for r in measured)
+                          else ("pending","awaiting_required_role"))
+            else:
+                if not outputs or evidence["missing"]!="resource_output":
+                    raise ValueError("Control evidence lacks a public role or output")
+                for port in outputs:
+                    q=declarations.get(port["query_ref"])
+                    if (not q or any(q[k]!=v for k,v in port.items()) or q["action"]!=action or
+                            q["before_ref"]!=c["before_ref"] or q["holds"] is not True
+                            or not any(r["port"]==port["port"] and r["channel"]==port["channel"] for r in evidence["ports"])):
+                        raise ValueError("Control evidence used a different bound output")
+                votes={r:facts[r]["status"] for r in refs if r in facts}
+                votes.update({r:question_effects[r] for r in refs if r in (question_effects or {})})
+                expected=(("resolved","required_public_outputs_observed") if refs==votes.keys()
+                          and all(s in ("supported","refuted") for s in votes.values())
+                          else ("pending","awaiting_required_public_outputs"))
+        elif observation := c.get("observation"):
             predictions = observation["predictions"]
             refs = {p["query_ref"] for p in predictions}
             if (observation != row.get("observation") or source != "endpoint" or refs != set(c["queries"]) or

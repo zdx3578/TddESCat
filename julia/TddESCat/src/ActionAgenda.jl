@@ -1,0 +1,388 @@
+mutable struct ServiceRound
+    number::Int
+    remaining::Set{String}
+    blocked::Dict{String,NamedTuple}
+    receipts::Set{String}
+    pending::Dict{String,NamedTuple}
+end
+ServiceRound(n,remaining,blocked,receipts) = ServiceRound(n,remaining,blocked,receipts,Dict{String,NamedTuple}())
+ServiceRound() = ServiceRound(0,Set{String}(),Dict{String,NamedTuple}(),Set{String}())
+
+"""Freeze the currently reachable questions. An action may serve multiple declarations."""
+first_offer(offers) = isempty(offers) ? nothing : first(offers)
+as_offers(x) = isnothing(x) ? () : x isa AbstractVector ? x : (x,)
+
+function prospective_history_ticket(history)
+    history isa AbstractDict && return get(history,"ticket",nothing)
+    return hasproperty(history,:ticket) ? history.ticket : nothing
+end
+
+function control_service_outputs(item,ports)
+    choice=get(item,:program_choice,get(item,:chosen,nothing))
+    isnothing(choice) && return NamedTuple[]
+    indices=isnothing(ports) ? eachindex(choice.fragments) : ports
+    return [(;q.port,q.channel,q.definition,q.definition_version,q.semantic_digest,q.query_ref)
+        for q in required_effect_queries(choice,indices,item.action)]
+end
+
+function task_arbitration(item,spatial,intervention,relation,experiment;
+                          program,continuing_contact,conditional,object_probes,policy=nothing,
+                          continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
+                          program_offers=(),goal_offers=(),
+                          comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),
+                          service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing)
+    proposals = NamedTuple[]
+    question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
+    function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
+                 measure=nothing,identity=question,available=true)
+        q = question_key(source,identity)
+        unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
+            contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
+        comparison_domain=(;unit=string(unit),target=measure)
+        comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
+        push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
+            information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0)))
+    end
+    for c in as_offers(circuit)
+        isfinite(c.information) && c.information>=0 || continue
+        target = get(c.obligation,:comparison_scope,(get(c.obligation,:circuit,nothing),
+            get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
+        add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
+            contrast=c.information>0,information=c.information,measure=target)
+    end
+    for c in as_offers(contrast)
+        ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))
+        add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
+    end
+    for q in open_questions
+        add(:effect_discrimination,q.action,"test_constructed_effect_output",[q.definition];
+            contrast=true,measure=q.definition,identity=q.identity)
+    end
+    base = program ? :program : :base
+    model_outputs = if base==:base && item.reason=="published_joint_effects" && !isnothing(get(item,:chosen,nothing))
+        control_service_outputs(item,nothing)
+    else
+        NamedTuple[]
+    end
+    subject=(item.reason,action_key(item.action))
+    identity=isempty(model_outputs) ? subject :
+        (subject,[(q.port,q.channel,q.definition,q.definition_version,q.semantic_digest) for q in model_outputs])
+    add(base,item.action,item.reason,subject;identity,control=program || conditional || !isempty(model_outputs),
+        unvisited=get(item,:unvisited,false),separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
+    isempty(model_outputs) || (proposals[end]=merge(last(proposals),(;model_outputs)))
+    baseline = last(proposals)
+    tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    ticket_key(p) = (p.question,action_key(p.action))
+    control_blocked=Dict{String,NamedTuple}()
+    function prepare_use(owner,it,use,identity;ports=nothing)
+        chosen=get(it,:program_choice,get(it,:chosen,nothing))
+        isnothing(chosen) && return true
+        indices=isnothing(ports) ? eachindex(chosen.fragments) : ports
+        fragments=chosen.fragments[indices]
+        missing_binding=any(isnothing,fragments)
+        assessment=if missing_binding
+            false
+        else
+            assess_use((action=it.action,tests=[(;scope=:bound,fragments,expected=plan_channels(fragments))]))
+        end
+        (assessment isa Bool ? assessment : assessment.admitted) && return true
+        role=get(assessment isa Bool ? (;) : assessment,:role,nothing)
+        resource=get(assessment isa Bool ? (;) : assessment,:resource,nothing)
+        missing_role=missing_binding || !isnothing(role) &&
+            (!compute_has_value(role) || get(role.value,"entailed",false)!==true)
+        missing=missing_role ? :role_binding : !isnothing(resource) && resource.status!=:proven ?
+            :resource_output : :control_proof
+        evidence=describe_control_evidence(owner,it,use,chosen,indices,missing,evidence_frame)
+        add(owner,it.action,"await_required_control_proof",use;identity,available=false)
+        original=last(proposals).question
+        request=merge(evidence,(;original))
+        proposals[end]=merge(last(proposals),(control_request=request,))
+        control_blocked[original]=request
+        if !isempty(evidence.outputs) || !isempty(evidence.roles)
+            # A public observation can finish while the control premise is still open.
+            # The original owner consumes its receipt on the next eligibility check.
+            version=[(;r.port,r.channel,r.definition,r.definition_version,r.semantic_digest) for r in evidence.outputs]
+            signature=semantic_hash([original,string(missing),action_key(it.action),version,evidence.roles,evidence.ports,evidence.reads])
+            prior=get(service.blocked,original,nothing)
+            if get(something(prior,(;)),:observed_scope,nothing)!=signature
+                query=(;original,owner,missing,ports=evidence.ports)
+                add(:control_observation,it.action,"observe_required_control_evidence",use;identity=query)
+                proposals[end]=merge(last(proposals),(evidence=merge(request,(;signature)),))
+            end
+        end
+        return false
+    end
+    for p in program_offers
+        purpose = isnothing(p.forecast) ? nothing : (p.forecast.contract,p.forecast.target)
+        use = (get(p.note,"service_question",p.note["use_scope"]),purpose)
+        numeric = hasproperty(p.item,:program_numeric_probe)
+        identity = numeric ? (use,action_key(p.item.action),
+            [(f.instance,f.basis) for f in program_fragments(p.item)]) : use
+        prepare_use(:program,p.item,use,identity;ports=get(p.item,:program_ports,nothing)) || continue
+        experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
+        add(:program,p.item.action,p.item.reason,use;identity,control=!experimental,contrast=experimental)
+        if !numeric
+            outputs=control_service_outputs(p.item,get(p.item,:program_ports,nothing))
+            isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
+        end
+        tickets[ticket_key(last(proposals))] = p
+    end
+    for g in goal_offers
+        purpose = g.note["goal"]["definition"]
+        use = (purpose,g.note["operation"],action_key(g.item.action))
+        binding=get(g.note,"command_role_query",nothing)
+        scope=isnothing(binding) ? nothing : get(binding,:scope,nothing)
+        identity=isnothing(scope) ? use : (use,scope)
+        isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
+        add(:public_goal,g.item.action,g.item.reason,use;identity,
+            control=g.note["status"] == "ready",contrast=g.note["status"] == "experimental")
+        isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
+        if g.note["operation"]=="regress_public_goal" && isnothing(scope)
+            outputs=control_service_outputs(g.item,nothing)
+            isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
+        end
+        tickets[ticket_key(last(proposals))] = g
+    end
+    if !isnothing(spatial)
+        action=Dict("id"=>spatial.id)
+        site=(spatial.reason,get(spatial,:frontier,nothing))
+        scope=get(spatial,:probe_scope,nothing)
+        subject=isnothing(scope) ? site : (site...,scope)
+        identity=hasproperty(spatial,:survey_domain) ? (subject...,spatial.survey_domain) :
+            isnothing(scope) ? subject : (subject...,action_key(action))
+        add(:spatial,action,spatial.reason,subject;identity,
+            control=continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
+        if hasproperty(spatial,:survey_scope)
+            proposals[end]=merge(last(proposals),(;spatial.survey_scope))
+        end
+    end
+    intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for option in as_offers(intervention)
+        binding = isnothing(option.candidate) ? nothing : option.candidate.instance
+        purpose = get(option,:effect_experiment,get(option,:changed_context,nothing))
+        subject = (option.reason,action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
+            get(something(purpose,(;)),:producers,nothing),get(something(purpose,(;)),:context,nothing))
+        add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal))
+        intervention_tickets[ticket_key(last(proposals))] = option
+    end
+    relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    endpoint_blocked=Dict{String,Symbol}()
+    for (source,offers) in ((:relation,as_offers(relation)),(:endpoint,as_offers(endpoint))), task in offers
+        qualified = qualify(task)
+        ids = sort!(unique(t.key for t in get(task,:transitions,())))
+        subject = (task.intent,action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
+            get(task,:obligation,nothing))
+        obligation=something(get(task,:obligation,nothing),(;))
+        observed_history=get(obligation,:history,nothing)
+        continuation=prospective_history_ticket(observed_history)
+        history_identity=hasproperty(observed_history,:scope) && hasproperty(observed_history,:state) ?
+            (observed_history.scope,observed_history.state) : observed_history
+        domain=if !isnothing(continuation)
+            (:future_sequence,continuation)
+        elseif task.intent==:prepare_history_response
+            (task.intent,obligation.model_ref,obligation.column,obligation.prefix,obligation.step)
+        else
+            (task.intent,action_key(task.action),ids,subject[4],
+                [(k,get(obligation,k,nothing)) for k in (:context,:previous_context,:target,:producer,:producers,
+                    :scope,:sought,:relation,:expected,:binding,:region,:step,:first,:next,:action,:failure) if haskey(obligation,k)],
+                history_identity,
+                task.intent in (:probe_partition_binding,:test_delayed_effect) ? get(obligation,:source,get(obligation,:prefix,nothing)) : nothing)
+        end
+        ready=true
+        measure=isempty(ids) ? domain : ids
+        if source==:endpoint && hasproperty(obligation,:endpoint_variable)
+            models=[m.definition for m in obligation.models]
+            domain=(task.intent,action_key(task.action),obligation.endpoint_variable,obligation.predicate,models)
+            measure=(obligation.endpoint_variable,models)
+            id=question_key(source,domain)
+            if !get(task,:endpoint_ready,true)
+                ready=false
+                endpoint_blocked[id]=:endpoint_binding_or_models_unavailable
+            end
+            previous=get(service.pending,id,nothing)
+            if !isnothing(previous) && get(previous,:observation,nothing)!==nothing &&
+                    previous.observation.attempt==endpoint_question_attempt(obligation)
+                ready=false
+                endpoint_blocked[id]=:unchanged_endpoint_evidence
+            end
+        end
+        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,
+            control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
+            separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
+            contrast=get(task,:information,0.0)>0 ||
+                any(t->get(t,:contrast,false),get(task,:transitions,())))
+        hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
+        relation_tickets[(last(proposals).question,action_key(task.action))] = task
+    end
+    experiment_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for offer in as_offers(experiment)
+        purpose=get(offer,:obligation,nothing)
+        scope=isnothing(purpose) ? (:public_parameters,offer.round) : (:prefix_contrast,purpose.prefix,purpose.baseline)
+        add(:experiment,offer.action,"distinguish_public_experiment",(scope,action_key(offer.action));
+            contrast=!isnothing(purpose),unvisited=isnothing(purpose))
+        experiment_tickets[ticket_key(last(proposals))]=offer
+    end
+    (isnothing(policy) || !qualify(policy)) || add(:relation_policy,policy.action,"execute_relation_policy",get(policy,:obligation,nothing);
+        control=continuing_policy || !policy_yield)
+    isnothing(confirmation) || add(:repeat_confirmation,confirmation.action,"confirm_changed_action",
+        (confirmation.origin,get(confirmation,:question,nothing),get(confirmation,:mode,nothing));contrast=true)
+    if !isnothing(comparison) && comparison.stage != :repeat
+        add(:effect_comparison,comparison.action,string(comparison.stage),(comparison.series.reads[2],comparison.stage);
+            contrast=true)
+    end
+    frontier_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    if !isnothing(frontier)
+        for task in frontier_offers(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action)
+            scope=task.obligation
+            add(:frontier,task.action,string(task.intent),(task.intent,action_key(task.action),get(scope,:context,frontier.context),
+                get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing));
+                unvisited=task.intent==:distinguish_public_frontier)
+            frontier_tickets[ticket_key(last(proposals))]=task
+        end
+    end
+    if !isempty(control_blocked)
+        bound=Set(p.question for p in proposals if p.ready && haskey(control_blocked,p.question))
+        filter!(p->!hasproperty(p,:evidence) || p.evidence.original ∉ bound,proposals)
+    end
+    available = filter(p->p.ready,proposals)
+    questions = Set(p.question for p in available)
+    active = intersect(questions,service.remaining)
+    endpoint_pending=Set(id for (id,row) in service.pending if row.source==:endpoint && hasproperty(row,:observation))
+    for id in setdiff(endpoint_pending,questions)
+        get!(endpoint_blocked,id,:endpoint_binding_or_models_unavailable)
+    end
+    # More than one binding may answer the same original question.
+    for id in intersect(keys(control_blocked),questions)
+        delete!(control_blocked,id)
+    end
+    blocked=sort!(collect(union(setdiff(service.remaining,questions),keys(endpoint_blocked),keys(control_blocked))))
+    fresh = isempty(active)
+    # Previously blocked questions rejoin a finite round when their producer
+    # can supply a public command again. New questions wait for its boundary.
+    resumed = intersect(questions,union(keys(service.blocked),endpoint_pending))
+    function history_offer(p)
+        p.source==:relation && p.reason=="test_history_response" || return nothing
+        return get(something(p.subject[5],(;)),:history,nothing)
+    end
+    function continues_history(p)
+        history=history_offer(p)
+        !isnothing(history) && response_field(history,:continuation,false) || return false
+        prior=get(service.pending,p.question,nothing)
+        return !isnothing(prior) && prior.source==:relation && prior.reason==:awaiting_next_input
+    end
+    function starts_history(p)
+        history=history_offer(p)
+        isnothing(prospective_history_ticket(history)) && return false
+        return !response_field(history,:continuation,false) && (response_field(history,:window,0)>1 ||
+            !isnothing(response_field(history,:controlled_requirement)))
+    end
+    history_continuations=Set(p.question for p in available if continues_history(p))
+    round_ready = fresh ? questions : union(active,resumed,history_continuations)
+    committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
+    history_starts=isempty(history_continuations) && !committed_control ?
+        Set(p.question for p in available if starts_history(p)) : Set{String}()
+    union!(round_ready,history_starts)
+    priority=isempty(history_continuations) ? history_starts : history_continuations
+    selection=isempty(priority) ? round_ready : priority
+    merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
+    service_index = length(service.receipts)
+    function select_group(offers,ready_questions)
+        grouped = Dict{PublicActionKey,Vector{NamedTuple}}()
+        for p in offers
+            push!(get!(Vector{NamedTuple},grouped,action_key(p.action)),p)
+        end
+        scopes = sort!(unique(p.comparison_scope for p in offers if p.question in ready_questions))
+        scope = scopes[mod1(service_index+1,length(scopes))]
+        eligible(p) = p.question in ready_questions && p.comparison_scope==scope
+        rank(group) = (maximum((merit(p) for p in group if eligible(p));init=-Inf),
+            length(Set(p.question for p in group if p.question in ready_questions)))
+        winner = argmax(key->rank(grouped[key]),sort!(collect(keys(grouped))))
+        group = grouped[winner]
+        return group,argmax(merit,filter(eligible,group))
+    end
+    group,choice = select_group(available,selection)
+    # The selected binding will cease to be unmeasured after this receipt.
+    # A matching comparison can read it without competing for a command.
+    shared_context_questions = sort!([p.question for p in group if p.source==:relation &&
+        p.reason=="distinguish_changed_context" && p.question ∉ round_ready])
+    unique!(shared_context_questions)
+    program_bindings=Dict{String,Dict}()
+    for p in group
+        p.source==:public_goal && p.reason=="observe_program_binding" && haskey(tickets,ticket_key(p)) || continue
+        note=tickets[ticket_key(p)].note
+        binding=get(note,"command_role_query",nothing)
+        !isnothing(binding) && !isnothing(get(binding,:scope,nothing)) || continue
+        program_bindings[p.question]=note
+    end
+    ready = union(round_ready,shared_context_questions,keys(program_bindings))
+    # These references describe every proposal served by the one public command.
+    served = sort!(collect(intersect(ready,Set(p.question for p in group))))
+    function without_source(source)
+        any(p->p.source==source,available) || return choice
+        remaining = filter(p->p.source!=source,available)
+        questions = Set(p.question for p in remaining)
+        eligible = intersect(round_ready,questions)
+        preferred = intersect(priority,questions)
+        # If the removed source owned every ready question, open the next round.
+        isempty(eligible) && (eligible=questions)
+        return last(select_group(remaining,isempty(preferred) ? eligible : preferred))
+    end
+    function ticket_for(source)
+        choice.source==source && haskey(tickets,ticket_key(choice)) && return choice
+        options = filter(p->p.source == source && p.question in round_ready &&
+            !haskey(program_bindings,p.question) && haskey(tickets,ticket_key(p)),group)
+        isempty(options) && return nothing
+        if source == :program && any(p->p.reason!="test_program_numeric_step",options)
+            filter!(p->p.reason!="test_program_numeric_step",options)
+        end
+        # A cursor only commits the selected prefix. Other programs sharing
+        # the command remain ready until their own interface is served.
+        return argmax(options) do p
+            t = tickets[ticket_key(p)]
+            (p.question in ready,source == :program && hasproperty(t.cursor,:repair) && !isnothing(t.cursor.repair),
+                merit(p),source == :program && t.cursor.next_step > 1,
+                source == :program && !isnothing(t.forecast) ? -length(t.forecast.path) : 0)
+        end
+    end
+    program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
+    if isnothing(program_ticket)
+        eligible_numeric = filter(p->p.source==:program && p.reason=="test_program_numeric_step" &&
+            haskey(tickets,ticket_key(p)),group)
+        if !isempty(eligible_numeric)
+            program_ticket = argmax(p->tickets[ticket_key(p)].cursor.next_step,eligible_numeric)
+            push!(ready,program_ticket.question)
+            program_ticket.question in served || push!(served,program_ticket.question)
+            sort!(served)
+        end
+    end
+    selected_tickets = Set{String}(p.question for p in (program_ticket,goal_ticket) if !isnothing(p))
+    union!(selected_tickets,keys(program_bindings))
+    filter!(q->!haskey(tickets,(q,action_key(choice.action))) || q in selected_tickets,served)
+    sources = unique(p.source for p in group if p.question in served)
+    function lookup(p)
+        return isnothing(p) ? nothing : tickets[ticket_key(p)]
+    end
+    function same_action_ticket(table)
+        key = ticket_key(choice)
+        haskey(table,key) && return table[key]
+        entry = findfirst(p->p.question in round_ready && p.question in served && haskey(table,ticket_key(p)),group)
+        return isnothing(entry) ? nothing : table[ticket_key(group[entry])]
+    end
+    intervention_offer = same_action_ticket(intervention_tickets)
+    relation_offer = same_action_ticket(relation_tickets)
+    experiment_offer = same_action_ticket(experiment_tickets)
+    if !isnothing(experiment_offer)
+        duties=[(;question=q,proposal=experiment_tickets[(q,action_key(choice.action))]) for q in served
+            if haskey(experiment_tickets,(q,action_key(choice.action)))]
+        experiment_offer=merge(experiment_offer,(;duties))
+    end
+    frontier_task = same_action_ticket(frontier_tickets)
+    program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
+    return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+        goal_offer=lookup(goal_ticket),round=service.number+fresh,
+        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
+        history_starts=sort!(collect(history_starts)),shared_context_questions,
+        blocked,endpoint_blocked,control_blocked,program_binding_offers,
+        served,without_comparison=without_source(:effect_comparison),
+        without_circuit=without_source(:circuit))
+end

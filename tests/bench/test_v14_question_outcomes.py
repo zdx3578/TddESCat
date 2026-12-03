@@ -131,6 +131,30 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertTrue(result("pending","requires_further_evidence",{"ref-1":"refuted","ref-2":"unknown"}))
         self.assertFalse(result("resolved","declared_action_outputs_checked",{"ref-1":"supported"}))
 
+    def test_control_owner_observes_role_without_taking_control(self):
+        ports=[dict(port=1,channel="subject",input=[[1,0,2]])]
+        roles=[dict(port=1,channel="subject",support=[[1,0,2]],prior=[2])]
+        original=dict(original="step",owner="program",subject=["published",2],ports=ports,roles=roles,
+                      missing="role_binding",outputs=[],reads=[],wake="recheck_bound_control_proof")
+        evidence=dict(original,signature="scope")
+        c=dict(question="observation",source="control_observation",reason="observe_required_control_evidence",
+               subject=original["subject"],before_ref="previous",action=self.action,queries=[],evidence=evidence)
+        proposal=dict(c,ready=True,control=False)
+        decision=dict(question_contracts=[c],task_arbitration=dict(candidates=[proposal],control_blocked={"step":original}))
+        row=dict(c,event="observed",attempted=True,status="resolved",reason="required_role_observed",
+                 role_readings=[dict(port=1,values=[0])])
+        def verify(row,reply):
+            return checked_question_outcomes(decision,dict(question_settlement=dict(questions=[row])),self.event,
+                                             self.prior,reply,[],[])
+        self.assertTrue(verify(row,self.response))
+        with self.assertRaisesRegex(ValueError,"public frame"):
+            verify(dict(row,role_readings=[dict(port=1,values=[2])]),self.response)
+        self.assertTrue(verify(dict(row,reason="awaiting_required_role",status="pending",
+                                   role_readings=[dict(port=1,values=None)]),dict(self.response,full_reset=True)))
+        proposal["control"]=True
+        with self.assertRaisesRegex(ValueError,"necessary public outputs"):
+            verify(row,self.response)
+
     def test_history_information_carrier_is_bound_to_the_original_receipts(self):
         from tests.bench.v14_computation_process import frontier_information_observation, canonical
         trace={}

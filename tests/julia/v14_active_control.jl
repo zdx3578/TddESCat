@@ -490,3 +490,71 @@ end
     @test answers[first.question].status==:resolved && answers[first.question].reason==:command_role_observed
     @test answers[second.question].status==:pending && length(service.receipts)==1
 end
+
+@testset "Control evidence keeps its goal and program owner across a blocked round" begin
+    action=Dict("id"=>2)
+    base=(;action,reason="uncovered")
+    part=(;family=:measurement,instance="gauge",basis=4,expected=3,reads=["calibration"])
+    channel=T.scope_key(part)
+    q=(;port=1,channel,definition="delta",definition_version="version",semantic_digest="meter",
+        query_ref="meter-output",value=3,holds=true,before_ref="prior",action)
+    choice=(;fragments=[part],proofs=Dict(channel=>q))
+    item=(;action,reason="ready",chosen=choice,forecasts=[(;claims=[q])])
+    goal=(;item,note=Dict("goal"=>Dict("definition"=>"goal"),"status"=>"ready","operation"=>"regress_public_goal"))
+    program=(;item,forecast=nothing,note=Dict("use_scope"=>"step"),cursor=(next_step=1,))
+    service=T.ServiceRound()
+    decide(assess)=T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,conditional=false,
+        object_probes=false,continuing_contact=false,program_offers=[program],goal_offers=[goal],service,assess_use=assess)
+    blocked=decide(_->false)
+    @test length(blocked.blocked)==2 && isempty(intersect(blocked.served,blocked.blocked))
+    @test isnothing(blocked.program_offer) && isnothing(blocked.goal_offer)
+    event=Dict("event_id"=>"read-1","before_ref"=>"prior","action"=>action,"completion"=>"confirmed")
+    freeze(t)=T.freeze_question_contracts(t,item,"prior",(),nothing)
+    T.settle_service!(service,merge(blocked,(contracts=freeze(blocked),)),event)
+    @test all(id->only(service.blocked[id].evidence.ports).channel==channel,blocked.blocked)
+    active=decide(_->(admitted=false,role=nothing,resource=(status=:refuted,)))
+    @test active.blocked==blocked.blocked && isempty(intersect(active.blocked,active.served))
+    contracts=freeze(active)
+    @test Set([c.evidence.owner for c in contracts if hasproperty(c,:evidence)])==Set([:public_goal,:program])
+    @test isnothing(active.program_offer) && isnothing(active.goal_offer) && !active.choice.control
+    for c in contracts
+        hasproperty(c,:evidence) || continue
+        @test c.queries==["meter-output"] && c.source==:control_observation && c.evidence.original in active.blocked
+        @test T.question_result(c,Dict(),(;))==(:pending,:awaiting_required_public_outputs)
+        @test T.question_result(c,Dict(q.query_ref=>(status=:refuted,)),(;))==(:resolved,:required_public_outputs_observed)
+    end
+    next=merge(event,Dict("event_id"=>"read-2"))
+    @test_throws "Frozen contracts" T.settle_service!(service,merge(active,(contracts=contracts[1:1],)),next)
+    @test !("read-2" in service.receipts)
+    settled=T.settle_service!(service,merge(active,(;contracts)),next;checks=[(;q.query_ref,status=:supported)])
+    @test all(r->r.reason==:required_public_outputs_observed,filter(r->hasproperty(r,:evidence),settled.questions))
+    @test all(r->r.receipt.event=="read-2",values(service.blocked))
+    again=decide(_->(admitted=false,role=nothing,resource=(status=:refuted,)))
+    @test all(p->p.source!=:control_observation,again.candidates)
+    qualified=decide(_->true)
+    @test isempty(qualified.blocked) && Set(blocked.blocked) ⊆ Set(qualified.ready)
+end
+
+@testset "Role evidence reads the confirmed public window and preserves a scene boundary" begin
+    action=Dict("id"=>2)
+    frame=zeros(UInt8,4,5)
+    frame[2,3]=0x04
+    part=(;family=:pigment,basis=T.ColorCell[(2,1,0x03)],expected=5)
+    chosen=(;fragments=[part])
+    base=(;action,reason="uncovered")
+    item=(;action,chosen,reason="attempt_step",forecasts=[])
+    offer=(;item,note=Dict("use_scope"=>"role"),cursor=(next_step=1,),forecast=nothing)
+    role=(execution_status="incomplete",)
+    a=T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=false,object_probes=false,program_offers=[offer],evidence_frame=frame,
+        assess_use=_->(;admitted=false,role,resource=nothing))
+    contract=only(c for c in T.freeze_question_contracts(a,item,"root",(),nothing) if c.source==:control_observation)
+    obs(grid,level)=T.PublicObservation("game","session",[grid],"NOT_FINISHED",level,2,action,[2],false)
+    final=copy(frame)
+    final[2,3]=0x03
+    check(level)=T.control_role_reading(contract.evidence,obs(frame,0),obs(final,level))
+    @test only(check(0)).values==[3] && isnothing(only(check(1)).values)
+    @test T.question_result(contract,Dict(),(;role_readings=Dict(contract.question=>check(0))))==(:resolved,:required_role_observed)
+    @test T.question_result(contract,Dict(),(;role_readings=Dict(contract.question=>check(1))))==(:pending,:awaiting_required_role)
+    @test a.control_blocked[contract.evidence.original].ports==contract.evidence.ports
+end

@@ -2277,13 +2277,15 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(rebound_responses) || (public_results=merge(public_results,(;rebound_responses)))
     prefix_responses=prefix_response_readings(store,contracts,after_regions.pattern)
     isempty(prefix_responses) || (public_results=merge(public_results,(;prefix_responses)))
+    role_readings=Dict(c.question=>control_role_reading(c.evidence,obs,resulting.observation)
+        for c in contracts if hasproperty(c,:evidence) && !isempty(c.evidence.roles))
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
-        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,
+        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -3134,12 +3136,12 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
         comparison = isnothing(effect_comparisons) ? nothing :
             next_effect_comparison(effect_comparisons,obs,decision.groups;context=comparison_context,confirmation)
-        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service) : NamedTuple[]
+        endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
         spatial_offer=spatial_choice
-        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,
+        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
             program=false,program_offers,goal_offers,continuing_contact,open_questions,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
@@ -3411,11 +3413,6 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
             program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries)
-        if length(contracts)!=length(arbitration.served)
-            served=sort!([c.question for c in contracts])
-            selected.question in served || error("The selected endpoint question lost its required frozen observations")
-            arbitration=merge(arbitration,(;served))
-        end
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -3429,6 +3426,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
+                hasproperty(c,:evidence) && union!(prediction.payload["event_reads"],c.evidence.reads)
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
                 public_query=get(c,:public_query,nothing)
                 if !isnothing(public_query) && public_query.kind==:delayed_response
@@ -3475,7 +3473,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     designs=[circuit_designs[action_key(row.action)] for row in relation_comparison[].rows])
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
-                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,
+                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
@@ -3542,7 +3540,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
-            arbitration.endpoint_blocked,arbitration.program_binding_offers,contracts)
+            arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.program_binding_offers,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,

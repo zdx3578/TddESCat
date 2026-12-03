@@ -444,6 +444,8 @@ if __name__ == "__main__":
     files = (
         "julia/TddESCat/src/RelationUse.jl",
         "julia/TddESCat/src/RelationTasks.jl",
+        "julia/TddESCat/src/ActionAgenda.jl",
+        "julia/TddESCat/src/QuestionContracts.jl",
         "julia/TddESCat/src/PublicFrontier.jl",
         "tests/julia/replay_rebound_omissions.jl",
         "tests/bench/replay_omission_rebinding.py",
