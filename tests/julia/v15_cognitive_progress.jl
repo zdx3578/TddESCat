@@ -29,6 +29,28 @@ const V15Progress = TddESCat
     end
 end
 
+@testset "Source watermark verifies original grounding without a second payload" begin
+    T=V15Progress
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        reset=Dict("event_id"=>"reset","before_ref"=>nothing,"response_blob"=>"response",
+            "action"=>Dict("id"=>0))
+        path=T.store_path(store,"grounding","reset.json")
+        T.atomic_json(path,(;event="reset",before=nothing,response_blob="response",
+            source_semantics=(;event="reset",)))
+        scope=T.source_watermarks!(store,reset,"settled",nothing,nothing)
+        @test scope.proof==T.content_hash_file(path)
+        @test scope.proof_storage=="grounding"
+        @test !ispath(T.store_path(store,"blobs",scope.proof))
+        previous=Dict("event"=>"reset","changes"=>Dict("phase"=>"dispatch"),
+            "source_watermarks"=>T.parse_json(T.JSON.json(scope)))
+        next=Dict("event_id"=>"next","before_ref"=>"reset")
+        progress=T.source_watermarks!(store,next,"source_semantics",previous,"previous-root")
+        @test progress.completed=="reset" && progress.confirmed=="next"
+        @test (progress.proof,progress.proof_storage)==(scope.proof,scope.proof_storage)
+    end
+end
+
 @testset "Confirmed circuit weights reach the ordinary design and preserve adopted control" begin
     T=V15Progress
     memory=T.ResponseLearning()

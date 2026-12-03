@@ -430,6 +430,16 @@ fn main() {
             eprintln!("Unable to save learning summary: {error}");
             std::process::exit(21);
         }
+        if matches!(
+            reason,
+            "verified_compression_fixed_point" | "input_scope_incomplete"
+        ) && progress.committed == progress.searches
+            && let Some(input) = progress.input_sha.as_deref()
+            && let Err(error) =
+                search_checkpoint::retire_completed(&args.output, input, progress.committed)
+        {
+            eprintln!("Unable to retire completed search checkpoints: {error:#}");
+        }
     }
     std::process::exit(code);
 }

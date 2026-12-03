@@ -42,7 +42,7 @@ class QuestionEvidenceTest(unittest.TestCase):
                     tracks_cognitive_closure(public)
 
     def test_frozen_release_copies_only_committed_library_ancestry(self):
-        from scripts.v14_public_prefix import freeze_prefix, public_library_head
+        from scripts.v14_public_prefix import checked_source_epoch, freeze_prefix, public_library_head
         with TemporaryDirectory() as directory:
             public = Path(directory) / "public"
             def write(name, value):
@@ -88,6 +88,18 @@ class QuestionEvidenceTest(unittest.TestCase):
             write(journal, {"manifest":block(dict(manifest, orphan=True))})
             with self.assertRaisesRegex(ValueError, "uncommitted"):
                 freeze_prefix(public, Path(directory)/"invalid", [event])
+            manifest["source_watermarks"]["proof_storage"] = "grounding"
+            (public/"blobs"/proof).unlink()
+            pointer = {"manifest":block(manifest)}
+            write(marker, pointer)
+            write(journal, pointer)
+            deduplicated = Path(directory) / "grounding-proof"
+            freeze_prefix(public, deduplicated, [event])
+            ground = deduplicated/"grounding"/f"{ref}.json"
+            self.assertEqual(checked_source_epoch(deduplicated, event, ground.read_bytes())[1], pointer)
+            self.assertFalse((deduplicated/"blobs"/proof).exists())
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                checked_source_epoch(deduplicated, event, ground.read_bytes()+b" ")
 
     def test_endpoint_support_experiment_checks_origin_selection_and_control(self):
         from scripts.v14_public_validation import checked_endpoint_support_experiments

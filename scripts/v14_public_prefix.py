@@ -156,10 +156,17 @@ def checked_source_epoch(public,event,raw):
     pointer=json.loads(read_public_file(public,path)[0])
     manifest=json.loads(public_blob(public,pointer["manifest"]))
     scope=manifest["source_watermarks"]
+    storage=scope.get("proof_storage","blobs")
+    if storage=="grounding":
+        verified_proof=hashlib.sha256(raw).hexdigest()==scope["proof"]
+    elif storage=="blobs":
+        verified_proof=public_blob(public,scope["proof"])==raw
+    else:
+        raise ValueError("Unsupported source proof storage")
     if (manifest["event"]!=ref or manifest["sequence"]!=event["sequence"]
             or manifest["response"]!=event["response_blob"] or manifest["changes"]["phase"]!=phase
             or scope["confirmed"]!=ref or scope["completed"]!=ref or scope["continuation"] is not None
-            or public_blob(public,scope["proof"])!=raw):
+            or not verified_proof):
         raise ValueError("Verified source epoch disagrees with its confirmed receipt")
     return path,pointer
 

@@ -1,10 +1,10 @@
-use crate::protocol::{BUILD_SHA, atomic_json};
+use crate::protocol::{BUILD_SHA, HashedWriter, atomic_json};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{BufReader, BufWriter, Read},
+    io::{self, BufReader, BufWriter, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -73,6 +73,14 @@ fn digest_file(path: &Path) -> Result<(u64, String)> {
         hash.update(&buffer[..size]);
     }
     Ok((size, format!("{:x}", hash.finalize())))
+}
+
+struct PendingSnapshot(PathBuf);
+
+impl Drop for PendingSnapshot {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 impl SearchStore<'_> {
@@ -174,18 +182,19 @@ impl SearchStore<'_> {
         let directory = self.round_directory(&output);
         fs::create_dir_all(&directory)?;
         let data = Self::state_path(&directory, heap_pops);
-        let temporary = data.with_extension("zst.tmp");
-        let file = File::create_new(&temporary)?;
-        let encoder = zstd::stream::write::Encoder::new(file, 1)?;
+        let path = data.with_extension("zst.tmp");
+        let file = File::create_new(&path)?;
+        let temporary = PendingSnapshot(path);
+        let encoder = zstd::stream::write::Encoder::new(HashedWriter::new(file), 1)?;
         let mut stream = BufWriter::with_capacity(128 * 1024, encoder);
         serde_json::to_writer(&mut stream, state)?;
         let encoder = stream.into_inner().map_err(|error| error.into_error())?;
-        encoder.finish()?.sync_all()?;
-        let (bytes, sha256) = digest_file(&temporary)?;
+        let (bytes, sha256) = encoder.finish()?.finish()?;
+        let bytes = u64::try_from(bytes)?;
         let previous = File::open(directory.join("latest.json"))
             .ok()
             .and_then(|file| serde_json::from_reader::<_, Manifest>(BufReader::new(file)).ok());
-        fs::rename(temporary, data)?;
+        fs::rename(&temporary.0, data)?;
         atomic_json(
             &directory,
             "latest.json",
@@ -202,6 +211,7 @@ impl SearchStore<'_> {
             },
         )?;
         File::open(&output)?.sync_all()?;
+        File::open(self.output)?.sync_all()?;
         if let Some(previous) = previous
             && previous.heap_pops != heap_pops
         {
@@ -209,6 +219,42 @@ impl SearchStore<'_> {
         }
         Ok(bytes)
     }
+}
+
+/// The terminal result and summary are already durable. Retain the checkpoint
+/// identities for audit and retire only the frontiers from this worker output.
+pub fn retire_completed(output: &Path, input: &str, rounds: usize) -> Result<()> {
+    let root = output.join("search-state");
+    for round in 1..=rounds {
+        let directory = root.join(format!("round-{round:06}"));
+        let latest = directory.join("latest.json");
+        let retired = directory.join("retired.json");
+        let pointer = if latest.exists() { &latest } else { &retired };
+        let file = match File::open(pointer) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let manifest: Manifest = serde_json::from_reader(BufReader::new(file))?;
+        ensure!(
+            manifest.round == round
+                && manifest.schema_version == SCHEMA_VERSION
+                && manifest.build == BUILD_SHA
+                && manifest.input == input,
+            "completed worker has a different search frontier"
+        );
+        if pointer == &latest {
+            fs::rename(&latest, &retired)?;
+            File::open(&directory)?.sync_all()?;
+        }
+        let state = SearchStore::state_path(&directory, manifest.heap_pops);
+        match fs::remove_file(state) {
+            Ok(()) => File::open(&directory)?.sync_all()?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -230,5 +276,57 @@ mod tests {
         assert!(schedule.due(2049, true, false, finished));
         assert!(!schedule.due(4096, false, true, finished + Duration::from_secs(119)));
         assert!(schedule.due(4096, false, true, finished + Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn completed_rounds_retire_after_the_resume_pointer_moves() -> Result<()> {
+        let output =
+            std::env::temp_dir().join(format!("tddesc-search-retire-{}", std::process::id()));
+        fs::create_dir(&output)?;
+        let result = (|| -> Result<()> {
+            let root = output.join("search-state");
+            let roots = [root.clone()];
+            let first = SearchStore {
+                output: &output,
+                resume: &roots,
+                input: "frozen-input",
+                round: 1,
+                pause_after: None,
+            };
+            let second = SearchStore { round: 2, ..first };
+            let state: Vec<usize> = (0..8192).map(|i| i * 31337 % 10007).collect();
+            let bytes_first = first.save("first-graph", &state, 24, 13)?;
+            let bytes_second = second.save("second-graph", &state, 29, 15)?;
+            assert_eq!(first.load("first-graph")?, Some((state.clone(), 24, 13)));
+            assert_eq!(second.load("second-graph")?, Some((state.clone(), 29, 15)));
+
+            let dir = first.round_directory(&root);
+            let latest = dir.join("latest.json");
+            let retired = dir.join("retired.json");
+            let pointer = fs::read(&latest)?;
+            let saved = SearchStore::state_path(&dir, 24);
+            assert_eq!(fs::metadata(&saved)?.len(), bytes_first);
+            // Simulate interruption after withdrawing the pointer and before
+            // unlinking its now unreachable state file.
+            fs::rename(latest, &retired)?;
+            assert!(saved.exists());
+            assert!(first.load::<Vec<usize>>("first-graph")?.is_none());
+            retire_completed(&output, first.input, 1)?;
+            assert!(!saved.exists());
+            assert_eq!(fs::read(retired)?, pointer);
+            assert_eq!(second.load("second-graph")?, Some((state, 29, 15)));
+            SearchStore::validate_roots(&roots, first.input)?;
+
+            retire_completed(&output, first.input, 2)?;
+            assert!(SearchStore::validate_roots(&roots, first.input).is_err());
+            assert_eq!(fs::read_dir(second.round_directory(&root))?.count(), 1);
+            eprintln!(
+                "terminal checkpoint payload: {} bytes in 2 files before, 0 bytes in 0 files after",
+                bytes_first + bytes_second
+            );
+            Ok(())
+        })();
+        fs::remove_dir_all(output)?;
+        result
     }
 }

@@ -466,10 +466,26 @@ struct Checkpoint<'a> {
     search_expansions: usize,
 }
 
-struct HashedWriter {
+pub(crate) struct HashedWriter {
     output: BufWriter<File>,
     hash: Sha256,
     bytes: usize,
+}
+
+impl HashedWriter {
+    pub(crate) fn new(file: File) -> Self {
+        Self {
+            output: BufWriter::new(file),
+            hash: Sha256::new(),
+            bytes: 0,
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> io::Result<(usize, String)> {
+        self.flush()?;
+        self.output.get_ref().sync_all()?;
+        Ok((self.bytes, format!("{:x}", self.hash.finalize())))
+    }
 }
 
 impl Write for HashedWriter {
@@ -503,14 +519,9 @@ pub fn commit<T: Serialize>(
     }
     fs::create_dir(&temporary)?;
     let span = crate::resources::phase(crate::resources::Phase::Serialize);
-    let mut writer = HashedWriter {
-        output: BufWriter::new(File::create_new(temporary.join("result.json"))?),
-        hash: Sha256::new(),
-        bytes: 0,
-    };
+    let mut writer = HashedWriter::new(File::create_new(temporary.join("result.json"))?);
     serde_json::to_writer(&mut writer, result)?;
-    writer.flush()?;
-    writer.output.get_ref().sync_all()?;
+    let (result_bytes, result_sha256) = writer.finish()?;
     before_manifest();
     drop(span);
     let _span = crate::resources::phase(crate::resources::Phase::Commit);
@@ -518,8 +529,8 @@ pub fn commit<T: Serialize>(
         round_index: round,
         input_sha256: input,
         parent_checkpoint_sha256: parent,
-        result_sha256: format!("{:x}", writer.hash.finalize()),
-        result_bytes: writer.bytes,
+        result_sha256,
+        result_bytes,
         search_expansions: expansions,
     })?;
     sync_file(&temporary.join("manifest.json"), &checkpoint)?;

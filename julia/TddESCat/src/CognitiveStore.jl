@@ -469,8 +469,9 @@ function source_watermarks!(store,event,phase,previous,parent)
         !isnothing(prior) && previous["changes"]["phase"]=="dispatch" &&
             prior["completed"]==previous["event"]==event["before_ref"] ||
             error("Source continuation lacks its original dispatch epoch")
-        return (;confirmed,completed=prior["completed"],proof=prior["proof"],
+        scope = (;confirmed,completed=prior["completed"],proof=prior["proof"],
             continuation=(;event=confirmed,stage=phase,dispatch=parent))
+        return haskey(prior,"proof_storage") ? merge(scope,(;proof_storage=prior["proof_storage"])) : scope
     end
     if !isnothing(prior) && prior["completed"]==confirmed
         return prior
@@ -487,8 +488,9 @@ function source_watermarks!(store,event,phase,previous,parent)
         artifact["response_blob"]==event["response_blob"] &&
         artifact["source_semantics"]["event"]==confirmed ||
         error("Source completion references a different confirmed receipt")
-    proof = write_blob(store,file)
-    return (;confirmed,completed=confirmed,proof,continuation=nothing)
+    # The grounding receipt was already published atomically. Keep its exact
+    # content identity in the epoch so replay can verify the original file.
+    return (;confirmed,completed=confirmed,proof=content_hash(file),proof_storage="grounding",continuation=nothing)
 end
 
 function cognitive_progress(event,phase,previous,parent,run,work)
