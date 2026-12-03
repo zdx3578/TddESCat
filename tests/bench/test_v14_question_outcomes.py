@@ -1060,6 +1060,42 @@ class QuestionEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"frozen structural support"):
                 checked_output_revision(public,ledger,blobs.__getitem__,job,values)
 
+    def test_lost_visibility_is_an_unknown_count_and_cannot_support_a_model(self):
+        template=[[0,0,2]]
+        instance=semantic_digest(["discrete-component-count",template,[]])
+        channel="count-"+instance
+        scope_id=semantic_digest(["v",1,channel])
+        operand=dict(instance=instance,count=1,support=[[1,0,2]])
+        ref=semantic_digest(dict(definition_version="v",obligation=dict(definition="count",port=1),binding=operand,
+                                 before_ref="previous",action=self.action,context="scene",window="final",phase=-1))
+        q=dict(definition="count",definition_version="v",port=1,channel=channel,operand=operand,semantic_digest="family",
+               before_ref="previous",action=self.action,context="scene",window="final",phase=-1,query_ref=ref,
+               value=1,holds=True,guard="proven",semantics="total",reads=["witness"],numeric_scope=scope_id,
+               expression=dict(code=0,ports=[],guard=[]),definition_reads=[])
+        counts={"component-count/color/2":1,"component-count/color/0":2}
+        scope=dict(family="count",instance=instance,source=dict(template=template,exclusions=[],include_displays=False,
+                   visibility=[[1,0,2]]),unit="discrete-component",capacity=None,before=1,meters=[],
+                   state=dict(slots=counts,features=dict(counts,command=5,value=1,**{"role-members":1})))
+        contract=dict(question="original",source="effect_discrimination",subject=["count"],queries=[ref],
+                      reason="distinguish_effect_definitions",action=self.action,before_ref="previous")
+        decision=dict(adopted_proofs=[],effect_declarations=[q],question_contracts=[contract])
+        frozen=dict(predicted_values={"numeric-scope-"+scope_id:scope,"claim-"+ref:q,"question-original":contract})
+        row=dict(query_ref=ref,definition_version="v",semantic_digest="family",event="observed",observable=False,
+                 raw_value=None,raw_effect=None,agreement="unknown",status="unknown",independent=True)
+        answer=dict(contract,attempted=True,event="observed",status="pending",reason="requires_further_evidence")
+        check=dict(effect_query_checks=[row],question_settlement=dict(questions=[answer]))
+        def replay(response):
+            votes={}
+            facts,adopted=checked_query_contracts(decision,check,frozen,self.event,self.prior,response,
+                                                 self.earlier,question_effects=votes)
+            self.assertEqual((facts,adopted),([],[]))
+            return checked_question_outcomes(decision,check,self.event,self.prior,response,[],facts,question_effects=votes)
+        self.assertEqual(replay(self.response),{"original":("pending","requires_further_evidence")})
+        self.assertEqual(replay(dict(self.response,frame=self.prior["frame"])),{})
+        row["raw_value"]=0
+        with self.assertRaisesRegex(ValueError,"asserted a measured value"):
+            replay(self.response)
+
     def test_negative_total_forecast_is_scored_for_discrimination(self):
         queries, results = [], []
         frozen = {}

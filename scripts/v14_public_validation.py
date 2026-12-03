@@ -358,6 +358,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
     facts = []
     open_reads = {}
+    numeric_scopes = {}
+    component_views = {}
+    def numeric_groups(index):
+        from tests.bench.v14_numeric_process import components
+        if index not in component_views:
+            component_views[index]=components(prior["frame"][-1] if index==-1 else response["frame"][index])
+        return component_views[index]
     for row in check.get("effect_query_checks", []):
         q = queries[row["query_ref"]]
         ref = semantic_digest(dict(definition_version=q["definition_version"], obligation={"definition":q["definition"],"port":q["port"]},
@@ -372,6 +379,19 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
             raise ValueError("Open output changed its original condition owner or expression")
         check_open_effect_value(q,prior["frame"][-1],open_reads)
+        if (question_effects is not None and q.get("numeric_scope") and q["window"]=="final" and
+                q["phase"]==-1 and q["holds"] is not None and
+                row.get("observable") is False and q["reads"] and receipt_boundary(event,prior,response)=="continuous"):
+            from tests.bench.v14_numeric_process import compare_numeric
+            key=q["numeric_scope"]
+            original=prior.get("action_input",{}).get("id")
+            compare_numeric(q,row,prediction,earlier,prior,response,event["action"],original,numeric_groups,numeric_scopes)
+            raw=numeric_scopes[key][2]
+            if raw is None:
+                if (row.get("raw_value") is not None or row.get("raw_effect") is not None or
+                        row.get("agreement")!="unknown" or row["status"]!="unknown" or row.get("event")!=event["event_id"]):
+                    raise ValueError("Unobservable numeric query asserted a measured value")
+                question_effects[ref]="unknown"
         positive_guard = q["guard"] == "proven"
         negative_total = (question_effects is not None and q["guard"] == "disproven" and
                           q.get("semantics") == "total" and q["holds"] is False)
