@@ -235,8 +235,9 @@ def grounded_inputs(public,*,original=None):
 
 def construction_sources(public,*,original=None):
     source = public / "publication"
-    pointer = source / "current.json"
-    if not pointer.is_file() or "construction" not in (head := load(pointer)):
+    from scripts.v14_public_prefix import public_library_head
+    head=public_library_head(public)
+    if "construction" not in head:
         return {}, {}
     key = head["construction"]
     if not re.fullmatch(r"[0-9a-f]{64}", key):

@@ -79,7 +79,7 @@ function bind_prediction_input!(evaluation,image,name,bindings;public_ref=nothin
         rows[row]=relation_witness!(evaluation,"supplied_input",();detail=[name,row])
     end
     proof=complete ? relation_witness!(evaluation,"supplied_domain",values(rows);detail=[name,sort!(collect(keys(rows)))]) : nothing
-    return evaluation.atoms[name]=RelationTable(header,evaluation.scope,rows,true,complete,true,proof,:input)
+    return install_relation_atom!(evaluation,name,RelationTable(header,evaluation.scope,rows,true,complete,true,proof,:input))
 end
 
 function evaluate_relation_effect(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true)

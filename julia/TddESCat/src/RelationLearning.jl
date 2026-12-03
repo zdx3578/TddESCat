@@ -99,7 +99,7 @@ function relation_work_library(predicate,signature,base)
     entries=dependency_entries(base.entries,required)
     ids=sort!([e["stable_id"] for e in entries])
     work="relation-work-"*semantic_hash([predicate.certificate_sha,source_programs,ids])
-    return (;work,library=LibrarySnapshot(base.version,entries),ids)
+    return (;work,library=LibrarySnapshot(base.version,entries),ids,sites)
 end
 
 function current_relation_predicates(knowledge)
@@ -123,8 +123,48 @@ function published_relation_predicate(predicate,active)
         predicate.certificate_sha,active.library,active.definitions)
 end
 
+const RELATION_DEFINITION_INTERFACE=("relation-definition","before")
+
+function register_relation_interest!(knowledge,key,search)
+    watches=[(kind=:interest,space=RELATION_DEFINITION_INTERFACE,pattern=(sort,)) for sort in sort!(collect(keys(search.sites)))]
+    return register_consumer!(knowledge.dependencies,"relation-work/"*key,(kind=:relation_learning,key);
+        reads=search.ids,watches)
+end
+
+function stage_relation_reinterpretations!(knowledge,directory,added)
+    isempty(added) && return
+    isempty(get(knowledge.dependencies.watches,(:interest,RELATION_DEFINITION_INTERFACE,:all),())) && return
+    library=current_learning_library(directory)
+    entries=library.snapshot.entries
+    registry,defs=registry_from(library.signature,entries)
+    updates=[(;kind=:interest,space=RELATION_DEFINITION_INTERFACE,values=(e["definition"]["result_sort"],),
+        id=e["stable_id"]) for e in entries if e["stable_id"] in added]
+    for hit in affected_by(knowledge.dependencies;updates)
+        key=hit.origin.key
+        state=relation_learning_state(knowledge,key)
+        isnothing(state.checked) && continue
+        matched=String[]
+        for change in hit.causes
+            definition=defs[change.id]
+            pattern=expand_library_term(definition["body"],defs)
+            sites=state.checked.sites[only(change.values)]
+            any(t->matches_relation_body(pattern,t,definition["parameter_sorts"],registry,Dict{Int,Any}()),sites) &&
+                push!(matched,change.id)
+        end
+        isempty(matched) && continue
+        duty=sort!(unique([get(state,:pending_definitions,String[]);matched]))
+        knowledge.relation_publications[key]=merge(state,(pending_definitions=duty,))
+    end
+end
+
 function prepare_relation_learning!(knowledge,config,store,repo_root)
     predicates=current_relation_predicates(knowledge)
+    for key in keys(knowledge.relation_publications)
+        haskey(predicates,key) && continue
+        forget_consumer!(knowledge.dependencies,"relation-work/"*key)
+        state=relation_learning_state(knowledge,key)
+        hasproperty(state,:pending_definitions) && (knowledge.relation_publications[key]=merge(state,(pending_definitions=String[],checked=nothing)))
+    end
     isempty(predicates) && return nothing
     directory=store_path(store,"publication")
     pointer=learning_head(directory)
@@ -134,7 +174,8 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
         state=relation_learning_state(knowledge,key)
         predicate=published_relation_predicate(predicates[key],state.active)
         last=state.checked
-        !isnothing(last) && last.head==head && last.programs==predicate.programs &&
+        !isnothing(last) && (isnothing(library_transaction(directory)) ? last.head==head :
+            isempty(get(state,:pending_definitions,()))) && last.programs==predicate.programs &&
             haskey(state.attempts,last.work) && continue
         corpus=selected_relation_corpus(predicate)
         isnothing(corpus) && continue
@@ -142,8 +183,9 @@ function prepare_relation_learning!(knowledge,config,store,repo_root)
         isnothing(current.signature) || merge_semantic_signature!(corpus.signature,current.signature)
         search=relation_work_library(predicate,corpus.signature,current.snapshot)
         corpus=merge(corpus,(;signature=scoped_prediction_signature(corpus.signature,search.library.entries,corpus.programs)))
-        checked=(;head,programs=copy(predicate.programs),work=search.work)
-        knowledge.relation_publications[key]=merge(state,(;checked))
+        register_relation_interest!(knowledge,key,search)
+        checked=(;head,programs=copy(predicate.programs),work=search.work,search.sites)
+        knowledge.relation_publications[key]=merge(state,(;checked,pending_definitions=String[]))
         haskey(state.attempts,search.work) && continue
         settings=read_json(store_path(store,"supervision.json"))
         policy=read(config.learning["policy_file"],String)

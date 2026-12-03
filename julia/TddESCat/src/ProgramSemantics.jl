@@ -380,8 +380,7 @@ function program_cohort_ledger(store,corpus)
         input = joinpath(job,"program-submission.json")
         isfile(input) || continue
         submission = read_json(input)
-        result = joinpath(job,"assessment.json")
-        assessment = isfile(result) ? read_json(result) : Dict()
+        assessment = something(visible_assessment(job),Dict())
         key = get(submission,"cohort",get(assessment,"cohort",nothing))
         isnothing(key) && (key = submission["key"])
         push!(get!(Vector{Dict{String,Any}},attempts,key),Dict(
@@ -473,9 +472,11 @@ function collect_program_learning!(knowledge,store,prepared,status; available_af
     head = read_published_stitch(directory)
     staged = Ref{Any}(nothing)
     interfaces=program_interface_registry(knowledge.programs)
-    id = if !isnothing(old)
+    if !isnothing(old)
         old["input_sha256"] == checked.input_sha || error("The program activation has a different input")
-        available_after = old["available_after"]
+        available_after=old["available_after"]
+    end
+    id = if !isnothing(old) && publication_in_snapshot(head,old["publication"])
         old["publication"]
     elseif !isnothing(head) && head.bundle["input_sha256"] == checked.input_sha
         head.publication
@@ -523,8 +524,8 @@ function program_jobs_by_snapshot(store)
 end
 
 function program_job_complete(job)
-    file = joinpath(job,"assessment.json")
-    return isfile(file) && get(read_json(file),"search_complete",false)
+    row=visible_assessment(job)
+    return !isnothing(row) && get(row,"search_complete",false)
 end
 
 function pending_program_jobs(store)
@@ -546,8 +547,7 @@ function recover_program_jobs!(knowledge,config,store,repo_root,records,availabl
                 error("Recovered sequence differs from the confirmed raw receipts")
         end
         manifest_file = joinpath(job,"input","manifest.json")
-        assessment_file = joinpath(job,"assessment.json")
-        if isfile(manifest_file) && !isfile(assessment_file)
+        if isfile(manifest_file) && isnothing(visible_assessment(job))
             manifest = read_json(manifest_file)
             snapshot = manifest["evidence_snapshot_id"]
             assessment = collect_program_learning!(knowledge,store,(;job,manifest,snapshot,corpus,key),

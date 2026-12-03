@@ -48,10 +48,11 @@ mutable struct OnlineKnowledge
     numeric_rotation::Vector{Tuple{Symbol,String,Int}}
     role_language::Dict{String,NamedTuple}
     open_repairs::Dict{String,NamedTuple}
+    dependencies::DependencyIndex
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict())
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex())
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
@@ -1670,7 +1671,7 @@ function pending_learning_work(store)
     work = NamedTuple[]
     for job in learning_jobs(store)
         path = joinpath(job,"input","manifest.json")
-        isfile(path) && !isfile(joinpath(job,"assessment.json")) || continue
+        isfile(path) && isnothing(visible_assessment(job)) || continue
         manifest = read_json(path)
         push!(work,(job=basename(job),source=manifest["evidence_snapshot_id"],
             manifest=content_hash(read(path)),frontier=joinpath(basename(job),"output","search-state")))
@@ -2344,6 +2345,14 @@ function save_intervention_work!(entry,state,work,commit)
 end
 
 function resume_intervention_semantics!(store,before,resulting,state,work;commit,limit=nothing,defer=false)
+    # The confirmed ingestion root precedes this bounded writer. Every subsequent
+    # mutation in source evaluation, fitting and settlement declares its owner.
+    return Base.ScopedValues.with(INTERVENTION_WRITES=>Set([:intervention_closure])) do
+        resume_intervention_writes!(store,before,resulting,state,work;commit,limit,defer)
+    end
+end
+
+function resume_intervention_writes!(store,before,resulting,state,work;commit,limit,defer)
     event = resulting.event
     work.stage in (:source_semantics,:event_fit) &&
         work.event == event["event_id"] == state.knowledge.receipt.event &&
@@ -2649,7 +2658,9 @@ function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(),
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
     capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
     return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture) do
-        run_online_recorded!(rec,entry,config,repo_root;knowledge,frozen,visual_state,backends,restored)
+        with_library_writer(rec.store) do
+            run_online_recorded!(rec,entry,config,repo_root;knowledge,frozen,visual_state,backends,restored)
+        end
     end
 end
 
@@ -2663,6 +2674,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     intervention_closure = InterventionClosure()
     intervention_memory = InterventionMemory()
     relations = RelationAgenda()
+    relations.transitions.dependencies=knowledge.dependencies
     confirmations = isnothing(restored) ? start_effect_confirmations!(rec.store) : restored.state.confirmations
     effect_comparisons = frozen ? nothing : EffectComparisons()
     history_widths = get(something(config.search,Dict()),"history_lengths",[1,2,4])
@@ -3770,7 +3782,7 @@ function recover_learning!(store, config, repo_root)
     attempted = Set{String}()
     for job in jobs
         batch_path = joinpath(job,"batch.json")
-        isfile(batch_path) && !isfile(joinpath(job,"assessment.json")) || continue
+        isfile(batch_path) && isnothing(visible_assessment(job)) || continue
         batch = read_json(batch_path)
         input = joinpath(job,"input")
         if isdir(input) && !isfile(joinpath(input,"manifest.json"))
@@ -3800,7 +3812,7 @@ function recover_learning!(store, config, repo_root)
             manifest = joinpath(job,"input","manifest.json")
             content_hash(read(manifest)) == work["manifest"] || error("Deferred search manifest changed")
             input = joinpath(job,"frozen-consumer.json")
-            isfile(input) && !isfile(joinpath(job,"assessment.json")) || continue
+            isfile(input) && isnothing(visible_assessment(job)) || continue
             frozen = load_learning_input(store,input)
             prepared = merge(frozen.input,(;job))
             prepared.snapshot == work["source"] || error("Deferred consumer changed evidence")

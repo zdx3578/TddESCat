@@ -78,7 +78,8 @@ def recovery(root, original, clone):
     (clone / "learning/dispositions.json").unlink()
     ref = load(final, "batch.json")["inputs"][-1][1]
     (clone / "learning/obligations" / f"{ref}.json").unlink()
-    before = load(clone, "publication/current.json")
+    from scripts.v14_public_prefix import public_library_head
+    before = public_library_head(clone)
     cfg = original / "agent.toml"
     assert supervise(root, cfg, clone, recovery=True) == 0, (
         clone / "recovery.log"
@@ -93,7 +94,7 @@ def recovery(root, original, clone):
     assert {
         p.name: p.read_bytes() for p in (clone / "commands").glob("*.json")
     } == commands
-    assert load(clone, "publication/current.json") == before
+    assert public_library_head(clone) == before
     return {"jobs": len(jobs), "unchanged_commands": len(commands), "restored": ref}
 
 

@@ -58,8 +58,9 @@ mutable struct TransitionMemory
     condition_cursor::Int
     condition_turn::Bool
     support_relations::SupportRelationSearch
+    dependencies::DependencyIndex
 end
-TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),String[],1,false,SupportRelationSearch())
+TransitionMemory() = TransitionMemory(Dict(),Dict(),Dict(),Dict(),Dict(),0,SupportFrontier[],Dict(),true,Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),Dict(),NamedTuple[],false,Dict(),Dict(),Dict(),String[],1,false,SupportRelationSearch(),DependencyIndex())
 
 function transition_candidate(memory,trial;confirmed=false)
     stored=get(memory.candidates,trial.key,nothing)
@@ -164,25 +165,39 @@ function expand_scalar_transitions!(memory,work)
         next_expression=string(frontier.grammar_cursor),pending=length(frontier.work)))
 end
 
+const SUPPORT_ROLE_INTERFACE=("typed_support_member","before")
+
+function watch_support_source!(memory,scope,source,row)
+    forms=get(row,:changed_forms,nothing)
+    patterns=isnothing(forms) ? [(nothing,)] : [(shape,) for shape in sort!(collect(forms))]
+    isempty(patterns) && return
+    watches=[(;kind=:interest,space=SUPPORT_ROLE_INTERFACE,pattern) for pattern in patterns]
+    id=semantic_hash(["support-role-interest",scope,source])
+    register_consumer!(memory.dependencies,id,(;kind=:support_role,scope,source);reads=[row.previous,source],watches)
+end
+
+function restore_support_dependencies!(memory)
+    # Older roots predate registration at observation. Reconstruct it once on import.
+    for (scope,bank) in memory.support_observations, (source,row) in bank
+        watch_support_source!(memory,scope,source,row)
+    end
+    return memory
+end
+
 function sync_support_language!(memory,language)
-    added=sort!([name for name in keys(language) if !haskey(memory.role_language,name)])
+    added=sort!([name for name in keys(language) if !isequal(get(memory.role_language,name,nothing),language[name])])
     isempty(added) && return
-    forms = Dict(name=>canonical_bytes(language[name].template) for name in added)
+    updates=NamedTuple[]
     for name in added
         memory.role_language[name]=language[name]
+        push!(updates,(;kind=:interest,space=SUPPORT_ROLE_INTERFACE,values=(canonical_bytes(language[name].template),),name))
     end
-    # Previously visited sources remain valid. Outstanding work will consider
-    # the additional vocabulary even when its original search was exhausted.
-    for scope in sort!(collect(keys(memory.support_observations));by=repr)
-        bank = memory.support_observations[scope]
-        for source in sort!(collect(keys(bank)))
-            row = bank[source]
-            changed_forms = get(row,:changed_forms,nothing)
-            selected = isnothing(changed_forms) ? added : filter(name->forms[name] in changed_forms,added)
-            isempty(selected) && continue
-            reads = [(name,semantic_hash(language[name])) for name in selected]
-            push!(memory.role_reopen,(;scope,source,added=selected,reads))
-        end
+    for hit in affected_by(memory.dependencies;updates)
+        hit.origin.kind==:support_role || continue
+        (;scope,source)=hit.origin
+        selected=sort!(unique(c.name for c in hit.causes))
+        reads=[(name,semantic_hash(language[name])) for name in selected]
+        push!(memory.role_reopen,(;scope,source,added=selected,reads))
     end
 end
 
@@ -199,11 +214,13 @@ function queue_supports!(memory,before,after,trigger,phase,origin,event,previous
     row = (;previous,context,origin,before=before.frame,after=after.frame,
         residuals=[p.id for p in residuals],condition_before,edits,aligned,changed_forms)
     archive[event]=row
+    watch_support_source!(memory,(trigger,phase),event,row)
     append!(memory.support_queue,batch)
     if trigger[2]==6
         general = (trigger[1],trigger[2],"public-role-intervention")
         rows = get!(Dict{String,NamedTuple},memory.support_observations,(general,phase))
         rows[event] = row
+        watch_support_source!(memory,(general,phase),event,row)
         queue_support_relation!(memory,(general,phase),event)
         for f in batch
             push!(memory.support_queue,SupportFrontier(f.event,f.previous,f.context,general,f.phase,f.origin,

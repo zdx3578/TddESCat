@@ -237,7 +237,8 @@ def grade_typed(path,library):
     game=report["game"]; root=library/game
     defs,known=construction_sources(root,original=original)
     grounded=grounded_inputs(root,original=original)
-    pointer=read(root/"publication"/"current.json")["construction"]
+    from scripts.v14_public_prefix import public_library_head
+    pointer=public_library_head(root)["construction"]
     verify(pointer==report["head"],"Typed reuse has another publication")
     evidence=read(root/"publication"/("construction-"+pointer+".json"))["evidence"]
     training=read(root/"learning"/"train"/"observations.json")["bindings"]

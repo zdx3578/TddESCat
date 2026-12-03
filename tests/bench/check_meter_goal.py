@@ -35,7 +35,8 @@ def recover_publication(root, original, clone, job):
     (attempt / "assessment.json").unlink()
     files = {f.name: f.read_bytes() for f in (clone / "commands").glob("*.json")}
     jobs = sorted((clone / "learning").glob("job-*"))
-    current = load(clone, "publication/current.json")
+    from scripts.v14_public_prefix import public_library_head
+    current = public_library_head(clone)
     cfg = original / "agent.toml"
     assert supervise(root, cfg, clone, recovery=True) == 0, (
         clone / "recovery.log"
@@ -44,14 +45,14 @@ def recover_publication(root, original, clone, job):
         load(attempt, "assessment.json")["publication"]
         == original_publication["publication"]
     )
-    assert load(clone, "publication/current.json") == current
+    assert public_library_head(clone) == current
     assert load(attempt, "program-publication.json") == original_publication
     assert sorted((clone / "learning").glob("job-*")) == jobs
     assert supervise(root, cfg, clone, recovery=True) == 0
     assert {
         f.name: f.read_bytes() for f in (clone / "commands").glob("*.json")
     } == files
-    assert load(clone, "publication/current.json") == current
+    assert public_library_head(clone) == current
     return {"job": job, "restored": original_publication, "public_commands": len(files)}
 
 

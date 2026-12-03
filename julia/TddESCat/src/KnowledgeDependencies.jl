@@ -1,0 +1,108 @@
+mutable struct DependencyIndex
+    readers::Dict{String,Set{String}}
+    invalid::Set{String}
+    owners::Dict{String,NamedTuple}
+    watches::Dict{Tuple,Set{String}}
+    generation::Int
+end
+
+DependencyIndex(readers,invalid) = DependencyIndex(readers,invalid,Dict(),Dict(),0)
+DependencyIndex() = DependencyIndex(Dict(),Set())
+
+function track_reads!(index::DependencyIndex,consumer,reads)
+    for ref in reads
+        push!(get!(Set{String},index.readers,ref),consumer)
+    end
+    return consumer
+end
+
+function invalidate_dependents!(index::DependencyIndex,changed)
+    queue = collect(String,changed)
+    seen = Set{String}()
+    while !isempty(queue)
+        ref = pop!(queue)
+        ref in seen && continue
+        push!(seen,ref)
+        append!(queue,get(index.readers,ref,Set{String}()))
+    end
+    union!(index.invalid,seen)
+    return sort!(collect(seen))
+end
+
+"""A watch names its exact relation or typed interface and its bound columns."""
+function watch_keys(watch)
+    root=(watch.kind,watch.space)
+    anchor=findfirst(!isnothing,watch.pattern)
+    return isnothing(anchor) ? (root...,:any) : (root...,anchor,watch.pattern[anchor])
+end
+
+watch_postings(watches)=unique([key for w in watches for key in ((w.kind,w.space,:all),watch_keys(w))])
+
+function forget_consumer!(index,id)
+    owner=pop!(index.owners,id,nothing)
+    isnothing(owner) && return
+    for (table,keys) in ((index.readers,owner.reads),(index.watches,watch_postings(owner.watches)))
+        for key in keys
+            group=table[key]
+            delete!(group,id)
+            isempty(group) && delete!(table,key)
+        end
+    end
+    delete!(index.invalid,id)
+    index.generation+=1
+end
+
+function register_consumer!(index,id,origin;reads=String[],watches=(),proofs=String[])
+    entry=(;origin,reads=sort!(unique(String[reads...])),watches=unique(collect(NamedTuple,watches)),
+        proofs=sort!(unique(String[proofs...])))
+    delete!(index.invalid,id)
+    get(index.owners,id,nothing)==entry && return id
+    forget_consumer!(index,id)
+    track_reads!(index,id,entry.reads)
+    for w in entry.watches
+        w.kind in (:range,:interest) || error("Unknown knowledge watch")
+        for key in ((w.kind,w.space,:all),watch_keys(w))
+            push!(get!(Set{String},index.watches,key),id)
+        end
+    end
+    index.owners[id]=entry
+    index.generation+=1
+    return id
+end
+
+"""Return original owners. Only an owner's own proof reader may withdraw its qualification."""
+function affected_by(index;changed=(),updates=(),proof_live=nothing)
+    hits=Dict{String,Vector{NamedTuple}}()
+    for ref in changed, id in get(index.readers,ref,())
+        haskey(index.owners,id) || continue
+        push!(get!(Vector{NamedTuple},hits,id),(kind=:read,ref))
+    end
+    for update in updates
+        root=(update.kind,update.space)
+        # The producer supplies one concrete tuple. A table appearance or a change
+        # to its completeness can also affect a previously empty bound tuple.
+        candidates=Set{String}()
+        if isnothing(update.values)
+            union!(candidates,get(index.watches,(root...,:all),()))
+        else
+            union!(candidates,get(index.watches,(root...,:any),()))
+            for (i,v) in enumerate(update.values)
+                union!(candidates,get(index.watches,(root...,i,v),()))
+            end
+        end
+        for id in candidates
+            any(index.owners[id].watches) do w
+                w.kind==update.kind && w.space==update.space && (isnothing(update.values) ||
+                    length(w.pattern)==length(update.values) &&
+                    all(isnothing(x) || x==y for (x,y) in zip(w.pattern,update.values)))
+            end || continue
+            push!(get!(Vector{NamedTuple},hits,id),update)
+        end
+    end
+    return map(sort!(collect(keys(hits)))) do id
+        record=index.owners[id]
+        votes=isnothing(proof_live) ? () : map(proof_live,record.proofs)
+        status=any(==(false),votes) ? :withdrawn : !isempty(votes) && all(==(true),votes) ? :preserved : :recheck
+        (;id,record.origin,status,causes=unique(hits[id]))
+    end
+end

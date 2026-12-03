@@ -23,7 +23,7 @@ const COGNITIVE_TYPES = let
         VisualValue VisualSite VisualMeterUse GoalSample ContactSample ContactGuard ContactFacts TileObservation
         LandmarkObservation BoundaryMotion MeterTransition MeterDynamics LearnedProgram ProgramCursor
         LearnedPolicy RelationPolicyCursor ObservedGoal ProjectedState ProjectedEdge GoalProjection GoalCursor
-        FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
+        DependencyIndex FiniteRelation SuccessorScope PlanningModel PolicyNode Truth PublicPreparation
         RelationScope RelationRead RelationEvaluation RelationTable RelationPostings AssociationIndex AssociationExample
         ConceptTerm Literal Slot Parameter Call Primitive ProgramInterfacePredicate ProgramTemplateMembership
         GuardQueryFrame EndpointView SupportCorrespondence MotionClaim CountRelationBinding
@@ -303,10 +303,22 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
         elseif kind == "struct"
             T = types[entry[2]]
             fields=entry[3]
-            if T===TransitionMemory && length(fields)==fieldcount(T)-1
-                TransitionMemory((unpack(v) for v in fields)...,SupportRelationSearch())
-            elseif T===OnlineKnowledge && length(fields)==fieldcount(T)-1
-                OnlineKnowledge((unpack(v) for v in fields)...,Dict{String,NamedTuple}())
+            if T===TransitionMemory && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
+                values=Any[unpack(v) for v in fields]
+                length(values)==fieldcount(T)-2 && push!(values,SupportRelationSearch())
+                restore_support_dependencies!(TransitionMemory(values...,DependencyIndex()))
+            elseif T===RelationEvaluation && length(fields)==fieldcount(T)-1
+                RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex())
+            elseif T===DependencyIndex && length(fields)==2
+                DependencyIndex((unpack(v) for v in fields)...)
+            elseif T===OnlineKnowledge && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
+                values=Any[unpack(v) for v in fields]
+                length(values)==fieldcount(T)-2 && push!(values,Dict{String,NamedTuple}())
+                knowledge=OnlineKnowledge(values...,DependencyIndex())
+                for owner in Base.values(knowledge.open_repairs)
+                    watch_open_repair!(knowledge,owner.request)
+                end
+                knowledge
             elseif T===RelationTable && length(fields)==7
                 RelationTable((unpack(v) for v in fields)...,:observation)
             else
@@ -559,32 +571,68 @@ function cognitive_progress(event,phase,previous,parent,run,work)
         independent=phase=="dispatch" ? get(run.ticket,:cognitive_independence,nothing) : nothing)
 end
 
+# Only bounded intervention writers supply a write set. Other checkpoints inspect all mutable owners.
+const INTERVENTION_WRITES=Base.ScopedValues.ScopedValue{Union{Nothing,Set{Symbol}}}(nothing)
+
+function mark_cognitive_write!(name)
+    writes=INTERVENTION_WRITES[]
+    isnothing(writes) || push!(writes,name)
+end
+
 function stable_intervention_owners(owners,phase,previous,event)
+    writes=INTERVENTION_WRITES[]
+    isnothing(writes) && return nothing
     isnothing(previous) && return nothing
-    previous["event"]==event["event_id"] || return nothing
-    haskey(owners,:run) && hasproperty(owners.run.state,:intervention_closure) || return nothing
-    earlier=previous["changes"]["phase"]
-    # The source consumer reads the view installed by ingestion. It updates
-    # the closure while its receipt data and producers retain their owners.
-    if earlier=="event_fit" && phase in ("settled","cognitive_timeout")
-        old=get(previous["cognitive_progress"]["open"],event["event_id"],nothing)
-        isnothing(old) && return nothing
-        # Revision work may update the relation owner. A pure verdict updates
-        # only the closure and may drop the original (already frozen) ticket.
-        all(isempty(get(old,k,())) for k in ("required_endpoints","required_open","open_continuations")) &&
-            isnothing(get(old,"required_program",nothing)) || return nothing
-    elseif earlier!="source_semantics" || phase!="event_fit"
-        return nothing
-    end
-    stable=Base.IdSet()
-    for (name,owner) in pairs(owners.run.state)
-        name==:intervention_closure || push!(stable,owner)
-    end
-    return stable
+    previous["event"]==event["event_id"] && haskey(owners,:run) || return nothing
+    return Base.IdSet(owner for (name,owner) in pairs(owners.run.state) if name ∉ writes)
+end
+
+function knowledge_release(owners,tx,previous)
+    prior=isnothing(previous) ? Dict{String,Any}() : get(get(previous,"knowledge_release",Dict()),"library",Dict())
+    tx.base==prior || error("Library preparation belongs to a different committed cognitive root")
+    return release_descriptor(owners.run.state,tx.head)
+end
+
+function release_descriptor(state,head)
+    knowledge=state.knowledge
+    memory=state.relations.transitions
+    memory.dependencies===knowledge.dependencies || error("Scientific owners do not share their dependency index")
+    relation_work=sort!([key for key in keys(knowledge.relation_publications) if !isempty(get(relation_learning_state(knowledge,key),:pending_definitions,()))])
+    queued=[interpretation_work_id(r.source,"support_role_interpretation",r.scope,r.reads) for r in memory.role_reopen]
+    return (;library=copy(head),generation=knowledge.dependencies.generation,
+        pending=(relation_work,open_revisions=sort!(collect(keys(knowledge.open_repairs))),role_interpretations=queued))
 end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
         response_refs=nothing,epoch=CognitiveEpoch())
+    tx=library_transaction(store_path(store,"publication"))
+    if isnothing(tx)
+        dir=store_path(store,"publication")
+        if !isnothing(committed_library_head(dir))
+            return with_library_writer(store) do
+                checkpoint_cognition!(store,event,owners,build;response_refs,epoch)
+            end
+        end
+        return commit_cognitive_graph!(store,event,owners,build,response_refs,epoch,nothing)
+    end
+    return lock(tx.lock) do
+        state=owners.run.state
+        if !isempty(tx.added)
+            mark_cognitive_write!(:knowledge)
+            stage_relation_reinterpretations!(state.knowledge,tx.directory,tx.added)
+        end
+        if tx.head!=tx.base || length(state.relations.transitions.role_language)!=length(state.knowledge.role_language)
+            mark_cognitive_write!(:relations)
+            mark_cognitive_write!(:knowledge)
+            sync_support_language!(state.relations.transitions,state.knowledge.role_language)
+        end
+        digest=commit_cognitive_graph!(store,event,owners,build,response_refs,epoch,tx)
+        empty!(tx.added)
+        return digest
+    end
+end
+
+Base.@nospecializeinfer function commit_cognitive_graph!(store,event,@nospecialize(owners),build,response_refs,epoch,tx)
     started=time_ns()
     lock(epoch.lock) do
         base = store_path(store,"learning")
@@ -649,8 +697,11 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
             manifest = (;schema_version=3,parent,migrated_from=migrated,event=event["event_id"],
                 sequence=event["sequence"],response=event["response_blob"],build,graph,response_refs,
                 source_watermarks=sources,cognitive_progress=progress,
-                changes=(;phase,examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
+                changes=(;phase,writers=isnothing(INTERVENTION_WRITES[]) ? nothing : sort!(string.(collect(INTERVENTION_WRITES[]))),examined=packed.examined,sealed=packed.sealed,reachable=packed.reachable,
                     changed_pages=collect(changed),reused_pages=count-length(changed)))
+            if !isnothing(tx)
+                manifest=merge(manifest,(knowledge_release=knowledge_release(owners,tx,previous),))
+            end
             digest = write_blob(store,codeunits(JSON.json(manifest)))
             pointer()==parent || error("Cognitive epoch changed during commit")
             ref=(;manifest=digest)
@@ -664,6 +715,7 @@ Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize
                 end
                 atomic_json(current,ref)
             end
+            isnothing(tx) || (tx.base=copy(tx.head))
             epoch.parent=digest
             epoch.pages=pages
             epoch.types_ref,epoch.saved_types=type_ref,length(epoch.types)
@@ -710,6 +762,12 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
     owners = manifest["schema_version"] == 3 ? unpack_epoch_graph(store,manifest["graph"];epoch) :
         Dict(name=>unpack_cognition(parse_json(String(read_cognitive_owner(store,ref)));store)
             for (name,ref) in manifest["owners"])
+    if haskey(manifest,"knowledge_release")
+        release=manifest["knowledge_release"]
+        actual=release_descriptor(owners["run"].state,release["library"])
+        parse_json(JSON.json(actual))==release || error("Knowledge root differs from its recovered owners")
+        current_learning_library(store_path(store,"publication");head=release["library"])
+    end
     isnothing(epoch) || (epoch.parent = digest)
     return (;manifest,digest,owners,remaining=events[pos+1:end],epoch)
 end

@@ -39,8 +39,28 @@ function verdict(answer)
         complete=answer.complete,missing=sort!([(string(a),d) for (a,d) in answer.missing]),reads=sort(answer.reads))
 end
 
+function copy_replay_library!(source,replica,kind,ref,known)
+    occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid frozen library identity")
+    filename=(kind=="construction" ? "construction-" : "")*ref*".json"
+    filename in known && return
+    bytes=read(P.store_path(source,"publication",filename))
+    P.content_hash(bytes)==ref || error("Frozen library bytes differ from the cognitive root")
+    P.atomic_write(P.store_path(replica,"publication",filename),bytes)
+    push!(known,filename)
+    record=P.parse_json(String(bytes))
+    for ancestor in values(get(record,"applied_jobs",Dict()))
+        copy_replay_library!(source,replica,"publication",ancestor,known)
+    end
+    copy_public_dependencies!(source,replica,record,known)
+end
+
 function copy_public_dependencies!(source,replica,material,known)
     if material isa AbstractDict || material isa AbstractVector
+        if material isa AbstractDict && haskey(material,"knowledge_release")
+            for (kind,ref) in material["knowledge_release"]["library"]
+                copy_replay_library!(source,replica,kind,ref,known)
+            end
+        end
         foreach(value->copy_public_dependencies!(source,replica,value,known),values(material))
         if material isa AbstractDict && haskey(material,"codec") && haskey(material,"chunks") && haskey(material,"bytes")
             graph=P.parse_json(String(P.read_cognitive_owner(source,material)))

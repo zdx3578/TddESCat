@@ -41,6 +41,54 @@ class QuestionEvidenceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported cognitive closure version"):
                     tracks_cognitive_closure(public)
 
+    def test_frozen_release_copies_only_committed_library_ancestry(self):
+        from scripts.v14_public_prefix import freeze_prefix, public_library_head
+        with TemporaryDirectory() as directory:
+            public = Path(directory) / "public"
+            def write(name, value):
+                path = public / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                data = json.dumps(value).encode()
+                path.write_bytes(data)
+                return hashlib.sha256(data).hexdigest()
+            def block(value, folder="blobs", prefix="", suffix=""):
+                ref = hashlib.sha256(json.dumps(value).encode()).hexdigest()
+                write(f"{folder}/{prefix}{ref}{suffix}", value)
+                return ref
+            for name in ("supervision.json","native-access.json","agent.toml","arc-source.json","supervisor.lock"):
+                write(name, {})
+            write("learning/session.json", {"source_semantics_version": 1, "knowledge_release_version": 1})
+            old = block({"index": 0}, "publication", suffix=".json")
+            pub = block({"applied_jobs": {"job": old}}, "publication", suffix=".json")
+            construction = block({"entries": []}, "publication", "construction-", ".json")
+            head = {"publication": pub, "construction": construction}
+            orphan = block({"index": 1}, "publication", suffix=".json")
+            write("publication/current.json", {"publication": orphan})
+            ref, cmd = "e-0123456789abcdef-c000000001", "c000000001"
+            event = dict(event_id=ref, command_ref=cmd, before_ref=None, sequence=1, action={"id": 0},
+                         request_sha256=hashlib.sha256(b"{}").hexdigest(), response_blob=block({"frame":[]}))
+            write(f"commands/{cmd}.json", dict(event, completion="confirmed", request_body="{}"))
+            write(f"events/{ref}.json", event)
+            write(f"predictions/{cmd}.json", {})
+            proof = block({"frames":[]})
+            write(f"grounding/{ref}.json", {"frames":[]})
+            manifest = dict(parent=None, event=ref, sequence=1, response=event["response_blob"],
+                            changes={"phase":"settled"}, source_watermarks=dict(confirmed=ref, completed=ref,
+                            continuation=None, proof=proof), knowledge_release=dict(library=head, generation=1, pending={}))
+            root = block(manifest)
+            marker = "learning/cognitive-current.json"
+            write(marker, {"manifest":root})
+            journal = f"learning/cognitive-journal/{ref}-settled.json"
+            write(journal, {"manifest":root})
+            frozen = Path(directory) / "frozen"
+            freeze_prefix(public, frozen, [event])
+            self.assertEqual(public_library_head(frozen), head)
+            self.assertEqual(sorted(p.name for p in (frozen/"publication").iterdir()),
+                             sorted([old+".json", pub+".json", "construction-"+construction+".json"]))
+            write(journal, {"manifest":block(dict(manifest, orphan=True))})
+            with self.assertRaisesRegex(ValueError, "uncommitted"):
+                freeze_prefix(public, Path(directory)/"invalid", [event])
+
     def test_endpoint_support_experiment_checks_origin_selection_and_control(self):
         from scripts.v14_public_validation import checked_endpoint_support_experiments
         request=dict(kind="supporting_endpoint_response",scope="owner",event="negative",before_ref="previous",

@@ -63,12 +63,20 @@ function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance
     return status=="awaiting_supporting_response" ? merge(result,(next_query=request(status,Int[]),)) : result
 end
 
+function watch_open_repair!(knowledge,r)
+    group=("public-intervention",r.domain)
+    watch=(kind=:range,space=group,pattern=(r.action["id"],))
+    register_consumer!(knowledge.dependencies,r.id,(kind=:open_repair,request=r.id);
+        reads=[r.event,r.before,r.rule,r.parent,r.queries...],watches=[watch])
+end
+
 function install_open_repair!(knowledge,duty,report)
     request=get(report,:next_query,nothing)
     isnothing(request) && return
     prior=get(knowledge.open_repairs,request.id,nothing)
     attempts=isnothing(prior) ? Dict{String,String}() : prior.attempts
     knowledge.open_repairs[request.id]=(;request,duty,attempts)
+    watch_open_repair!(knowledge,request)
 end
 
 function freeze_open_repair_ports(rule,fragments)
@@ -87,13 +95,16 @@ function open_repair_offers(knowledge,decision,obs,history,meters,before)
     frame=last(obs.frames)
     groups=decision.groups
     enclosure=enclosure_pairs(groups)
+    group=("public-intervention",trial_domain(obs))
+    updates=[(kind=:range,space=group,values=(a,)) for a in obs.available_actions]
+    eligible=Set(h.id for h in affected_by(knowledge.dependencies;updates) if h.origin.kind==:open_repair)
     for (id,owner) in sort!(collect(knowledge.open_repairs);by=first)
         r=owner.request
         rule=owner.duty.rule
         actions=[row.action for row in decision.ranked if row.action["id"]==rule.action_id]
         rule.action_id in obs.available_actions && r.action ∉ actions && push!(actions,r.action)
         offered=false
-        if r.domain==trial_domain(obs)
+        if id in eligible
             for action in actions
                 binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;meters,relative_transfer=true,
                     history,before_ref=before)

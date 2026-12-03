@@ -597,6 +597,7 @@ end
 
 function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),
         optimize_open=run->run(),optimize_program=run->run(),remember=_->nothing)
+    mark_cognitive_write!(:intervention_closure)
     ref = event["event_id"]
     closure = state.intervention_closure
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
@@ -610,6 +611,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         error("Completed repairs do not match the original endpoint order")
     remaining=endpoints[length(repairs)+1:end]
     required_open=get(fit,:required_open,())
+    isnothing(get(fit,:required_program,nothing)) || mark_cognitive_write!(:knowledge)
     program_condition=get(work,:completed_program_condition,nothing)
     program_duty=get(fit,:required_program,nothing)
     if !isnothing(program_duty) && isnothing(program_condition)
@@ -623,6 +625,10 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     length(open_repairs)<=length(required_open) &&
         getproperty.(open_repairs,:parent)==[r.parent for r in required_open[1:length(open_repairs)]] ||
         error("Completed open-output repairs do not match their original order")
+    if !isempty(required_open) || !isempty(get(fit,:continuations,()))
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)  # W and the relation owner share the dependency index.
+    end
     for duty in required_open[length(open_repairs)+1:end]
         advance()
         result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
@@ -659,6 +665,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             end
             if !hasproperty(result,:next_query) && answer.truth==proven
                 delete!(state.knowledge.open_repairs,answer.request)
+                forget_consumer!(state.knowledge.dependencies,answer.request)
             elseif hasproperty(result,:next_query)
                 install_open_repair!(state.knowledge,owner.duty,result)
             end
@@ -673,6 +680,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         error("Condition search moved to a different required endpoint")
     live=state.relations.transitions
     memory=get(work,:endpoint_fit_memory,live)
+    isempty(endpoints) || mark_cognitive_write!(:relations)
     for key in remaining
         function start_explicit_search()
             remember((completed_repairs=copy(repairs),fallback_endpoint=key))

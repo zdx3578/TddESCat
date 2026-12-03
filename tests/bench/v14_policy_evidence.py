@@ -600,7 +600,8 @@ def inspect_construction_triggers(public,sequence,uses,state):
         return
     lib=public/"publication"
     defs,known=construction_sources(public)
-    record=read(lib/("construction-"+read(lib/"current.json")["construction"]+".json"))
+    from scripts.v14_public_prefix import public_library_head
+    record=read(lib/("construction-"+public_library_head(lib.parent)["construction"]+".json"))
     evidence=defaultdict(list)
     for row in record["evidence"]:
         evidence[row["stable_id"],tuple(row["events"])].append(row)

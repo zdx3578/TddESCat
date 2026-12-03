@@ -33,7 +33,7 @@ end
 
 function resume_session(config,public_dir)
     check_solver_launch(config,public_dir)
-    return with_run(public_dir) do store
+    return TddESCat.with_knowledge_run(public_dir) do store
         launch = TddESCat.read_json(TddESCat.store_path(store,"supervision.json"))
         launch["launch_mode"]=="online_resume" || error("Online resume requires an exclusive native supervisor")
         events = recover_run(store)
@@ -80,7 +80,7 @@ end
 function capture(config, public_dir; supervised=false, collect_only=false)
     supervised || error("Public capture requires the configured native supervisor")
     check_solver_launch(config, public_dir)
-    return with_run(public_dir) do store
+    return TddESCat.with_knowledge_run(public_dir) do store
         rec = Recorder(store, config)
         prior = TddESCat.prior_trials(config)
         TddESCat.before_session!(rec,prior.events)
@@ -92,7 +92,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>1,
-                "relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>23))
+                "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>23))
         end
         if !isempty(prior.trials)
             append!(knowledge.trials,prior.trials)
@@ -248,7 +248,7 @@ function main(args)
     end
     if recovery
         check_solver_launch(cfg, public_dir)
-        result = with_run(public_dir) do store
+        result = TddESCat.with_knowledge_run(public_dir) do store
             Base.invokelatest(TddESCat.recover_learning!, store, cfg, ROOT)
         end
         println(JSON.json(result))

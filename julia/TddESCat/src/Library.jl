@@ -303,9 +303,77 @@ function verify_constructed_sources(rows,signature,entries)
     return true
 end
 
+"""The writer prepares immutable library blocks. Only the cognitive manifest publishes their references."""
+mutable struct LibraryTransaction
+    directory::String
+    base::Dict{String,Any}
+    head::Dict{String,Any}
+    added::Set{String}
+    lock::ReentrantLock
+end
+const LIBRARY_TRANSACTION=Base.ScopedValues.ScopedValue{Union{Nothing,LibraryTransaction}}(nothing)
+
+function committed_library_head(directory)
+    basename(abspath(directory))=="publication" || return nothing
+    public_dir=dirname(abspath(directory))
+    session=joinpath(public_dir,"learning","session.json")
+    current=joinpath(public_dir,"learning","cognitive-current.json")
+    if isfile(current)
+        store=RunStore(public_dir)
+        manifest=parse_json(String(read_blob(store,read_json(current)["manifest"])))
+        haskey(manifest,"knowledge_release") && return Dict{String,Any}(manifest["knowledge_release"]["library"])
+        isfile(session) && get(read_json(session),"knowledge_release_version",0)==1 &&
+            error("Missing library reference in a cognitive publication root")
+    end
+    isfile(session) && get(read_json(session),"knowledge_release_version",0)==1 && return Dict{String,Any}()
+    return nothing
+end
+
+function library_transaction(directory)
+    tx=LIBRARY_TRANSACTION[]
+    return !isnothing(tx) && tx.directory==abspath(directory) ? tx : nothing
+end
+
+function with_library_writer(f,store)
+    dir=store_path(store,"publication")
+    isnothing(library_transaction(dir)) || return f()
+    session=store_path(store,"learning","session.json")
+    committed=committed_library_head(dir)
+    isnothing(committed) && isfile(session) && !haskey(read_json(session),"knowledge_release_version") && return f()
+    base=something(committed,Dict{String,Any}())
+    tx=LibraryTransaction(dir,base,copy(base),Set{String}(),ReentrantLock())
+    return Base.ScopedValues.with(f,LIBRARY_TRANSACTION=>tx)
+end
+
+function with_knowledge_run(f,directory)
+    return with_run(directory) do store
+        with_library_writer(()->f(store),store)
+    end
+end
+
 function learning_head(directory)
+    tx=library_transaction(directory)
+    isnothing(tx) || return lock(()->copy(tx.head),tx.lock)
+    head=committed_library_head(directory)
+    isnothing(head) || return head
     pointer=joinpath(directory,"current.json")
     return isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
+end
+
+function stage_library_block!(directory,kind,ref,added)
+    tx=library_transaction(directory)
+    if !isnothing(tx)
+        lock(tx.lock) do
+            tx.head[kind]=ref
+            union!(tx.added,added)
+        end
+        return
+    end
+    isnothing(committed_library_head(directory)) || error("Online publication requires its cognitive writer")
+    # Standalone library jobs have no cognitive run or scientific owners.
+    head=learning_head(directory)
+    head[kind]=ref
+    atomic_json(joinpath(directory,"current.json"),head)
 end
 
 function current_learning_library(directory;head=learning_head(directory))
@@ -370,19 +438,14 @@ function publish_constructed_definitions!(directory,schemas,signature)
         content=JSON.json((;schema_version=1,entries,signature=merged,evidence))
         ref=content_hash(content)
         atomic_write(store_path(store,"construction-"*ref*".json"),content)
-        pointer=store_path(store,"current.json")
-        head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
-        head["construction"]=ref
-        atomic_json(pointer,head)
+        stage_library_block!(store.public_dir,"construction",ref,setdiff(registered,Set(e["stable_id"] for e in base.snapshot.entries)))
         return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence,ref)
     end
 end
 
 function read_published_stitch(directory; publication=nothing)
     if isnothing(publication)
-        pointer = joinpath(directory, "current.json")
-        isfile(pointer) || return nothing
-        publication = get(read_json(pointer),"publication",nothing)
+        publication = get(learning_head(directory),"publication",nothing)
         isnothing(publication) && return nothing
     end
     occursin(r"^[a-f0-9]{64}\z", publication) || error("Invalid publication identity")
@@ -401,6 +464,20 @@ function published_result(publication,bundle)
     snapshot = isnothing(state) ? LibrarySnapshot(bundle["library_version"],collect(Dict{String,Any},bundle["library"])) :
         LibrarySnapshot(state["version"],collect(Dict{String,Any},state["entries"]))
     return (; publication,bundle,snapshot)
+end
+
+publication_in_snapshot(head,id)=!isnothing(head) &&
+    (id==head.publication || id in values(get(head.bundle,"applied_jobs",Dict())))
+
+function visible_assessment(job)
+    path=joinpath(job,"assessment.json")
+    isfile(path) || return nothing
+    row=read_json(path)
+    id=get(row,"publication",nothing)
+    isnothing(id) && return row
+    dir=joinpath(dirname(dirname(job)),"publication")
+    isnothing(library_transaction(dir)) && isnothing(committed_library_head(dir)) && return row
+    return publication_in_snapshot(read_published_stitch(dir),id) ? row : nothing
 end
 
 function verify_published_stitch(bundle)
@@ -516,10 +593,9 @@ function publish_stitch!(directory, checkpoint; current_evidence,validate_consum
         else
             atomic_write(path, bytes)
         end
-        pointer=store_path(store,"current.json")
-        current_head=isfile(pointer) ? read_json(pointer) : Dict{String,Any}()
-        current_head["publication"]=digest
-        atomic_json(pointer,current_head)
+        published=published_result(digest,bundle)
+        added_ids=setdiff(Set(e["stable_id"] for e in published.snapshot.entries),Set(e["stable_id"] for e in global_base.entries))
+        stage_library_block!(store.public_dir,"publication",digest,added_ids)
         receipt(haskey(bundle,"global_library") ? "published_rebased" : "published";publication=digest)
         return digest
     end

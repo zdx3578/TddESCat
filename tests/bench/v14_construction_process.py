@@ -737,7 +737,8 @@ def typed_sources(public,defs,sources,*,original=None):
     if not sources:
         return valid,[]
     folder=public/"publication"
-    record=load(folder/("construction-"+load(folder/"current.json")["construction"]+".json"))
+    from scripts.v14_public_prefix import public_library_head
+    record=load(folder/("construction-"+public_library_head(folder.parent)["construction"]+".json"))
     types={r["symbol"]:(r["inputs"],r["output"]) for r in record["signature"]["operators"]}
     types.update({ref:(d["parameter_sorts"],d["result_sort"]) for ref,d in defs.items()})
     for e in record["evidence"]:

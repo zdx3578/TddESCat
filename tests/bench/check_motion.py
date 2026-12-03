@@ -68,9 +68,8 @@ def verify(root, public, routed, by_variant):
         discovery["cost"]["pre_rewrite_input"]
     )
     assert discovery["definitions"] and len(discovery["calls"]) == len(event_ids)
-    pointer = json.loads((public / "publication/current.json").read_bytes())[
-        "publication"
-    ]
+    from scripts.v14_public_prefix import public_library_head
+    pointer = public_library_head(public)["publication"]
     published = json.loads((public / "publication" / (pointer + ".json")).read_bytes())
     library = published["library"]
     assert len(library) == 1

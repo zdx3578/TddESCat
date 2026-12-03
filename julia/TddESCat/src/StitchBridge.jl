@@ -54,9 +54,9 @@ function counterexample_stitch_predecessor(store,kind,consumer,sources,requested
                 end
             end
         end
-        assessment=joinpath(job,"assessment.json")
-        isfile(assessment) || continue
-        publication=get(read_json(assessment),"publication",nothing)
+        assessment=visible_assessment(job)
+        isnothing(assessment) && continue
+        publication=get(assessment,"publication",nothing)
         isnothing(publication) && continue
         input=joinpath(job,"input")
         manifest=joinpath(input,"manifest.json")

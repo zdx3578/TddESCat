@@ -36,6 +36,24 @@ def read_public_file(public, name, *, digest=False):
         os.close(directory)
 
 
+def public_library_head(public):
+    """Read the library from the same committed snapshot as its scientific consumers."""
+    public=Path(public)
+    session=public/"learning/session.json"
+    if session.is_file() and json.loads(read_public_file(public,Path("learning/session.json"))[0]).get("knowledge_release_version")==1:
+        pointer=Path("learning/cognitive-current.json")
+        if not (public/pointer).is_file():
+            return {}
+        current=json.loads(read_public_file(public,pointer)[0])
+        manifest=json.loads(public_blob(public,current["manifest"]))
+        release=manifest["knowledge_release"]
+        if not isinstance(release["generation"],int) or release["generation"]<0 or not isinstance(release["pending"],dict):
+            raise ValueError("Knowledge release has no matching dependency generation or pending consumers")
+        return release["library"]
+    old=Path("publication/current.json")
+    return json.loads(read_public_file(public,old)[0]) if (public/old).is_file() else {}
+
+
 def public_blob(public, digest):
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("Invalid public content identifier")
@@ -213,8 +231,29 @@ def freeze_prefix(public, destination, selected):
             (public_blob(public,k) for k in owner["chunks"]),1))
         assert len(raw)==owner["bytes"] and hashlib.sha256(raw).hexdigest()==owner["sha256"]
         return raw
+    library_files = set()
+    def copy_library(kind, ref):
+        if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{64}", ref):
+            raise ValueError("Invalid frozen library identity")
+        if (kind, ref) in library_files:
+            return
+        filename = ("construction-" if kind == "construction" else "") + ref + ".json"
+        data = transfer(Path("publication") / filename).read_bytes()
+        if hashlib.sha256(data).hexdigest() != ref:
+            raise ValueError("Frozen library content differs from its manifest")
+        library_files.add((kind, ref))
+        record = json.loads(data)
+        for ancestor in record.get("applied_jobs", {}).values():
+            copy_library("publication", ancestor)
+        walk(record)
+
     def walk(item):
         if isinstance(item,dict):
+            if "knowledge_release" in item:
+                head = item["knowledge_release"]["library"]
+                for kind in ("publication", "construction"):
+                    if kind in head:
+                        copy_library(kind, head[kind])
             for value in item.values():
                 walk(value)
             if item.get("codec") in ("zlib-gear-v1","gear-v2") and "chunks" in item:
@@ -272,6 +311,8 @@ def freeze_prefix(public, destination, selected):
         assert hashlib.sha256(tx["request_body"].encode()).hexdigest()==tx["request_sha256"]
         walk(tx.get("response_blob"))
     grouped=[]
+    receipt_roots = set()
+    journal_roots = set()
     for e in selected:
         check_event_names(e)
         ref=e["event_id"]
@@ -286,15 +327,36 @@ def freeze_prefix(public, destination, selected):
             path,pointer=checked_source_epoch(public,e,raw)
             transfer(path)
             walk(pointer)
+            journal_roots.add(pointer["manifest"])
+            receipt_roots.add(pointer["manifest"])
         if not e["action"]["id"]:
             continue
         adjudication=Path("learning/cognitive-journal")/(e["event_id"]+"-adjudication.json")
         if (public/adjudication).is_file():
-            walk(json.loads(transfer(adjudication).read_bytes()))
+            pointer = json.loads(transfer(adjudication).read_bytes())
+            walk(pointer)
+            journal_roots.add(pointer["manifest"])
+            receipt_roots.add(pointer["manifest"])
         for sub in ("checks","decisions"):
             transfer(Path(sub)/cmd)
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
-        walk(json.loads(transfer(ptr).read_bytes()))
+        dispatch = json.loads(transfer(ptr).read_bytes())
+        walk(dispatch)
+        journal_roots.add(dispatch["manifest"])
+    if tracked and json.loads(read_public_file(public, "learning/session.json")[0]).get("knowledge_release_version") == 1:
+        # A journal entry written before a killed root swap cannot authorize replay.
+        cursor = json.loads(read_public_file(public, "learning/cognitive-current.json")[0])["manifest"]
+        cutoff = selected[-1]["sequence"]
+        frozen_root = None
+        while cursor and journal_roots:
+            manifest = json.loads(public_blob(public, cursor))
+            journal_roots.discard(cursor)
+            if frozen_root is None and cursor in receipt_roots and manifest["sequence"] <= cutoff:
+                frozen_root = cursor
+            cursor = manifest["parent"]
+        if journal_roots or frozen_root is None:
+            raise ValueError("Prefix journal references an uncommitted receipt or dispatch")
+        (destination / "learning/cognitive-current.json").write_text(json.dumps({"manifest": frozen_root}))
     (destination/"events.jsonl").write_text("".join(json.dumps(x)+"\n" for x in grouped))
     return {"source":str(public.resolve()),"first":selected[0]["event_id"],"cutoff":selected[-1]["event_id"],
             "ordinary_actions":sum(bool(e["action"]["id"]) for e in selected),

@@ -285,33 +285,6 @@ function continue_policy(model,node,label,current_belief)
     return (status,policy=status in ("ready","achieved") ? child : nothing)
 end
 
-mutable struct DependencyIndex
-    readers::Dict{String,Set{String}}
-    invalid::Set{String}
-end
-
-DependencyIndex() = DependencyIndex(Dict(),Set())
-
-function track_reads!(index::DependencyIndex,consumer,reads)
-    for ref in reads
-        push!(get!(Set{String},index.readers,ref),consumer)
-    end
-    return consumer
-end
-
-function invalidate_dependents!(index::DependencyIndex,changed)
-    queue = collect(String,changed)
-    seen = Set{String}()
-    while !isempty(queue)
-        ref = pop!(queue)
-        ref in seen && continue
-        push!(seen,ref)
-        append!(queue,get(index.readers,ref,Set{String}()))
-    end
-    union!(index.invalid,seen)
-    return sort!(collect(seen))
-end
-
 function propose_condition_plan(item,command)
     target = item.follow
     support = item.chosen.model

@@ -57,10 +57,11 @@ struct RelationEvaluation
     postings::IdDict{RelationTable,RelationPostings}
     expressions::Dict{Tuple{String,String},NamedTuple}
     withdrawn::Set{String}
+    dependencies::DependencyIndex
 end
 
-RelationEvaluation(scope, sequences, cutoff; slot=0) =
-    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}())
+RelationEvaluation(scope, sequences, cutoff; slot=0,dependencies=DependencyIndex()) =
+    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}(),dependencies)
 
 function table_postings(evaluation,table)
     scope_identity(table.scope) == scope_identity(evaluation.scope) || error("Relation postings belong to another scope")
@@ -130,17 +131,60 @@ function relation_support(evaluation,id;memo=Dict{String,NamedTuple}())
     end
 end
 
+function register_relation_consumer!(evaluation,id,origin,table,reads)
+    proofs=sort!(unique(collect(values(table.rows))))
+    work=copy(proofs)
+    isnothing(table.completion_ref) || push!(work,table.completion_ref)
+    seen=Set{String}()
+    refs=Set{String}()
+    while !isempty(work)
+        ref=pop!(work)
+        ref in seen && continue
+        push!(seen,ref)
+        witness=evaluation.witnesses[ref]
+        union!(refs,witness["event_reads"])
+        append!(work,witness["parents"])
+    end
+    union!(refs,seen)
+    watches=[(;kind=:range,space=(read.name,scope_identity(read.scope)...),read.pattern) for read in values(reads)]
+    return register_consumer!(evaluation.dependencies,id,origin;reads=collect(refs),watches,proofs)
+end
+
+function apply_relation_impacts!(evaluation;changed=(),updates=())
+    memo=Dict{String,NamedTuple}()
+    live=id->haskey(evaluation.witnesses,id) ? relation_support(evaluation,id;memo).valid : nothing
+    hits=affected_by(evaluation.dependencies;changed,updates,proof_live=live)
+    for h in hits
+        h.origin.kind in (:relation_expression,:relation_query) && h.origin.scope==scope_identity(evaluation.scope) || continue
+        h.status==:preserved && isempty(updates) && continue
+        push!(evaluation.dependencies.invalid,h.id)
+        if h.origin.kind==:relation_expression
+            delete!(evaluation.expressions,h.origin.key)
+        end
+    end
+    return hits
+end
+
+function install_relation_atom!(evaluation,name,table)
+    haskey(evaluation.atoms,name) && error("Repeated relation atom in the same evaluation")
+    evaluation.atoms[name]=table
+    isempty(evaluation.dependencies.watches) || apply_relation_impacts!(evaluation;
+        updates=[(;kind=:range,space=(name,scope_identity(table.scope)...),values=nothing)])
+    return table
+end
+
 function withdraw_relation_premises!(evaluation,refs;cause=nothing)
     all(ref->haskey(evaluation.sequence_by_event,ref) || haskey(evaluation.witnesses,ref),refs) ||
         throw(ArgumentError("Unknown relation premise"))
     previous = isnothing(OPERATION_RECEIPTS[]) ? nothing : copy(evaluation.withdrawn)
     union!(evaluation.withdrawn,refs)
+    impacts=apply_relation_impacts!(evaluation;changed=refs)
     empty!(evaluation.postings)
     if !isnothing(previous) && !isempty(setdiff(evaluation.withdrawn,previous))
         record_operation!("relation_contract","withdraw",length(evaluation.witnesses)) do
             memo = Dict{String,NamedTuple}()
             results = Dict(id=>relation_support(evaluation,id;memo) for id in keys(evaluation.witnesses))
-            (;cause,previous=sort!(collect(previous)),withdrawn=sort!(collect(evaluation.withdrawn)),
+            (;cause,impacts,previous=sort!(collect(previous)),withdrawn=sort!(collect(evaluation.withdrawn)),
                 nodes=evaluation.witnesses,results=Dict(id=>(;r.valid,events=sort!(collect(r.events))) for (id,r) in results))
         end
     end
@@ -235,9 +279,7 @@ function observe_relation!(evaluation, name, columns, rows; event_reads, domain_
         detail=[name,header,sort!(collect(keys(witnessed));by=canonical_bytes)],events=event_reads) : nothing
     result = RelationTable(header,evaluation.scope,emit_relation_rows(evaluation,witnessed),
         enumerated,domain_complete,enumerated,completion)
-    haskey(evaluation.atoms,name) && error("Repeated relation atom in the same evaluation")
-    evaluation.atoms[name] = result
-    return result
+    return install_relation_atom!(evaluation,name,result)
 end
 
 function query_sort!(signature, header)
@@ -666,7 +708,7 @@ function relation_page!(evaluation,name,pattern::Tuple,limit;cursor=nothing)
     return (;execution="completed",coverage,rows=rows[offset+1:stop],cursor=next)
 end
 
-function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation)
+function evaluate_relation(term, evaluation, signature; slots, library=[],read_set=nothing,purpose=:observation,consumer=nothing)
     purpose in (:observation,:prediction) || error("Invalid relation evaluation purpose")
     purpose == :prediction && evaluation.scope.phase != "before" && error("Prediction requires a before scene")
     registry, definitions = registry_from(signature,library)
@@ -711,6 +753,9 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         reads = empty(evaluation.reads)
         table = apply(node,reads)
         staged = @timed (;table=copy_relation_table(table),reads)
+        scope=scope_identity(evaluation.scope)
+        register_relation_consumer!(evaluation,semantic_hash(["relation-expression",scope,key]),
+            (;kind=:relation_expression,key,scope),table,reads)
         memo[key] = merge(staged.value,(;setup_ns=compression_ns(staged),setup_allocated=staged.bytes))
         isnothing(parent) || merge!(parent,reads)
         return table
@@ -758,7 +803,12 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         result.columns == header || error("Relation evaluator returned a different header")
         return result
     end
-    return evaluate(wire,read_set)
+    isnothing(consumer) && return evaluate(wire,read_set)
+    reads=Dict{Tuple{String,Tuple},RelationRead}()
+    table=evaluate(wire,reads)
+    register_relation_consumer!(evaluation,consumer,(kind=:relation_query,scope=scope_identity(evaluation.scope)),table,reads)
+    isnothing(read_set) || merge!(read_set,reads)
+    return table
 end
 
 function relation_member(table, values)
