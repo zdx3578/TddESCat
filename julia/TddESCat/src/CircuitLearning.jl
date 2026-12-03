@@ -1042,6 +1042,41 @@ function public_response_quotient(targets)
     return (;position=at-1,classes=[0,0,1,1])
 end
 
+"""Use the concrete receipt ports and the published views of their shared domain."""
+function declared_output_partitions(targets, output, effect)
+    sizes = [length(t["domain"]) for t in targets]
+    quotient = public_response_quotient(targets)
+    responses = findall(t -> t["kind"] == "response", targets)
+    effects = findall(t -> t["kind"] == "effect", targets)
+    views = NamedTuple[]
+    classes = Vector{Int}[]
+    function add(mapping)
+        partition = output_partition_classes(sizes, mapping)
+        partition in classes && return
+        push!(classes, partition)
+        push!(views, mapping)
+    end
+    isnothing(quotient) || add(quotient)
+    0 < length(responses) < length(targets) && add((;positions=responses))
+    if !isempty(effects) && length(effects) < length(targets)
+        add((;positions=effects))
+        isnothing(quotient) || add((;parts=[quotient, (;positions=effects)]))
+    end
+    public_view = if !isnothing(output)
+        q = response_field(output, :quotient)
+        learned = (;position=response_field(q, :position), classes=response_field(q, :classes))
+        add(learned)
+        isempty(effects) || add((;parts=[learned, (;positions=effects)]))
+        learned
+    end
+    if !isnothing(effect)
+        learned = (;positions=response_field(effect, :positions))
+        add(learned)
+        isnothing(public_view) || add((;parts=[learned, public_view]))
+    end
+    return views
+end
+
 function public_response_splits(quotient)
     isnothing(quotient) && return ()
     return ((;values=[0,1],quotient=(;quotient.position,classes=[0,1,2,2])),
@@ -1118,12 +1153,9 @@ function published_effect_projection(memory,events,targets,weights,forecasts,par
             effect_projection_positions(targets,parent)) || continue
         sizes=length.(getindex.(targets,"domain"))
         width=prod(sizes)
-        bins=[Float64[] for _ in 1:prod(sizes[positions])]
         log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
-        for (i,probability) in enumerate(log_fine)
-            isnothing(probability) || push!(bins[output_projection_index(sizes,positions,i-1)+1],probability)
-        end
-        return (;event,forecast=feedback["prediction"],positions,log_probabilities=circuit_logsumexp.(bins))
+        classes=output_partition_classes(sizes,(;positions))
+        return (;event,forecast=feedback["prediction"],positions,log_probabilities=projected_output_logs(log_fine,classes))
     end
     return nothing
 end
@@ -1217,10 +1249,7 @@ function published_output_projection(memory,prior_events,targets,weights,forecas
         any(f->any(f["structural_support"][i] && isnothing(f["log_probabilities"][i]) for i in 1:width),forecasts) &&
             return nothing
         log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
-        stride=prod(sizes[quotient.position+2:end];init=1)
-        bins=[quotient.classes[mod(div(i-1,stride),sizes[quotient.position+1])+1] for i in 1:width]
-        log_probabilities=[circuit_logsumexp(Float64[log_fine[i] for i in 1:width if bins[i]==j &&
-            !isnothing(log_fine[i])]) for j in 0:maximum(quotient.classes)]
+        log_probabilities=projected_output_logs(log_fine,output_partition_classes(sizes,quotient))
         return (;event,forecast=feedback["prediction"],quotient,log_probabilities)
     end
     return nothing
@@ -1401,8 +1430,25 @@ function updated_circuit_log_score(prior,outcome)
     return status=="scored" ? prior+response_field(outcome,:log_probability) : prior
 end
 
+function circuit_predictive_change(before,after,targets,partitions)
+    sizes = [length(t["domain"]) for t in targets]
+    length(before) == length(after) == prod(sizes) ||
+        throw(ArgumentError("Predictive comparison needs the same frozen output carrier"))
+    prediction = compared_log_distributions(before,after)
+    summary(mapping) = projected_predictive_change(before,after,output_partition_classes(sizes,mapping),prediction)
+    quotient = public_response_quotient(targets)
+    projection = isnothing(quotient) ? nothing : (;quotient,summary(quotient)...)
+    result = (;prediction, projection)
+    isnothing(partitions) && return result
+    views = map(partitions) do mapping
+        comparison = mapping == quotient ? (;projection.outcome,projection.conditional) : summary(mapping)
+        (;mapping,comparison...)
+    end
+    return (;result...,projections=views)
+end
+
 """Measure the weight update used by the next circuit design at the same inputs."""
-function circuit_postdictive_update(active,targets,log_mass)
+function circuit_postdictive_update(active,targets,log_mass;partitions=nothing)
     isnothing(log_mass) && return nothing
     prior = Float64[get(m,"log_weight",log(m["weight"])) for (m,_) in active]
     isnothing(normalized_probability_total(exp.(prior))) && return nothing
@@ -1415,30 +1461,10 @@ function circuit_postdictive_update(active,targets,log_mass)
         isfinite(f["log_probabilities"][i]),1:width),forecasts) || return nothing
     frozen=circuit_predictive_logs(prior,forecasts,width)
     updated=circuit_predictive_logs(after,forecasts,width)
-    prediction = compared_log_distributions(frozen,updated)
-    quotient = public_response_quotient(targets)
-    projection = if !isnothing(quotient)
-        position = quotient.position+1
-        stride = prod(sizes[position+1:end];init=1)
-        bins = [quotient.classes[mod(div(i-1,stride),sizes[position])+1] for i in 1:width]
-        function projected_logs(logs)
-            return [circuit_logsumexp(Float64[logs[i] for i in eachindex(logs)
-                if !isnothing(logs[i]) && bins[i]==b]) for b in 0:maximum(quotient.classes)]
-        end
-        outcome = compared_log_distributions(projected_logs(frozen),projected_logs(updated))
-        conditional = if !isnothing(prediction.kl) && !isnothing(outcome.kl)
-            prediction.kl >= outcome.kl-1e-8 || error("Outcome quotient increased predictive divergence")
-            (;status="finite_estimate",kl=max(0.0,prediction.kl-outcome.kl))
-        elseif outcome.status=="support_excluded"
-            (;status="zero_updated_condition",kl=nothing)
-        else
-            (;status="support_excluded",kl=nothing)
-        end
-        (;quotient,outcome,conditional)
-    end
+    change = circuit_predictive_change(frozen,updated,targets,partitions)
     return (;scope="structure_update_with_frozen_parameter_estimates",
         members=[(;id=m["id"],log_weight=w) for ((m,_),w) in zip(active,after)],
-        structure=compared_log_distributions(prior,after),prediction,projection,unit="nats")
+        structure=compared_log_distributions(prior,after),change...,unit="nats")
 end
 
 function observed_parameter_update(forecast,direct,matches,log_probability,posterior)
@@ -1724,7 +1750,10 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     confidence_references = circuit_confidence_references(job,design.members,design.random)
     change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
         reference=confidence_references.reset)
-    prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references)
+    output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
+        get(design,:effect_abstraction,nothing))
+    prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
+        output_partitions)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -1924,7 +1953,14 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             error("Finer event mass changed the original frozen event score")
         end
     end
-    postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture) : nothing
+    partitions = get(p,"output_partitions",nothing)
+    if !isnothing(partitions)
+        expected = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
+            get(p,"effect_abstraction",nothing))
+        partitions == parse_json(JSON.json(expected)) || error("Frozen output views changed their receipt semantics")
+        partitions = expected
+    end
+    postdictive_update = closed ? circuit_postdictive_update(active,p["targets"],mixture;partitions) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
     confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update) : nothing
     row=(;format="circuit-feedback/v6",snapshot=id,event=id,before=p["before_ref"],command=p["command"],

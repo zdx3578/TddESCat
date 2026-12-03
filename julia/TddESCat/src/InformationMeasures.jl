@@ -207,6 +207,65 @@ function compared_log_distributions(before,after)
     return (;status="finite_estimate",kl=max(0.0,change),outside=dropped)
 end
 
+"""Map each assignment of the frozen output carrier into a deterministic class."""
+function output_partition_classes(sizes, mapping)
+    position = response_field(mapping, :position)
+    classes = response_field(mapping, :classes)
+    positions = response_field(mapping, :positions)
+    parts = response_field(mapping, :parts)
+    width = prod(sizes; init=1)
+    if !isnothing(parts)
+        isempty(parts) && throw(ArgumentError("A common refinement needs at least one partition"))
+        columns = [output_partition_classes(sizes, part) for part in parts]
+        groups = Dict{Tuple,Int}()
+        return [get!(groups, Tuple(column[i] for column in columns), length(groups)) for i in 1:width]
+    elseif !isnothing(positions)
+        issorted(positions) && allunique(positions) && all(i -> i in eachindex(sizes), positions) ||
+            throw(ArgumentError("Invalid frozen output projection positions"))
+        return [output_projection_index(sizes, positions, i-1) for i in 1:width]
+    end
+    expected = if isnothing(position)
+        width
+    else
+        position+1 in eachindex(sizes) || throw(ArgumentError("Invalid frozen output quotient position"))
+        sizes[position+1]
+    end
+    !isnothing(classes) && !isempty(classes) && length(classes) == expected &&
+        all(c -> c isa Integer && !(c isa Bool) && 0 <= c < expected, classes) &&
+        length(unique(classes)) == maximum(classes)+1 ||
+        throw(ArgumentError("Invalid frozen output partition classes"))
+    isnothing(position) && return classes
+    stride = prod(sizes[position+2:end]; init=1)
+    return [classes[mod(div(i-1, stride), expected)+1] for i in 1:width]
+end
+
+function projected_output_logs(logs, classes)
+    groups = [Float64[] for _ in 0:maximum(classes)]
+    for (value, class) in zip(logs, classes)
+        isnothing(value) || push!(groups[class+1], value)
+    end
+    return circuit_logsumexp.(groups)
+end
+
+"""Compare predictions on the same output carrier and conditional fibres."""
+function projected_predictive_change(before, after, classes, fine)
+    coarse_before = projected_output_logs(before, classes)
+    coarse_after = projected_output_logs(after, classes)
+    outcome = compared_log_distributions(coarse_before, coarse_after)
+    conditional = if outcome.status == "support_excluded"
+        (;status="zero_updated_condition", kl=nothing)
+    elseif fine.status == "support_excluded"
+        (;status="support_excluded", kl=nothing)
+    else
+        within = sum(exp(a) * ((a-coarse_before[c+1]) - (b-coarse_after[c+1]))
+            for (a,b,c) in zip(before, after, classes) if !isnothing(a); init=0.0)
+        within >= -1e-8 && isapprox(fine.kl, outcome.kl+within; atol=1e-8, rtol=1e-8) ||
+            error("Predictive divergence changed its frozen projection carrier")
+        (;status="finite_estimate", kl=max(0.0, within))
+    end
+    return (;outcome, conditional)
+end
+
 function circuit_predictive_logs(weights,forecasts,width)
     return [circuit_logsumexp(Float64[w+f["log_probabilities"][i] for (w,f) in zip(weights,forecasts)
         if !isnothing(w) && f["structural_support"][i]]) for i in 1:width]

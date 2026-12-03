@@ -853,6 +853,127 @@ def checked_independent_response(circuit, decision, check, event, actual, member
     insist(record==wanted,"Model comparison does not match the independently verified response support")
 
 
+def output_partition_fibres(mapping, dimensions):
+    assignments = list(itertools.product(*(range(n) for n in dimensions)))
+    if "parts" in mapping:
+        columns = []
+        for part in mapping["parts"]:
+            labels = [0] * len(assignments)
+            for label, cells in enumerate(output_partition_fibres(part, dimensions)):
+                for cell in cells:
+                    labels[cell] = label
+            columns.append(labels)
+        fibres = {}
+        for cell, values in enumerate(zip(*columns, strict=True)):
+            fibres.setdefault(values, []).append(cell)
+        return list(fibres.values())
+    if "positions" in mapping:
+        groups = {}
+        for i, row in enumerate(assignments):
+            values = tuple(row[p-1] for p in mapping["positions"])
+            groups.setdefault(values, []).append(i)
+        return [groups[k] for k in sorted(groups)]
+    classes = mapping["classes"]
+    if "position" in mapping:
+        classes = [classes[row[mapping["position"]]] for row in assignments]
+    fibres = [[] for _ in range(max(classes)+1)]
+    for cell, label in enumerate(classes):
+        fibres[label].append(cell)
+    return fibres
+
+
+def frozen_predictive_partitions(prediction, quotient):
+    targets = prediction["targets"]
+    responses = [i for i, t in enumerate(targets, 1) if t["kind"] == "response"]
+    effects = [i for i, t in enumerate(targets, 1) if t["kind"] == "effect"]
+    views = []
+    if quotient:
+        views.append(quotient)
+    if 0 < len(responses) < len(targets):
+        views.append({"positions":responses})
+    if 0 < len(effects) < len(targets):
+        views.append({"positions":effects})
+        if quotient:
+            views.append({"parts":[quotient, {"positions":effects}]})
+    public = prediction.get("output_abstraction")
+    if public is not None:
+        views.append(public["quotient"])
+        if effects:
+            views.append({"parts":[public["quotient"], {"positions":effects}]})
+    effect = prediction.get("effect_abstraction")
+    if effect is not None:
+        mapped = {"positions":effect["positions"]}
+        views.append(mapped)
+        if public is not None:
+            views.append({"parts":[mapped, public["quotient"]]})
+    dimensions = [len(t["domain"]) for t in targets]
+    distinct = {}
+    for mapping in views:
+        fibres = output_partition_fibres(mapping, dimensions)
+        distinct.setdefault(tuple(tuple(cells) for cells in fibres), mapping)
+    return list(distinct.values())
+
+
+def checked_distribution_kl(before, after, got):
+    outside = [i for i, (a, b) in enumerate(zip(before, after, strict=True), 1)
+               if math.isfinite(a) and b == -math.inf]
+    if outside:
+        insist(got == {"status": "support_excluded", "outside": outside, "kl": None},
+               "Divergence concealed an originally possible outcome excluded by the update")
+        return None
+    expected = max(0.0, math.fsum(math.exp(a) * (a - b) for a, b in zip(before, after, strict=True) if math.isfinite(a)))
+    insist(got["status"] == "finite_estimate" and got["outside"] == [] and close(got["kl"], expected),
+           "Post-observation divergence differs from same-domain comparison")
+    return expected
+
+
+def checked_predictive_change(prediction, prior, posterior, record):
+    targets = prediction["targets"]
+    dimensions = [len(t["domain"]) for t in targets]
+    fine = checked_distribution_kl(prior, posterior, record["prediction"])
+    response = next((i for i, t in enumerate(targets) if t["id"] == "public-action-response"
+                     and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3]), None)
+    quotient = {"position":response, "classes":[0,0,1,1]} if response is not None else None
+
+    def check_partition(mapping, projection):
+        fibres = output_partition_fibres(mapping, dimensions)
+        prior_coarse = [log_sum(prior[i] for i in group) for group in fibres]
+        post_coarse = [log_sum(posterior[i] for i in group) for group in fibres]
+        broad = checked_distribution_kl(prior_coarse, post_coarse, projection["outcome"])
+        conditional = projection["conditional"]
+        if broad is None:
+            insist(conditional == {"status": "zero_updated_condition", "kl": None},
+                   "An excluded updated parent received a conditional divergence")
+        elif fine is None:
+            insist(conditional == {"status": "support_excluded", "kl": None},
+                   "Conditional divergence hid missing fine support under a retained parent")
+        else:
+            # Independently normalize each fibre, then weight by its old probability.
+            within = math.fsum(
+                math.exp(a) * math.fsum(
+                    math.exp(prior[i]-a) * (prior[i]-a - (posterior[i]-b))
+                    for i in group if math.isfinite(prior[i]))
+                for a,b,group in zip(prior_coarse, post_coarse, fibres, strict=True) if math.isfinite(a)
+            )
+            insist(conditional["status"] == "finite_estimate" and close(conditional["kl"], max(0.0, within))
+                   and close(fine, broad+within), "Predictive KL did not decompose on the frozen partition")
+
+    if quotient is None:
+        insist(record["projection"] is None, "Predictive update used an unrelated output quotient")
+    else:
+        projection = record["projection"]
+        insist(projection["quotient"] == quotient, "Predictive divergence changed its public response quotient")
+        check_partition(quotient, projection)
+    if "output_partitions" not in prediction:
+        insist("projections" not in record, "Learned predictive views were not frozen")
+        return
+    views = frozen_predictive_partitions(prediction, quotient)
+    insist(prediction["output_partitions"] == views, "Frozen predictive views moved to different receipt ports")
+    for mapping, projection in zip(views, record["projections"], strict=True):
+        insist(projection["mapping"] == mapping, "Predictive divergence changed a frozen output partition")
+        check_partition(mapping, projection)
+
+
 def checked_postdictive_update(prediction, actual, member_logs, record):
     active = [m for m in prediction["members"] if m["weight_status"] != "excluded"]
     targets = prediction["targets"]
@@ -883,48 +1004,11 @@ def checked_postdictive_update(prediction, actual, member_logs, record):
         insist(r["id"] == m["id"] and (close(w, r["log_weight"]) if math.isfinite(w) else r["log_weight"] is None),
                "Post-observation structure weight did not follow from the original frozen member")
 
-    def checked_kl(before, after, got):
-        outside = [i for i, (a, b) in enumerate(zip(before, after, strict=True), 1)
-                   if math.isfinite(a) and b == -math.inf]
-        if outside:
-            insist(got == {"status": "support_excluded", "outside": outside, "kl": None},
-                   "Divergence concealed an originally possible outcome excluded by the update")
-            return None
-        expected = max(0.0, math.fsum(math.exp(a) * (a - b) for a, b in zip(before, after, strict=True) if math.isfinite(a)))
-        insist(got["status"] == "finite_estimate" and got["outside"] == [] and close(got["kl"], expected),
-               "Post-observation divergence differs from same-domain comparison")
-        return expected
-
     def mixture(weight):
         return [log_sum(w + row[i] for w, row in zip(weight, components, strict=True)) for i in range(len(outputs))]
 
-    checked_kl(before, after, record["structure"])
-    prior, posterior = mixture(before), mixture(after)
-    fine = checked_kl(prior, posterior, record["prediction"])
-    response = next((i for i, t in enumerate(targets) if t["id"] == "public-action-response"
-                     and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3]), None)
-    if response is None:
-        insist(record["projection"] is None, "Predictive update used an unrelated output quotient")
-        return True
-    projection = record["projection"]
-    insist(projection["quotient"] == {"position": response, "classes": [0, 0, 1, 1]},
-           "Predictive divergence changed its public response quotient")
-
-    def coarse(logs):
-        return [log_sum(v for row, v in zip(outputs, logs, strict=True) if row[response] in group)
-                for group in ((0, 1), (2, 3))]
-
-    broad = checked_kl(coarse(prior), coarse(posterior), projection["outcome"])
-    conditional = projection["conditional"]
-    if broad is None:
-        insist(conditional == {"status": "zero_updated_condition", "kl": None},
-               "An excluded updated parent received a conditional divergence")
-    elif fine is None:
-        insist(conditional == {"status": "support_excluded", "kl": None},
-               "Conditional divergence hid missing fine support under a retained parent")
-    else:
-        insist(conditional["status"] == "finite_estimate" and close(conditional["kl"], max(0.0, fine - broad)),
-               "Predictive divergence does not decompose on the frozen outcome quotient")
+    checked_distribution_kl(before, after, record["structure"])
+    checked_predictive_change(prediction, mixture(before), mixture(after), record)
     return True
 
 

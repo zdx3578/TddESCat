@@ -18,12 +18,44 @@ from tests.bench.v14_computation_process import (
     checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
-    checked_output_abstraction, checked_output_revision, digest, historical_output, history_test_definition, information, response_context,
+    checked_output_abstraction, checked_output_revision, checked_predictive_change, digest, historical_output,
+    history_test_definition, information, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_predictive_change_must_use_the_original_learned_output_partition(self):
+        prior, posterior = (0.4,0.2,0.2,0.2), (0.2,0.4,0.3,0.1)
+        public = {"position":0, "classes":[0,0,1,1]}
+        learned = {"position":0, "classes":[0,1,2,2]}
+        prediction = {"targets":[{"id":"public-action-response","kind":"response","domain":[0,1,2,3]}],
+                      "output_abstraction":{"quotient":learned}, "output_partitions":[public,learned]}
+
+        def kl(left, right):
+            return sum(p*math.log(p/q) for p,q in zip(left,right,strict=True))
+
+        def measured(value):
+            return {"status":"finite_estimate", "outside":[], "kl":value}
+
+        fine = kl(prior,posterior)
+        legacy = {"outcome":measured(0.0), "conditional":{"status":"finite_estimate","kl":fine}}
+        learned_coarse = kl((0.4,0.2,0.4),(0.2,0.4,0.4))
+        record = {"prediction":measured(fine), "projection":{"quotient":public, **legacy},
+                  "projections":[{"mapping":public, **legacy},
+                                 {"mapping":learned,"outcome":measured(learned_coarse),
+                                  "conditional":{"status":"finite_estimate","kl":fine-learned_coarse}}]}
+        logs = [math.log(p) for p in prior], [math.log(p) for p in posterior]
+        checked_predictive_change(prediction,*logs,record)
+        altered = deepcopy(record)
+        altered["projections"][1]["conditional"]["kl"] = 0
+        with self.assertRaisesRegex(ValueError,"did not decompose"):
+            checked_predictive_change(prediction,*logs,altered)
+        altered = deepcopy(prediction)
+        altered["output_partitions"] = [public,{"position":0,"classes":[0,0,1,2]}]
+        with self.assertRaisesRegex(ValueError,"moved to different receipt ports"):
+            checked_predictive_change(altered,*logs,record)
+
     def test_advertised_closure_version_cannot_skip_the_receipt_audit(self):
         from scripts.v14_public_prefix import tracks_cognitive_closure
         with TemporaryDirectory() as folder:

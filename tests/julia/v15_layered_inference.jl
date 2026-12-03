@@ -118,6 +118,38 @@ end
     @test Layered.circuit_bayesian_update(active,(structure=(kl=nothing,),)).status=="support_excluded"
 end
 
+@testset "The same predictive update is decomposed on learned and crossing output views" begin
+    targets = [Dict("id"=>"public-action-response","kind"=>"response","domain"=>[0,1,2,3]),
+               Dict("id"=>"typed-output","kind"=>"effect","domain"=>["absent","present"])]
+    public_view = (;quotient=(;position=0, classes=[0,1,2,2]))
+    views = Layered.declared_output_partitions(targets,public_view,(;positions=[1,2]))
+    @test length(views) == 7
+    joint = (;parts=[(;position=0, classes=[0,0,1,1]), (;positions=[2])])
+    @test joint in views
+    @test Layered.output_partition_classes([4,2],joint) == [0,1,0,1,2,3,2,3]
+    arbitrary = (;classes=[0,1,1,0,1,0,0,1])
+    @test Layered.output_partition_classes([4,2],arbitrary) == arbitrary.classes
+    @test_throws ArgumentError Layered.output_partition_classes([4,2],(;position=0,classes=[0,0,2,2]))
+    @test_throws ArgumentError Layered.output_partition_classes([4,2],(;positions=[2,1]))
+
+    a = [0.30,0.10,0.05,0.05,0.10,0.10,0.10,0.20]
+    b = [0.05,0.05,0.10,0.20,0.10,0.20,0.20,0.10]
+    member(id,p) = Dict("id"=>id,"weight"=>0.5,"log_weight"=>-log(2),
+        "forecast"=>Dict("structural_support"=>trues(8),"log_probabilities"=>log.(p)))
+    score(p) = (;status="scored",log_probability=log(p[1]))
+    report = Layered.circuit_postdictive_update([(member("a",a),score(a)),(member("b",b),score(b))],
+        targets,log((a[1]+b[1])/2);partitions=[views;arbitrary])
+    before, after = (a.+b)./2, (6 .* a .+ b)./7
+    @test report.prediction.kl ≈ sum(before .* log.(before ./ after))
+    comparable = only(r for r in report.projections if r.mapping == joint)
+    fibres = [[1,3],[2,4],[5,7],[6,8]]
+    within = sum(sum(before[g] .* log.((before[g]./sum(before[g])) ./ (after[g]./sum(after[g])))) for g in fibres)
+    @test within > 0
+    @test comparable.conditional.kl ≈ within
+    @test all(isapprox(report.prediction.kl,r.outcome.kl+r.conditional.kl;atol=1e-10) for r in report.projections)
+    @test only(r for r in report.projections if r.mapping == (;positions=[1,2])).conditional.kl ≈ 0.0 atol=1e-12
+end
+
 @testset "Independent response disagreements retain the actual falsified models" begin
     event=Dict("event_id"=>"result","before_ref"=>"prefix","action"=>Dict("id"=>1),"command_ref"=>"command")
     design=(;before_ref="prefix",action=event["action"],command="command")
