@@ -49,7 +49,7 @@ function output_information_loss(weights,forecasts,targets,projection;structure,
         get(r,"positions",nothing)==projection.-1
     end
     rows = [findfirst(matching,get(f,"projections",())) for f in forecasts]
-    kept_parameter = if all(!isnothing,rows)
+    kept_parameter = if !isnothing(parameter) && all(!isnothing,rows)
         qualified = [f["projections"][i] for (f,i) in zip(forecasts,rows)]
         if all(r->r["status"]=="supported",qualified)
             sum(w*r["parameter_information"] for (w,r) in zip(weights,qualified))

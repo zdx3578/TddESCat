@@ -550,8 +550,13 @@ def checked_projected_information(prediction, loss, weights, projections):
            "Quotient changed the frozen structure-information comparison")
     fitted = [m for m in prediction["members"] if m["weight_status"] == "supported"]
     key, code = ("quotient",loss["quotient"]) if "quotient" in loss else ("positions",[i-1 for i in loss["positions"]])
-    projected_parameters = [next(r for r in m["forecast"]["projections"] if r.get(key)==code) for m in fitted]
-    if any(r["status"] != "supported" for r in projected_parameters):
+    projected_parameters = [
+        next((row for row in member["forecast"].get("projections", ()) if row.get(key) == code), None)
+        for member in fitted
+    ]
+    if prediction.get("parameter_information") is None or any(
+        row is None or row["status"] != "supported" for row in projected_parameters
+    ):
         insist(all(loss[k] is None for k in ("parameter_retained","parameter_lost","joint_lost")),
                "Unqualified projected draws received a joint information score")
     else:

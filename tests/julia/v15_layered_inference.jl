@@ -54,6 +54,9 @@ end
     @test loss.structure_lost≈log(2)
     @test loss.parameter_lost≈0.05
     @test loss.joint_lost≈log(2)+0.05
+    unresolved=Layered.output_information_loss([0.5,0.5],[a,b],targets,[1];structure=log(2),parameter=nothing)
+    @test unresolved.structure_lost≈log(2)
+    @test all(isnothing,(unresolved.parameter_retained,unresolved.parameter_lost,unresolved.joint_lost))
 end
 
 @testset "Public result classes aggregate the frozen response labels" begin
