@@ -530,9 +530,16 @@ function history_input_gain(relation,event)
         any(ref in response_field(cell,:reads) && string(response_field(cell,:status))=="observed"
             for row in rows for cell in response_field(row,:cells)) ||
         error("A history refinement has no current confirmed response query")
-    return (;context=response_field(refinement,:context),event=ref,consumer="frontier_response_matrix",
+    gain=(;context=response_field(refinement,:context),event=ref,consumer="frontier_response_matrix",
         before_scope=response_field(information,:before_scope),after_scope=response_field(information,:after_scope),
         original_interventions=length(reads),witnesses,matrix_sha256=semantic_hash(parse_json(JSON.json(matrix))))
+    carrier=response_field(information,:carrier_sha256)
+    isnothing(carrier) && return gain
+    cutoff=response_field(information,:cutoff)
+    domain=response_field(information,:fine_domain)
+    response_field(information,:complete)===true && cutoff==ref &&
+        domain=="common_refinement_of_observed_history_scopes" || error("History gain changed its empirical carrier")
+    return merge(gain,(carrier_sha256=carrier,fine_domain=domain,cutoff=cutoff))
 end
 
 function changed_context_gain(settlement,comparison,event)

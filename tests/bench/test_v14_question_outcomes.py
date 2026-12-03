@@ -81,6 +81,51 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.response = dict(self.prior, full_reset=False, frame=[[[0, 0, 2, 0]]])
         self.earlier = {"previous", "witness"}
 
+    def test_history_information_carrier_is_bound_to_the_original_receipts(self):
+        from tests.bench.v14_computation_process import frontier_information_observation, canonical
+        trace={}
+        old={"width":1,"receipts":False}
+        fine={"width":2,"receipts":False}
+        context=response_context(self.prior)
+        carrier, matrix_rows, history_reads=[], [], []
+        visits=["aa","bb"]
+        for i,(label,first_action,target) in enumerate(zip(visits,(1,4),(2,3))):
+            reset,prefix,common=label+"-reset",label+"-first",label+"-last"
+            def record(ref, parent, action, number, raw):
+                trace[ref]=(dict(event_id=ref,before_ref=parent,action={"id":action},sequence=number),raw)
+            record(reset,None,0,4*i,self.prior)
+            record(prefix,reset,first_action,4*i+1,self.prior)
+            record(common,prefix,5,4*i+2,self.prior)
+            result=dict(self.prior,frame=[[[target]]])
+            record(label,common,5,4*i+3,result)
+            action=[5,-1,-1]
+            inputs=[[first_action,-1,-1],action]
+            reads=[prefix,common]
+            output=[response_context(result),result["state"],False]
+            carrier.append(dict(event=label,before_ref=common,prefix_reads=reads,weight=1,action=action,
+                                fine=inputs,old=[action],refined=inputs,output=output))
+            matrix_rows.append(dict(history=inputs,cells=[dict(action=action,status="observed",outcomes=[output],
+                                                              reads=[common,label])]))
+            history_reads.append(reads)
+        report=dict(context=context,before_scope=old,after_scope=fine,fine=fine,reads=visits,actions=[action],
+                    target="public_successor_context_and_outcome",measure="uniform_over_confirmed_observed_interventions",
+                    unit="nats",before=math.log(2),after=0.0,complete=True,total_weight=2,cutoff="bb",
+                    carrier_sha256=canonical(carrier),fine_domain="common_refinement_of_observed_history_scopes",
+                    interpretation="historical_pre_action_reinterpretation",recovered=math.log(2),tolerance=1e-10)
+        refinement=dict(context=context,status="refined",before_width=1,before_receipts=False,**fine,
+                        input_information_loss=report,evidence=visits,history_reads=history_reads,
+                        response_matrix=dict(context=context,**fine,actions=[action],available_actions=[5],
+                                             coordinate_domain=0,unrecorded_response="unknown",rows=matrix_rows))
+        def verify():
+            return frontier_information_observation(trace["bb"][0],refinement,trace.__getitem__,visits,old,require_carrier=True)
+        self.assertEqual(verify()["carrier_sha256"],canonical(carrier))
+        for field,bad in [("cutoff","aa"),("fine_domain","all_history"),("recovered",0),("carrier_sha256",canonical(carrier[:1]))]:
+            original=report[field]
+            report[field]=bad
+            with self.assertRaisesRegex(ValueError,"frozen population"):
+                verify()
+            report[field]=original
+
     def test_spatial_window_unknown_cannot_use_its_later_final_binding(self):
         source=dict(self.prior,frame=[[[2,3,0,0,0,0,0]]],available_actions=[1,5])
         prior=dict(self.prior,frame=[[[0,2,3,0,0,0,0]]])

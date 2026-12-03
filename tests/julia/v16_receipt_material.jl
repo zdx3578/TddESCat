@@ -68,3 +68,57 @@ const T = TddESCat
     @test_throws ErrorException T.receipt_relation_material(pattern,0,before,resized,[(0,0)])
     @test_throws BoundsError T.receipt_relation_material(pattern,0,before,after,[(4,1)])
 end
+
+@testset "Weighted input partitions share one frozen empirical carrier" begin
+    row(event,fine,old,refined,action,output,weight)=(;event,fine,old,refined,action,output,weight)
+    click1=(6,1,2)
+    click2=(6,1,3)
+    rows=[row("a",1,0,0,click1,0,1),row("b",2,0,1,click1,1,3),row("c",3,0,1,click2,0,2)]
+    info=T.input_partition_information(rows)
+    @test info.complete && info.total_weight==6 && info.after==0
+    @test info.before≈(log(4)+3*log(4/3))/6 && info.recovered==info.before
+    @test T.input_partition_information(reverse(rows)).before≈info.before
+    # A different click coordinate already identifies the outcome for that action.
+    independent=[row("a",1,0,0,click1,0,1),row("b",2,0,1,click2,1,3)]
+    @test T.input_partition_information(independent).before==0
+    unknown=[rows[1:2];merge(rows[3],(output=nothing,))]
+    gaps=T.input_partition_information(unknown)
+    @test !gaps.complete && gaps.gaps==[(event="c",field=:output)] && !hasproperty(gaps,:after)
+    @test_throws ArgumentError T.input_partition_information([rows;rows[1]])
+    @test_throws ArgumentError T.input_partition_information([rows[1];merge(rows[2],(fine=1,))])
+    @test_throws ArgumentError T.input_partition_information([rows[1];merge(rows[2],(old=1,refined=0))])
+    @test_throws ArgumentError T.input_partition_information([merge(rows[1],(weight=NaN,))])
+end
+
+@testset "Historical refinement uses the fixed local carrier in the next ordinary state query" begin
+    agenda=T.RelationAgenda()
+    search=T.PublicFrontier()
+    function receipt(n,id,pigment;previous=nothing)
+        frame=fill(UInt8(pigment),2,3)
+        action=Dict("id"=>id)
+        obs=T.PublicObservation("game","history-carrier",[frame],"NOT_FINISHED",0,2,action,[1,2,4,5],false)
+        event=Dict("event_id"=>"e$n","sequence"=>n,"before_ref"=>previous,"response_blob"=>"blob$n")
+        return (;event,observation=obs)
+    end
+    refinements=[]
+    for (start,first_action,final_color) in ((1,1,3),(5,4,4))
+        T.begin_relation_attempt!(agenda,nothing)
+        previous=receipt(start,0,0)
+        for (i,action,color) in ((1,first_action,1),(2,5,2),(3,2,final_color))
+            next=receipt(start+i,action,color;previous=previous.event["event_id"])
+            T.observe_relations!(agenda,previous,next,T.observed_effects(previous,next),nothing,NamedTuple[],nothing)
+            refinement=T.frontier_observe!(search,agenda)
+            isnothing(refinement) || push!(refinements,refinement)
+            previous=next
+        end
+    end
+    revised=only(refinements)
+    @test revised.status=="refined"
+    info=revised.input_information_loss
+    @test info.reads==["e4","e8"] && info.cutoff=="e8" && info.before≈log(2) && info.after==0
+    @test info.fine_domain=="common_refinement_of_observed_history_scopes" && info.total_weight==2
+    @test T.history_scope(agenda,revised.context)==info.after_scope
+    gain=T.history_input_gain((history_refinement=revised,),Dict("event_id"=>"e8"))
+    @test gain.carrier_sha256==info.carrier_sha256 && gain.cutoff==info.cutoff && gain.fine_domain==info.fine_domain
+    @test length(revised.response_matrix.rows)==2
+end

@@ -227,32 +227,64 @@ function frontier_history_probe(search,agenda,obs,context)
     return nothing
 end
 
-function history_conditional_entropy(rows,keys)
-    groups = Dict{Tuple,Int}()
-    outcomes = Dict{Tuple,Int}()
-    for (row,history) in zip(rows,keys)
-        input = (history,action_key(row.effects.action))
-        groups[input] = get(groups,input,0)+1
-        joint = (input,frontier_outcome(row))
-        outcomes[joint] = get(outcomes,joint,0)+1
+function input_partition_information(rows)
+    isempty(rows) && throw(ArgumentError("Input information requires a fixed population"))
+    allunique(row.event for row in rows) || throw(ArgumentError("Duplicate intervention in input partition"))
+    all(row->row.weight isa Real && !(row.weight isa Bool) && isfinite(row.weight) && row.weight>=0,rows) ||
+        throw(ArgumentError("Invalid intervention weight"))
+    total=sum(row->Float64(row.weight),rows)
+    isfinite(total) && total>0 || throw(ArgumentError("Invalid total intervention weight"))
+    gaps=NamedTuple[]
+    for row in rows, field in (:fine,:old,:refined,:action,:output)
+        value=getproperty(row,field)
+        (ismissing(value) || isnothing(value)) && push!(gaps,(;row.event,field))
     end
-    return sum(n*log(groups[first(joint)]/n) for (joint,n) in outcomes)/length(rows)
+    isempty(gaps) || return (;complete=false,gaps,total_weight=total)
+    projections=Dict()
+    old_cells=Dict()
+    for row in rows
+        get!(projections,row.fine,(row.old,row.refined))==(row.old,row.refined) &&
+            get!(old_cells,row.refined,row.old)==row.old ||
+            throw(ArgumentError("Input partitions are not nested on the fixed fine carrier"))
+    end
+    function entropy(field)
+        masses=Dict{Tuple,Float64}()
+        outputs=Dict{Tuple,Float64}()
+        for row in rows
+            row.weight==0 && continue
+            cell=(getproperty(row,field),row.action)
+            masses[cell]=get(masses,cell,0.0)+row.weight
+            joint=(cell,row.output)
+            outputs[joint]=get(outputs,joint,0.0)+row.weight
+        end
+        return sum((n/total)*(log(masses[first(key)])-log(n)) for (key,n) in outputs)
+    end
+    fine,old,refined=entropy(:fine),entropy(:old),entropy(:refined)
+    tolerance=1e-10
+    before,after=old-fine,refined-fine
+    min(after,before-after)>=-tolerance || error("History information violated its frozen partition refinement")
+    before=max(0.0,before)
+    after=clamp(after,0.0,before)
+    return (;complete=true,total_weight=total,before,after,recovered=before-after,tolerance)
 end
 
 function frontier_input_information(agenda,visits,context,old,candidate)
-    rows = agenda.samples[visits]
-    # Read each older observation again on the same empirical intervention
-    # domain. The fine cell contains both the old and the proposed vocabulary.
-    fine = RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)
-    histories(scope) = [relation_history_key(agenda,context,row.preceding;scope) for row in rows]
-    base = history_conditional_entropy(rows,histories(fine))
-    before = history_conditional_entropy(rows,histories(old))-base
-    after = history_conditional_entropy(rows,histories(candidate))-base
-    before>=-1e-10 && after>=-1e-10 || error("History vocabulary changed the input information carrier")
-    return (;context,reads=relation_ref.(rows),actions=unique(action_key(row.effects.action) for row in rows),
-        fine,before_scope=old,after_scope=candidate,before=max(0.0,before),after=max(0.0,after),
-        target="public_successor_context_and_outcome",measure="uniform_over_confirmed_observed_interventions",
-        unit="nats")
+    rows=agenda.samples[visits]
+    fine=RelationHistoryScope(max(old.width,candidate.width),old.receipts || candidate.receipts)
+    function comparison(row)
+        prior=frontier_prior(agenda,row.preceding,fine.width)
+        history(scope)=relation_history_key(agenda,context,row.preceding;scope)
+        return (;event=relation_ref(row),before_ref=row.effects.before_id,
+            prefix_reads=relation_ref.(agenda.samples[prior]),weight=1,action=action_key(row.effects.action),
+            fine=history(fine),old=history(old),refined=history(candidate),output=frontier_outcome(row))
+    end
+    carrier=comparison.(rows)
+    info=input_partition_information(carrier)
+    return (;info...,context,reads=relation_ref.(rows),actions=unique(r.action for r in carrier),
+        fine,before_scope=old,after_scope=candidate,cutoff=last(carrier).event,
+        carrier_sha256=semantic_hash(carrier),fine_domain="common_refinement_of_observed_history_scopes",
+        interpretation="historical_pre_action_reinterpretation",target="public_successor_context_and_outcome",
+        measure="uniform_over_confirmed_observed_interventions",unit="nats")
 end
 
 function frontier_observe!(search,agenda)
@@ -272,9 +304,12 @@ function frontier_observe!(search,agenda)
         ((receipts == old.receipts && width > old.width) || (receipts && !old.receipts))]
     usable = findfirst(scope->compatible_frontier_history(search,agenda,context,scope),candidates)
     refined = isnothing(usable) ? extended_frontier_history(search,agenda,context,old) : candidates[usable]
-    scope = something(refined,old)
     information = isnothing(refined) ? nothing : frontier_input_information(agenda,all_visits,context,old,refined)
-    isnothing(information) || information.before>information.after ||
+    if !isnothing(information) && !information.complete
+        refined=nothing
+    end
+    scope=something(refined,old)
+    isnothing(refined) || information.before>information.after ||
         error("A witnessed history distinction did not refine the frozen observed outcomes")
     if isnothing(refined)
         push!(search.unresolved,context)

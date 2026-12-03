@@ -1743,7 +1743,7 @@ def response_context(raw):
     return canonical([raw["levels_completed"],shape,ref,sorted(raw["available_actions"])])
 
 
-def frontier_information_observation(event, refinement, receipt, visits, previous_scope):
+def frontier_information_observation(event, refinement, receipt, visits, previous_scope, *, require_carrier=False):
     """Reconstruct the complete empirical carrier and its input partitions."""
     ref = event["event_id"]
     report = refinement["input_information_loss"]
@@ -1790,6 +1790,7 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
     cells = {}
     records = {}
     actions = []
+    carrier = []
     for observed in visits:
         row, response = receipt(observed)
         _, prior = receipt(row["before_ref"])
@@ -1801,6 +1802,8 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
         prefix = before_prefix(parent)
         outcome = (response_context(response), response["state"], response["levels_completed"] > prior["levels_completed"])
         keys = [scope_key(prefix, scope) for scope in (before, after, fine)]
+        carrier.append(dict(event=observed, before_ref=parent, prefix_reads=[r[0] for r in prefix], weight=1,
+                            action=action, fine=keys[2], old=keys[0], refined=keys[1], output=outcome))
         records[observed] = (prefix, keys[0], action, outcome)
         if action not in actions:
             actions.append(action)
@@ -1820,6 +1823,16 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
            and math.isclose(report["before"], old_loss, abs_tol=1e-10)
            and math.isclose(report["after"], new_loss, abs_tol=1e-10),
            "History information does not follow from the original joint counts")
+
+
+    if require_carrier or "carrier_sha256" in report:
+        insist(report.get("complete") is True and report.get("total_weight")==len(visits)
+               and report.get("cutoff")==ref and report.get("carrier_sha256")==canonical(carrier)
+               and report.get("fine_domain")=="common_refinement_of_observed_history_scopes"
+               and report.get("interpretation")=="historical_pre_action_reinterpretation"
+               and report.get("tolerance")==1e-10 and len(set(visits))==len(visits)
+               and math.isclose(report.get("recovered", -1), old_loss-new_loss, abs_tol=1e-10),
+               "History loss lacks its fixed local fine carrier or changed the frozen population")
 
     other, current = refinement["evidence"]
     insist(current == ref and other != ref and other in records, "Refinement lacks its earlier confirmed witness")
@@ -1843,10 +1856,13 @@ def frontier_information_observation(event, refinement, receipt, visits, previou
     insist(all(len(outcomes) == 1 for row in cells.values() for outcomes, _ in row.values())
            and canonical(matrix) == canonical(expected),
            "The new public history states did not populate the original query matrix")
-    return {"event": ref, "context": context, "before_scope": before, "after_scope": after,
+    result = {"event": ref, "context": context, "before_scope": before, "after_scope": after,
             "before": old_loss, "after": new_loss, "original_interventions": len(visits),
             "witnesses": [other, current], "consumer": "frontier_response_matrix",
             "matrix_sha256": canonical(expected)}
+    if "carrier_sha256" in report:
+        result.update(carrier_sha256=canonical(carrier), fine_domain=report["fine_domain"], cutoff=ref)
+    return result
 
 
 def history_suffix(ledger,eid,scope):

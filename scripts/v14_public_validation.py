@@ -3855,9 +3855,12 @@ def audit_game(public, game):
             refinement = relation.get("history_refinement")
             history_input = None
             if refinement and refinement["status"] == "refined":
+                if closure_session.get("history_input_carrier_version",0)>=1 and not refinement.get("input_information_loss"):
+                    raise ValueError("History refinement did not preserve its original information carrier")
                 if refinement.get("input_information_loss") is not None:
                     scope = frontier_scopes.get(raw_context, {"width":1,"receipts":False})
-                    history_input = frontier_information_observation(event,refinement,receipt,visits,scope)
+                    history_input = frontier_information_observation(event,refinement,receipt,visits,scope,
+                        require_carrier=closure_session.get("history_input_carrier_version",0)>=1)
                     history_partitions.append(history_input)
                 frontier_scopes[raw_context] = {"width":refinement["width"],"receipts":refinement["receipts"]}
             history_reinterpretations+=checked_endpoint_history_reinterpretations(event,relation,receipt)
