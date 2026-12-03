@@ -5,7 +5,7 @@ from math import gcd
 from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
-from scripts.v14_public_validation import semantic_digest as digest
+from scripts.v14_public_validation import partition_member_points, semantic_digest as digest
 from tests.bench.program_audit import frame_sha
 from tests.bench.v14_program_process import components, read, verify
 
@@ -62,10 +62,10 @@ def rows(frame,action,syntax,profile):
                 if (x,y) in g:
                     selected.add((x,y))
         else:
-            verify(kind in ("color","clicked","shape","definition"),"Unknown source role selector")
+            verify(kind in ("color","clicked","shape","definition","partition_member"),"Unknown source role selector")
             for g in groups:
-                if kind=="color" or kind=="clicked" and (x0,y0) in g or kind in ("shape","definition") and geom(g)==json.loads(term["shape"]):
-                    selected.update(g)
+                if kind=="color" or kind=="clicked" and (x0,y0) in g or kind in ("shape","definition","partition_member") and geom(g)==json.loads(term["shape"]):
+                    selected.update(partition_member_points(term,g) if kind=="partition_member" else g)
     def val(x,y):
         if op[0]=="constant":
             return new

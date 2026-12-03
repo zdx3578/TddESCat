@@ -267,7 +267,7 @@ function next_support_relation!(memory,ground)
         language=isnothing(pair.definitions) ? memory.role_language :
             Dict(n=>memory.role_language[n] for n in pair.definitions)
         for candidate in support_transfer_factors(bank,events,ground;language,action_id=trigger[2],phase)
-            if isnothing(pair.definitions) || candidate.selector.kind=="definition"
+            if isnothing(pair.definitions) || candidate.selector.kind in ("definition","partition_member")
                 push!(search.offers,merge(candidate,(;trigger,source=sources[index])))
             end
         end
@@ -355,7 +355,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             work_id = interpretation_work_id(source,kind,scope,reads)
             push!(reinterpretations,(;work=work_id,event=source,kind,scope,reads,before=row.previous,
                 admitted=[(;f.source_color,f.target_color,
-                    roles=[a.ref for a in f.atoms if a.kind=="definition"]) for f in frontiers]))
+                    roles=[a.ref for a in f.atoms if a.kind in ("definition","partition_member")]) for f in frontiers]))
             continue
         elseif isempty(memory.support_queue) && isempty(memory.joint_frontier)
             break
@@ -415,7 +415,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
         end
         parts=rule isa JointSupportTransform ? rule.parts : (rule,)
         for part in parts, selector in part.selectors
-            selector.kind=="definition" || continue
+            selector.kind in ("definition","partition_member") || continue
             union!(reads,memory.role_language[selector.ref].reads)
         end
         candidate = TransitionCandidate(rule,TransitionCondition(),phase,key,reads,
@@ -1353,6 +1353,11 @@ function observe_transitions!(memory,prev,next,event,before_ref,proposal,groups,
         return (;checks,learned,witnessed)
     end
     trigger = (prev.levels_completed,next.action["id"],binding.profile)
+    if next.action["id"]==6 && !isnothing(after_regions)
+        after_regions.event==event || error("Partition evidence belongs to another receipt")
+        roles=clicked_partition_roles(prev,next,after_regions,before_ref)
+        isempty(roles) || sync_support_language!(memory,roles)
+    end
     if !changed
         # A single aligned hold can be read by an output relation as well as
         # by the condition fitter. Multi-frame receipts retain each phase.

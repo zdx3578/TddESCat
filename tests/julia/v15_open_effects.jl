@@ -403,3 +403,42 @@ end
         @test [q.observed_value for q in feedback.queries if hasproperty(q,:variable)]==[5,6]
     end
 end
+
+@testset "A clicked split or merge supplies reusable member selectors" begin
+    T=OpenEffects
+    full=zeros(UInt8,3,8)
+    full[2,2:6].=0x03
+    cut=copy(full)
+    cut[2,4]=0x00
+    click=Dict("id"=>6,"x"=>2,"y"=>1)
+    function entry(ref,before,frames;action=click,reset=false)
+        observation=T.PublicObservation("partition","session",frames,"NOT_FINISHED",0,1,action,[6],reset)
+        return (;observation,event=Dict("event_id"=>ref,"before_ref"=>before,"frame_count"=>length(frames),
+            "completion"=>"confirmed","action"=>action))
+    end
+    for (direction,first_frame,last_frame) in (("split",full,cut),("merge",cut,full))
+        prev=entry("before",nothing,[first_frame])
+        after=entry(direction,"before",[first_frame,last_frame])
+        regions=T.receipt_regions(after;previous=prev)
+        memory=T.TransitionMemory()
+        T.observe_transitions!(memory,prev.observation,after.observation,direction,"before",nothing,
+            T.public_components(first_frame),T.public_components(last_frame);after_regions=regions,pattern=regions.pattern)
+        roles=memory.role_language
+        @test length(roles)==3
+        ref,role=only(r for r in roles if last(r).members==[(0,0),(1,0)])
+        @test role.reads==["before",direction] && role.witness.side==direction && role.witness.phase==1
+        translated=circshift(full,(0,1))
+        view=T.EndpointView(translated,T.public_components(translated))
+        term=T.support_role_selector(ref,role,T.canonical_bytes(role.template))
+        rule=T.SupportTransform(3,4,[term],("constant",0,0),false)
+        @test first(T.support_selection(rule,view,(0,0)))==Set([(2,1),(3,1)])
+        @test isempty(first(T.support_selection(rule,T.EndpointView(cut,T.public_components(cut)),(0,0))))
+        outcome=copy(translated)
+        outcome[2,3:4].=0x04
+        offered=T.support_frontiers(view,T.EndpointView(outcome,T.public_components(outcome)),(0,1,"1"),0,
+            (0,0),"later","new-before","context";language=roles)
+        @test any(f->term in f.atoms,offered)
+        reset=entry("reset","before",[last_frame];reset=true)
+        @test isempty(T.clicked_partition_roles(prev.observation,reset.observation,regions,"before"))
+    end
+end

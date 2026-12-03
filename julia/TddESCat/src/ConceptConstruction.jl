@@ -363,7 +363,7 @@ function support_relation_roles(row,view,language)
         push!(roles,(ink,support_selector("shape";shape)))
         for (ref,definition) in language
             canonical_bytes(definition.template)==shape || continue
-            push!(roles,(ink,merge(support_selector("definition";shape),(;ref))))
+            push!(roles,(ink,support_role_selector(ref,definition,shape)))
         end
     end
     return roles

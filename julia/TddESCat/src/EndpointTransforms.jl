@@ -323,6 +323,13 @@ function support_selector(kind;dx=0,dy=0,shape="")
     return (;kind,dx,dy,shape)
 end
 
+function support_role_selector(ref,role,template)
+    if hasproperty(role,:members)
+        return merge(support_selector("partition_member";shape=template),(;ref,role.members,role.witness))
+    end
+    return merge(support_selector("definition";shape=template),(;ref))
+end
+
 function support_selection(rule,view,origin)
     selected = Set{Pixel}()
     group_shapes = Dict{String,Vector{MotionShape}}()
@@ -348,7 +355,7 @@ function support_selection(rule,view,origin)
                 groups
             elseif term.kind=="clicked"
                 filter(g->(origin[1],origin[2],UInt8(rule.input_color)) in g,groups)
-            elseif term.kind in ("shape","definition")
+            elseif term.kind in ("shape","definition","partition_member")
                 if isempty(group_shapes)
                     for g in groups
                         push!(get!(Vector{MotionShape},group_shapes,canonical_bytes(shape_template(g))),g)
@@ -358,8 +365,13 @@ function support_selection(rule,view,origin)
             else
                 throw(ArgumentError("Undefined role selector"))
             end
-            for g in matched,(x,y,_) in g
-                push!(atom,(x,y))
+            for g in matched
+                if term.kind=="partition_member"
+                    origin_x,origin_y=anchor(g)
+                    union!(atom,((origin_x+dx,origin_y+dy) for (dx,dy) in term.members))
+                else
+                    union!(atom,((x,y) for (x,y,_) in g))
+                end
             end
         end
         view.support_masks[key] = atom
@@ -527,7 +539,7 @@ function support_frontiers(before,after,trigger,phase,origin,event,previous,cont
                 template=canonical_bytes(role.template)
                 candidate=support_selector("shape";shape=template)
                 haskey(ids,candidate) || continue
-                atom=merge(support_selector("definition";shape=template),(;ref))
+                atom=support_role_selector(ref,role,template)
                 push!(prior,Int[atom!(atom)])
             end
         end

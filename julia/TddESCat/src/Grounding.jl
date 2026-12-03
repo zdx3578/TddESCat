@@ -153,6 +153,43 @@ function region_partition_change(before,after,left::FrameRegions,right::FrameReg
     return (;status="observed_overlap",splits,merges)
 end
 
+"""Candidate parts of the clicked component witnessed by a split or merge in an aligned public window."""
+function clicked_partition_roles(prev,next,regions,before_ref)
+    roles=Dict{String,NamedTuple}()
+    next.action["id"]==6 && !isnothing(regions) && continuous_scene(prev,next) || return roles
+    point=(next.action["x"],next.action["y"])
+    first_frame=last(prev.frames)
+    checkbounds(Bool,first_frame,point[2]+1,point[1]+1) || return roles
+    for (i,change) in pairs(regions.topology)
+        size(next.frames[i])==size(first_frame) || break
+        isnothing(change) && continue
+        change.status=="observed_overlap" || break
+        isempty(change.splits) && isempty(change.merges) && continue
+        before=i==1 ? frame_regions(first_frame) : regions.frames[i-1]
+        after=regions.frames[i]
+        for (side,parent,other,branches) in (("split",before,after,change.splits),("merge",after,before,change.merges))
+            label=parent.owner[point[2]+1,point[1]+1]
+            any(b->(side=="split" ? b.before : b.after)==label,branches) || continue
+            group=parent.groups[label]
+            template=shape_template(group)
+            x0,y0=anchor(group)
+            portions=Dict{Int,Vector{Pixel}}()
+            for (x,y,ink) in group
+                neighbor=other.owner[y+1,x+1]
+                part=first(other.groups[neighbor])[3]==ink ? neighbor : 0
+                push!(get!(Vector{Pixel},portions,part),(x-x0,y-y0))
+            end
+            for members in values(portions)
+                ref="partition-role/"*semantic_hash([template,members])
+                haskey(roles,ref) && continue
+                witness=(;event=regions.event,before_ref,phase=i-1,side,point)
+                roles[ref]=(;template,members,witness,reads=[before_ref,regions.event])
+            end
+        end
+    end
+    return roles
+end
+
 # The predecessor link is durable even across a reset or a scene boundary.
 # Only a continuous public scene admits an inter-event pixel correspondence.
 function continuous_scene(before::PublicObservation, after::PublicObservation)

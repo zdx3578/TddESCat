@@ -718,6 +718,40 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"frozen projection"):
             verify(later,feedback,["right",0])
 
+    def test_partition_member_rebuilds_the_clicked_split_or_merge_before_rebinding(self):
+        from scripts.v14_public_validation import checked_partition_sources, support_condition_ports, transition_condition_scene
+
+        full=[[0,3,3,3,3,3,0]]
+        cut=[[0,3,3,0,3,3,0]]
+        action=dict(id=6,x=2,y=0)
+        template=[[x,0,3] for x in range(5)]
+        members=[[0,0],[1,0]]
+        key="partition-role/"+semantic_digest([template,members])
+        for side,left,right in (("split",full,cut),("merge",cut,full)):
+            sources={"before":(dict(event_id="before",sequence=1),dict(self.prior,frame=[left])),
+                     "observed":(dict(self.event,action=action,before_ref="before",sequence=2,completion="confirmed"),
+                                 dict(self.response,frame=[left,right]))}
+            witness=dict(event="observed",before_ref="before",phase=1,side=side,point=[2,0])
+            term=dict(kind="partition_member",shape=json.dumps(template),ref=key,members=members,witness=witness,dx=0,dy=0)
+            rule=dict(input_color=3,query_color=4,total=False,operation=["constant",0,0],selectors=[term])
+            domain=dict(rule_type="SupportTransform",rule=rule)
+            trial=dict(domain_definition=domain,reads=list(sources))
+            decision=dict(public_relation_task=dict(transitions=[trial]))
+            def verify():
+                checked_partition_sources(decision,dict(event_reads=list(sources)),dict(sequence=3),
+                                          set(sources),sources.__getitem__,set())
+            verify()
+            shifted=[[0,0,3,3,3,3,3]]
+            self.assertEqual(list(support_condition_ports(rule,shifted,transition_condition_scene(shifted,action))),
+                             [((2,0),True,4),((3,0),True,4)])
+            witness["phase"]=0
+            with self.assertRaisesRegex(ValueError,"two surviving"):
+                verify()
+            witness["phase"]=1
+            trial["reads"]=["observed"]
+            with self.assertRaisesRegex(ValueError,"dropped its original"):
+                verify()
+
     def test_open_support_factor_must_reconstruct_observed_sources_and_current_binding(self):
         reads, receipts = [], {}
         for i, (ink, observed) in enumerate(((2, 2), (3, 3), (5, 1))):

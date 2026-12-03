@@ -793,6 +793,70 @@ def receipt_boundary(event, prior, response):
     return "continuous"
 
 
+def partition_member_points(term, cells):
+    x0=min(x for x,_ in cells)
+    y0=min(y for _,y in cells)
+    points={(x0+dx,y0+dy) for dx,dy in term["members"]}
+    if not points or not points < cells or len(points)!=len(term["members"]):
+        raise ValueError("Partition member escaped its before-role template")
+    return points
+
+
+def check_partition_source(term, dispatch, earlier, receipt):
+    from tests.bench.v14_numeric_process import components, shape, support_phase_aligned
+
+    w=term["witness"]
+    origin, response=receipt(w["event"])
+    parent, prior=receipt(w["before_ref"])
+    phase=w["phase"]
+    action=origin["action"]
+    if (not {w["event"],w["before_ref"]} <= earlier or origin["completion"]!="confirmed" or
+            origin["event_id"]!=w["event"] or origin["before_ref"]!=parent["event_id"] or parent["event_id"]!=w["before_ref"] or
+            not parent["sequence"] < origin["sequence"] < dispatch["sequence"] or action["id"]!=6 or
+            w["point"]!=[action["x"],action["y"]] or w["side"] not in ("split","merge") or type(phase) is not int or
+            not transition_condition_continuous(origin,prior,response) or
+            not support_phase_aligned(prior["frame"][-1],response["frame"],phase)):
+        raise ValueError("Partition role changed its source, point or phase")
+    left=prior["frame"][-1] if phase==0 else response["frame"][phase-1]
+    right=response["frame"][phase]
+    original,other=(left,right) if w["side"]=="split" else (right,left)
+    point=tuple(w["point"])
+    if not (0<=point[1]<len(original) and 0<=point[0]<len(original[0])):
+        raise ValueError("Partition point lies outside its source frame")
+    ink,cells=next((color,g) for color,g in components(original) if point in g)
+    template=shape(ink,cells)
+    pieces=[cells & group for color,group in components(other) if ink==color and not cells.isdisjoint(group)]
+    if len(pieces)<2:
+        raise ValueError("Partition source has no two surviving component overlaps")
+    remainder=cells.difference(*pieces)
+    member=partition_member_points(term,cells)
+    if (json.loads(term["shape"])!=[list(row) for row in template] or
+            term["ref"]!="partition-role/"+semantic_digest([template,term["members"]]) or
+            term["members"]!=sorted(term["members"]) or member not in [*pieces,remainder]):
+        raise ValueError("Partition member differs from its original public component")
+
+
+def checked_partition_sources(decision,prediction,event,earlier,receipt,verified):
+    for trial in (decision.get("public_relation_task") or {}).get("transitions",()):
+        domain=trial.get("domain_definition") or {}
+        if domain.get("rule_type") not in ("SupportTransform","JointSupportTransform"):
+            continue
+        rule=domain["rule"]
+        for part in rule.get("parts",[rule]):
+            for term in part.get("selectors",()):
+                if term.get("kind")!="partition_member":
+                    if str(term.get("ref","")).startswith("partition-role/"):
+                        raise ValueError("Partition role lost its executable member selector")
+                    continue
+                w=term["witness"]
+                if not {w["before_ref"],w["event"]} <= earlier & set(trial["reads"]) & set(prediction["event_reads"]):
+                    raise ValueError("Partition prediction dropped its original member evidence")
+                key=semantic_digest(term)
+                if key not in verified:
+                    check_partition_source(term,event,earlier,receipt)
+                    verified.add(key)
+
+
 def support_condition_ports(rule, frame, scene):
     origin, forms, _ = scene
     selected = set()
@@ -809,12 +873,12 @@ def support_condition_ports(rule, frame, scene):
                 point = (x + dx, y + dy)
                 if point in cells:
                     selected.add(point)
-        elif kind in ("color", "clicked", "shape", "definition"):
-            template_expected = json.loads(term["shape"]) if kind in ("shape", "definition") else None
+        elif kind in ("color", "clicked", "shape", "definition", "partition_member"):
+            template_expected = json.loads(term["shape"]) if kind in ("shape", "definition", "partition_member") else None
             for cells, _, template in groups:
                 if (kind == "color" or kind == "clicked" and origin in cells or
                         template_expected is not None and [list(cell) for cell in template] == template_expected):
-                    selected.update(cells)
+                    selected.update(partition_member_points(term,cells) if kind=="partition_member" else cells)
         else:
             raise ValueError("Unknown support condition role")
     cohort = set().union(*(cells for cells, _, _ in groups)) if rule["total"] else selected
@@ -1032,7 +1096,7 @@ def check_support_factor(proof, rule, dispatch, receipt, *, decision_at=None):
             not offsets or offsets[-1] != (dx,dy) or
             refined != ("refinement" in proof) or
             (len(events) != len(offsets)+1 if refined else len(events) not in (2,3)) or
-            selector["kind"] not in ("clicked", "shape", "definition")):
+            selector["kind"] not in ("clicked", "shape", "definition", "partition_member")):
         raise ValueError("Support expression has no distinct typed factor sources")
     observations = []
     levels = set()
@@ -3904,6 +3968,7 @@ def audit_game(public, game):
     used_versions = set()
     slot_history = {}
     verified_support_relations = set()
+    verified_partition_members = set()
     confirmed_support = {}
     support_prediction_uses = []
     endpoint_waiting = {}
@@ -4086,6 +4151,7 @@ def audit_game(public, game):
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
+            checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
