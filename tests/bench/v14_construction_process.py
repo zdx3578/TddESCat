@@ -376,6 +376,57 @@ def guard_reader(public,events,*,source=None):
     return ground,raw,actual_parts,endpoint_scene
 
 
+def checked_guard_input_information(inputs,events,raw_outputs,read):
+    report=inputs.get("input_information")
+    if report is None:
+        return True
+    if (report["measure"],report["target"],report["unit"])!=(
+            "uniform_over_confirmed_interventions","joint_effect_outcome","nats"):
+        raise ValueError("Guard information uses a different empirical measure")
+    positive,negative=set(inputs["positive"]),set(inputs["negative"])
+    facts=report["facts"]
+    complete=True
+    for i,(eid,fact) in enumerate(zip(inputs["events"],facts,strict=True),1):
+        row=events[eid]
+        action=row["action"]
+        expected=True if i in positive else False if i in negative else None
+        if (fact["event"],fact["before"],fact["action"],fact["output"])!=(
+                eid,row["before_ref"],[action["id"],action.get("x",-1),action.get("y",-1)],expected):
+            raise ValueError("Guard information changed an intervention, action or observed outcome")
+        if expected is not None:
+            complete &= i in raw_outputs
+            if i in raw_outputs and raw_outputs[i] != expected:
+                raise ValueError("Guard information contradicts the original observed effect")
+
+    def entropy(groups):
+        counts=defaultdict(lambda: [0,0])
+        for fact,key in zip(facts,groups,strict=True):
+            counts[key][int(fact["output"])]+=1
+        return -math.fsum(n/len(facts)*math.log(n/sum(c)) for c in counts.values() for n in c if n)
+
+    for j,(atom,entry) in enumerate(zip(inputs["atoms"],report["entries"],strict=True),1):
+        if entry["position"]!=j:
+            raise ValueError("Guard information was attached to a different literal")
+        readings=[read(atom,i) for i in range(len(facts))]
+        if any(t is NotImplemented for t in readings):
+            complete=False
+            continue
+        missing=[f["event"] for f,t in zip(facts,readings,strict=True) if f["output"] is None or t is None]
+        if missing:
+            if (entry["status"],entry["missing"],entry["recovered"])!=("unread",missing,None):
+                raise ValueError("Guard information discarded an unread observation")
+            continue
+        if entry["status"]=="condition_outside_fine_input" and entry["recovered"] is None:
+            complete=False
+            continue
+        action_groups=[tuple(f["action"]) for f in facts]
+        recovered=max(0.,entropy(action_groups)-entropy(list(zip(action_groups,readings,strict=True))))
+        if (entry["status"]!="measured" or entry["missing"] or
+                not isinstance(entry["recovered"],(int,float)) or not math.isclose(entry["recovered"],recovered,abs_tol=1e-10)):
+            raise ValueError("Guard information differs from the same empirical outcomes and fixed action domain")
+    return complete
+
+
 def guard_evidence(public,events,*,source=None):
     from scripts.v14_public_validation import read_open_effect_value, transition_condition_effect
 
@@ -493,6 +544,7 @@ def guard_evidence(public,events,*,source=None):
                     independent=False
                 elif (truth is False)!=(j in clause):
                     raise ValueError("Independent public predicate differs from the exclusion certificate")
+        independent &= checked_guard_input_information(inputs,events,raw_outputs,lambda atom,i:ground(atom,ids[i],roles[i]))
         solutions=valid_groups(rows,len(literals))
         for result in path.parent.glob("*.json"):
             if result==path:

@@ -192,11 +192,13 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         language=isnothing(knowledge) ? nothing : knowledge.role_language)
     chosen = JointTrialAssessment[]
     rows = MotionExample[]
+    actions = PublicActionKey[]
     for trial in trials
         evaluated = evaluate_joint_trial(rule,trial)
         isnothing(evaluated) && continue
         push!(chosen,evaluated)
         push!(rows,trial.sample)
+        push!(actions,action_key(trial.action))
     end
     ids = [row.event_id for row in rows]
     support = findall(item -> item.verdict == proven, chosen)
@@ -251,8 +253,19 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
     end
     query_scope=isnothing(certificate) ? rule.id : (;kind="open_effect_condition",definition=rule.id,
         certificate.event,certificate.queries)
+    input_population = if !isdisjoint(actions[support],actions[broken])
+        map(eachindex(rows)) do i
+            row,out=rows[i],chosen[i]
+            transients=isnothing(row.previous_transients) ? nothing : sort!(collect(row.previous_transients))
+            roles=[(;role.delta,support=isnothing(role.binding) ? nothing : role.binding.support)
+                for role in out.roles]
+            fine=semantic_hash([size(row.before),content_hash(vec(row.before)),row.previous_actions,transients,roles])
+            (;event=row.event_id,before=row.before_id,weight=1,action=actions[i],old=rule.id,fine,
+                output=out.verdict==unknown_truth ? nothing : out.verdict==proven)
+        end
+    end
     found = search_guard_branches(ids,support,broken,pool.pool,test;frontier,query_scope,groundings=grounded_roles,max_work=get(limits,:guard_work,nothing),
-        max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate)
+        max_atoms=nothing,local_scopes=true,keep_frontier=false,certificate,input_population)
     found.feasible && append!(alternatives,guard_alternatives(found.atoms))
     if isempty(broken) && !isempty(support)
         # The unconditional explanation and each evidenced sufficient literal

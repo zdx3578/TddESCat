@@ -12,6 +12,7 @@ from scripts.v14_public_validation import (
     receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
+from tests.bench.v14_construction_process import checked_guard_input_information
 from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_measured_history_probe, check_required_history_cells, check_required_history_protocols,
@@ -26,6 +27,28 @@ from tests.bench.v14_policy_evidence import macro_control_channels
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_guard_information_is_recomputed_with_the_complete_original_action(self):
+        ids = ["p1","p2","n1","n2"]
+        events = {eid:dict(before_ref="before-"+eid,action=dict(id=6,x=4,y=5)) for eid in ids}
+        inputs = dict(events=ids,positive=[1,2],negative=[3,4],atoms=["weak","strong"])
+        small = math.log(2)+0.5*math.log(2/3)+0.25*math.log(1/3)
+        info = dict(measure="uniform_over_confirmed_interventions",target="joint_effect_outcome",unit="nats",
+                    facts=[dict(event=eid,before="before-"+eid,action=[6,4,5],output=i<2) for i,eid in enumerate(ids)],
+                    entries=[dict(position=i,status="measured",missing=[],recovered=value)
+                             for i,value in enumerate((small,math.log(2)),1)])
+        inputs["input_information"] = info
+        readings = {"weak":[True,True,False,True],"strong":[True,True,False,False]}
+        raw = {1:True,2:True,3:False,4:False}
+        read = lambda atom,i:readings[atom][i]
+        self.assertTrue(checked_guard_input_information(inputs,events,raw,read))
+        tampered = deepcopy(inputs)
+        tampered["input_information"]["facts"][2]["action"] = [6,9,5]
+        with self.assertRaisesRegex(ValueError,"changed an intervention"):
+            checked_guard_input_information(tampered,events,raw,read)
+        readings["strong"][3] = None
+        with self.assertRaisesRegex(ValueError,"discarded an unread observation"):
+            checked_guard_input_information(inputs,events,raw,read)
+
     def test_mapped_repair_leaves_an_unrelated_port_out_of_its_causal_scope(self):
         targets = [dict(kind="effect",id="other",domain=["l","r"]),
                    dict(kind="effect",id="related",domain=["a","b"]),

@@ -273,7 +273,7 @@ function grade_minimal_guard(group,clauses)
         all(j->any(c->j in c && length(intersect(group,c))==1,clauses),group)
 end
 
-function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=nothing,max_work=nothing)
+function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=nothing,max_work=nothing,priority=nothing)
     # Reopen exactly the branches whose former depth limit has been relaxed.
     blocked = BitSet[]
     for group in f.deferred
@@ -309,7 +309,9 @@ function advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms=n
         elseif !isnothing(max_atoms) && length(group) >= max_atoms
             push!(f.deferred,group)
         else
-            for j in clauses[missing]
+            literals=clauses[missing]
+            ordered=isnothing(priority) ? literals : sort!(collect(literals);by=j->(-priority[j],j))
+            for j in ordered
                 next = union(group,BitSet([j]))
                 key = Tuple(next)
                 key in f.seen && continue
@@ -486,7 +488,8 @@ function factored_guard_subsets(rows,literal_count;work)
     return (;factors,covers,represented=string(represented),visited)
 end
 
-function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings;certificate=nothing)
+function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,complete,query_scope,groundings;
+        certificate=nothing,input_information=nothing)
     ledger=COMPRESSION_RUN[]
     isnothing(ledger) && isnothing(certificate) && return
     isempty(positive) && isnothing(certificate) && return
@@ -495,9 +498,11 @@ function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,comp
     source=joinpath(scope,"input.json")
     if !isfile(source)
         atoms=predicate_record.(pool)
-        atomic_json(source,(;events=ids,positive=collect(positive),negative=collect(negative),
+        input=(;events=ids,positive=collect(positive),negative=collect(negative),
             literals=f.literals,atoms,false_literals=collect.(rows),query_scope,
-            operands=isnothing(groundings) ? nothing : groundings()))
+            operands=isnothing(groundings) ? nothing : groundings())
+        isnothing(input_information) || (input=merge(input,(;input_information)))
+        atomic_json(source,input)
     end
     result=(;scope=f.digest,parent=f.parent,complete,max_atoms,pruning=f.pruning,
         visited=f.cursor-1,pending=length(f.queue)-f.cursor+1,deferred=collect.(f.deferred),solutions=collect.(f.solutions))
@@ -507,10 +512,33 @@ function publish_guard_frontier(f,ids,positive,negative,pool,rows,max_atoms,comp
     isnothing(certificate) || push!(certificate.branches,(scope=f.digest,proof=id))
 end
 
+function guard_input_information(population,literals,evaluate)
+    isnothing(population) && return nothing
+    facts=[(;r.event,r.before,r.action,r.output) for r in population]
+    entries=map(enumerate(literals)) do (j,literal)
+        values=[evaluate(literal,i) for i in eachindex(population)]
+        missing=[r.event for (r,value) in zip(population,values) if isnothing(r.output) || value==unknown_truth]
+        if !isempty(missing)
+            return (;position=j,status="unread",missing,recovered=nothing)
+        end
+        rows=[merge(r,(;refined=(r.old,value==proven))) for (r,value) in zip(population,values)]
+        # Equal pre-action inputs must agree on the candidate, even if the
+        # candidate would otherwise separate these observed outcomes.
+        split=Dict()
+        all(row->get!(split,row.fine,row.refined)==row.refined,rows) ||
+            return (;position=j,status="condition_outside_fine_input",missing=String[],recovered=nothing)
+        result=input_partition_information(rows)
+        return (;position=j,status="measured",missing=String[],result.recovered)
+    end
+    return (;measure="uniform_over_confirmed_interventions",target="joint_effect_outcome",unit="nats",facts,entries)
+end
+
 function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_work,local_scopes,frontier,keep_frontier,
-        query_scope=nothing,groundings=nothing,certificate=nothing)
+        query_scope=nothing,groundings=nothing,certificate=nothing,input_population=nothing)
     positives, negatives = BitSet(support), BitSet(broken)
     allunique(ids) && isdisjoint(positives,negatives) || error("Invalid guard evidence partition")
+    isnothing(input_population) || getproperty.(input_population,:event)==ids ||
+        error("Guard information changed its fixed intervention population")
     literals = unique(predicate_key,sort(pool;by=predicate_key))
     filter!(p -> !isempty(positives) && all(i->evaluate(p,i)==proven,positives),literals)
     # A negative is excluded only by a witnessed false literal. Share duplicate
@@ -529,10 +557,17 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     else
         clauses = unique(observed_clauses)
     end
-    sort!(clauses;by=c->(length(c),Tuple(c)))
+    input_information=guard_input_information(input_population,literals,evaluate)
+    priority=isnothing(input_information) ? nothing : [something(r.recovered,0.0) for r in input_information.entries]
+    if isnothing(priority) || all(iszero,priority)
+        sort!(clauses;by=c->(length(c),Tuple(c)))
+    else
+        sort!(clauses;by=c->(length(c),-maximum((priority[i] for i in c);init=0.0),Tuple(c)))
+    end
     signature = content_hash(JSON.json([ids,collect(positives),collect(negatives),predicate_key.(literals),
         collect.(unique(clauses))]))
     isnothing(query_scope) || (signature=semantic_hash([query_scope,signature]))
+    isnothing(input_information) || (signature=compute_digest(parse_json(JSON.json([signature,input_information]))))
     f = if isnothing(frontier) || frontier.digest != signature
         fresh=GuardFrontier(signature,1,[BitSet()],Set{Tuple}([()]),BitSet[],BitSet[])
         fresh.literals=predicate_key.(literals)
@@ -552,11 +587,12 @@ function search_guard_branches(ids,support,broken,pool,evaluate;max_atoms,max_wo
     else
         frontier
     end
-    visited = advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms,max_work)
+    visited = advance_guard_subsets!(f,clauses,observed_clauses,negatives;max_atoms,max_work,priority)
     minimal = sort!(filter(v->isnothing(max_atoms) || length(v)<=max_atoms,f.solutions);
         by=v->(length(v),Tuple(v)))
     complete = f.cursor>length(f.queue) && isempty(f.deferred)
-    publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings;certificate)
+    publish_guard_frontier(f,ids,positives,negatives,literals,observed_clauses,max_atoms,complete,query_scope,groundings;
+        certificate,input_information)
     if isempty(minimal) && local_scopes && length(positives)>1 && complete
         partial = GuardSearch[]
         for i in positives

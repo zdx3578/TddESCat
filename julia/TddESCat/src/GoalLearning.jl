@@ -540,7 +540,7 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     end
     note["public_goal_feedback"] = (;scope=goal["definition"],event,action,query_status=status,
         observed_advance=advanced,terminal=next.state,binding_window=local_window,window=:this_receipt)
-    if query.kind==:interface_query && query.query.kind==:history_cell
+    if query.kind==:interface_query && query.query["kind"]=="history_cell"
         cell=qualified_history_read(state_history)
         history=isnothing(cell) ? nothing : (;cell.definition,cell.value,cell.reads,width=cell.scope.width,receipts=cell.scope.receipts)
         note["public_goal_feedback"]=merge(note["public_goal_feedback"],(;history))

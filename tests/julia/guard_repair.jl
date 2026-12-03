@@ -3,6 +3,35 @@ using TddESCat
 
 const TC = TddESCat
 
+@testset "Input information orders guard work without removing alternatives" begin
+    ids=["p1","p2","n1","n2"]
+    atoms=sort(TC.MotionPredicate[TC.DestinationColor(UInt8(c)) for c in 1:3];by=TC.predicate_key)
+    results=Dict(TC.predicate_key(p)=>values for (p,values) in zip(atoms,(
+        [TC.proven,TC.proven,TC.disproven,TC.proven],
+        [TC.proven,TC.proven,TC.proven,TC.disproven],
+        [TC.proven,TC.proven,TC.disproven,TC.disproven])))
+    read=(atom,i)->results[TC.predicate_key(atom)][i]
+    population=[(;event=id,before="before-"*id,action=(1,-1,-1),weight=1,old="joint-effect",fine=i,output=i<3)
+        for (i,id) in enumerate(ids)]
+    options=(;max_atoms=nothing,local_scopes=false,keep_frontier=true)
+    ordinary=TC.search_guard_branches(ids,[1,2],[3,4],atoms,read;options...,max_work=1,frontier=nothing)
+    preferred=TC.search_guard_branches(ids,[1,2],[3,4],atoms,read;options...,max_work=1,frontier=nothing,
+        input_population=population)
+    @test ordinary.frontier.queue[2]==BitSet([1])
+    @test preferred.frontier.queue[2]==BitSet([3])
+    continued=TC.search_guard_branches(ids,[1,2],[3,4],atoms,read;options...,max_work=nothing,frontier=preferred.frontier,
+        input_population=population)
+    @test continued.complete && Set(Tuple.(continued.frontier.solutions))==Set([(3,),(1,2)])
+    info=TC.guard_input_information(population,atoms,read)
+    @test last(info.entries).recovered≈log(2)
+    @test first(info.entries).recovered<last(info.entries).recovered
+    unread=copy(population)
+    # The same selected population is retained when a required guard read is missing.
+    gap=(atom,i)->i==4 ? TC.unknown_truth : read(atom,i)
+    @test all(e->e.status=="unread" && e.missing==["n2"] && isnothing(e.recovered),
+        TC.guard_input_information(unread,atoms,gap).entries)
+end
+
 @testset "Three-valued guard repair preserves counterexamples" begin
     ids = ["s1", "s2", "b1", "b2"]
     p, q = TC.RecentAction(1), TC.RecentAction(2)

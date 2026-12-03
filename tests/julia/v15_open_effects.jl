@@ -240,6 +240,12 @@ end
         @test !resumed_fit.gain.prior.feasible && resumed_fit.gain.revised.truth==T.proven
         @test resumed_fit.result.original_domain==wait.original_domain && resumed_fit.result.domain.support==[outside.event]
         @test resumed_fit.gain.revised.meaning==T.mechanism_digest(only(restored.knowledge.active))
+        branch=first(resumed_fit.result.branches)
+        guard_input=T.read_json(T.store_path(store,"learning","guard-proofs",branch.scope,"input.json"))
+        information=guard_input["input_information"]
+        @test [(f["event"],f["action"],f["output"]) for f in information["facts"]]==[
+            (sample.event,[1,-1,-1],false),(outside.event,[1,-1,-1],true)]
+        @test any(row->row["status"]=="measured" && isapprox(row["recovered"],log(2)),information["entries"])
         optimize_open=T.required_endpoint_optimizer(sample.event,1e-12;timing_scope="required_open_effect_optimization")
         @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,sample.post.event,work;optimize_open)
         @test isempty(closure.verdicts) && !only(knowledge.active).condition.complete
