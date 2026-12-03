@@ -890,6 +890,44 @@ class QuestionEvidenceTest(unittest.TestCase):
             "source":"confirmed","result":6,"log_probability":math.log(0.125),"status":"finite_posterior_estimate"})
         self.assertEqual(verify(later,observed,[1,"b","a"]),dict(event="confirmed",applied=True))
 
+    def test_further_effect_refinement_uses_the_previously_published_parent(self):
+        targets = [dict(kind="response",id="state",domain=[0]),dict(kind="effect",id="left",domain=["a","b"]),
+                   dict(kind="effect",id="right",domain=["a","b"])]
+        rows = [[0.5625,0.1875,0.1875,0.0625],[0.0625,0.1875,0.1875,0.5625]]
+        logs = {name:list(map(math.log,row)) for name,row in zip(("a","b"),rows,strict=True)}
+        weights = [0.5,0.5]
+        retained = [([0.75,0.25],0.),([0.25,0.75],0.)]
+        projections = {(0,):[([1.],0.)]*2,(0,1):retained,(0,2):retained,(0,1,2):[(row,0.) for row in rows]}
+        forecasts = [dict(positions=list(pos),status="supported",parameter_information=0.) for pos in projections]
+        members = [dict(id=k,weight_status="supported",forecast=dict(projections=forecasts)) for k in logs]
+        structure = information(weights,rows)
+        retained_information = information(weights,[row for row,_ in retained])
+        def loss(positions, saved):
+            return dict(positions=positions,domain=[1,2,2],structure_retained=saved,structure_lost=structure-saved,
+                        parameter_retained=0.,parameter_lost=0.,joint_lost=structure-saved,
+                        unit="nats",target="structure_and_finite_posterior_draws")
+        joint_gain = structure-retained_information
+        refinement = dict(position=3,parent=[1,2],refined=loss([1,2,3],structure),
+                          structure_gain=joint_gain,parameter_gain=0.,gain=joint_gain,
+                          witnesses=[dict(parent_value=0,values=[0,1],mass=[0.3125,0.1875]),
+                                     dict(parent_value=1,values=[0,1],mass=[0.1875,0.3125])])
+        previous = dict(event="first",scope="scope",stratum="stratum",prediction="original",
+                        effect_refinement=dict(position=2,parent=[1],refined=loss([1,2],retained_information)))
+        sources = {"first":(None,dict(circuit_prediction_feedback=previous))}
+        p = dict(effect_projection_contract=3,targets=targets,provenance="live_decision",unresolved=[],
+                 structure_information=structure,parameter_information=0.,members=members,scope="scope",stratum="stratum",
+                 output_loss=loss([1],0.),effect_parent_loss=loss([1,2],retained_information),
+                 weight_events=["first"],effect_refinement_tests=[refinement],
+                 effect_abstraction=dict(event="first",forecast="original",positions=[1,2],log_probabilities=[-math.log(2)]*2))
+        observation = {"source":"first","result":0,"log_probability":-math.log(2),"status":"finite_posterior_estimate"}
+        def verify(prediction, feedback, actual):
+            return checked_effect_projection(prediction,feedback,actual,logs,weights,projections,sources.__getitem__)
+        f = dict(event="second",effect_observation=observation,effect_refinement=refinement)
+        self.assertEqual(verify(p,f,[0,"a","b"])["current"]["parent"],[1,2])
+        self.assertEqual(verify(p,dict(effect_observation=observation),[0,"a",None]),dict(event="first",applied=True))
+        with self.assertRaisesRegex(ValueError,"previously qualified parent"):
+            verify(dict(p,effect_parent_loss=loss([1],0.)),f,[0,"a","b"])
+
     def test_partition_member_rebuilds_the_clicked_split_or_merge_before_rebinding(self):
         from scripts.v14_public_validation import checked_partition_sources, support_condition_ports, transition_condition_scene
 

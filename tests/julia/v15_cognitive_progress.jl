@@ -253,6 +253,54 @@ end
     @test observed.result==6 && observed.source=="confirmed" && exp(observed.log_probability)≈0.125
 end
 
+@testset "A later action can refine an already learned output view" begin
+    T=V15Progress
+    targets=[Dict("kind"=>"response","id"=>"state","domain"=>[0]),
+        Dict("kind"=>"effect","id"=>"first-port","domain"=>["a","b"]),
+        Dict("kind"=>"effect","id"=>"second-port","domain"=>["a","b"])]
+    base=[1]
+    weights=[0.5,0.5]
+    rows=[[0.5625,0.1875,0.1875,0.0625],[0.0625,0.1875,0.1875,0.5625]]
+    projections=[Dict("positions"=>i,"status"=>"supported","parameter_information"=>0.0)
+        for i in ([0],[0,1],[0,2],[0,1,2])]
+    forecasts=[Dict("status"=>"supported","probabilities"=>p,"structural_support"=>trues(4),
+        "log_probabilities"=>log.(p),"projections"=>projections) for p in rows]
+    structure=T.model_information(weights,rows)
+    loss(positions)=T.output_information_loss(weights,forecasts,targets,positions;structure,parameter=0.0)
+    tests(parent)=T.effect_projection_tests(weights,forecasts,targets,loss(parent);structure,parameter=0.0,contract=3)
+    wire(x)=T.parse_json(T.JSON.json(x))
+    initial=wire((;provenance="live_decision",digest="first-forecast",scope="scope",stratum="stratum",
+        effect_projection_contract=3,targets,structure_information=structure,parameter_information=0.0,
+        weight_events=String[],effect_refinement_tests=tests(base),
+        members=[(;weight,weight_status="supported",forecast) for (weight,forecast) in zip(weights,forecasts)]))
+    memory=T.ResponseLearning()
+    first=T.confirm_effect_projection(memory,initial,[0,"a",nothing])
+    @test first.refinement["refined"]["positions"]==[1,2]
+    memory.evaluations["first"]=Dict("prediction"=>"first-forecast","effect_refinement"=>first.refinement)
+    function during(events,digest)
+        published=T.published_effect_projection(memory,events,targets,weights,forecasts,base;contract=3)
+        return merge(initial,wire((;weight_events=events,digest,effect_abstraction=published,
+            effect_parent_loss=loss(published.positions),effect_refinement_tests=tests(published.positions))))
+    end
+    second=during(["first"],"second-forecast")
+    own=T.confirm_effect_projection(memory,second,[0,"a","b"])
+    @test own.observation.source=="first" && own.observation.result==0
+    @test own.refinement["parent"]==[1,2] && own.refinement["refined"]["positions"]==[1,2,3]
+    @test own.refinement["gain"]≈structure-loss([1,2]).structure_retained
+    @test isnothing(T.confirm_effect_projection(memory,second,[0,"a",nothing]).refinement)
+    forged=deepcopy(second)
+    forged["effect_parent_loss"]["positions"]=[1]
+    @test_throws ErrorException T.confirm_effect_projection(memory,forged,[0,"a","b"])
+    feedback=Dict("prediction"=>"second-forecast","event"=>"second","actual"=>[0,"a","b"],"effect_refinement"=>own.refinement)
+    memory.evaluations["second"]=feedback
+    gain=T.circuit_effect_projection_learning(memory,second,feedback)
+    @test gain.parent==[1,2] && gain.positions==[1,2,3]
+    third=during(["first","second"],"third-forecast")
+    final=T.confirm_effect_projection(memory,third,[0,"b","a"])
+    @test final.observation.source=="second" && final.observation.result==2
+    @test isnothing(final.refinement) && isempty(third["effect_refinement_tests"])
+end
+
 @testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
     T=V15Progress
     memory,agenda=T.ResponseLearning(),T.RelationAgenda()

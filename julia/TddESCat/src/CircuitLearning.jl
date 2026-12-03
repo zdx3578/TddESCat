@@ -1131,7 +1131,7 @@ function effect_projection_positions(targets,parent;contract=1)
     effects=[i for i in eachindex(targets)
         if i ∉ parent && targets[i]["kind"]=="effect" && length(targets[i]["domain"])>1]
     additions=[[i] for i in effects]
-    if contract==2
+    if contract>=2
         # Keep joint candidates even if every lower marginal has zero gain.
         for i in effects
             append!(additions,[[group;i] for group in additions if last(group)<i])
@@ -1172,20 +1172,25 @@ function effect_projection_tests(weights,forecasts,targets,parent;structure,para
 end
 
 function published_effect_projection(memory,events,targets,weights,forecasts,parent;contract=1)
+    scope=parent
+    source_event=nothing
     for event in events
         feedback=memory.evaluations[event]
         source=get(feedback,"effect_refinement",nothing)
         isnothing(source) && continue
         positions=source["refined"]["positions"]
-        source["parent"]==parent && any(c->c.position==source["position"] && c.positions==positions,
-            effect_projection_positions(targets,parent;contract)) || continue
-        sizes=length.(getindex.(targets,"domain"))
-        width=prod(sizes)
-        log_fine=circuit_predictive_logs(log.(weights),forecasts,width)
-        classes=output_partition_classes(sizes,(;positions))
-        return (;event,forecast=feedback["prediction"],positions,log_probabilities=projected_output_logs(log_fine,classes))
+        source["parent"]==scope && any(c->c.position==source["position"] && c.positions==positions,
+            effect_projection_positions(targets,scope;contract)) || continue
+        scope,source_event=positions,event
+        contract<3 && break
     end
-    return nothing
+    isnothing(source_event) && return nothing
+    sizes=length.(getindex.(targets,"domain"))
+    log_fine=circuit_predictive_logs(log.(weights),forecasts,prod(sizes))
+    positions=scope
+    classes=output_partition_classes(sizes,(;positions))
+    return (;event=source_event,forecast=memory.evaluations[source_event]["prediction"],positions,
+        log_probabilities=projected_output_logs(log_fine,classes))
 end
 
 function observed_output_projection(targets,actual,positions)
@@ -1201,7 +1206,7 @@ end
 
 function confirm_effect_projection(memory,p,actual)
     contract=get(p,"effect_projection_contract",nothing)
-    contract in (1,2) && p["provenance"]=="live_decision" ||
+    contract in (1,2,3) && p["provenance"]=="live_decision" ||
         return (;refinement=nothing,observation=nothing)
     active=[m for m in p["members"] if m["weight_status"]!="excluded"]
     !isempty(active) && all(m->m["weight_status"]=="supported" && m["forecast"]["status"]=="supported",active) ||
@@ -1214,27 +1219,32 @@ function confirm_effect_projection(memory,p,actual)
     published=published_effect_projection(memory,p["weight_events"],targets,weights,forecasts,parent;contract)
     get(p,"effect_abstraction",nothing)==parse_json(JSON.json(published)) ||
         error("Effect abstraction lost its original confirmed distinction")
-    if isnothing(published)
+    refinement = if isnothing(published) || contract>=3
+        isnothing(published) || (parent=published.positions)
         structure,parameter=p["structure_information"],p["parameter_information"]
         coarse=output_information_loss(weights,forecasts,targets,parent;structure,parameter)
+        if !isnothing(published)
+            get(p,"effect_parent_loss",nothing)==parse_json(JSON.json(coarse)) ||
+                error("Effect refinement changed its previously learned parent")
+        end
         tests=effect_projection_tests(weights,forecasts,targets,coarse;structure,parameter,contract)
         candidates=p["effect_refinement_tests"]
         candidates==parse_json(JSON.json(tests)) || error("Effect projection changed its frozen distinction")
         result=observed_output_projection(targets,actual,parent)
-        for test in candidates
+        matched=findfirst(candidates) do test
             added=setdiff(test["refined"]["positions"],test["parent"])
             value=observed_output_projection(targets,actual,added)
-            any(w->w["parent_value"]==result && value in w["values"],test["witnesses"]) || continue
-            return (;refinement=test,observation=nothing)
+            any(w->w["parent_value"]==result && value in w["values"],test["witnesses"])
         end
-        return (;refinement=nothing,observation=nothing)
+        isnothing(matched) ? nothing : candidates[matched]
     end
+    isnothing(published) && return (;refinement,observation=nothing)
     result=observed_output_projection(targets,actual,published.positions)
-    isnothing(result) && return (;refinement=nothing,observation=nothing)
+    isnothing(result) && return (;refinement,observation=nothing)
     log_probability=published.log_probabilities[result+1]
     status=isnothing(log_probability) ? "structural_zero" :
         iszero(exp(log_probability)) ? "numeric_underflow" : "finite_posterior_estimate"
-    return (;refinement=nothing,observation=(;source=published.event,result,log_probability,status))
+    return (;refinement,observation=(;source=published.event,result,log_probability,status))
 end
 
 function circuit_effect_projection_learning(memory,ticket,feedback)
@@ -1774,7 +1784,7 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
     projection = findall(v->v["kind"]=="response",target_definitions)
     projections=Any[]
     length(projection)<length(targets) && push!(projections,projection.-1)
-    effect_projection_contract=2
+    effect_projection_contract=3
     effect_projections=effect_projection_positions(target_definitions,projection;contract=effect_projection_contract)
     append!(projections,[child.positions.-1 for child in effect_projections])
     outcome_quotient=public_response_quotient(target_definitions)
@@ -1878,9 +1888,12 @@ function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_r
                 all(f->!any(s && isnothing(p) for (s,p) in zip(f["structural_support"],f["log_probabilities"])),forecasts)
             abstraction=published_effect_projection(memory,prior_events,target_definitions,relative,forecasts,projection;
                 contract=effect_projection_contract)
-            view=isnothing(abstraction) ? (;effect_refinement_tests=effect_projection_tests(relative,forecasts,
-                target_definitions,output_loss;structure=info,parameter=parameter_information,
-                contract=effect_projection_contract)) : (;effect_abstraction=abstraction)
+            effect_parent_loss=isnothing(abstraction) ? output_loss :
+                output_information_loss(relative,forecasts,target_definitions,abstraction.positions;
+                    structure=info,parameter=parameter_information)
+            view=(;effect_refinement_tests=effect_projection_tests(relative,forecasts,target_definitions,effect_parent_loss;
+                structure=info,parameter=parameter_information,contract=effect_projection_contract))
+            isnothing(abstraction) || (view=merge(view,(;effect_abstraction=abstraction,effect_parent_loss)))
             results[key]=merge(results[key],(;effect_projection_contract),view)
         end
     end

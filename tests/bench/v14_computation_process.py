@@ -652,10 +652,11 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
     return {"event":feedback["event"],"applied":False} if applied else None
 
 
-def effect_projection_columns(targets, contract=1):
-    parent = tuple(i for i,t in enumerate(targets) if t["kind"]=="response")
-    effects = [i for i,t in enumerate(targets) if t["kind"]=="effect" and len(t["domain"])>1]
-    last = len(effects) if contract == 2 else 1
+def effect_projection_columns(targets, contract=1, parent=None):
+    if parent is None:
+        parent = tuple(i for i,t in enumerate(targets) if t["kind"]=="response")
+    effects = [i for i,t in enumerate(targets) if i not in parent and t["kind"]=="effect" and len(t["domain"])>1]
+    last = len(effects) if contract >= 2 else 1
     children = {added:tuple(sorted((*parent,*added))) for count in range(1,last+1)
                 for added in itertools.combinations(effects,count)}
     return parent,children
@@ -670,7 +671,7 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
     column = lambda key:[i+1 for i in key]
     live = p["provenance"]=="live_decision"
     fitted = [m for m in p["members"] if m["weight_status"]=="supported"]
-    insist(children and contract in (1,2) and not p["unresolved"] and close(sum(weights),1.),
+    insist(children and contract in (1,2,3) and not p["unresolved"] and close(sum(weights),1.),
            "Effect projection omitted a declared member or output")
     loss = p["output_loss"]
     insist(loss["positions"]==column(parent),"Effect projection changed its parent response")
@@ -686,6 +687,7 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
             result = result*shape[i]+domains[i].index(actual[i])
         return result
 
+    published = None
     for eid in p["weight_events"]:
         prior = values(eid)[1].get("circuit_prediction_feedback") or {}
         distinction = prior.get("effect_refinement")
@@ -693,11 +695,20 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
             continue
         added = tuple(i-1 for i in distinction["refined"]["positions"] if i not in distinction["parent"])
         positions = children.get(added)
-        if positions is None or distinction["parent"]!=column(parent) or distinction["refined"]["positions"]!=column(positions):
+        if (positions is None or distinction["parent"]!=column(parent) or
+                distinction["position"]!=(added[0]+1 if len(added)==1 else None) or
+                distinction["refined"]["positions"]!=column(positions)):
             continue
+        published = (eid,prior,positions)
+        if contract<3:
+            break
+        parent,children = effect_projection_columns(targets,contract,parent=positions)
+
+    if published is not None:
+        eid,prior,positions = published
         frozen = p.get("effect_abstraction")
         logs = [log_sum(mixture[i] for i in cells) for cells in coordinate_fibres(shape,positions)]
-        insist(frozen and not p.get("effect_refinement_tests") and
+        insist(frozen and (contract >= 3 or not p.get("effect_refinement_tests")) and
                (prior["scope"],prior["stratum"])==(p["scope"],p["stratum"]) and
                (frozen["event"],frozen["forecast"],frozen["positions"])==(eid,prior["prediction"],column(positions)) and
                all(q is None if r==-math.inf else close(r,q) for r,q in zip(logs,frozen["log_probabilities"],strict=True)),
@@ -713,11 +724,16 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
                    "Raw effect outcome did not settle its frozen projection")
         else:
             insist(received is None,"An unread effect received a projection score")
-        insist(feedback.get("effect_refinement") is None,"A previously published effect was credited twice")
-        return {"event":eid,"applied":True}
+        if contract<3:
+            insist(feedback.get("effect_refinement") is None,"A previously published effect was credited twice")
+            return {"event":eid,"applied":True}
+        loss = p.get("effect_parent_loss")
+        insist(loss and loss["positions"]==column(positions),"Effect refinement abandoned its previously qualified parent")
+        checked_projected_information(p,loss,weights,projections[parent])
+    else:
+        insist(p.get("effect_abstraction") is None and p.get("effect_parent_loss") is None
+               and feedback.get("effect_observation") is None,"An effect projection was used before its defining observation")
 
-    insist(p.get("effect_abstraction") is None and feedback.get("effect_observation") is None,
-           "An effect projection was used before its defining observation")
     tests = p.get("effect_refinement_tests",[])
     qualified = []
     for added, positions in children.items():
@@ -758,7 +774,7 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
                                            for w in t["witnesses"])),None) if live else None
     insist(feedback.get("effect_refinement")==applied,"Effect distinction lacked its originally declared observation")
     if applied is None:
-        return None
+        return {"event":published[0],"applied":True} if published is not None else None
     positions=children[additions(applied)]
     result=observed(positions)
     fibres=coordinate_fibres(shape,positions)
