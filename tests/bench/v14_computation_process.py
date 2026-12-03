@@ -3355,24 +3355,27 @@ def observe(public):
                        and t["ticket"] in qualified_later_tickets}
     session=public/"learning/session.json"
     version=load(session).get("cognitive_closure_version",0) if session.is_file() else 0
-    refined_future=bool(refined_tickets) and (version<16 or any(
-        r["live"] and r["status"]=="scored" and refined_tickets.intersection(r["later_tickets"])
-        for r in controlled_reads))
+    used_tickets = {ticket for r in controlled_reads if r["live"] and r["status"]=="scored"
+                    for ticket in r["later_tickets"] if ticket in refined_tickets}
+    qualifying_tickets = refined_tickets if version < 16 else used_tickets
     identified=any(r["event"] in choices and r["posterior"] and any(j["id"]==r["model"] and "public_history" in j["variables"] for j in jobs) for r in live)
+    from tests.bench.v14_acceptance_verdicts import dimensions
     return {
-        "P28":(bool(joint and independent and rare),posterior_evidence),
-        "P29":(bool(schema_reencoded and missing and later_conflict and "latent-split" in consumed_families and
-                    "shared-response-factors" in consumed_families),posterior_evidence),
+        "P28":dimensions(posterior_evidence,dict(independent=independent,joint=joint,rare=rare)),
+        "P29":dimensions(posterior_evidence,dict(reencoded=schema_reencoded,missing=missing,conflict=later_conflict,
+            latent="latent-split" in consumed_families,shared="shared-response-factors" in consumed_families)),
         "P30":(bool(pairs and repaired and experiments),history_evidence),
-        "P31":(bool(refined_future),history_evidence),
+        "P31":(bool(qualifying_tickets),dict(history_evidence,original_ticket_chains=sorted(qualifying_tickets))),
         "P35":(bool(stale and any(p["id"] in lineage_manifests for p in proofs)),search_evidence),
         "P41":(bool(reopened),search_evidence),
-        "I08":(bool(posterior and any(r["random_evidence"] for r in posterior) and any(not r["random_evidence"] for r in posterior)
-                    and missing and any(r["zero_denominator"] for r in circuits.values())),posterior_evidence),
-        "I09":(bool(schema_reencoded and any(j["multiframe_or_declarations"] for j in jobs)),posterior_evidence),
-        "I10":(bool(any(x["complete"] and x["kind"]=="optimizer" for x in continued) and
-                    any(x["complete"] and x["kind"]=="posterior" for x in continued) and posterior and later_conflict),
-               {"same_target_restarts":continued,"live_parameter_queries":posterior,"localized_conflict":later_conflict}),
+        "I08":dimensions(posterior_evidence,dict(posterior=posterior,conditioned=any(r["random_evidence"] for r in posterior),
+            unconditioned=any(not r["random_evidence"] for r in posterior),missing=missing,
+            zero_denominator=any(r["zero_denominator"] for r in circuits.values()))),
+        "I09":dimensions(posterior_evidence,dict(reencoded=schema_reencoded,multiple=any(j["multiframe_or_declarations"] for j in jobs))),
+        "I10":dimensions({"same_target_restarts":continued,"live_parameter_queries":posterior,"localized_conflict":later_conflict},
+            dict(optimizer=any(x["complete"] and x["kind"]=="optimizer" for x in continued),
+                 posterior_resume=any(x["complete"] and x["kind"]=="posterior" for x in continued),
+                 posterior=posterior,conflict=later_conflict)),
         "I13":(bool(with_frontier),search_evidence),
         "I16":(bool(repaired and pairs and probes and any(x["scope"]=="merged_state_prediction" for x in hist_preds)),history_evidence),
         "learned_probabilistic_state":(identified and bool(experiments),{"circuit_choices":choices,"history_choices":experiments}),

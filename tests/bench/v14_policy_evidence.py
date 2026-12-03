@@ -130,7 +130,7 @@ def inspect_programs(public,sequence,state):
                    all(sequence[x]<sequence[ref] for x in p["training"]) and
                    feedback.get("definition")==p["definition"] and feedback.get("event")==ref,
                    "Published program was used before its evidence or without a corresponding receipt")
-            proof={"corpus":digest,"definition":p["definition"],"event":ref}
+            proof={"corpus":digest,"publication":selected["publication"],"definition":p["definition"],"event":ref}
             tree=p["body"]["tree"]; all_nodes=list(nodes(tree)); kinds={n["kind"] for n in all_nodes}
             for name in ("corpus","published","adopted"):
                 state.record("P36",name,proof)

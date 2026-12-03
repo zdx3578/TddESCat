@@ -173,7 +173,7 @@ def observe(public, log=None, *, boundaries=None):
                 "failures":[dict(event=ref,reason="confirmed_frame_partition_missing") for ref in missing_regions]}),
         "I11.constraint_protocol":({"proven","refuted","unknown","empty_premise"}<={r["outcome"] for r in solver_results},
                                    {"resource_proofs":solver_results}),
-        "frozen_interventions":(bool(report["P46_current_ledger"] and report["assessed_queries"]),
+        "frozen_interventions":(bool(report.get("independently_closed_interventions",report["P46_current_ledger"]) and report["assessed_queries"]),
                                 {"events":report["event_ids"],"assessed":report["assessed_queries"]}),
         "public_effect_discrimination":(bool(exact_revisions),{"contrasts":contrasts,"revision_and_next_use":exact_revisions}),
     }

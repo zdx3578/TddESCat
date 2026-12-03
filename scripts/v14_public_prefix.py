@@ -145,14 +145,14 @@ def live_cognitive_progress(public):
             "unregistered_receipt":ref,"ingestion_failure":failure}
 
 
-def checked_source_epoch(public,event,raw):
+def checked_source_epoch(public,event,raw,*,allow_open=False):
     ref=event["event_id"]
     path=Path("learning/cognitive-journal")/(ref+"-settled.json")
     phase="settled"
     if not (public/path).is_file() and tracks_cognitive_closure(public):
         phase="event_fit"
         path=path.with_name(ref+"-event_fit.json")
-        if not (public/path.with_name(ref+"-adjudication.json")).is_file():
+        if not allow_open and not (public/path.with_name(ref+"-adjudication.json")).is_file():
             raise ValueError("Confirmed receipt still has unfinished necessary work")
     pointer=json.loads(read_public_file(public,path)[0])
     manifest=json.loads(public_blob(public,pointer["manifest"]))

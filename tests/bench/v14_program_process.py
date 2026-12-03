@@ -68,11 +68,16 @@ class Evidence:
         self.counts = defaultdict(Counter)
         self.examples = defaultdict(lambda: defaultdict(list))
         self.omitted = Counter()
+        self.program_dimensions = defaultdict(set)
 
     def record(self, key, dimension, evidence):
         if dimension not in REQUIRED[key]:
             raise ValueError(f"Unknown {key} requirement {dimension}")
         self.counts[key][dimension] += 1
+        if key == "P36":
+            identity = (evidence["definition"], evidence["publication"], evidence.get("input_sha256") or evidence.get("corpus"))
+            verify(all(identity), "Program evidence lost its published identity or original corpus")
+            self.program_dimensions[identity].add(dimension)
         examples = self.examples[key][dimension]
         if len(examples) < 4 and evidence not in examples:
             examples.append(evidence)
@@ -84,6 +89,12 @@ class Evidence:
             result[key] = (not missing, {"game": game, "confirmed_receipts": receipts,
                 "required": names, "observations": dict(self.counts[key]), "missing": missing,
                 "examples": dict(self.examples[key]), "operation_capture_omissions": dict(self.omitted)})
+        _, details = result["P36"]
+        programs = [dict(definition=d,publication=p,corpus=c,observed=sorted(names),
+                         missing=sorted(set(REQUIRED["P36"])-names))
+                    for (d,p,c),names in sorted(self.program_dimensions.items())]
+        qualified = any(set(REQUIRED["P36"]) <= observed for observed in self.program_dimensions.values())
+        result["P36"] = qualified, dict(details,programs=programs)
         return result
 
 

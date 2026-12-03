@@ -235,18 +235,35 @@ def run_replay(root, task, run, bundle, *, campaign=None, workers=1):
 
 def observe_second_stage(public, audited):
     from tests.bench import v14_program_process, v14_computation_process, v14_construction_process, v14_control_process
-    program = v14_program_process.observe(public,audited=audited)
-    groups = [
-        {k:program[k] for k in v14_program_process.M2_IDS},
-        v14_computation_process.observe(public),
-        v14_construction_process.observe(public),
-        v14_control_process.observe(public,audited,program),
-    ]
     results = {}
-    for group in groups:
-        if results.keys() & group.keys():
+    errors = (AssertionError, KeyError, TypeError, ValueError, RuntimeError, OSError)
+    def collect(ids, observe):
+        if results.keys() & set(ids):
             raise ValueError("Several checkers claim the same M2 responsibility")
-        results.update(group)
+        try:
+            group = observe()
+            values = {k:group[k] for k in ids}
+        except errors as exc:
+            status = "BLOCKED" if isinstance(exc, NativeAccessUnavailable) else "FAIL"
+            detail = dict(observer=list(ids),reason=type(exc).__name__,message=str(exc))
+            results.update({k:(status,detail) for k in ids})
+            return None
+        results.update(values)
+        return group
+
+    program = collect(v14_program_process.M2_IDS,lambda: v14_program_process.observe(public,audited=audited))
+    computations = collect(v14_computation_process.IDS,lambda: v14_computation_process.observe(public))
+    inherited = {k:("NOT_RUN",{}) for k in v14_computation_process.IDS}
+    source_program = {k:("NOT_RUN",{}) for k in v14_program_process.REQUIRED}
+    collect(v14_construction_process.IDS,lambda: v14_construction_process.observe(public,
+            mechanisms=computations if computations is not None else inherited,
+            functions=program if program is not None else source_program))
+    if (computations is None or program is None) and results["P42"][0] is not True and type(results["P42"][0]) is bool:
+        results["P42"] = "NOT_RUN",dict(results["P42"][1],reason="dependent_compression_checks_interrupted")
+    if program is None:
+        results.update({k:("NOT_RUN",dict(reason="original_program_observer_unavailable")) for k in v14_control_process.IDS})
+    else:
+        collect(v14_control_process.IDS,lambda: v14_control_process.observe(public,audited,program))
     if results.keys()!=set(M2_PROCESS_IDS):
         raise ValueError("Configured M2 checker coverage differs from actual observers")
     return results
@@ -269,6 +286,8 @@ def run_wins(root, task, run, bundle):
     statuses=[audited[k] for k in reasons]
     ledger=json.loads((campaign/"public25.json").read_bytes())
     attempts={row["game_id"]:row.get("selected_attempt") or "" for row in ledger["games"]}
+    from tests.bench.v14_acceptance_verdicts import campaign_gate, sample_status
+
     completed={k:[] for k in M2_PROCESS_IDS}
     eligible=[]
     if audited["fixed_current_build"]:
@@ -282,16 +301,27 @@ def run_wins(root, task, run, bundle):
             eligible.append(game)
             for key,(passed,details) in observations.items():
                 path=f"grade/observations/{game}/{key}.json"
-                write_json(run/path,details)
-                completed[key].append((game,bool(passed),path))
+                status = sample_status(passed,details)
+                write_json(run/path,dict(details,status=status))
+                completed[key].append((game,status,path,details))
+    invalid = bool(audited.get("unverified") or not audited["fixed_current_build"] or
+                   set(audited["games"])-set(eligible))
+    blocked, pending = audited.get("blocked_games",{}), audited.get("pending_games",[])
+    verdicts = {key:campaign_gate(key,[(g,s,d) for g,s,_,d in rows],invalid=invalid,blocked=blocked,pending=pending or audited.get("awaiting_campaign_seal",False))
+                for key,rows in completed.items()}
+    # Aliases inherit all of the constituent gates and any rejected observations of their own.
+    for alias, dependencies in (("public_program_revision",("P36",)),("abstract_control",("P33","I14"))):
+        if verdicts[alias] not in ("FAIL","BLOCKED","NOT_RUN"):
+            verdicts[alias] = aggregate_status(verdicts[k] for k in dependencies)
     for key,rows in completed.items():
-        verdict=("FAIL" if not audited["fixed_current_build"] else "PASS" if any(ok for _,ok,_ in rows)
-                 else "UNCOVERED" if rows else "NOT_RUN")
+        verdict = verdicts[key]
         receipt=f"grade/{key}.json"
         write_json(run/receipt,{"current_build":audited["campaign_manifest"]["learning_build"],
-            "qualified_source_games":eligible,"observations":rows})
-        append_status(run,key,verdict,[*evidence,receipt,*(p for _,_,p in rows)],
-            None if verdict=="PASS" else "insufficient_original_evidence" if verdict=="UNCOVERED" else "unavailable_current_campaign")
+            "qualified_source_games":eligible,"observations":[(g,s,p) for g,s,p,_ in rows],"verdict":verdict,
+            "blocked_games":blocked,"pending_games":pending,"rejected_games":audited.get("unverified",{})})
+        reason = {"FAIL":"original_verification_rejected","UNCOVERED":"insufficient_original_evidence",
+                  "BLOCKED":"external_native_prerequisite","NOT_RUN":"incomplete_verification_scope"}.get(verdict)
+        append_status(run,key,verdict,[*evidence,receipt,*(p for _,_,p,_ in rows)],reason)
         statuses.append(verdict)
     return STATUS_EXIT[aggregate_status(statuses)]
 
@@ -309,6 +339,8 @@ def main(config, run, *, solver_root=None, campaign=None, replay_workers=1):
     identifier = "P44" if win else "P43"
     try:
         bundle = official_bundle(root, suite, declared if declared.is_dir() else None)
+        if not (bundle/"offline_public_games_manifest.json").is_file() or not (bundle/"environment_files").is_dir():
+            raise NativeAccessUnavailable(f"Official offline game bundle is unavailable at {bundle}")
         if win:
             return run_wins(root,task,run,bundle)
         status, reason, evidence = run_replay(root, task, run, bundle, campaign=campaign, workers=replay_workers)

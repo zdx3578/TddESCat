@@ -866,7 +866,7 @@ def check_count_scope(change,e,events,public,live):
         else "suspended_membership" if None in old_values else "distinct_observed_domain"}
 
 
-def observe(public: Path):
+def observe(public: Path, *, mechanisms=None, functions=None):
     numeric=observe_numeric(public)
     defs,proofs=construction_sources(public)
     events={e["event_id"]:e for p in (public/"events").glob("*.json") for e in [load(p)]}
@@ -943,7 +943,6 @@ def observe(public: Path):
     consumed=numeric["P25.constructed_definition"][1]["prospective_uses"]
     physical={"raw","relation","algebra","semantic","program","state","search"}
     preserved={k for k,v in compression.items() if any(r["equivalent"] and r["uses"]>1 and r["paired"] and "record_storage_bytes" in r["total"] for r in v)}
-    costs=physical==preserved
     revisions=[]
     checked={(r["event"],r["query"]):r["status"] for r in validated}
     by_version=defaultdict(list)
@@ -983,27 +982,32 @@ def observe(public: Path):
     protected=any(r["status"]=="stochastic_survived" for r in stochastic)
     guarded=bool(deterministic and protected and any(v["guard"] and v["status"]=="refuted" for v in validated))
     factored=any(set(r["truths"])=={"0","1","?"} and r["used"] and r["rectangles"] for r in factors)
+    from tests.bench.v14_acceptance_verdicts import dimensions
     extended={}
     shared=shared_frames(public,events)
-    if costs:
+    if preserved:
         from tests.bench.v14_computation_process import observe as computations
         from tests.bench.v14_program_process import observe as programs
-        mechanisms=computations(public)
-        functions=programs(public)
-        fulfilled=lambda k: (functions if k in functions else mechanisms)[k][0]
+        if mechanisms is None:
+            mechanisms=computations(public)
+        if functions is None:
+            functions=programs(public)
+        fulfilled=lambda k: (functions if k in functions else mechanisms)[k][0] is True
         extended={"raw":bool(any(r["distinct_events"]>1 for r in shared) and fulfilled("P09")),"relation":all(map(fulfilled,("P10","P11","P15","I03"))),
             "algebra":all(map(fulfilled,("P16","I05","I06"))),
             "semantic":bool(factored and typed and consumed and revisions),
             "program":all(map(fulfilled,("P34","P35","P36"))),
             "state":all(map(fulfilled,("P30","P31","P33","I16"))),"search":guarded and fulfilled("P41") and fulfilled("I13")}
     return {
-        "P26":(all(parts.values()),{"observed":parts,"resources":resource_uses,"remote":remote,"role_writes":roles,"delayed":phase}),
+        "P26":dimensions({"observed":parts,"resources":resource_uses,"remote":remote,"role_writes":roles,"delayed":phase},parts),
         "P27":(bool(factored),{"factor_views":factors}),
         "P32":(bool(rejections and any(r["shared"] and r["definition"] in reuse_ids for r in typed)),{"verified_sources":typed,"real_type_rejections":rejections,"used":consumed}),
         "P40":(guarded,{"finite_guard_proofs":guard,"verified_stochastic_fates":stochastic,"pending_frontier":any(not r["complete"] for r in guard)}),
-        "P42":(costs and all(extended.values()),{"physical_consumers":sorted(preserved),"categories":compression,
-            "shared_public_frames":shared,"extended_semantics":extended,"missing_physical":sorted(physical-preserved)}),
-        "compression_preservation_and_cost":(costs,{"certified_families":sorted(preserved),"categories":compression}),
+        "P42":dimensions({"physical_consumers":sorted(preserved),"categories":compression,
+            "shared_public_frames":shared,"extended_semantics":extended,"missing_physical":sorted(physical-preserved)},
+            {k:k in preserved and extended.get(k) for k in physical}),
+        "compression_preservation_and_cost":dimensions({"certified_families":sorted(preserved),"categories":compression},
+            {k:k in preserved for k in physical}),
         "open_definition_reuse":(bool(any(r["definition"] in reuse_ids for r in typed)),{"grounded_definitions":typed,"confirmed_uses":consumed}),
         "public_domain_revision":(bool(revisions),{"revisions":revisions,"source_bound_domain_proposals":count_refinements}),
     }

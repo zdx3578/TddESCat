@@ -26,7 +26,7 @@ from scripts.v14_public_prefix import checked_source_epoch, public_blob, read_pu
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
 from tddesc_tools.public_run import compute_paths
-from tddesc_tools.isolation import validate_public_access
+from tddesc_tools.isolation import NativeAccessUnavailable, validate_public_access
 from tddesc_tools.suite import learning_build_identity
 from tests.bench.check_real_public import frozen_public_experiment, public_scorecard_win
 from tests.bench.measurement_audit import original_play_counts, receipts
@@ -4071,6 +4071,44 @@ def checked_program_condition(public,event,decision,check,proof,opening):
     return fit
 
 
+def action_closure_totals(counts):
+    # O is still in progress. At a fixed cut it belongs to the non-timeout unfinished denominator.
+    n,l,r,t,f,o = (counts[k] for k in ("N","L","R","T","F","O"))
+    if min(n,l,r,t,f,o) < 0 or n != l+r+t+f+o:
+        raise ValueError("Cognitive closure lost a confirmed ordinary action")
+    return dict(N=n,L=l,R=r,T=t,F=f+o,explicit_failure=f,pending_non_timeout=o,
+                qualified=l+r,all_confirmed_qualified=bool(n) and n==l+r)
+
+
+def checked_pending_intervention(public, manifest, root, event, decision, counts):
+    ref = event["event_id"]
+    recorded = manifest["cognitive_progress"]["open"].get(ref)
+    digest = read_public_file(public, Path("decisions")/(event["command_ref"]+".json"), digest=True)[0]
+    immutable = ("before","response","sequence","dispatch","decision")
+    if (not recorded or any(recorded[k] != root[k] for k in immutable) or
+            (root["before"],root["response"],root["sequence"],root["decision"]) !=
+            (event["before_ref"],event["response_blob"],event["sequence"],digest)):
+        raise ValueError("Unfinished intervention lost its original dispatch or response")
+    dispatch = json.loads(public_blob(public,root["dispatch"]))
+    if (dispatch["event"] != event["before_ref"] or dispatch["changes"]["phase"] != "dispatch" or
+            dispatch["build"] != manifest["build"] or not root["stage"]):
+        raise ValueError("Unfinished intervention changed its original build or stage")
+    checked_independent_dispatch(public,dispatch,decision,digest)
+    failure = root.get("failure")
+    status = "O" if failure is None else "T" if failure.get("reason")=="required_cognition_deadline" else "F"
+    if root["status"] != status or failure is not None and not (failure.get("reason") or failure.get("error")):
+        raise ValueError("Unfinished intervention changed its failure or timeout qualification")
+    if status == "T":
+        bounded = failure.get("limit_seconds")
+        elapsed = failure.get("elapsed_seconds")
+        if (failure.get("owner") != "event_fit" or not isinstance(bounded,(int,float)) or bounded <= 0 or
+                not isinstance(elapsed,(int,float)) or elapsed < bounded):
+            raise ValueError("Pending deadline lacks measured original elapsed time")
+    counts["N"] += 1
+    counts[status] += 1
+    return dict(event=ref,verdict=status,independent=True,remaining=root)
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None):
@@ -4410,6 +4448,11 @@ def audit_game(public, game):
     if type(base_version) is not int or base_version not in (0,1):
         raise ValueError("Unsupported base model service version")
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
+    final_progress = None
+    if closure_tracked:
+        head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
+        final_progress = json.loads(public_blob(public,head["manifest"]))["cognitive_progress"]
+    remaining = final_progress["open"] if final_progress else {}
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
     ordinal = {}
@@ -4467,7 +4510,7 @@ def audit_game(public, game):
             raw_grounding = grounding.read_bytes()
             artifact = json.loads(raw_grounding)
             if tracked:
-                _,epoch = checked_source_epoch(public,event,raw_grounding)
+                _,epoch = checked_source_epoch(public,event,raw_grounding,allow_open=ref in remaining)
                 if artifact.get("source_semantics") is None:
                     raise ValueError("Verified source epoch lacks its executable relation")
             if artifact.get("source_semantics") is not None:
@@ -4631,14 +4674,17 @@ def audit_game(public, game):
                     decision,check,event,effect=effect_learning)
                 consumed = (checked_endpoint_support_experiments(decision, prediction, earlier, endpoint_waiting)
                             if closure_session["cognitive_closure_version"]>=22 else [])
-                closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
-                    decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
-                    endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
-                    circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,open_waiting=open_waiting))
-                if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
-                    for row in check["effect_query_checks"]:
-                        if row["status"] in ("supported","refuted"):
-                            qualifications[(row["definition"],row["qualification"])]=dict(status=row["status"],event=ref)
+                if ref in remaining:
+                    closure_verdicts.append(checked_pending_intervention(public,manifest,remaining[ref],event,decision,closure_counts))
+                else:
+                    closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
+                        decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
+                        endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
+                        circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,open_waiting=open_waiting))
+                    if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
+                        for row in check["effect_query_checks"]:
+                            if row["status"] in ("supported","refuted"):
+                                qualifications[(row["definition"],row["qualification"])]=dict(status=row["status"],event=ref)
 
                 closed = closure_verdicts[-1]
                 for request in closed.get("endpoint_support_requests", ()):
@@ -4684,12 +4730,11 @@ def audit_game(public, game):
         row.pop("prefix_frame")
     p46 = bool(obligations) and len(ledger_events) == len(obligations) and not unverified_questions
     if closure_tracked:
-        final_manifest=json.loads(public_blob(public,epoch["manifest"]))
-        if (final_manifest["cognitive_progress"]["open"] or final_manifest["cognitive_progress"]["completed"]!=transitions[-1]
-                or final_manifest["cognitive_progress"]["counts"]!=dict(closure_counts)):
-            raise ValueError("Final required-work prefix omitted or repeated a confirmed intervention")
-        p46 = p46 and closure_counts["N"]==len(obligations) and all(
-            row["verdict"] in ("L","R") and row["independent"] for row in closure_verdicts)
+        watermark = min(remaining.values(),key=lambda r:r["sequence"])["before"] if remaining else transitions[-1]
+        if (final_progress["confirmed"]!=transitions[-1] or final_progress["completed"]!=watermark or
+                final_progress["counts"]!=dict(closure_counts) or set(remaining)!={r["event"] for r in closure_verdicts if "remaining" in r}):
+            raise ValueError("Final required-work ledger omitted or repeated a confirmed intervention")
+        p46 = p46 and closure_counts["N"]==len(obligations) and all(r["independent"] for r in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
@@ -4697,10 +4742,12 @@ def audit_game(public, game):
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,
         "history_input_recomputations":history_partitions,
-        "cognitive_closure":dict(counts=dict(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
+        "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),
         "confirmed_resets": reset_count, "observed_public_contexts": len(available),
-        "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46, "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
+        "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
+        "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
+        "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
         "coverage": "observed contexts and actual parameter visits; causal sufficiency requires separate experiments",
@@ -4733,15 +4780,22 @@ def audit(root, args):
     metadata = json.loads((campaign / "manifest.json").read_bytes())
     recorded = json.loads((campaign / "public25.json").read_bytes())
     unbounded = metadata.get("command_budget") == "unlimited" and metadata.get("ordinary_action_budget") == "unlimited"
-    stable = (metadata.get("execution_mode") == "native_host" and recorded.get("stable_build") is True and recorded.get("ending_build") == metadata.get("learning_build") == build
+    identity_ok = (metadata.get("execution_mode") == "native_host" and metadata.get("learning_build") == build and unbounded
               and metadata.get("official_sources") == verified_sources and metadata.get("agent_sha256") == sha256_file(template)
               and metadata.get("catalog_sha256") == verified_sources["catalog_sha256"] and metadata.get("game_ids") == catalog
               and metadata.get("commit") == subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip())
     records = {row["game_id"]: row for row in recorded["games"]}
     assert len(records) == len(recorded["games"]) == 25 and set(records) == set(catalog)
-    games, failures = {}, {}
+    if recorded.get("stable_build") is False or recorded.get("ending_build") not in (None,build):
+        identity_ok = False
+    stable = identity_ok and recorded.get("stable_build") is True and recorded.get("ending_build") == build
+    running = recorded.get("status") == "IN_PROGRESS"
+    games, failures, blocked, pending = {}, {}, {}, []
     for game in catalog:
         row = records[game]
+        if row.get("verdict") == "PENDING" and running:
+            pending.append(game)
+            continue
         attempt = row.get("selected_attempt", "")
         assert attempt in ("", "transport-retry")
         public = campaign / game / attempt / "public"
@@ -4753,7 +4807,7 @@ def audit(root, args):
             access = json.loads((public / "native-access.json").read_bytes())
             validate_public_access(access, root=root, public=public)
             source = json.loads((public / "arc-source.json").read_bytes())
-            audited["build_match"] = state.get("learning_build") == metadata.get("learning_build") and stable
+            audited["build_match"] = state.get("learning_build") == metadata.get("learning_build") and identity_ok
             installed = verified_sources["games"][game]
             audited["official"] = (source["environment"] == "official_offline_http" and source["game_id"] == game
                                    and source.get("catalog_sha256") == verified_sources["catalog_sha256"]
@@ -4773,27 +4827,20 @@ def audit(root, args):
                                    state["state"] == "FINISHED" and audited["build_match"] and audited["official"]
                                    and audited["effective_profile_match"] and exact["verified_win"])
             games[game] = audited
-        except (AssertionError, OSError, RuntimeError, ValueError, KeyError) as exc:
+        except NativeAccessUnavailable as exc:
+            blocked[game] = str(exc)
+        except (AssertionError, OSError, TypeError, RuntimeError, ValueError, KeyError) as exc:
             failures[game] = f"{type(exc).__name__}: {exc}"
     wins = sum(row["qualified"] for row in games.values())
-    status = len(catalog) == len(games) == wins == 25 and not failures
     certified = {g:v for g,v in games.items() if v["official"] and v["build_match"] and v["effective_profile_match"] and v["independent_replay"]}
     revisions = {g:v["P45_confirmed_revisions"] for g,v in certified.items() if v["P45_confirmed_revisions"]}
-    running = recorded.get("status")=="IN_PROGRESS"
-    if running:
-        prerequisite = "NOT_RUN"
-    elif failures or not stable or len(certified)!=25:
-        prerequisite = "FAIL"
-    else:
-        prerequisite = None
+    from tests.bench.v14_acceptance_verdicts import campaign_core
     resumed = {g:v["resumed_ledgers"] for g,v in certified.items() if v["resumed_ledgers"]}
-    ledger_complete = len(certified)==25 and all(v["P46_current_ledger"] for v in certified.values())
-    ended = any(v["state"] in ("WIN","GAME_OVER") for v in certified.values())
-    verdicts = {"P44":prerequisite or ("PASS" if status else "FAIL"),
-                "P45":prerequisite or ("PASS" if revisions else "UNCOVERED"),
-                "P46":prerequisite or ("PASS" if ledger_complete and ended and resumed else "UNCOVERED")}
+    verdicts = campaign_core(games,required=catalog,failures=failures,blocked=blocked,pending=pending,
+                            identity_ok=identity_ok,stable=stable,sealing=running)
     write_json(args.output, {**verdicts, "required_wins": 25, "wins": wins,
-               "fixed_current_build": stable,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
+               "fixed_current_build": identity_ok and (running or stable or bool(blocked)), "final_build_verified":stable,
+               "pending_games":pending,"blocked_games":blocked,"awaiting_campaign_seal":running,"cross_level_revision_witnesses":revisions,"resumed_ledgers":resumed,
                "ledger_scope":"confirmed obligations and explicit remaining questions; causal closure graded separately",
                "campaign_manifest": metadata, "games": games, "unverified": failures})
     return STATUS_EXIT[aggregate_status(verdicts.values())]
