@@ -854,6 +854,42 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"frozen projection"):
             verify(later,feedback,["right",0])
 
+    def test_joint_effect_information_requires_both_declared_ports(self):
+        targets = [dict(kind="response",id="public-action-response",domain=[0,1]),
+                   dict(kind="effect",id="left-port",domain=["a","b"]),
+                   dict(kind="effect",id="right-port",domain=["a","b"])]
+        rows = [[0.25,0,0,0.25,0.25,0,0,0.25],[0,0.25,0.25,0,0,0.25,0.25,0]]
+        logs = {k:[math.log(p) if p else -math.inf for p in row] for k,row in zip(("a","b"),rows,strict=True)}
+        projections = {(0,):[([0.5,0.5],0.)]*2,(0,1):[([0.25]*4,0.)]*2,
+                       (0,2):[([0.25]*4,0.)]*2,(0,1,2):[(row,0.) for row in rows]}
+        forecasts = [dict(positions=list(pos),status="supported",parameter_information=0.) for pos in projections]
+        members = [dict(id=k,weight_status="supported",forecast=dict(projections=forecasts)) for k in logs]
+        gain = math.log(2)
+        loss = dict(positions=[1],domain=[2,2,2],structure_retained=0.,structure_lost=gain,
+                    parameter_retained=0.,parameter_lost=0.,joint_lost=gain,
+                    unit="nats",target="structure_and_finite_posterior_draws")
+        joint = dict(position=None,parent=[1],structure_gain=gain,parameter_gain=0.,gain=gain,
+                     refined=dict(loss,positions=[1,2,3],structure_retained=gain,structure_lost=0.,joint_lost=0.),
+                     witnesses=[dict(parent_value=i,values=[0,1,2,3],mass=[0.125]*4) for i in (0,1)])
+        p = dict(effect_projection_contract=2,targets=targets,structure_information=gain,parameter_information=0.,
+                 provenance="live_decision",unresolved=[],members=members,output_loss=loss,weight_events=[],
+                 effect_refinement_tests=[joint],scope="scope",stratum="stratum")
+        f = dict(event="confirmed",effect_refinement=joint,prediction="original",scope="scope",stratum="stratum")
+        sources = {"confirmed":(None,dict(circuit_prediction_feedback=f))}
+        def verify(prediction, feedback, observation):
+            return checked_effect_projection(prediction,feedback,observation,logs,[0.5,0.5],projections,sources.__getitem__)
+        self.assertEqual(verify(p,f,[0,"a","b"])["current"]["positions"],[1,2,3])
+        self.assertIsNone(verify(p,dict(event="partial"),[0,"a",None]))
+        with self.assertRaisesRegex(ValueError,"originally declared observation"):
+            verify(p,f,[0,"a",None])
+        with self.assertRaisesRegex(ValueError,"refine its original observed response"):
+            verify(dict(p,effect_refinement_tests=[]),dict(event="missing"),[0,"a","b"])
+        later = dict(p,weight_events=["confirmed"],effect_refinement_tests=[],effect_abstraction={
+            "event":"confirmed","forecast":"original","positions":[1,2,3],"log_probabilities":[math.log(0.125)]*8})
+        observed = dict(effect_observation={
+            "source":"confirmed","result":6,"log_probability":math.log(0.125),"status":"finite_posterior_estimate"})
+        self.assertEqual(verify(later,observed,[1,"b","a"]),dict(event="confirmed",applied=True))
+
     def test_partition_member_rebuilds_the_clicked_split_or_merge_before_rebinding(self):
         from scripts.v14_public_validation import checked_partition_sources, support_condition_ports, transition_condition_scene
 

@@ -210,6 +210,49 @@ end
     @test parameter.structure_gain==0.0 && parameter.parameter_gain≈log(2)
 end
 
+@testset "Jointly observed output ports can recover information absent from each marginal" begin
+    T=V15Progress
+    targets=[Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1]),
+        Dict("kind"=>"effect","id"=>"first-port","domain"=>["a","b"]),
+        Dict("kind"=>"effect","id"=>"second-port","domain"=>["a","b"])]
+    parent=[1]
+    weights=[0.5,0.5]
+    rows=[[0.25,0,0,0.25,0.25,0,0,0.25],[0,0.25,0.25,0,0,0.25,0.25,0]]
+    projections=[Dict("positions"=>i,"status"=>"supported","parameter_information"=>0.0)
+        for i in ([0],[0,1],[0,2],[0,1,2])]
+    forecasts=[Dict("status"=>"supported","probabilities"=>p,"structural_support"=>p.>0,
+        "log_probabilities"=>[v>0 ? log(v) : nothing for v in p],"projections"=>projections) for p in rows]
+    structure=T.model_information(weights,rows)
+    coarse=T.output_information_loss(weights,forecasts,targets,parent;structure,parameter=0.0)
+    @test isempty(T.effect_projection_tests(weights,forecasts,targets,coarse;structure,parameter=0.0))
+    tests=T.effect_projection_tests(weights,forecasts,targets,coarse;structure,parameter=0.0,contract=2)
+    joint=only(tests)
+    @test isnothing(joint.position) && joint.refined.positions==[1,2,3]
+    @test joint.gain≈log(2) && joint.parameter_gain==0.0
+    @test last(joint.witnesses) == (;parent_value=1,values=[0,1,2,3],mass=fill(0.125,4))
+    wire(x)=T.parse_json(T.JSON.json(x))
+    prediction=wire((;provenance="live_decision",digest="first-forecast",scope="scope",stratum="stratum",
+        effect_projection_contract=2,targets,structure_information=structure,parameter_information=0.0,
+        weight_events=String[],effect_refinement_tests=tests,
+        members=[(;weight,weight_status="supported",forecast) for (weight,forecast) in zip(weights,forecasts)]))
+    memory=T.ResponseLearning()
+    @test isnothing(T.confirm_effect_projection(memory,prediction,[0,"a",nothing]).refinement)
+    @test isnothing(T.confirm_effect_projection(memory,prediction,[0,nothing,"b"]).refinement)
+    confirmed=T.confirm_effect_projection(memory,prediction,[0,"a","b"]).refinement
+    @test confirmed==only(prediction["effect_refinement_tests"])
+    feedback=Dict("prediction"=>prediction["digest"],"event"=>"confirmed","actual"=>[0,"a","b"],"effect_refinement"=>confirmed)
+    memory.evaluations["confirmed"]=feedback
+    gain=T.circuit_effect_projection_learning(memory,prediction,feedback)
+    @test gain.parent==[1] && gain.positions==[1,2,3] && gain.after==1
+    published=T.published_effect_projection(memory,["confirmed"],targets,weights,forecasts,parent;contract=2)
+    @test published.positions==gain.positions && exp.(published.log_probabilities)≈fill(0.125,8)
+    prediction["effect_abstraction"]=wire(published)
+    prediction["weight_events"]=["confirmed"]
+    delete!(prediction,"effect_refinement_tests")
+    observed=T.confirm_effect_projection(memory,prediction,[1,"b","a"]).observation
+    @test observed.result==6 && observed.source=="confirmed" && exp(observed.log_probability)≈0.125
+end
+
 @testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
     T=V15Progress
     memory,agenda=T.ResponseLearning(),T.RelationAgenda()
