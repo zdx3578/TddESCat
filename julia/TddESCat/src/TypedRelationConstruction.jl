@@ -1,0 +1,273 @@
+"""A frozen typed grammar and the exact next derivation of one scientific problem."""
+mutable struct RelationConstructionFrontier
+    question::String
+    catalog::String
+    signature::Dict{String,Any}
+    library::Vector{Dict{String,Any}}
+    rules::Vector{NamedTuple}
+    output::Vector{Tuple{String,String}}
+    terms::Vector{NamedTuple}
+    buckets::Dict{Tuple{String,Int},Vector{Int}}
+    size::Int
+    operator::Int
+    partition::Vector{Int}
+    arguments::Vector{Int}
+    tested::Dict{String,NamedTuple}
+    seed_next::Bool
+    introduced::Set{String}
+    sources::Vector{NamedTuple}
+end
+
+function typed_relation_catalog(question,signature,entries,atoms,output,sources)
+    sig=deepcopy(signature)
+    library=deepcopy(Dict{String,Any}[entries...])
+    registry,definitions=registry_from(sig,library)
+    rules=NamedTuple[]
+    rule(kind,symbol,inputs,result;p=nothing)=push!(rules,(;kind,symbol,inputs=String[inputs...],result,p))
+    rel(sort)="relation/"*sort
+    scalar(header,sort)="scalar/"*header*"/"*sort
+    allowed_atoms=Set(atoms)
+    headers=Set{String}()
+    for s in sig["sorts"]
+        # query_columns is defined only on typed relation headers.
+        get(get(s,"descriptor",Dict()),"kind",nothing)=="relation" || continue
+        all(col->last(col) in ("before","timeless"),query_columns(sig,s["id"])) && push!(headers,s["id"])
+    end
+    for op in sig["operators"]
+        desc=get(op,"descriptor",nothing)
+        isnothing(desc) && continue
+        kind=desc["kind"]
+        if kind=="Atom"
+            layout=desc["layout"]
+            layout["name"] in allowed_atoms && layout["phase"]=="before" || continue
+            push!(headers,op["output"])
+            rule(:binding,op["symbol"],[],rel(op["output"]);p=0)
+        elseif kind in ("Join","Project","CountDistinct","Union","SelectEqual")
+            # Sorts include the column phases. A future relation has no seed.
+            op["output"] in headers && all(in(headers),op["inputs"]) || continue
+            rule(:relation,op["symbol"],rel.(op["inputs"]),rel(op["output"]))
+        end
+    end
+    # Construct bindings through all declared, typed relational definitions.
+    # Scalar-only definitions are admitted independently in each row environment.
+    for (symbol,def) in definitions
+        out=def["result_sort"]
+        out in headers || continue
+        ins=def["parameter_sorts"]
+        all(t->t=="SceneBefore" || t in headers,ins) || continue
+        rule(:defined_relation,symbol,[t=="SceneBefore" ? "scene" : rel(t) for t in ins],rel(out))
+    end
+    rule(:scene,"before",[],"scene";p=0)
+    for header in sort!(collect(headers))
+        params=first.(query_columns(sig,header))
+        for (i,t) in enumerate(params)
+            rule(:parameter,string(i-1),[],scalar(header,t);p=i-1)
+        end
+        for (name,op) in registry
+            desc=get(op,"descriptor",nothing)
+            if !isnothing(desc) && desc["kind"]=="PureScalar"
+                rule(:scalar,name,[scalar(header,t) for t in op["inputs"]],scalar(header,op["output"]))
+            elseif haskey(definitions,name)
+                def=definitions[name]
+                # Validate the complete nested scalar body before exposing its name.
+                all(t->t in ("Integer","Color","Boolean"),[def["result_sort"];def["parameter_sorts"]]) || continue
+                is_scalar_definition(name,registry,definitions) || continue
+                rule(:scalar,name,[scalar(header,t) for t in def["parameter_sorts"]],scalar(header,def["result_sort"]))
+            elseif !haskey(op,"descriptor") && isempty(op["inputs"]) && op["output"] in ("Integer","Color")
+                rule(:literal,name,[],scalar(header,op["output"]);p=decode_program(name,registry))
+            end
+        end
+        rule(:image,header,[rel(header);[scalar(header,t) for (t,_) in output];scalar(header,"Boolean")],"prediction")
+    end
+    sort!(rules;by=r->(r.result,string(r.kind),r.symbol,Tuple(r.inputs)))
+    identity=semantic_hash(parse_json(JSON.json([question,rules,output,sort!([e["stable_id"] for e in library])])))
+    return RelationConstructionFrontier(question,identity,sig,library,rules,output,NamedTuple[],Dict(),
+        1,1,Int[],Int[],Dict(),true,Set{String}(),copy(sources))
+end
+
+function is_scalar_definition(name,registry,definitions)
+    function legal(w)
+        w["kind"] in ("Param","Const") && return true
+        w["kind"]=="Call" || return false
+        op=w["operator"]
+        body_ok=haskey(definitions,op) ? legal(definitions[op]["body"]) :
+            get(get(registry[op],"descriptor",Dict()),"kind","")=="PureScalar"
+        return body_ok && all(legal,w["args"])
+    end
+    return legal(definitions[name]["body"])
+end
+
+function next_rule!(f)
+    empty!(f.partition)
+    empty!(f.arguments)
+    f.operator+=1
+    if f.operator>length(f.rules)
+        f.size+=1
+        f.operator=1
+    end
+end
+
+function next_partition!(f)
+    empty!(f.arguments)
+    p=f.partition
+    for i in length(p)-1:-1:1
+        spare=sum(@view(p[i+1:end]))-(length(p)-i)
+        spare>0 || continue
+        p[i]+=1
+        p[i+1:end].=1
+        p[end]+=spare-1
+        return
+    end
+    next_rule!(f)
+end
+
+function next_derivation!(f)
+    rule=f.rules[f.operator]
+    arity=length(rule.inputs)
+    if arity==0
+        available=f.size==1
+        next_rule!(f)
+        return available ? (rule,Int[]) : nothing
+    end
+    if f.size<=arity
+        next_rule!(f)
+        return nothing
+    end
+    if isempty(f.partition)
+        f.partition=ones(Int,arity)
+        f.partition[end]=f.size-arity
+    end
+    choices=[get(f.buckets,(t,d),Int[]) for (t,d) in zip(rule.inputs,f.partition)]
+    if any(isempty,choices)
+        next_partition!(f)
+        return nothing
+    end
+    isempty(f.arguments) && (f.arguments=ones(Int,arity))
+    children=[c[i] for (c,i) in zip(choices,f.arguments)]
+    for i in arity:-1:1
+        if f.arguments[i]<length(choices[i])
+            f.arguments[i]+=1
+            return rule,children
+        end
+        f.arguments[i]=1
+    end
+    next_partition!(f)
+    return rule,children
+end
+
+function constructed_wire(f,index)
+    node=f.terms[index]
+    rule=f.rules[node.operator]
+    rule.kind==:parameter && return wire_parameter(rule.p)
+    rule.kind==:literal && return rule.p
+    rule.kind==:scene && return wire_slot(rule.p)
+    rule.kind==:binding && return wire_call(rule.symbol,[wire_slot(rule.p)])
+    return wire_call(rule.symbol,[constructed_wire(f,i) for i in node.children])
+end
+
+function construction_image(f,rule,children)
+    sig=deepcopy(f.signature)
+    inputs=[(term=registered_pattern(constructed_wire(f,first(children))),sort=rule.symbol)]
+    head=[constructed_wire(f,i) for i in children[2:end-1]]
+    constraint=constructed_wire(f,last(children))
+    image=expected_rows_operator!(sig,inputs,f.output,head,constraint;library=f.library)
+    return (;signature=sig,program=render_term(image.term),library=f.library)
+end
+
+"""Advance at most work grammar positions; no empirical equality identifies two meanings."""
+function advance_relation_construction!(judge,f::RelationConstructionFrontier,work)
+    work>=0 || throw(ArgumentError("Negative construction budget"))
+    found=NamedTuple[]
+    for _ in 1:work
+        operator=f.operator
+        size=f.size
+        derivation=next_derivation!(f)
+        isnothing(derivation) && continue
+        rule,children=derivation
+        novel=rule.symbol in f.introduced || any(i->f.terms[i].novel,children)
+        if rule.kind==:image
+            isempty(f.introduced) || novel || continue
+            image=construction_image(f,rule,children)
+            haskey(f.tested,image.program) && continue
+            observation=judge(image,f.sources)
+            f.tested[image.program]=observation
+            push!(found,(;image,observation))
+        else
+            push!(f.terms,(;operator,children,novel))
+            push!(get!(Vector{Int},f.buckets,(rule.result,size)),length(f.terms))
+        end
+    end
+    return found
+end
+
+
+mutable struct RelationConstructionBank
+    tasks::Dict{String,NamedTuple}
+    queue::Vector{String}
+    role_problems::Dict{String,NamedTuple}
+end
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict())
+
+
+"""Freeze just the operators and definitions actually read by the given typed expressions."""
+function construction_vocabulary(signature,entries,roots)
+    ops=Dict(o["symbol"]=>o for o in signature["operators"])
+    defs=Dict(e["stable_id"]=>e for e in entries)
+    names=Set{String}()
+    used=Set{String}()
+    function visit(node)
+        kind=node["kind"]
+        kind in ("Slot","Param") && return
+        name=kind=="Call" ? node["operator"] : wire_text(node)
+        if haskey(defs,name)
+            if name ∉ used
+                push!(used,name)
+                visit(defs[name]["definition"]["body"])
+            end
+        elseif name ∉ names
+            push!(names,name)
+            desc=get(ops[name],"descriptor",nothing)
+            if !isnothing(desc) && desc["kind"]=="ExpectedRows"
+                foreach(visit,desc["layout"]["head"])
+                visit(desc["layout"]["constraint"])
+            end
+        end
+        kind=="Call" && foreach(visit,node["args"])
+    end
+    foreach(visit,roots)
+    operators=[op for op in signature["operators"] if op["symbol"] in names]
+    needed=Set{String}()
+    for op in operators
+        push!(needed,op["output"]); union!(needed,op["inputs"])
+    end
+    selected=[e for e in entries if e["stable_id"] in used]
+    for e in selected
+        d=e["definition"]
+        push!(needed,d["result_sort"]); union!(needed,d["parameter_sorts"])
+    end
+    # Scalar column sorts also belong to the row operator's declared domain.
+    for sort in signature["sorts"]
+        sort["id"] in needed && get(get(sort,"descriptor",Dict()),"kind","")=="relation" || continue
+        union!(needed,first.(query_columns(signature,sort["id"])))
+    end
+    return (;signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>signature["signature_id"],
+        "sorts"=>[s for s in signature["sorts"] if s["id"] in needed],"operators"=>operators),library=selected)
+end
+
+"""Identify pending scientific work without confusing open enumeration with action debt."""
+function construction_release(bank)
+    cursors=map(bank.queue) do id
+        task=bank.tasks[id]
+        f=task.front
+        (;id,root=task.root,question=f.question,catalog=f.catalog,size=f.size,operator=f.operator,
+            partition=copy(f.partition),arguments=copy(f.arguments),seed_next=f.seed_next,seeds=length(task.seeds),
+            derived=length(f.terms),tested=length(f.tested),accepted=sort!(collect(task.accepted)))
+    end
+    return (;cursors,role_problems=sort!(collect(keys(bank.role_problems))))
+end
+
+function construction_scalar_head(wire,columns)
+    wire["kind"]=="Param" && return wire_parameter(findfirst(==(wire["index"]),columns)-1)
+    wire["kind"]=="Call" || return wire
+    return wire_call(wire["operator"],[construction_scalar_head(x,columns) for x in wire["args"]])
+end

@@ -140,7 +140,7 @@ function role_contrasts(rule,trial)
             delta=if isnothing(model.output_relation)
                 Tuple(model.values)
             else
-                value=open_effect_value(model.output_relation,shape,groups;before_ref=sample.before_id)
+                value=open_effect_value(model.output_relation,shape,groups;before_ref=sample.before_id,history=sample.previous_actions)
                 isnothing(value) && continue
                 value.value
             end
@@ -363,7 +363,7 @@ function frozen_knowledge_digest(knowledge)
     observed = sort!([(key,active_id(model),model.condition.support,guard_branch_reads(model.condition),model.counterexamples)
         for (key,model) in knowledge.observed_conditions];by=first)
     return content_hash(JSON.json([interpretations,[trial.sample.event_id for trial in knowledge.trials],
-        programs,policies,depths,projections,observed]))
+        programs,policies,depths,projections,observed,construction_release(knowledge.constructions)]))
 end
 
 function archive_trial!(knowledge, trial, limits;deferred_open_rules=())
@@ -666,8 +666,52 @@ function register_source_roles!(language,schema,output,port,before)
     end
 end
 
-function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
+"""Extend a witnessed output question over its observed action/scene domain, including holds and unreadable roles."""
+function output_comparison_domain(seeds,observed,events)
+    isempty(seeds) && return seeds
+    domain=collect(NamedTuple,seeds)
+    template=Set(shape_template(x.effect.before) for x in seeds)
+    actions=Set(x.command["id"] for x in seeds)
+    seen=Set(x.event for x in seeds)
+    sample=first(seeds)
+    family=sample.effect.family
+    for key in sort!(collect(keys(observed)))
+        key in seen && continue
+        prev,post=events[key]
+        obs=prev.observation
+        (obs.game_id,obs.levels_completed)==(sample.prior.observation.game_id,sample.prior.observation.levels_completed) || continue
+        out=observed[key]
+        out.action["id"] in actions || continue
+        before=last(obs.frames)
+        roles=[g for g in public_components(before) if shape_template(g) in template]
+        bound=length(roles)==1 ? only(roles) : ColorCell[]
+        ports=findall(e->e.family==family && e.before==bound,out.effects)
+        port=length(ports)==1 ? only(ports) : 0
+        expected=nothing
+        if port>0
+            e=out.effects[port]
+            expected=family==:pigment ? (last(e.values),) : Tuple(e.values)
+        else
+            e=LocalEffect(family,bound,ColorCell[],copy(sample.effect.values),Pixel[],(;))
+            if !isempty(bound) && !isnothing(out.pattern) && all(w->w.alignment==:aligned,out.pattern.windows)
+                final=last(post.observation.frames)
+                if family==:pigment
+                    vals=unique(final[y+1,x+1] for (x,y,_) in bound)
+                    length(vals)==1 && (expected=(Int(only(vals)),))
+                elseif out.complete && isempty(out.residual) && bound in public_components(final)
+                    expected=(0,0)
+                end
+            end
+        end
+        push!(domain,(;event=key,before_ref=prev.event["event_id"],before,effect=e,pattern=out.pattern,
+            command=out.action,prior=prev,result=post,previous_action=obs.action["id"],port,expected))
+    end
+    return domain
+end
+
+function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=nothing)
     events=Dict(b.event["event_id"]=>(a,b) for (a,b) in pairs)
+    observed=Dict(o.event_id=>o for o in corpus.observed)
     compiled=Dict(x.output.event_id=>x for x in corpus.compiled)
     owners=Set(r.id for r in knowledge.rules)
     activated=String[]
@@ -678,13 +722,18 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
         scalar=body.name in ("count_shift","display_shift")
         joint=body.name=="pair"
         value_is_open=!scalar && !joint && body.name!="selection" && has_parameter(last(body.children))
-        open_relation = if value_is_open && all(>(0),schema.ports)
-            examples = map(zip(schema.sources,schema.ports)) do (event,port)
+        examples = if value_is_open && all(>(0),schema.ports)
+            map(zip(schema.sources,schema.ports)) do (event,port)
                 pre,_=events[event]
-                (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),effect=compiled[event].output.effects[port])
+                output=compiled[event].output
+                (;event,before_ref=pre.event["event_id"],before=last(pre.observation.frames),
+                    effect=output.effects[port],output.pattern,command=output.action,prior=pre,result=last(events[event]),
+                    previous_action=pre.observation.action["id"],port)
             end
-            compile_open_effect_relation(examples)
+        else
+            NamedTuple[]
         end
+        open_relation=compile_open_effect_relation(examples)
         joint_plan=joint && all(iszero,schema.ports) ? compile_open_joint(schema,compiled,events) : nothing
         for (event,port) in zip(schema.sources,schema.ports)
             output=compiled[event].output
@@ -692,7 +741,6 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
             before=last(pre.observation.frames)
             after=last(post.observation.frames)
             register_source_roles!(knowledge.role_language,schema,output,port,before)
-            value_is_open && isnothing(open_relation) && continue
             if port==0 && isnothing(joint_plan)
                 all(e->e.family in (:count,:measurement),output.effects) || continue
             end
@@ -701,6 +749,12 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits)
                 parts,output.residual,output.alternatives,output.public_delta,output.complete,output.candidate_roles,
                 output.live_meters,output.uncertain_meters)
             model=observed_joint_model(slice,before,after;references=[schema.ref])
+            if !isempty(examples) && event==first(schema.sources)
+                domain=output_comparison_domain(examples,observed,events)
+                src=[merge(row,(phase_proofs=get(get(corpus,:residual_proofs,Dict()),row.event,()),)) for row in domain]
+                register_output_construction!(knowledge,schema,src,model,library)
+            end
+            value_is_open && isnothing(open_relation) && continue
             executable=isnothing(joint_plan) ? bind_open_effect_models(model,open_relation) : bind_open_joint(model,joint_plan)
             for (typed,world) in Iterators.flatten((((true,m) for m in executable),
                     ((false,m) for m in competing_count_domains(model,slice,before,after))))
@@ -768,7 +822,7 @@ function prepare_effect_learning!(knowledge, config, store, pairs, repo_root; ex
             observations=knowledge.observations,residual_proofs=recorded_residual_sources(store,pairs))
         head=publish_constructed_definitions!(publication_dir,corpus.schemas,corpus.signature)
         base=head.snapshot
-        activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config))
+        activated=activate_constructed_schemas!(knowledge,corpus,pairs,mechanism_limits(config);library=head)
         knowledge.definition_depths=definition_depths(base.entries)
     end
     observation_path=joinpath(job,"observations.json")
@@ -991,4 +1045,110 @@ function update_trial_archive!(knowledge,trial,obs,successor,limits,required_ope
             deferred_open_rules=union(Set(r.rule.id for r in required_open),
                 Set(owner.request.rule for owner in values(knowledge.open_repairs) if owner.request.domain==knowledge.trial_scope)))
     end
+end
+
+function construction_source_schema(entry,body,sources,params,port)
+    slots=[wire_slot(i-1) for i in eachindex(params)]
+    source=wire_text(instantiate_wire(body,slots))
+    args=wire_text.(slots)
+    n=length(sources)
+    return (;ref=entry["stable_id"],entry,sources,inputs=fill(source,n),substitutions=fill(args,n),
+        slot_sorts=fill(params,n),ports=fill(port,n))
+end
+
+function accept_constructed_output!(knowledge,task,candidate,directory,limits)
+    image=candidate.image
+    evidence=candidate.observation
+    good=Set(evidence.supported)
+    length(good)>=2 && isempty(evidence.refuted) && isempty(evidence.errors) || return nothing
+    # Constant answers and duplicate readings do not establish this open relation.
+    rows=[s for s in task.front.sources if s.event in good]
+    length(unique(s.expected for s in rows))>=2 || return nothing
+    registry,_=registry_from(image.signature,image.library)
+    body=decode_program(image.program,registry)
+    vocabulary=construction_vocabulary(image.signature,image.library,[body])
+    compact=(;vocabulary...,image.program)
+    compiled=relation_definition(image.program,compact.signature,compact.library)
+    id=compiled["stable_id"]
+    id in task.accepted && return nothing
+    parents=[e["stable_id"] for e in compact.library]
+    # An incremental catalog evaluates new definitions only on the original task.
+    !isempty(task.inherited) && isempty(intersect(task.inherited,parents)) && return nothing
+    atoms=sort!([op["descriptor"]["layout"]["name"] for op in compact.signature["operators"]
+        if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
+    structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors=[task.selector],
+        role_layout=task.role_layout,row_program=image.program,signature=compact.signature,library=compact.library,definition=compiled)
+    sources=[r.event for r in rows]
+    samples=[(;s.event,s.before,s.role,s.operand,s.rows,s.expected,s.observed_windows,s.residual_sources,s.command,
+        s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
+    evidence_ref=semantic_hash(parse_json(JSON.json(samples)))
+    reads=unique([sources;[r.before for r in rows];isnothing(task.role_layout) ? String[] : task.role_layout.reads])
+    for row in rows
+        for proof in row.residual_sources
+            union!(reads,[proof["event"],proof["source_before"],proof["before_ref"]])
+        end
+        for window in row.observed_windows, proof in get(window,:proofs,())
+            union!(reads,[proof["event"],proof["source_before"],proof["before_ref"]])
+        end
+    end
+    rel=(;task.family,structure,sources,reads,certificate=(;question=task.base_question,catalog=task.front.catalog,evidence,evidence_ref),image=compact)
+    wm=replace_open_outputs(task.model,[bind_open_output(only(task.model.effects),rel)])
+    rid="constructed-"*semantic_hash([task.parent,mechanism_key(wm)])
+    rule=JointMechanism(rid,wm.action_id,wm.effects,unique([task.parent;id;parents]),
+        wm.training_event,wm.anchors,wm.spacing,wm.entry_colors,wm.parent,wm.patch,wm.click)
+    schemas=NamedTuple[]
+    params=only(op["descriptor"]["layout"]["parameter_sorts"] for op in image.signature["operators"] if op["symbol"]==body["operator"])
+    layout=registry[body["operator"]]["descriptor"]["layout"]
+    for (i,head) in enumerate(layout["head"])
+        head["kind"]=="Call" || continue
+        used=Int[]
+        walk_wire(head) do n,_
+            n["kind"]=="Param" && push!(used,n["index"])
+        end
+        sort!(unique!(used))
+        isempty(used) && continue
+        # Preserve shared variables of the measured head when it becomes callable.
+        wire=construction_scalar_head(head,used)
+        types=params[used.+1]
+        output=first(task.front.output[i])
+        entry=constructed_definition(registered_pattern(wire),types,output,registry)
+        sub=construction_source_schema(entry,wire,sources,types,i)
+        push!(schemas,merge(sub,(derived_head=(;output=id,port=i,columns=used,evidence_ref),)))
+    end
+    proof=(;version=1,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
+    primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
+    push!(schemas,merge(primary,(typed_evidence=proof,)))
+    publish_constructed_definitions!(directory,schemas,compact.signature)
+    if !any(r->r.id==rid,knowledge.rules)
+        active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+        push!(knowledge.rules,rule)
+        push!(knowledge.active,active)
+    end
+    push!(task.accepted,id)
+    return (;definition=id,model=rid,question=task.base_question,evidence)
+end
+
+function advance_output_constructions!(knowledge,work,directory,limits)
+    bank=knowledge.constructions
+    activated=NamedTuple[]
+    for _ in 1:work
+        isempty(bank.queue) && break
+        key=popfirst!(bank.queue)
+        task=bank.tasks[key]
+        push!(bank.queue,key)
+        found=if !isempty(task.seeds) && task.front.seed_next
+            image=popfirst!(task.seeds)
+            obs=judge_constructed_output(image,task.front.sources)
+            task.front.tested[image.program]=obs
+            [(;image,observation=obs)]
+        else
+            advance_relation_construction!(judge_constructed_output,task.front,1)
+        end
+        task.front.seed_next=!task.front.seed_next
+        for candidate in found
+            adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
+            isnothing(adopted) || push!(activated,adopted)
+        end
+    end
+    return activated
 end

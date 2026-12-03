@@ -201,7 +201,7 @@ def directly_read_recolor(operand,before,after):
     return color if changed=={(x,y) for x,y,_ in old} else None
 
 
-OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement"}
+OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement", "typed_before_rows"}
 
 
 def relation_image_signature(signature_id, bindings, output, scalar_heads):
@@ -288,7 +288,8 @@ def read_open_effect_value(expression,operand,before,cache):
 
     if expression.get("kind") not in OPEN_ROLE_OUTPUTS:
         raise ValueError("Unsupported declared open output expression")
-    if "row_program" in expression:
+    typed = expression["kind"] == "typed_before_rows"
+    if "row_program" in expression and not typed:
         key=("row_program",expression["kind"])
         if key not in cache:
             cache[key]=open_role_row_program(expression["kind"])
@@ -303,31 +304,88 @@ def read_open_effect_value(expression,operand,before,cache):
     anchor=lambda cells: (min(x for x,_ in cells),min(y for _,y in cells))
     x0,y0=anchor(bound)
     selectors={}
+    counts=defaultdict(int)
+    chosen_counts=[]
+    for color,cells in cache["groups"]:
+        x,y=anchor(cells)
+        shape=tuple(sorted((p-x,q-y,color) for p,q in cells))
+        counts[shape]+=1
     for color,cells in cache["groups"]:
         if cells==bound:
             continue
         x,y=anchor(cells)
         shape=semantic_digest(sorted((p-x,q-y) for p,q in cells))
-        value=color if expression["kind"]=="unique_before_role_color" else [x-x0,y-y0]
-        selectors.setdefault(shape,[]).append((x-x0,y-y0,value))
+        value=(x0,y0,x,y,color) if typed else color if expression["kind"]=="unique_before_role_color" else [x-x0,y-y0]
+        selectors.setdefault(shape,[]).append((x-x0,y-y0,value,counts[tuple(sorted((p-x,q-y,color) for p,q in cells))]))
     values=[]
     for selector in expression["selectors"]:
         fields=selector.split("/")
+        if typed and fields[0]=="partition-role":
+            layout=expression.get("role_layout")
+            if not layout or selector!="partition-role/"+semantic_digest([layout["template"],layout["members"]]):
+                raise ValueError("Typed role differs from its partition witness")
+            parents=[]
+            for color,cells in cache["groups"]:
+                x,y=anchor(cells)
+                template=sorted([p-x,q-y,color] for p,q in cells)
+                if template==layout["template"]:
+                    parents.append((x,y,color,cells))
+            if len(parents)!=1:
+                raise ValueError("Partition parent is ambiguous or missing")
+            x,y,color,cells=parents[0]
+            part={(x+dx,y+dy) for dx,dy in layout["members"]}
+            if not part or not part.issubset(cells):
+                raise ValueError("Partition members do not belong to the bound parent")
+            px,py=anchor(part)
+            values.append((x0,y0,px,py,color))
+            chosen_counts.append((px,py,counts[tuple(sorted((p-px,q-py,color) for p,q in part))]))
+            continue
         if (len(fields) not in (1,2,4) or len(fields)>1 and fields[0]!="nearest" or
                 len(fields)==4 and any(d not in ("-1","0","1") for d in fields[1:3])):
             raise ValueError("Unsupported open output role selector")
         candidates=selectors.get(fields[-1],[])
         if len(fields)==4:
             dx,dy=map(int,fields[1:3])
-            candidates=[(x,y,value) for x,y,value in candidates if ((x>0)-(x<0),(y>0)-(y<0))==(dx,dy)]
+            candidates=[row for row in candidates if tuple((v>0)-(v<0) for v in row[:2])==(dx,dy)]
         if len(fields)>1 and candidates:
-            shortest=min(abs(x)+abs(y) for x,y,_ in candidates)
-            candidates=[(x,y,value) for x,y,value in candidates if abs(x)+abs(y)==shortest]
+            shortest=min(abs(r[0])+abs(r[1]) for r in candidates)
+            candidates=[r for r in candidates if abs(r[0])+abs(r[1])==shortest]
         if len(candidates)!=1:
             raise ValueError("Open output does not follow from the frozen before-frame relation")
-        values.append(candidates[0][2])
+        dx,dy,value,count=candidates[0]
+        chosen_counts.append((x0+dx,y0+dy,count))
+        values.append(value)
     if not values:
         raise ValueError("Open output has no executable input role")
+    if typed:
+        from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, term_text
+        entry = expression["definition"]
+        packet = {"signature": expression["signature"], "definition_library": expression["library"]}
+        index_key = ("row_registry", semantic_digest(packet), entry["stable_id"])
+        if index_key not in cache:
+            cache[index_key] = guard_registry(packet, entry)
+        ops, defs = cache[index_key]
+        body = defs[entry["stable_id"]]["body"]
+        if term_text(body, ["$0"]) != expression["row_program"]:
+            raise ValueError("Typed prediction differs from its published row program")
+        tables={"open-role-pair":set(values),"interface-component-count":set(chosen_counts)}
+        if cache.get("previous_action") is not None:
+            tables["before-public-action"]={(cache["previous_action"],)}
+        used={op["descriptor"]["layout"]["name"] for op in expression["signature"]["operators"]
+              if op.get("descriptor",{}).get("kind")=="Atom"}
+        if used!=set(expression.get("input_atoms",used)) or used-tables.keys():
+            raise ValueError("Typed prediction used an unavailable before-action interface")
+        cache["selected_role_rows"]=list(values)
+        cache["selected_count_rows"]=chosen_counts
+        rows = guard_operand_rows(body, [None], ops, defs, tables)
+        if len(rows) != 1:
+            raise ValueError("The selected action lacks a unique bound typed output")
+        row = rows.pop()
+        if expression["family"] == "pigment" and len(row) == 1 and 0 <= row[0] <= 15:
+            return row[0]
+        if expression["family"] == "translation" and len(row) == 2:
+            return list(row)
+        raise ValueError("Typed output differs from its public port")
     if any(v!=values[0] for v in values):
         raise ValueError("Original open-output roles disagree")
     return values[0]
@@ -477,7 +535,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                     forecast.get("action")!=event["action"]):
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
     facts = []
-    open_reads = {}
+    open_reads = {"previous_action":(prior or {}).get("action_input",{}).get("id")}
     numeric_scopes = {}
     component_views = {}
     def numeric_groups(index):
@@ -837,6 +895,21 @@ def check_partition_source(term, dispatch, earlier, receipt):
 
 
 def checked_partition_sources(decision,prediction,event,earlier,receipt,verified):
+    for query in decision.get("effect_declarations",()):
+        expression=query.get("expression") or {}
+        if expression.get("kind")!="typed_before_rows" or not expression.get("role_layout"):
+            continue
+        role=expression["role_layout"]
+        ref,=expression["selectors"]
+        term=dict(ref=ref,kind="partition_member",members=role["members"],witness=role["witness"],
+                  shape=json.dumps(role["template"],separators=(",",":")))
+        reads={role["witness"]["before_ref"],role["witness"]["event"]}
+        if not reads <= earlier & set(query["reads"]) & set(prediction["event_reads"]):
+            raise ValueError("Typed output omitted its original partition evidence")
+        key=semantic_digest(term)
+        if key not in verified:
+            check_partition_source(term,event,earlier,receipt)
+            verified.add(key)
     for trial in (decision.get("public_relation_task") or {}).get("transitions",()):
         domain=trial.get("domain_definition") or {}
         if domain.get("rule_type") not in ("SupportTransform","JointSupportTransform"):
@@ -3410,7 +3483,7 @@ def required_open_refutations(public, event, decision, check):
         return {}
     rows={r["query_ref"]:r for r in check["effect_query_checks"]}
     required=defaultdict(list)
-    cache={}
+    cache={"previous_action":prior.get("action_input",{}).get("id")}
     before_frame,after_frame=prior["frame"][-1],actual["frame"][-1]
     for q in candidates:
         row=rows.get(q["query_ref"])
@@ -3502,7 +3575,7 @@ def checked_repair_answer(contract, row, event, prior, response, waiting):
         if port["expression"] and port["expression"].get("kind") in OPEN_ROLE_OUTPUTS:
             if not any(q.get("expression")==port["expression"] for q in group) and any(q.get("operand") is not None for q in group):
                 raise ValueError("Open revision substituted an output relation")
-            computed=read_open_effect_value(port["expression"],operand,before,{})
+            computed=read_open_effect_value(port["expression"],operand,before,{"previous_action":prior.get("action_input",{}).get("id")})
             if value!=computed or image is not None and image!=[computed if isinstance(computed,list) else [computed]]:
                 raise ValueError("Open evidence predicted a different before-role output")
         if family in ("pigment","translation","selection"):

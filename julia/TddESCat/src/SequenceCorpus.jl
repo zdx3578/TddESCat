@@ -349,12 +349,17 @@ template_holds(c,facts) = (c.template in facts) == c.present
 
 # Exact public feature values used by the shared interface guard search. A
 # missing learned-history definition is an unknown observation, not a negative.
-function program_interface_snapshot(frame;regions=frame_regions(frame),previous_action=nothing,state_history=nothing)
-    names=[semantic_hash(shape_template(g)) for g in regions.groups]
+function program_template_counts(names)
     counts=Dict{String,Int}()
     for key in names
         counts[key]=get(counts,key,0)+1
     end
+    return counts
+end
+
+function program_interface_snapshot(frame;regions=frame_regions(frame),previous_action=nothing,state_history=nothing)
+    names=[semantic_hash(shape_template(g)) for g in regions.groups]
+    counts=program_template_counts(names)
     pairs=Set{Tuple{String,String}}(minmax(names[a],names[b]) for (a,b) in keys(regions.boundaries))
     value=isnothing(state_history) ? nothing : Dict("definition"=>state_history.definition,
         "value"=>content_hash(JSON.json(state_history.value)),"reads"=>collect(state_history.reads))
@@ -488,7 +493,6 @@ function recorded_residual_sources(store,pairs)
             pred["created_before_command"]==Dict("command_id"=>event["command_ref"],"sequence"=>event["sequence"]) ||
             error("Residual receipt differs")
         frame=last(before.observation.frames)
-        observed=last(after.observation.frames)
         for r in results
             r["consumer_event"]==event["event_id"] && r["before_ref"]==event["before_ref"] ||
                 error("Residual check belongs to another public action")
@@ -505,9 +509,15 @@ function recorded_residual_sources(store,pairs)
             notes=get(something(get(source_check,"public_relation_feedback",nothing),Dict()),"residual_questions",())
             isempty(notes) && continue
             question=only(p for p in notes if p["id"]==r["problem"])
-            # Effect programs below describe final outputs. Indexed evidence is
-            # consumed by its own endpoint and cannot validate a final effect.
-            question["window"]=="final" || continue
+            window,phase=question["window"],question["phase"]
+            frames=after.observation.frames
+            observed=if window=="final" && phase==-1
+                last(frames)
+            elseif window=="indexed" && 0<=phase<length(frames)
+                frames[phase+1]
+            else
+                error("Residual proof lost its declared public phase")
+            end
             semantic_hash(Dict(k=>v for (k,v) in question if k!="id"))==r["problem"] &&
                 question["points"]==r["points"] && question["blob"]==source["response_blob"] &&
                 question["event"]==source["event_id"] && question["before_ref"]==source["before_ref"] &&
@@ -519,7 +529,7 @@ function recorded_residual_sources(store,pairs)
                 error("Residual proof has no prospective declaration")
             all(p->frame[p[2]+1,p[1]+1]==r["old"] && observed[p[2]+1,p[1]+1]==r["new"],r["points"]) ||
                 error("Residual proof differs from the public pixels")
-            push!(get!(Vector{Dict{String,Any}},proofs,event["event_id"]),r)
+            push!(get!(Vector{Dict{String,Any}},proofs,event["event_id"]),merge(r,Dict("window"=>window,"phase"=>phase)))
         end
     end
     return proofs

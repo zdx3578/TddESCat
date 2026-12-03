@@ -1,6 +1,8 @@
 """Evaluate a composed relation guard from its published body and public predecessor."""
 
 from collections import defaultdict
+from itertools import product
+import operator
 
 from scripts.check_v13_process import public_response
 from tests.bench.v14_numeric_process import digest, load, term_text, unpack_term
@@ -124,6 +126,31 @@ def component_relations(frame, grouping, connectivity, binding, count_domain):
     return subject, {f"{name}-{connectivity}": rows for name, rows in tables.items()}
 
 
+def row_scalar(node, params, ops, definitions):
+    kind = node["kind"]
+    if kind == "Param":
+        return params[node["index"]]
+    if kind == "Const":
+        return node["value"]
+    if kind != "Call":
+        raise ValueError("Invalid row scalar")
+    name = node["operator"]
+    args = [row_scalar(child, params, ops, definitions) for child in node["args"]]
+    if name in definitions:
+        return row_scalar(definitions[name]["body"], args, ops, definitions)
+    desc = ops[name]["descriptor"]
+    if desc["kind"] != "PureScalar":
+        raise ValueError("A predicted scalar escaped its before-row binding")
+    operations = {"true": lambda: True, "false": lambda: False, "not": operator.not_,
+                  "and": operator.and_, "or": operator.or_, "choose": lambda c, a, b: a if c else b,
+                  "add": operator.add, "subtract": operator.sub, "multiply": operator.mul,
+                  "equal": operator.eq, "less": operator.lt, "less_equal": operator.le}
+    value = operations[desc["operation"]](*args)
+    if not -(2**63) <= value < 2**63:
+        raise ValueError("Scalar result exceeds the declared integer domain")
+    return value
+
+
 def guard_operand_rows(node, params, ops, defs, tables):
     if node["kind"] == "Param":
         return params[node["index"]]
@@ -135,6 +162,14 @@ def guard_operand_rows(node, params, ops, defs, tables):
     kind, layout = desc["kind"], desc["layout"]
     if kind == "Atom" and layout["phase"] == "before" and args == [None]:
         return tables[layout["name"]]
+    if kind == "ExpectedRows":
+        if layout["result_role"] != "prediction":
+            raise ValueError("Row image has no prediction contract")
+        rows = {sum(combo, ()) for combo in product(*args)}
+        return {tuple(row_scalar(w, row, ops, defs) for w in layout["head"]) for row in rows
+                if row_scalar(layout["constraint"], row, ops, defs) is True}
+    if kind == "Union":
+        return args[0] | args[1]
     if kind == "Project":
         return {tuple(row[i] for i in layout["columns"]) for row in args[0]}
     if kind == "SelectEqual":

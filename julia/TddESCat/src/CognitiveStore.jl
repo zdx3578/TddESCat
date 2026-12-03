@@ -8,7 +8,7 @@ const COGNITIVE_TYPES = let
         table[string(nameof(type))] = type
     end
     for name in split("""
-        PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
+        RelationConstructionFrontier RelationConstructionBank PublicObservation Window PixelSource FrameRegions ReceiptRegions ReceiptPattern ReceiptWindow MotionExample MotionBinding
         MotionParameter MotionPredicate ComponentColor RelativeComponentColor DestinationColor TransientColor
         RecentAction HistorySuffix GuardSearch GuardFrontier CompetingGuards RoleBoundary EffectPortPredicate
         RelationPredicate PublicEffects LocalEffect CountDomain MeterContext MeterBinding MeterFace
@@ -311,12 +311,16 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex())
             elseif T===DependencyIndex && length(fields)==2
                 DependencyIndex((unpack(v) for v in fields)...)
-            elseif T===OnlineKnowledge && length(fields) in (fieldcount(T)-1,fieldcount(T)-2)
+            elseif T===OnlineKnowledge && fieldcount(T)-3<=length(fields)<fieldcount(T)
                 values=Any[unpack(v) for v in fields]
-                length(values)==fieldcount(T)-2 && push!(values,Dict{String,NamedTuple}())
-                knowledge=OnlineKnowledge(values...,DependencyIndex())
-                for owner in Base.values(knowledge.open_repairs)
-                    watch_open_repair!(knowledge,owner.request)
+                lacked_index=length(values)<fieldcount(T)-1
+                length(values)==fieldcount(T)-3 && push!(values,Dict{String,NamedTuple}())
+                lacked_index && push!(values,DependencyIndex())
+                knowledge=OnlineKnowledge(values...,RelationConstructionBank())
+                if lacked_index
+                    for owner in Base.values(knowledge.open_repairs)
+                        watch_open_repair!(knowledge,owner.request)
+                    end
                 end
                 knowledge
             elseif T===RelationTable && length(fields)==7
@@ -597,14 +601,15 @@ function knowledge_release(owners,tx,previous)
     return release_descriptor(owners.run.state,tx.head)
 end
 
-function release_descriptor(state,head)
+function release_descriptor(state,head;construction=true)
     knowledge=state.knowledge
     memory=state.relations.transitions
     memory.dependencies===knowledge.dependencies || error("Scientific owners do not share their dependency index")
     relation_work=sort!([key for key in keys(knowledge.relation_publications) if !isempty(get(relation_learning_state(knowledge,key),:pending_definitions,()))])
     queued=[interpretation_work_id(r.source,"support_role_interpretation",r.scope,r.reads) for r in memory.role_reopen]
-    return (;library=copy(head),generation=knowledge.dependencies.generation,
-        pending=(relation_work,open_revisions=sort!(collect(keys(knowledge.open_repairs))),role_interpretations=queued))
+    pending=(;relation_work,open_revisions=sort!(collect(keys(knowledge.open_repairs))),role_interpretations=queued)
+    construction && (pending=merge(pending,(open_construction=construction_release(knowledge.constructions),)))
+    return (;library=copy(head),generation=knowledge.dependencies.generation,pending)
 end
 
 Base.@nospecializeinfer function checkpoint_cognition!(store,event,@nospecialize(owners),build;
@@ -768,7 +773,7 @@ function recover_cognition(store,events;build=cognitive_build(store),reuse_epoch
             for (name,ref) in manifest["owners"])
     if haskey(manifest,"knowledge_release")
         release=manifest["knowledge_release"]
-        actual=release_descriptor(owners["run"].state,release["library"])
+        actual=release_descriptor(owners["run"].state,release["library"];construction=haskey(release["pending"],"open_construction"))
         parse_json(JSON.json(actual))==release || error("Knowledge root differs from its recovered owners")
         current_learning_library(store_path(store,"publication");head=release["library"])
     end

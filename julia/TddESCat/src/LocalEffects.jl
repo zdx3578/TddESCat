@@ -765,6 +765,7 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             if !isempty(prior_residual)
                 footprint=Set(output.effects[i].changed)
                 for proof in prior_residual
+                    get(proof,"window","final")=="final" || continue
                     !isempty(proof["points"]) && all(p->Tuple(p) in footprint,proof["points"]) &&
                         push!(links,merge(proof,Dict("port"=>i)))
                 end
@@ -816,6 +817,6 @@ function relation_corpus(pairs; previous_signature=nothing, observations=Dict{St
             substitutions=(schema.substitutions...,getproperty.(extra,:arguments)...)))
         push!(schemas,merge(extended,(;source_proof=semantic_hash(constructed_source_record(extended)))))
     end
-    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,indexed_questions,
+    return (; signature, slots, programs, origins, bindings, observed, compiled, dispositions,schemas,interface_failures,indexed_questions,residual_proofs,
         complete=isempty(indexed_questions) && all(output -> output.complete, observed))
 end

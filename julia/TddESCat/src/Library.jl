@@ -278,6 +278,7 @@ end
 
 function verify_constructed_sources(rows,signature,entries)
     registry,defs=registry_from(signature,entries)
+    heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
     for row in rows
         id=row["stable_id"]
         def=defs[id]
@@ -285,6 +286,32 @@ function verify_constructed_sources(rows,signature,entries)
         n=length(row["events"])
         all(length(row[k])==n for k in ("inputs","substitutions","slot_sorts","ports")) ||
             error("Incomplete construction provenance")
+        if haskey(row,"derived_head")
+            h=row["derived_head"]
+            parent=heads[(h["output"],h["evidence_ref"])]
+            defn=defs[h["output"]]
+            layout=registry[defn["body"]["operator"]]["descriptor"]["layout"]
+            cols=Int.(h["columns"])
+            head=layout["head"][h["port"]]
+            allunique(cols) && issorted(cols) && def["body"]==construction_scalar_head(head,cols) &&
+                def["parameter_sorts"]==layout["parameter_sorts"][cols.+1] && row["events"]==parent["events"] ||
+                error("Published scalar is not a bound head of its measured output")
+        end
+        if haskey(row,"typed_evidence")
+            proof=parse_json(JSON.json(row["typed_evidence"]))
+            proof["structure"]["definition"]["stable_id"]==id &&
+                semantic_hash(proof["samples"])==proof["evidence_ref"] &&
+                [r["event"] for r in proof["samples"]]==collect(row["events"]) ||
+                error("Typed source evidence does not match the published definition")
+            expr=proof["structure"]
+            image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
+            for r in proof["samples"]
+                t=evaluate_relation_effect(image,Tuple.(r["rows"]),r["before"];previous_action=r["previous_action"],
+                    interface_rows=isnothing(r["interface_rows"]) ? nothing : Tuple.(r["interface_rows"]))
+                !isnothing(t.completion_ref) && t.domain_complete && t.enumerated &&
+                    Set(keys(t.rows))==Set([Tuple(r["expected"])]) || error("Typed source image differs")
+            end
+        end
         for gap in get(row,"residual_sources",())
             i=findfirst(==(gap["consumer_event"]),row["events"])
             !isnothing(i) && gap["event"]!=gap["consumer_event"] && gap["port"]==row["ports"][i] &&
@@ -408,6 +435,8 @@ function constructed_source_record(schema)
     row=Dict{String,Any}("stable_id"=>schema.ref,"events"=>schema.sources,
         "inputs"=>schema.inputs,"substitutions"=>schema.substitutions,"slot_sorts"=>schema.slot_sorts,"ports"=>schema.ports)
     isempty(get(schema,:residual_sources,())) || (row["residual_sources"]=schema.residual_sources)
+    hasproperty(schema,:derived_head) && (row["derived_head"]=parse_json(JSON.json(schema.derived_head)))
+    hasproperty(schema,:typed_evidence) && (row["typed_evidence"]=parse_json(JSON.json(schema.typed_evidence)))
     hasproperty(schema,:guard_certificate) && (row["guard_certificate"]=schema.guard_certificate)
     return row
 end

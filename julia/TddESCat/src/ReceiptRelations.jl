@@ -227,3 +227,33 @@ function open_effect_rows(family,bound,groups)
     end
     return values
 end
+
+function interface_component_count(role,groups)
+    names=[semantic_hash(shape_template(g)) for g in groups]
+    counts=program_template_counts(names)
+    return (anchor(role)...,get(counts,semantic_hash(shape_template(role)),0))
+end
+
+function selected_before_role(selector,bound,groups,index=nothing;layout=nothing)
+    if startswith(selector,"partition-role/")
+        isnothing(layout) && return nothing
+        selector=="partition-role/"*semantic_hash([layout.template,layout.members]) || error("Partition identity differs")
+        parents=[g for g in groups if length(g)==length(layout.template) && shape_template(g)==layout.template]
+        length(parents)==1 || return nothing
+        parent=only(parents)
+        x0,y0=anchor(parent)
+        members=Set(layout.members)
+        cells=filter(c->(c[1]-x0,c[2]-y0) in members,parent)
+        return isempty(cells) || length(cells)!=length(members) ? nothing : cells
+    end
+    basis=anchor(bound)
+    fields=split(selector,'/')
+    candidates=filter(!=(bound),matching_supports(index,groups,:geometry_sha256,last(fields)))
+    if length(fields)==4
+        direction=(parse(Int,fields[2]),parse(Int,fields[3]))
+        filter!(shape->sign.(anchor(shape).-basis)==direction,candidates)
+    end
+    other=length(fields)==1 ? (length(candidates)==1 ? only(candidates) : nothing) :
+        nearest_open_role(basis,candidates)
+    return other
+end

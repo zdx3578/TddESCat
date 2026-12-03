@@ -5,7 +5,7 @@ from math import gcd
 from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
-from scripts.v14_public_validation import partition_member_points, semantic_digest as digest
+from scripts.v14_public_validation import partition_member_points, semantic_digest as digest, support_operation_reads, support_output_color
 from tests.bench.program_audit import frame_sha
 from tests.bench.v14_program_process import components, read, verify
 
@@ -18,7 +18,7 @@ def frames(public, event):
 
 def rows(frame,action,syntax,profile):
     old,new,selectors,op,total=syntax
-    verify(not total and op[0] in ("constant","copy"),"Residual rule is not a local executable support")
+    verify(not total and op[0] in ("constant","copy","lookup","joint_lookup"),"Residual rule is not a local executable support")
     x0,y0=(action.get("x",0),action.get("y",0))
     owner,all_groups=components(frame)
     groups=[]
@@ -66,11 +66,9 @@ def rows(frame,action,syntax,profile):
             for g in groups:
                 if kind=="color" or kind=="clicked" and (x0,y0) in g or kind in ("shape","definition","partition_member") and geom(g)==json.loads(term["shape"]):
                     selected.update(partition_member_points(term,g) if kind=="partition_member" else g)
+    offsets,mapping=support_operation_reads(op)
     def val(x,y):
-        if op[0]=="constant":
-            return new
-        a=x+op[1];b=y+op[2]
-        return frame[b][a] if inside(a,b) else None
+        return new if op[0]=="constant" else support_output_color(frame,(x,y),offsets,mapping)
     return [[x-x0,y-y0,1,val(x,y)] for x,y in sorted(selected)]
 
 
@@ -117,17 +115,17 @@ def verify_outcome(public,problem,trial,declared,event,*,source_residual):
     x0=source["action"].get("x",0);y0=source["action"].get("y",0)
     source_cells=rows(before,source["action"],syntax,trigger[2])
     verify(source_cells and all(v is not None and after[y+y0][x+x0]==v for x,y,_,v in source_cells) and
-           {(x+x0,y+y0) for x,y,_,v in source_cells if before[y+y0][x+x0]!=v}==points,
+           {(x+x0,y+y0) for x,y,_,v in source_cells if before[y+y0][x+x0]==old and v==new}==points,
            "Proposed relation does not reproduce the original residual")
     targets=rows(current,event["action"],syntax,trigger[2])
     verify(digest(targets)==trial["signature"] and
-           points<={(x+x0,y+y0) for x,y,_,v in targets if v==new},"Independent support binding changed")
+           points<={(x+x0,y+y0) for x,y,_,v in targets if v==new and current[y+y0][x+x0]==old},"Independent support binding changed")
     refs=set(trial["queries"])
     actual={q["query_ref"]:q for q in declared if q["query_ref"] in refs}
     verify(len(points)==len(refs)==len(actual),"Residual query set lost or duplicated a pixel")
     want={}
     for x,y in points:
-        operand=["pixel",x,y,1,new]
+        operand=["pixel",x,y,1,syntax[1]]
         key=digest(dict(definition_version=trial["version"],obligation=[trial["candidate"],operand,new],
                         binding=[trial["signature"],operand],before_ref=event["before_ref"],action=event["action"],
                         context=trial["context"],window=window,phase=phase))
@@ -164,7 +162,8 @@ def verify_published_source(public,source_event,gap,*,records=None):
            "Construction borrowed a residual from another producer or prefix")
     feedback=check["public_relation_feedback"]["feedback"]
     receipt=next(t for t in feedback["transition_checks"] if t["key"]==gap["candidate"] and t["version"]==gap["version"])
-    verify({k:v for k,v in gap.items() if k!="port"} in receipt["residual_checks"],"Construction has no settled residual source")
+    verify(all(gap.get(k,problem[k])==problem[k] for k in ("window","phase")) and
+           {k:v for k,v in gap.items() if k not in ("port","window","phase")} in receipt["residual_checks"],"Construction has no settled residual source")
     expected=verify_outcome(public,problem,gap,freeze["query_refs"],source_event,source_residual=old["evidence"]["residual"])
     frames_read=public_response(public,source_event)["frame"]
     phase=problem["phase"]

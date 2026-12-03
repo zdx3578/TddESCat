@@ -22,10 +22,11 @@ mutable struct OnlineKnowledge
     role_language::Dict{String,NamedTuple}
     open_repairs::Dict{String,NamedTuple}
     dependencies::DependencyIndex
+    constructions::RelationConstructionBank
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex())
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict(),DependencyIndex(),RelationConstructionBank())
 
 function coverage_record(decision, item, effects, assessment;checks=(),service=nothing,confirmation=nothing,
                          public_input=nothing,context_coverage=nothing,history=(),frames=nothing,program=nothing,relation_task=nothing,relation_result=nothing)
@@ -246,6 +247,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
     before_regions = knowledge.receipt
     after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
+    if !frozen && resulting.observation.action["id"]==6
+        roles=clicked_partition_roles(entry.observation,resulting.observation,after_regions,entry.event["event_id"])
+        admit_partition_roles!(knowledge,roles,store_path(store,"publication"))
+    end
     after_groups = last(after_regions.frames).groups
     effects = observed_effects(entry,resulting;meters=measurement,before_regions,after_regions)
     intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
@@ -625,7 +630,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         limits,required_open;frozen,new_scene)
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
-    frozen || continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
+    if !frozen
+        continue_numeric_construction!(knowledge,synthesis_work;visual_meters=visual.meters)
+        advance_output_constructions!(knowledge,synthesis_work,store_path(store,"publication"),limits)
+    end
     !frozen && !isempty(knowledge.relation_publications) && activate_relation_publications!(knowledge)
     frozen || persist_relation_certificates!(store,
         Iterators.flatten((knowledge.active,values(knowledge.observed_conditions)));knowledge)

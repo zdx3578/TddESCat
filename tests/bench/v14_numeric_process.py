@@ -233,6 +233,75 @@ def grounded_inputs(public,*,original=None):
     return by_event
 
 
+def verified_typed_source(public, proof, events, ref):
+    from scripts.check_v13_process import public_response
+    from scripts.v14_public_validation import has_public_component, read_open_effect_value, receipt_boundary, semantic_digest
+    samples=proof["samples"]
+    expression=proof["structure"]
+    if (proof["version"]!=1 or semantic_digest(samples)!=proof["evidence_ref"] or
+            expression["definition"]["stable_id"]!=ref or [s["event"] for s in samples]!=events):
+        raise ValueError("Typed construction changed its measured comparison domain")
+    for sample in samples:
+        event=load(public/"events"/(sample["event"]+".json"))
+        before=load(public/"events"/(event["before_ref"]+".json"))
+        prior=public_response(public,before)
+        response=public_response(public,event)
+        if (event["before_ref"]!=sample["before"] or event["action"]!=sample["command"] or
+                event["sequence"]!=sample["cutoff"] or sample["phase"]!="final" or
+                receipt_boundary(event,prior,response)!="continuous"):
+            raise ValueError("Typed construction changed a source receipt, phase or cutoff")
+        frame=prior["frame"][-1]
+        last=response["frame"][-1]
+        operand=sample["operand"]
+        if semantic_digest(operand)!=sample["role"]:
+            raise ValueError("Typed construction changed its bound input")
+        history=prior["action_input"]["id"]
+        cache={"previous_action":history}
+        value=read_open_effect_value(expression,operand,frame,cache)
+        expected=value if isinstance(value,list) else [value]
+        if (expected!=sample["expected"] or sample["previous_action"]!=history or
+                sorted(map(tuple,sample["rows"]))!=sorted(cache["selected_role_rows"]) or
+                sorted(map(tuple,sample["interface_rows"]))!=sorted(cache["selected_count_rows"])):
+            raise ValueError("Typed construction changed an original role or output")
+        points={(x,y) for x,y,_ in operand}
+        if expression["family"]=="translation":
+            dx,dy=expected
+            target={(x+dx,y+dy,c) for x,y,c in operand}
+            points.update((x,y) for x,y,_ in target if frame[y][x]!=last[y][x])
+            if not has_public_component(last,target):
+                raise ValueError("Typed translation target is absent from its source response")
+        elif any(last[y][x]!=expected[0] for x,y,_ in operand):
+            raise ValueError("Typed pigment differs from its original response")
+        from tests.bench.v14_residual_process import verify_published_source
+        for link in sample["residual_sources"]:
+            verify_published_source(public,event,link)
+        windows=sample["observed_windows"]
+        if len(windows)!=len(response["frame"]):
+            raise ValueError("Typed evidence omitted an original public phase")
+        old=frame
+        for i,(window,new) in enumerate(zip(windows,response["frame"],strict=True)):
+            if window["phase"]!=i or window["alignment"]!="aligned":
+                raise ValueError("Typed evidence changed an original phase boundary")
+            for link in window.get("proofs",()):
+                if link["window"]!="indexed" or link["phase"]!=i:
+                    raise ValueError("Residual evidence moved to another output phase")
+                verify_published_source(public,event,link)
+            rows=[[x,y,old[y][x],new[y][x]] for x,y in sorted(points)]
+            refs=sorted([sample["before"],sample["event"]]) if i==0 else [sample["event"]]
+            suffix=("-".join(map(str,next(iter(points)))) if len(points)==1 else semantic_digest(sorted(points)))
+            name="screen_transition-"+suffix
+            header=[["Integer","timeless"],["Integer","timeless"],["Color","before"],["Color","after"]]
+            witnesses=[[r,"witness-"+semantic_digest(dict(kind="atom",parents=[],detail=[name,r],event_reads=refs,
+                        scope=[prior["guid"],sample["event"],str(i),"receipt-source","transition"]))] for r in rows]
+            witnesses.sort(key=lambda r:json.dumps(r,separators=(",",":"),ensure_ascii=False))
+            digest=semantic_digest([header,True,True,True,witnesses])
+            if (window["rows"]!=rows or window["sources"]!=refs or window["missing"] or
+                    window["read"]!=digest):
+                raise ValueError("Typed evidence differs from the original public window or address domain")
+            old=new
+    return True
+
+
 def construction_sources(public,*,original=None):
     source = public / "publication"
     from scripts.v14_public_prefix import public_library_head
@@ -255,6 +324,14 @@ def construction_sources(public,*,original=None):
         defs[ref] = d
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
+    tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
+    checked=set()
+    def verified(parent):
+        key=parent["stable_id"],parent["typed_evidence"]["evidence_ref"]
+        if key not in checked:
+            verified_typed_source(original or public,parent["typed_evidence"],parent["events"],parent["stable_id"])
+            checked.add(key)
+        return True
     for e in record["evidence"]:
         events, ref = e["events"], e["stable_id"]
         if len(events) < 2 or len(set(events)) != len(events):
@@ -265,6 +342,24 @@ def construction_sources(public,*,original=None):
                 raise ValueError("Definition does not replay its original typed relation")
             text=unpack_term(t,defs)
             grounded &= any(port<len(row) and text==row[port] for row in paths.get(event,()))
+        if ("typed_evidence" in e or "derived_head" in e) and all(
+                ((original or public)/"events"/(event+".json")).is_file() for event in events):
+            if "derived_head" in e:
+                h=e["derived_head"]
+                parent=tables[h["output"],h["evidence_ref"]]
+                ops={o["symbol"]:o for o in record["signature"]["operators"]}
+                layout=ops[defs[h["output"]]["body"]["operator"]]["descriptor"]["layout"]
+                def rebound(w):
+                    if w["kind"]=="Param":
+                        return dict(kind="Param",index=h["columns"].index(w["index"]))
+                    return {**w,"args":[rebound(x) for x in w["args"]]} if w["kind"]=="Call" else w
+                if (parent["events"]!=events or h["columns"]!=sorted(set(h["columns"])) or
+                        rebound(layout["head"][h["port"]-1])!=defs[ref]["body"] or
+                        [layout["parameter_sorts"][i] for i in h["columns"]]!=defs[ref]["parameter_sorts"]):
+                    raise ValueError("Learned scalar lost its original output ports")
+                grounded=verified(parent)
+            else:
+                grounded=verified(e)
         if grounded:
             sources[ref].append(events)
     return defs, sources

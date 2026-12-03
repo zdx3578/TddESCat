@@ -133,8 +133,12 @@ end
 
 function stage_relation_reinterpretations!(knowledge,directory,added)
     isempty(added) && return
-    isempty(get(knowledge.dependencies.watches,(:interest,RELATION_DEFINITION_INTERFACE,:all),())) && return
+    regular=!isempty(get(knowledge.dependencies.watches,(:interest,RELATION_DEFINITION_INTERFACE,:all),()))
+    output=!isempty(get(knowledge.dependencies.watches,(:interest,"typed-output-construction",:all),()))
+    regular || output || return
     library=current_learning_library(directory)
+    output && stage_output_catalogs!(knowledge,library,added)
+    regular || return
     entries=library.snapshot.entries
     registry,defs=registry_from(library.signature,entries)
     updates=[(;kind=:interest,space=RELATION_DEFINITION_INTERFACE,values=(e["definition"]["result_sort"],),

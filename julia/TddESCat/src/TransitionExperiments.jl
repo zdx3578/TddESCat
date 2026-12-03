@@ -335,6 +335,25 @@ function record_joint_assignment!(memory,key,phase,before,event,claim)
         (;claim.roles,claim.conflicts,claim.pending,claim.read_set,claim.write_set)
 end
 
+"""Attach each phase's original unanswered pixel set to the actual bound output image."""
+function bind_residual_image!(memory,key,rule,row,before,expected)
+    rule isa SupportTransform && !rule.total && !isnothing(expected) && isempty(expected.missing) || return
+    ids=get(row,:residuals,())
+    isempty(ids) && return
+    by_color=Dict{Tuple{Int,Int},Set{Pixel}}()
+    for (x,y,positive,new) in expected.cells
+        positive==1 || continue
+        old=Int(before.frame[y+1,x+1])
+        old==new && continue
+        push!(get!(Set{Pixel},by_color,(old,new)),(x,y))
+    end
+    for id in ids
+        problem=memory.residual_problems[id]
+        get(by_color,(problem.old,problem.new),nothing)==Set(problem.points) || continue
+        push!(get!(Set{String},memory.residual_claims,key),id)
+    end
+end
+
 function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
     added = String[]
     views = IdDict{Matrix{UInt8},EndpointView}()
@@ -408,14 +427,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
         eligible = replay.status==:established || replay.status==:unresolved && rule isa JointSupportTransform &&
             any(q->q.independent && q.status==:established,replay.queries)
         eligible && (replay.actual.changed || !isnothing(proof)) || continue
-        if isnothing(proof) && rule isa SupportTransform && !rule.total && !isempty(get(observation,:residuals,()))
-            writes=Set((x,y) for (x,y,positive,ink) in expected.cells if positive==1 && before.frame[y+1,x+1]!=ink)
-            for id in observation.residuals
-                problem=memory.residual_problems[id]
-                (rule.input_color,rule.query_color)==(problem.old,problem.new) && writes==Set(problem.points) || continue
-                push!(get!(Set{String},memory.residual_claims,key),id)
-            end
-        end
+        bind_residual_image!(memory,key,rule,observation,before,expected)
         if haskey(memory.candidates,key)
             if !isnothing(proof) && !haskey(search.proofs,key)
                 search.proofs[key]=proof
@@ -441,6 +453,10 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             b,a = ground(row.before),ground(row.after)
             x = get(row,:aligned,true) ? support_image_input(rule,b,row.origin,proof,row.previous) : nothing
             claim = isnothing(x) ? nothing : endpoint_expectation(rule,x,b,row.origin)
+            if !isnothing(claim) && !isempty(get(row,:residuals,())) &&
+                    endpoint_agreement(rule,claim,b,a).status==:established
+                bind_residual_image!(memory,key,rule,row,b,claim)
+            end
             snapshot=get(row,:condition_before,nothing)
             # A legacy graph carries no complete before-condition read.
             if isnothing(claim)
@@ -852,7 +868,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
         residual_covers_prediction=false
         if haskey(memory.residual_claims,key) && hasproperty(obs,:game_id) && rule isa SupportTransform && !rule.total
             available=sort(obs.available_actions)
-            claimed=Set((x,y) for (x,y,pos,color) in expected.cells if pos==1 && color==rule.query_color)
+            claimed=Dict((x,y)=>color for (x,y,pos,color) in expected.cells if pos==1)
             qualified=Set{Pixel}()
             for id in sort!(collect(get(memory.residual_claims,key,())))
                 r=memory.residual_problems[id]
@@ -861,7 +877,7 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
                     (candidate.phase==0 ? r.window=="final" && r.phase==-1 : r.window=="indexed" && r.phase==candidate.phase-1) || continue
                 # A held-out frame may bind a smaller support. Such a trial
                 # still tests the rule but cannot settle the original region.
-                r.old==rule.input_color && r.new==rule.query_color && issubset(r.points,claimed) || continue
+                all(p->get(claimed,p,nothing)==r.new && screen_color(view.frame,p)==r.old,r.points) || continue
                 outcomes=get(memory.residual_results,(key,signature,context,id),nothing)
                 if !isnothing(outcomes)
                     union!(reads,sort!([evt for (evt,v) in outcomes if v!=:unknown]))

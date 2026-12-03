@@ -620,22 +620,18 @@ function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing
         "assumptions"=>[item.reason]))
 end
 
-function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing)
+function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing,history=nothing)
     value=nothing
     bindings=NTuple{5,Int}[]
+    interfaces=NTuple{3,Int}[]
+    needs_count=get(relation.structure,:input_atoms,())
     basis=anchor(bound)
     for selector in relation.structure.selectors
-        fields=split(selector,'/')
-        candidates=filter(!=(bound),matching_supports(index,groups,:geometry_sha256,last(fields)))
-        if length(fields)==4
-            direction=(parse(Int,fields[2]),parse(Int,fields[3]))
-            filter!(shape->sign.(anchor(shape).-basis)==direction,candidates)
-        end
-        other=length(fields)==1 ? (length(candidates)==1 ? only(candidates) : nothing) :
-            nearest_open_role(basis,candidates)
+        other=selected_before_role(selector,bound,groups,index;layout=get(relation.structure,:role_layout,nothing))
         isnothing(other) && return nothing
         if hasproperty(relation,:image)
             push!(bindings,(basis...,anchor(other)...,Int(first(other)[3])))
+            "interface-component-count" in needs_count && push!(interfaces,interface_component_count(other,groups))
             continue
         end
         read=open_effect_reader(relation.family,bound,other)
@@ -644,7 +640,13 @@ function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothin
     end
     if hasproperty(relation,:image)
         relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
-        table=evaluate_relation_effect(relation.image,bindings,before_ref)
+        table=try
+            evaluate_relation_effect(relation.image,bindings,before_ref;interface_rows=interfaces,
+                previous_action=isnothing(history) || isempty(history) ? nothing : last(history))
+        catch ex
+            ex isa OverflowError || rethrow()
+            return nothing
+        end
         complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
         complete && length(table.rows)==1 || return nothing
         rows=collect(keys(table.rows))

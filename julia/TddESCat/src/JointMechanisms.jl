@@ -585,9 +585,9 @@ function motion_role_bindings(rule,movers,groups,enclosure,index;join_pairs=exac
     return rows
 end
 
-function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing)
+function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing,history=nothing)
     if !isnothing(model.output_relation)
-        solved = open_effect_value(model.output_relation,bound,groups,index;before_ref)
+        solved = open_effect_value(model.output_relation,bound,groups,index;before_ref,history)
         isnothing(solved) && return nothing
         return merge(solved,(;family=:translation,basis=bound,expected=solved.value,value=anchor(bound),relative,
             reads=model.output_relation.reads))
@@ -606,9 +606,9 @@ function destination_colors(frame,movers)
 end
 
 function joint_motion_fragments(rule,movers,frame,groups,enclosure,index,guard;
-                                base,before_ref=nothing,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
+                                base,before_ref=nothing,history=nothing,rows=motion_role_bindings(rule,movers,groups,enclosure,index))
     isempty(rows) && return nothing
-    fragments = [[motion_fragment(rule.effects[id],shape,index,true;groups,before_ref) for (id,shape) in zip(movers,row)] for row in rows]
+    fragments = [[motion_fragment(rule.effects[id],shape,index,true;groups,before_ref,history) for (id,shape) in zip(movers,row)] for row in rows]
     length(rows) == 1 && return any(isnothing,only(fragments)) ? nothing : only(fragments)
     colors = [any(isnothing,parts) ? nothing : destination_colors(frame,parts) for parts in fragments]
     observed = findall(!isnothing,colors)
@@ -662,7 +662,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
-        return motion_fragment(model,bound,role_index,!isnothing(position);groups,before_ref)
+        return motion_fragment(model,bound,role_index,!isnothing(position);groups,before_ref,history)
     elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
@@ -697,7 +697,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         length(seen) == 1 || return nothing
         bound = only(seen)
         if !isnothing(model.output_relation)
-            solved = open_effect_value(model.output_relation,bound,groups,role_index;before_ref)
+            solved = open_effect_value(model.output_relation,bound,groups,role_index;before_ref,history)
             isnothing(solved) && return nothing
             return merge(solved,(;family=:pigment,basis=bound,expected=solved.value,value=Int(before[y+1,x+1]),
                 reads=model.output_relation.reads))
@@ -789,12 +789,12 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
         shapes = [s for s in domain if length(s) == length(model.template) &&
             position_offsets(s) == position_offsets(model.template)]
         rows = [[s] for s in shapes]
-        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;base=fragments,rows,before_ref)
+        bound = joint_motion_fragments(rule,[1],before,groups,enclosure,role_index,binding_guard;base=fragments,rows,before_ref,history)
         fragments[1] = isnothing(bound) ? nothing : merge(only(bound),(;contrast_binding=true))
     elseif !relative && any(isnothing,fragments)
         movers = findall(effect->effect.family == :translation,rule.effects)
         if any(i->isnothing(fragments[i]),movers)
-            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard;base=fragments,before_ref)
+            bound = joint_motion_fragments(rule,movers,before,groups,enclosure,role_index,binding_guard;base=fragments,before_ref,history)
             if !isnothing(bound)
                 for (i,part) in zip(movers,bound)
                     fragments[i] = part
