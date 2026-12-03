@@ -305,6 +305,8 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
             fields=entry[3]
             if T===TransitionMemory && length(fields)==fieldcount(T)-1
                 TransitionMemory((unpack(v) for v in fields)...,SupportRelationSearch())
+            elseif T===OnlineKnowledge && length(fields)==fieldcount(T)-1
+                OnlineKnowledge((unpack(v) for v in fields)...,Dict{String,NamedTuple}())
             elseif T===RelationTable && length(fields)==7
                 RelationTable((unpack(v) for v in fields)...,:observation)
             else
@@ -523,6 +525,11 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 root["required_open"]=[(;d.parent,queries=getproperty.(d.queries,:query_ref)) for d in required_open]
                 root["completed_open"]=getproperty.(get(next,:completed_open_repairs,NamedTuple[]),:parent)
             end
+            continuations=get(get(next,:fit,(;)),:continuations,())
+            if !isempty(continuations)
+                root["open_continuations"]=[c.answer.request for c in continuations]
+                root["completed_continuations"]=getproperty.(get(next,:continued_open,NamedTuple[]),:request)
+            end
             required_program=get(get(next,:fit,(;)),:required_program,nothing)
             if !isnothing(required_program)
                 root["required_program"]=required_program.root
@@ -564,7 +571,8 @@ function stable_intervention_owners(owners,phase,previous,event)
         isnothing(old) && return nothing
         # Revision work may update the relation owner. A pure verdict updates
         # only the closure and may drop the original (already frozen) ticket.
-        isempty(get(old,"required_endpoints",())) || return nothing
+        all(isempty(get(old,k,())) for k in ("required_endpoints","required_open","open_continuations")) &&
+            isnothing(get(old,"required_program",nothing)) || return nothing
     elseif earlier!="source_semantics" || phase!="event_fit"
         return nothing
     end

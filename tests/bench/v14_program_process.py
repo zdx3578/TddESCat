@@ -971,6 +971,9 @@ class Fairness:
         expected.update(priority)
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
+        shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
+        verify(shared==set(arb.get("repair_questions",())), "Selected action omitted an available open revision reading")
+        expected.update(shared)
         control = {p["question"]:p["control_request"] for p in candidates if "control_request" in p and p["question"] not in current}
         verify(arb.get("control_blocked",{})==control, "Missing control evidence lost its original owner or wake scope")
         for q,e in control.items():
@@ -978,7 +981,9 @@ class Fairness:
                    e["original"]==q and any(p["question"]==q and p["source"]==e["owner"] and
                    p["subject"]==e["subject"] and not p["ready"] and not p["control"] for p in candidates),
                    "A blocked control use claims a dispatchable contract")
-        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys() | control.keys()
+        repairs={p["question"]:p["repair_request"] for p in candidates if p["source"]=="open_repair" and not p["ready"]}
+        verify(arb.get("repair_blocked",{})==repairs, "Open revision lost its blocked binding or original scope")
+        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys() | control.keys() | repairs.keys()
         verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
         choice = select_frozen_offer(offers,frozen,arb["service_index"],priority=priority)

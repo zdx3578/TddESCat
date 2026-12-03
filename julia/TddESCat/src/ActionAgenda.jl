@@ -29,7 +29,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),
-                          comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),
+                          comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing)
     proposals = NamedTuple[]
     question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
@@ -57,6 +57,21 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for q in open_questions
         add(:effect_discrimination,q.action,"test_constructed_effect_output",[q.definition];
             contrast=true,measure=q.definition,identity=q.identity)
+    end
+    repair_blocked=Dict{String,NamedTuple}()
+    repair_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    for offer in repair_offers
+        r=offer.request
+        available=!isnothing(offer.observation)
+        add(:open_repair,offer.action,"observe_open_effect_revision",r.id;available,identity=r.id)
+        p=last(proposals)
+        if available
+            proposals[end]=merge(p,(repair_probe=offer.observation,))
+            repair_tickets[(p.question,action_key(p.action))]=offer
+        else
+            repair_blocked[p.question]=r
+            proposals[end]=merge(p,(repair_request=r,))
+        end
     end
     base = program ? :program : :base
     model_outputs = if base==:base && item.reason=="published_joint_effects" && !isnothing(get(item,:chosen,nothing))
@@ -255,7 +270,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for id in intersect(keys(control_blocked),questions)
         delete!(control_blocked,id)
     end
-    blocked=sort!(collect(union(setdiff(service.remaining,questions),keys(endpoint_blocked),keys(control_blocked))))
+    blocked=sort!(collect(union(setdiff(service.remaining,questions),keys(endpoint_blocked),keys(control_blocked),keys(repair_blocked))))
     fresh = isempty(active)
     # Previously blocked questions rejoin a finite round when their producer
     # can supply a public command again. New questions wait for its boundary.
@@ -314,7 +329,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         !isnothing(binding) && !isnothing(get(binding,:scope,nothing)) || continue
         program_bindings[p.question]=note
     end
-    ready = union(round_ready,shared_context_questions,keys(program_bindings))
+    repair_questions=sort!(unique(p.question for p in group if hasproperty(p,:repair_probe)))
+    ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions)
     # These references describe every proposal served by the one public command.
     served = sort!(collect(intersect(ready,Set(p.question for p in group))))
     function without_source(source)
@@ -378,7 +394,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     frontier_task = same_action_ticket(frontier_tickets)
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
-    return (;choice,baseline,candidates=proposals,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
+    repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
+        if haskey(repair_tickets,(q,action_key(choice.action))))
+    return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,

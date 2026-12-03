@@ -170,7 +170,7 @@ end
     state=(;intervention_closure=closure,relations=(;transitions=memory))
     event=Dict("event_id"=>"negative")
     fit=(;roots=(),control=String[],check="original",required_endpoints=keys_in_scope)
-    work=(;fit,required_endpoints=keys_in_scope,source=(;learned=true),
+    work=(;fit,required_endpoints=keys_in_scope,source=(;learned=false),
         frozen=false,ticket=(;decision_sha256="original"))
     closure.unfinished["negative"]=work
     function remember(change)
@@ -185,6 +185,7 @@ end
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
         result=T.adjudicate_intervention!(store,restored,event,restored.intervention_closure.unfinished["negative"])
         @test result.necessary_complete && getproperty.(result.repairs,:scope)==keys_in_scope
+        @test result.verdict=="F"
         @test all(r->r.status=="finite_scope_evaluated",result.repairs) && isempty(restored.intervention_closure.unfinished)
     end
 end

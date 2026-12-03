@@ -33,10 +33,10 @@ class QuestionEvidenceTest(unittest.TestCase):
             session.parent.mkdir()
             session.write_text(json.dumps({"source_semantics_version": 1}))
             self.assertFalse(tracks_cognitive_closure(public))
-            for version in (1, 21, 22):
+            for version in (1, 21, 22, 23):
                 session.write_text(json.dumps({"cognitive_closure_version": version}))
                 self.assertTrue(tracks_cognitive_closure(public))
-            for version in (0, 23, None, True, 22.0, "22"):
+            for version in (0, 24, None, True, 22.0, "22"):
                 session.write_text(json.dumps({"cognitive_closure_version": version}))
                 with self.assertRaisesRegex(ValueError, "Unsupported cognitive closure version"):
                     tracks_cognitive_closure(public)
@@ -1528,6 +1528,69 @@ class QuestionEvidenceTest(unittest.TestCase):
                 missing=[1],branches=[])])
             with self.assertRaisesRegex(ValueError,"unwitnessed missing"):
                 checked_open_effect_fits(public,event,decision,check,proof,opening)
+
+            q["semantic_digest"]="old-meaning"
+            second=dict(q,port=2,query_ref="missing",operand=None,guard="unknown_truth",holds=None)
+            decision["effect_declarations"]=[dict(q,port=1),second]
+            repair=proof["open_repairs"][0]
+            repair["missing"]=[2]
+            repair["original_domain"]=dict(version="original",meaning="old-meaning",feasible=True)
+            roots=repair["queries"]
+            ref=event["event_id"]
+            identity=semantic_digest(["open-effect-revision","color-rule","original",ref,["output"]])
+            request=dict(id=identity,rule="color-rule",parent="original",event=ref,before=event["before_ref"],
+                         domain=["game",0,[1,5]],action=self.action,queries=["output"],missing=[2],
+                         status="awaiting_joint_binding",window="final")
+            repair.update(next_query=request,gains=[dict(**roots[0],prior=None,after=dict(status="refuted",event=ref),
+                                                         consumer="frozen_effect_queries")])
+            result["prior_evidence"]=None
+            waiting={}
+            self.assertEqual(checked_open_effect_fits(public,event,decision,check,proof,opening,
+                            qualifications={},waiting=waiting),repair["gains"])
+            self.assertEqual(waiting[identity]["request"],request)
+            prior_evidence=dict(status="refuted",event="older")
+            prior_qualifications={("relation","bound"):prior_evidence}
+            result["prior_evidence"]=prior_evidence
+            with self.assertRaisesRegex(ValueError,"original qualification change"):
+                checked_open_effect_fits(public,event,decision,check,proof,opening,qualifications=prior_qualifications)
+            repair["gains"]=[]
+            self.assertEqual(checked_open_effect_fits(public,event,decision,check,proof,opening,
+                             qualifications=prior_qualifications),[])
+            request["event"]="wrong"
+            with self.assertRaisesRegex(ValueError,"original action"):
+                checked_open_effect_fits(public,event,decision,check,proof,opening,qualifications=prior_qualifications,waiting={})
+
+    def test_open_revision_answer_uses_the_original_joint_binding_and_public_frame(self):
+        from scripts.v14_public_validation import checked_repair_answer
+        from tests.bench.v14_policy_evidence import frame_digest
+        prior=dict(self.prior,frame=[[[0,1,0,4,4]]])
+        after=dict(prior,frame=[[[0,4,0,4,4]]])
+        expr=dict(kind="unique_before_role_color",selectors=[semantic_digest([[0,0],[1,0]])])
+        decl=dict(port=1,definition_version="model",channel="pigment-1-0",operand=[[1,0,1]],expression=expr)
+        port=dict(port=1,channel=decl["channel"],operand=decl["operand"],expected=4,expression=expr,
+                  expected_rows=[[4]],complete=True,reads=["source"],numeric=None)
+        request=dict(event="origin",action=self.action,domain=["game",0,[1,5]],parent="model")
+        owner=dict(request=request,decision=dict(effect_declarations=[decl]),attempts=set())
+        scope=semantic_digest(["id",[5,-1,-1],frame_digest(prior["frame"][-1]),[{k:v for k,v in port.items() if k!="reads"}]])
+        probe=dict(before="previous",action=self.action,scope=scope,request=request,ports=[port],prior=None)
+        contract=dict(question="Q",subject="id",source="open_repair",repair_probe=probe)
+        output=dict(port=1,channel=port["channel"],actual=4,status="supported")
+        row=dict(repair_answer=dict(question="Q",request="id",origin="origin",event="observed",before="previous",
+                                    scope=scope,prior=None,truth="proven",outputs=[output]))
+        def check(public_after):
+            return checked_repair_answer(contract,row,self.event,prior,public_after,{"id":owner})
+        self.assertEqual(check(after),("resolved","observed_supporting_joint_response"))
+        with self.assertRaisesRegex(ValueError,"original public response"):
+            check(dict(after,frame=[[[0,6,0,4,4]]]))
+        output.update(actual=6,status="refuted")
+        row["repair_answer"]["truth"]="disproven"
+        self.assertEqual(check(dict(after,frame=[[[0,6,0,4,4]]])),("pending","observed_contrary_joint_response"))
+        output.update(actual=None,status="unknown")
+        row["repair_answer"]["truth"]="unknown_truth"
+        self.assertEqual(check(dict(after,levels_completed=1)),("pending","awaiting_readable_joint_response"))
+        owner["attempts"].add(scope)
+        with self.assertRaisesRegex(ValueError,"retried"):
+            check(after)
 
     def test_chosen_program_postcondition_requires_a_scoped_completion(self):
         event=dict(self.event,command_ref="c000000004",sequence=4)

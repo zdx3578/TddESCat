@@ -92,7 +92,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>1,
-                "relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>22))
+                "relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>23))
         end
         if !isempty(prior.trials)
             append!(knowledge.trials,prior.trials)

@@ -94,7 +94,8 @@ end
 
 function required_other_fits_complete(work)
     fit=get(work,:fit,(;))
-    return length(get(fit,:required_open,()))==length(get(work,:completed_open_repairs,())) &&
+    return length(get(fit,:continuations,()))==length(get(work,:continued_open,())) &&
+        length(get(fit,:required_open,()))==length(get(work,:completed_open_repairs,())) &&
         (isnothing(get(fit,:required_program,nothing)) || !isnothing(get(work,:completed_program_condition,nothing)))
 end
 
@@ -394,7 +395,7 @@ function required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts
     return sort!(collect(result))
 end
 
-function required_open_effect_repairs(forecasts,checks,proofs,choice,contracts,event)
+function required_open_effect_repairs(knowledge,forecasts,checks,proofs,choice,contracts,event)
     active=Set(response_field(p,:query_ref) for p in proofs)
     for contract in contracts
         if response_field(contract,:question)==response_field(choice,:question) &&
@@ -402,17 +403,22 @@ function required_open_effect_repairs(forecasts,checks,proofs,choice,contracts,e
             union!(active,response_field(contract,:queries))
         end
     end
-    refuted=Set(q.query_ref for q in checks if q.query_ref in active && q.event==event &&
+    refuted=Dict(q.query_ref=>q for q in checks if q.query_ref in active && q.event==event &&
         q.status==:refuted && q.applicability==:applicable && q.observable && q.raw_effect===false)
     duties=NamedTuple[]
     for group in forecasts
         rule=group.choice.model
-        claims=filter(q->q.query_ref in refuted && !isnothing(rule.effects[q.port].output_relation),group.claims)
+        claims=filter(q->haskey(refuted,q.query_ref) && !isnothing(rule.effects[q.port].output_relation),group.claims)
         for parent in unique(getproperty.(claims,:definition_version))
             members=filter(q->q.definition_version==parent,claims)
             all(q->get(q,:open_owner,rule.id)==rule.id,members) || error("A frozen open query changed its condition owner")
             queries=sort!([(;q.query_ref,q.definition,q.qualification) for q in members];by=x->x.query_ref)
-            push!(duties,(;rule,parent,queries,group.choice.fragments))
+            prior=Dict(q.query_ref=>refuted[q.query_ref].prior_evidence for q in members)
+            slot=open_condition_slot(knowledge,rule.id)
+            isnothing(slot) && error("The used open output has no scientific owner")
+            domain=open_condition_domain(first(slot)[last(slot)])
+            domain.version==parent || error("The open counterexample changed its original model")
+            push!(duties,(;rule,parent,domain,queries,prior,group.choice.fragments))
         end
     end
     return sort!(duties;by=d->d.parent)
@@ -620,8 +626,46 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     for duty in required_open[length(open_repairs)+1:end]
         advance()
         result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
+        install_open_repair!(state.knowledge,duty,result)
         push!(open_repairs,result)
         remember((completed_open_repairs=copy(open_repairs),))
+        advance()
+    end
+    continued=NamedTuple[get(work,:continued_open,())...]
+    continuations=get(fit,:continuations,())
+    getproperty.(continued,:request)==[c.answer.request for c in continuations[1:length(continued)]] ||
+        error("Open condition continuation changed its original work order")
+    for c in continuations[length(continued)+1:end]
+        answer=c.answer
+        owner=state.knowledge.open_repairs[answer.request]
+        owner.request.event==answer.origin && answer.event==ref || error("Open evidence belongs to another revision")
+        result=nothing
+        gain=nothing
+        revised=nothing
+        if answer.truth!=unknown_truth
+            source=only(t for t in state.knowledge.trials if t.sample.event_id==ref)
+            source.assessments[owner.duty.rule]=JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments))
+            result=repair_open_effect_condition!(store,state.knowledge,owner.duty,answer.origin,fit.open_limits;
+                advance,optimize=optimize_open,continuation=ref)
+            slot=open_condition_slot(state.knowledge,owner.duty.rule.id)
+            if answer.truth==proven && !isnothing(slot) && !isnothing(answer.prior) &&
+                    !answer.prior.feasible && answer.prior.truth==unknown_truth
+                sample=source.sample
+                revised=open_repair_consumer(first(slot)[last(slot)],sample.before,public_components(sample.before),
+                    source.action,sample.previous_actions,trial_meters(source.effects),sample.before_id;transients=sample.previous_transients)
+                if revised.truth==proven && revised.meaning!=answer.prior.meaning
+                    gain=(consumer="candidate_evaluation",before=sample.before_id,prior=answer.prior,revised)
+                end
+            end
+            if !hasproperty(result,:next_query) && answer.truth==proven
+                delete!(state.knowledge.open_repairs,answer.request)
+            elseif hasproperty(result,:next_query)
+                install_open_repair!(state.knowledge,owner.duty,result)
+            end
+        end
+        owner.attempts[answer.scope]=ref
+        push!(continued,(;answer.request,answer.origin,answer.event,answer.scope,answer.truth,result,revised,gain))
+        remember((continued_open=copy(continued),))
         advance()
     end
     fallback=get(work,:fallback_endpoint,nothing)
@@ -671,13 +715,14 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     circuit_effect_gain = get(fit,:circuit_effect_gain,nothing)
     learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
         !isnothing(binding_gain) || !isnothing(program_condition) || !isnothing(circuit_gain) || !isnothing(circuit_effect_gain) ||
-        any(r->r.status=="finite_scope_evaluated",repairs)
+        any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
     verdict = learned && get(fit,:learning_primary,false) ? "L" : !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
     isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))
+    isempty(continued) || (proof=merge(proof,(continued_open=continued,)))
     isnothing(program_condition) || (proof=merge(proof,(;program_condition)))
     isnothing(circuit_gain) || (proof=merge(proof,(;circuit_gain)))
     isnothing(circuit_effect_gain) || (proof=merge(proof,(;circuit_effect_gain)))

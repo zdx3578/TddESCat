@@ -2529,7 +2529,7 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
-                              decision_at=None):
+                              decision_at=None, open_waiting=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -2550,7 +2550,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if evidence := c.get("evidence"):
+        if c.get("repair_probe"):
+            expected=checked_repair_answer(c,row,event,prior,response,open_waiting or {})
+        elif evidence := c.get("evidence"):
             outputs=evidence["outputs"]
             refs={p["query_ref"] for p in outputs}
             candidates=(decision.get("task_arbitration") or {}).get("candidates",())
@@ -2937,7 +2939,17 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                     if session["cognitive_closure_version"]>=11 and deadline.get("timing_scope")=="required_open_effect_optimization":
                         original=open_work_roots(required_open_refutations(public,cut,decision,check))
                         complete=work.get("completed_open",[])
-                        scoped=original==work.get("required_open") and complete==[d["parent"] for d in original[:len(complete)]] and len(complete)<len(original)
+                        ordered=[d["parent"] for d in original]
+                        scoped=(original==work.get("required_open",[]) and complete==ordered[:len(complete)] and
+                                len(complete)<len(original))
+                        if session["cognitive_closure_version"]>=23 and complete==ordered:
+                            contracts={c["question"]:c["repair_probe"] for c in decision["question_contracts"] if c.get("repair_probe")}
+                            answers=[r["repair_answer"] for r in check["question_settlement"]["questions"] if r["question"] in contracts]
+                            expected=[a["request"] for a in answers]
+                            done=work.get("completed_continuations",[])
+                            scoped=(work.get("open_continuations",[])==expected and done==expected[:len(done)] and
+                                    len(done)<len(expected) and answers[len(done)]["truth"] in ("proven","disproven") and
+                                    all(contracts[a["question"]]["request"]["event"]==a["origin"] for a in answers))
                     if session["cognitive_closure_version"]>=12 and deadline.get("timing_scope")=="required_program_optimization":
                         original=required_program_condition(public,cut,decision,check)
                         scoped=original is not None and original==work.get("required_program") and work.get("completed_program") is None
@@ -3073,6 +3085,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         confined=(work.get("endpoint_failure") if session["cognitive_closure_version"]>=20 and
                   (status=="O" or status=="F" and failure.get("reason")=="isolated_endpoint_failure") else None)
         if (work["stage"]!="event_fit" or
+                work.get("open_continuations",[])!=work.get("completed_continuations",[]) or
                 [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[]) or
                 work.get("required_program") is not None and work.get("completed_program") is None):
             raise ValueError("Independent action shares other unfinished cognitive work")
@@ -3426,52 +3439,315 @@ def open_work_roots(required):
     return [dict(parent=parent,queries=[q["query_ref"] for q in queries]) for parent,queries in required.items()]
 
 
-def checked_open_effect_fits(public, event, decision, check, proof, opening):
+def remember_open_request(public, event, decision, repair, waiting):
+    request=repair.get("next_query")
+    if repair["status"]=="finite_scope_evaluated":
+        if request is not None:
+            raise ValueError("Completed open revision created an unrelated evidence request")
+        return
+    before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+    prior=public_response(public,before)
+    frame=prior["frame"][-1]
+    refs=[q["query_ref"] for q in repair["queries"]]
+    parent,rule,origin=repair["parent"],repair["rule"],repair["event"]
+    identity=semantic_digest(["open-effect-revision",rule,parent,origin,refs])
+    expected=dict(id=identity,rule=rule,parent=parent,event=origin,before=event["before_ref"],
+        action=event["action"],domain=[prior["game_id"],prior["levels_completed"],[len(frame),len(frame[0])]],
+        queries=refs,missing=repair.get("missing",[]),status=repair["status"],window="final")
+    if request!=expected:
+        raise ValueError("Open evidence request changed the original action, owner or missing binding")
+    owner=waiting.setdefault(identity,dict(decision=decision,event=event,attempts=set(),roots=repair["queries"]))
+    owner.update(request=request,last_fit=repair)
+
+
+def checked_repair_answer(contract, row, event, prior, response, waiting):
+    from tests.bench.v14_numeric_process import components, scoped_read
+    from tests.bench.v14_policy_evidence import frame_digest
+
+    probe=contract["repair_probe"]
+    identity=contract["subject"]
+    owner=waiting.get(identity)
+    if (not owner or owner["request"]!=probe["request"] or contract["source"]!="open_repair"
+            or probe["before"]!=event["before_ref"] or probe["action"]!=event["action"]):
+        raise ValueError("Joint observation did not resume its original open revision")
+    before,after=prior["frame"][-1],response["frame"][-1]
+    action=event["action"]
+    r=owner["request"]
+    ports=probe["ports"]
+    origins=[q for q in owner["decision"]["effect_declarations"] if q["definition_version"]==r["parent"]]
+    slots=sorted(set(q["port"] for q in origins))
+    key=[action["id"],action.get("x",-1),action.get("y",-1)]
+    scope=semantic_digest([identity,key,frame_digest(before),[{k:v for k,v in p.items() if k!="reads"} for p in ports]])
+    if (probe["scope"]!=scope or scope in owner["attempts"] or r["action"]["id"]!=action["id"]
+            or r["domain"]!=[prior["game_id"],prior["levels_completed"],[len(before),len(before[0])]]
+            or not ports or [p["port"] for p in ports]!=slots or len({p["channel"] for p in ports})!=len(ports)):
+        raise ValueError("Open evidence retried a measured binding or changed its joint interface")
+    answer=row.get("repair_answer") or {}
+    outputs=answer.get("outputs",[])
+    if len(ports)!=len(outputs):
+        raise ValueError("Open evidence omitted a required joint output")
+    continuous=receipt_boundary(event,prior,response)=="continuous"
+    statuses=[]
+    for port,out in zip(ports,outputs):
+        family=port["channel"].split("-",1)[0]
+        group=[q for q in origins if q["port"]==port["port"]]
+        declared={q["channel"].split("-",1)[0] for q in group if q.get("operand") is not None}
+        if declared and declared!={family}:
+            raise ValueError("Open revision changed the family of a bound output")
+        operand=port["operand"]
+        value=port["expected"]
+        actual=out.get("actual")
+        observed=None
+        image=port["expected_rows"]
+        if port["expression"] and port["expression"].get("kind") in OPEN_ROLE_OUTPUTS:
+            if not any(q.get("expression")==port["expression"] for q in group) and any(q.get("operand") is not None for q in group):
+                raise ValueError("Open revision substituted an output relation")
+            computed=read_open_effect_value(port["expression"],operand,before,{})
+            if value!=computed or image is not None and image!=[computed if isinstance(computed,list) else [computed]]:
+                raise ValueError("Open evidence predicted a different before-role output")
+        if family in ("pigment","translation","selection"):
+            cells={tuple(c) for c in operand}
+            if not cells or not has_public_component(before,cells):
+                raise ValueError("Open revision did not bind the original visible input")
+            x0,y0=min(x for x,y,_ in cells),min(y for x,y,_ in cells)
+            if port["channel"]!=f"{family}-{x0}-{y0}":
+                raise ValueError("Open evidence moved its public binding")
+            if continuous and family=="pigment" and all(y<len(after) and x<len(after[y]) for x,y,_ in cells):
+                color=after[y0][x0]
+                if has_public_component(after,{(x,y,color) for x,y,_ in cells}):
+                    observed=color
+            elif continuous and family=="selection":
+                positions=selected_role_positions(after)
+                if len(positions)==1 and len(before)==len(after) and len(before[0])==len(after[0]):
+                    observed=positions[0]
+            elif continuous and family=="translation" and len(before)==len(after) and len(before[0])==len(after[0]):
+                shape={(x-x0,y-y0,c) for x,y,c in cells}
+                targets=[]
+                for ink,points in components(after):
+                    x1,y1=min(x for x,y in points),min(y for x,y in points)
+                    if {(x-x1,y-y1,ink) for x,y in points}==shape:
+                        targets.append([x1-x0,y1-y0])
+                if len(targets)==1:
+                    observed=targets[0]
+                elif actual is not None and independently_read_port(dict(port,holds=True,value=actual),
+                        dict(raw_value=actual,observable=True,status="supported"),before,after):
+                    observed=actual
+        elif family in ("measurement","count"):
+            numeric=port["numeric"]
+            before_value,_=scoped_read(numeric,before,components(before))
+            if (numeric["before"]!=before_value or operand["instance"]!=numeric["instance"] or
+                    operand["count" if family=="count" else "value"]!=before_value):
+                raise ValueError("Open revision changed the numeric input")
+            if continuous and (family!="count" or (len(before),len(before[0]))==(len(after),len(after[0]))):
+                observed,_=scoped_read(numeric,after,components(after))
+        else:
+            raise ValueError("Unknown open revision output family")
+        comparison=observed if isinstance(observed,list) else [observed]
+        agrees=(comparison in image) if image is not None else observed==value
+        status=("unknown" if observed is None or not port["complete"] or image is None and value is None
+                else "supported" if agrees else "refuted")
+        if out!=dict(port=port["port"],channel=port["channel"],actual=observed,status=status):
+            raise ValueError("Open joint reading disagrees with the original public response")
+        statuses.append(status)
+    truth="disproven" if "refuted" in statuses else "proven" if all(s=="supported" for s in statuses) else "unknown_truth"
+    expected=dict(question=contract["question"],request=identity,origin=r["event"],event=event["event_id"],
+        before=event["before_ref"],scope=scope,prior=probe["prior"],truth=truth,outputs=outputs)
+    if answer!=expected:
+        raise ValueError("Open joint answer substituted a different evidence event or truth")
+    return (("resolved","observed_supporting_joint_response") if truth=="proven" else
+            ("pending","observed_contrary_joint_response" if truth=="disproven" else "awaiting_readable_joint_response"))
+
+
+def checked_open_condition_scope(public, repair, decision, queries, cutoff):
     from tests.bench.v14_construction_process import valid_groups
+
+    if repair["status"]=="awaiting_joint_binding":
+        missing=sorted({q["port"] for q in decision["effect_declarations"]
+            if q["definition_version"]==repair["parent"] and q["operand"] is None})
+        if not missing or repair["missing"]!=missing or repair["branches"]:
+            raise ValueError("Open condition reported an unwitnessed missing public binding")
+        return None
+    branch_inputs=[]
+    scope=dict(kind="open_effect_condition",definition=repair["rule"],event=repair["event"],
+               queries=[q["query_ref"] for q in queries])
+    for branch in repair["branches"]:
+        folder=Path("learning/guard-proofs")/branch["scope"]
+        inputs=json.loads(read_public_file(public,folder/"input.json")[0])
+        result=json.loads(read_public_file(public,folder/(branch["proof"]+".json"))[0])
+        ids=inputs["events"]
+        negative=[ids[i-1] for i in inputs["negative"]]
+        if (inputs["query_scope"]!=scope or result["scope"]!=branch["scope"] or
+                semantic_digest(result)!=branch["proof"] or result["complete"] is not True or
+                result["pending"] or result["deferred"] or result["max_atoms"] is not None or
+                len(set(ids))!=len(ids) or sorted(negative)!=repair["counterexamples"] or repair["event"] not in negative or
+                any(int(e.rsplit("-c",1)[-1])>cutoff for e in ids)):
+            raise ValueError("Open-output proof left executable guard work or changed its source corpus")
+        solutions=valid_groups(inputs["false_literals"],len(inputs["literals"]))
+        if set(map(frozenset,result["solutions"]))!=solutions:
+            raise ValueError("Open-output repair omitted a finite guard alternative")
+        domain=repair.get("domain")
+        if not branch_inputs and domain is not None:
+            positive_ids={ids[i-1] for i in inputs["positive"]}
+            if (domain["meaning"]!=semantic_digest(repair["meaning"]) or domain["version"]!=repair["replacement"]
+                    or domain["feasible"]!=repair["meaning"]["feasible"] or domain["counterexamples"]!=sorted(negative)
+                    or set(domain["unknown"])!=set(ids)-positive_ids-set(negative)
+                    or not set(domain["support"])<=positive_ids):
+                raise ValueError("Revised condition changed its measured positive, negative or unknown domain")
+        branch_inputs.append((inputs["positive"],solutions,ids))
+    if not branch_inputs:
+        raise ValueError("Open-output repair has no completed condition scope")
+    positive, solutions, corpus=branch_inputs[0]
+    remaining=[] if solutions or len(positive)<=1 else [[i] for i in positive]
+    if ([r[0] for r in branch_inputs[1:]]!=remaining or any(r[2]!=corpus for r in branch_inputs) or
+            repair["status"]!=("finite_scope_evaluated" if positive else "awaiting_supporting_response")):
+        raise ValueError("Open-output repair omitted a supporting scope or misreported its missing evidence")
+    return {corpus[i-1] for i in positive}
+
+
+def checked_open_effect_fits(public, event, decision, check, proof, opening, *, qualifications=None, waiting=None):
 
     required={} if proof["frozen"] else required_open_refutations(public,event,decision,check)
     repairs=proof.get("open_repairs",[])
     if (opening.get("required_open",[])!=open_work_roots(required) or
             [r["parent"] for r in repairs]!=list(required)):
         raise ValueError("Event verdict omitted a required open-output condition repair")
+    changes=[]
     for repair in repairs:
         queries=required[repair["parent"]]
         roots=[{k:q[k] for k in ("query_ref","definition","qualification")} for q in queries]
         if repair["event"]!=event["event_id"] or repair["queries"]!=roots or any(
                 q["open_owner"]!=repair["rule"] for q in queries):
             raise ValueError("Open condition repaired a different originally used output")
-        if repair["status"]=="awaiting_joint_binding":
-            missing=sorted({q["port"] for q in decision["effect_declarations"]
-                if q["definition_version"]==repair["parent"] and q["operand"] is None})
-            if not missing or repair["missing"]!=missing or repair["branches"]:
-                raise ValueError("Open condition reported an unwitnessed missing public binding")
-            continue
-        branch_inputs=[]
-        scope=dict(kind="open_effect_condition",definition=repair["rule"],event=event["event_id"],
-                   queries=[q["query_ref"] for q in queries])
-        for branch in repair["branches"]:
-            folder=Path("learning/guard-proofs")/branch["scope"]
-            inputs=json.loads(read_public_file(public,folder/"input.json")[0])
-            result=json.loads(read_public_file(public,folder/(branch["proof"]+".json"))[0])
-            ids=inputs["events"]
-            negative=[ids[i-1] for i in inputs["negative"]]
-            if (inputs["query_scope"]!=scope or result["scope"]!=branch["scope"] or
-                    semantic_digest(result)!=branch["proof"] or result["complete"] is not True or
-                    result["pending"] or result["deferred"] or result["max_atoms"] is not None or
-                    len(set(ids))!=len(ids) or sorted(negative)!=repair["counterexamples"] or event["event_id"] not in negative or
-                    any(int(e.rsplit("-c",1)[-1])>event["sequence"] for e in ids)):
-                raise ValueError("Open-output proof left executable guard work or changed its source corpus")
-            solutions=valid_groups(inputs["false_literals"],len(inputs["literals"]))
-            if set(map(frozenset,result["solutions"]))!=solutions:
-                raise ValueError("Open-output repair omitted a finite guard alternative")
-            branch_inputs.append((inputs["positive"],solutions,ids))
-        if not branch_inputs:
-            raise ValueError("Open-output repair has no completed condition scope")
-        positive, solutions, corpus=branch_inputs[0]
-        remaining=[] if solutions or len(positive)<=1 else [[i] for i in positive]
-        if ([r[0] for r in branch_inputs[1:]]!=remaining or any(r[2]!=corpus for r in branch_inputs) or
-                repair["status"]!=("finite_scope_evaluated" if positive else "awaiting_supporting_response")):
-            raise ValueError("Open-output repair omitted a supporting scope or misreported its missing evidence")
+        if qualifications is not None:
+            gains=[]
+            for q in queries:
+                prior=qualifications.get((q["definition"],q["qualification"]))
+                row=next(r for r in check["effect_query_checks"] if r["query_ref"]==q["query_ref"])
+                if "prior_evidence" not in row or row["prior_evidence"]!=prior:
+                    raise ValueError("Open qualification substituted its previous evidence")
+                if prior is None or prior["status"]!="refuted":
+                    gains.append(dict(query_ref=q["query_ref"],definition=q["definition"],qualification=q["qualification"],
+                                      prior=prior,after=dict(status="refuted",event=event["event_id"]),
+                                      consumer="frozen_effect_queries"))
+            if repair.get("gains")!=gains:
+                raise ValueError("Open condition gain differs from the original qualification change")
+            changes.extend(gains)
+        checked_open_condition_scope(public,repair,decision,queries,event["sequence"])
+        if waiting is not None:
+            original=repair["original_domain"]
+            if (original["version"]!=repair["parent"] or not original["feasible"] or
+                    any(original["meaning"]!=q["semantic_digest"] for q in queries) or
+                    repair["status"]!="awaiting_joint_binding" and "domain" not in repair):
+                raise ValueError("Open condition substituted a different original semantic domain")
+            remember_open_request(public,event,decision,repair,waiting)
+
+    return changes
+
+
+def checked_revised_consumer(public,event,fit,probe,revised):
+    from tests.bench.v14_construction_process import guard_reader
+
+    meaning=fit["meaning"]
+    if (revised["meaning"]!=semantic_digest(meaning) or revised["version"]!=fit["replacement"]
+            or revised["feasible"]!=meaning["feasible"]):
+        raise ValueError("Ordinary consumer did not read the completed open condition")
+    terms=meaning["conditions"]
+    def history_width(term):
+        if term["kind"]=="competing_guards":
+            return max((history_width(t) for branch in term["alternatives"] for t in branch),default=0)
+        if term["kind"]=="effect_port":
+            return history_width(term["predicate"])
+        return len(term.get("actions",[]))
+    events={event["event_id"]:event}
+    cursor=event["before_ref"]
+    for _ in range(3+max(map(history_width,terms),default=0)):
+        if not cursor or cursor in events:
+            break
+        record=json.loads(read_public_file(public,Path("events")/(cursor+".json"))[0])
+        events[cursor]=record
+        cursor=record.get("before_ref")
+    ground,*_=guard_reader(public,events)
+    branch=fit["branches"][0]
+    inputs=json.loads(read_public_file(public,Path("learning/guard-proofs")/branch["scope"]/"input.json")[0])
+    binding=inputs["operands"][inputs["events"].index(event["event_id"])]
+    if binding["before"]!=event["before_ref"] or len(binding["roles"])!=len(probe["ports"]):
+        raise ValueError("Revised guard changed the observed binding")
+    for operand,port in zip(binding["roles"],probe["ports"]):
+        if operand["family"] in ("translation","selection","pigment") and operand["support"]!=port["operand"]:
+            raise ValueError("Revised guard read another public role")
+    votes=[ground(t,event["event_id"],binding) for t in terms]
+    if revised["truth"]=="proven" and (not meaning["feasible"] or not all(v is True for v in votes)):
+        raise ValueError("Revised guard does not qualify its new public support")
+    if meaning["feasible"] and all(v is True for v in votes) and revised["reason"] in (
+            "learned_condition_false","learned_condition_unknown","unresolved_condition"):
+        raise ValueError("Ordinary consumer hid a newly qualifying open domain")
+
+
+def checked_open_continuations(public,event,decision,check,proof,opening,waiting):
+    serviced={c["question"]:c for c in decision["question_contracts"] if c.get("repair_probe")}
+    answers=[r["repair_answer"] for r in check["question_settlement"]["questions"] if r["question"] in serviced]
+    expected=[a["request"] for a in answers]
+    continued=proof.get("continued_open",[])
+    if (len(set(expected))!=len(expected) or opening.get("open_continuations",[])!=expected or
+            [r["request"] for r in continued]!=expected or opening.get("completed_continuations",[])!=expected):
+        raise ValueError("Open revision lost its pending or completed evidence work")
+    gains=[]
+    for work,answer in zip(continued,answers):
+        owner=waiting[answer["request"]]
+        contract=serviced[answer["question"]]
+        origin=owner["event"]
+        if (any(work[k]!=answer[k] for k in ("origin","event","scope","truth")) or
+                work["origin"]!=origin["event_id"] or answer["event"]!=event["event_id"]):
+            raise ValueError("Open fit consumed another event or request")
+        fit=work["result"]
+        gain=work["gain"]
+        revised=work["revised"]
+        if answer["truth"]=="unknown_truth":
+            if fit is not None or gain is not None or revised is not None:
+                raise ValueError("An unreadable joint response cannot fit the original model")
+        else:
+            if (not fit or fit["rule"]!=owner["request"]["rule"] or fit["parent"]!=owner["request"]["parent"]
+                    or fit["queries"]!=owner["roots"] or fit["event"]!=origin["event_id"] or fit["gains"]
+                    or fit["original_domain"]!=owner["last_fit"]["original_domain"] or "domain" not in fit):
+                raise ValueError("Continued open fit substituted a different original responsibility")
+            positives=checked_open_condition_scope(public,fit,owner["decision"],owner["roots"],event["sequence"])
+            supported=answer["truth"]=="proven"
+            if positives is None or (event["event_id"] in positives)!=supported or (
+                    not supported and event["event_id"] not in fit["counterexamples"]):
+                raise ValueError("The current measured evidence was omitted from its original condition corpus")
+            # A newly publishable sufficient domain must qualify this very supporting row.
+            prior=contract["repair_probe"]["prior"]
+            eligible=supported and prior is not None and not prior["feasible"] and prior["truth"]=="unknown_truth"
+            if (revised is not None)!=eligible:
+                raise ValueError("Open continuation omitted its ordinary before and after reads")
+            if revised is not None:
+                checked_revised_consumer(public,event,fit,contract["repair_probe"],revised)
+            changed=(supported and prior is not None and not prior["feasible"] and revised is not None and
+                     revised["truth"]=="proven" and prior["meaning"]!=revised["meaning"])
+            if bool(gain)!=changed:
+                raise ValueError("Open learning verdict omitted or repeated its actual consumer change")
+            if gain is not None:
+                if revised!=gain["revised"]:
+                    raise ValueError("Open gain substituted its normal consumer read")
+                if (not supported or prior is None or prior["feasible"] or prior["truth"]!="unknown_truth"
+                        or prior!=gain["prior"] or revised["version"]!=fit["replacement"] or not fit["meaning"]["feasible"]
+                        or revised["meaning"]!=semantic_digest(fit["meaning"]) or revised["truth"]!="proven"
+                        or revised["reason"]!="published_joint_effects" or not revised["feasible"] or
+                        prior["meaning"]==revised["meaning"] or gain["before"]!=event["before_ref"] or
+                        gain["consumer"]!="candidate_evaluation"):
+                    raise ValueError("Open revision claimed an unchanged or unusable guard")
+                previous=owner["last_fit"]
+                if previous.get("replacement")==prior["version"] and (
+                        semantic_digest(previous["meaning"])!=prior["meaning"] or previous["meaning"]["feasible"]):
+                    raise ValueError("Open revision gain changed its previous published meaning")
+                gains.append(gain)
+            if fit.get("next_query"):
+                remember_open_request(public,origin,owner["decision"],fit,waiting)
+            elif supported:
+                del waiting[answer["request"]]
+            owner["last_fit"]=fit
+        owner["attempts"].add(answer["scope"])
+    return gains
 
 
 def read_public_program_input(public, ref):
@@ -3544,7 +3820,7 @@ def required_program_condition(public, event, decision, check):
                 queries=sorted(counterexamples,key=lambda r:r["query_ref"]))
 
 
-def original_selected_role(frame, actual):
+def selected_role_positions(frame):
     from tests.bench.v14_numeric_process import components
 
     groups=[cells for _,cells in components(frame)]
@@ -3564,7 +3840,11 @@ def original_selected_role(frame, actual):
             continue
         selected.extend([min(a for a,_ in cells),min(b for _,b in cells)] for cells in groups
                         if all(x+band<=a<=u-band and y+band<=b<=v-band for a,b in cells))
-    return selected==[actual]
+    return selected
+
+
+def original_selected_role(frame, actual):
+    return selected_role_positions(frame)==[actual]
 
 
 def program_guard_truth(atom, facts):
@@ -3706,7 +3986,7 @@ def checked_program_condition(public,event,decision,check,proof,opening):
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
-                          circuit_effect_gain=None):
+                          circuit_effect_gain=None,qualifications=None,open_waiting=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -3761,9 +4041,15 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if session["cognitive_closure_version"] >= 3:
         checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
                                       require_support_request=session["cognitive_closure_version"]>=22)
-        repairs_learned=any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
+        repairs_learned=session["cognitive_closure_version"]<23 and any(r["status"]=="finite_scope_evaluated" for r in proof["repairs"])
     if session["cognitive_closure_version"] >= 11:
-        checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+        changes=checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
+                                         qualifications=qualifications if session["cognitive_closure_version"]>=23 else None,
+                                         waiting=open_waiting if session["cognitive_closure_version"]>=23 else None)
+        if session["cognitive_closure_version"]>=23:
+            changes.extend(checked_open_continuations(public,event,decision,check,proof,
+                parent["cognitive_progress"]["open"][ref],open_waiting))
+        repairs_learned=repairs_learned or bool(changes)
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
         program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
@@ -4020,6 +4306,8 @@ def audit_game(public, game):
     confirmed_support = {}
     support_prediction_uses = []
     endpoint_waiting = {}
+    qualifications = {}
+    open_waiting = {}
     preceding_pending = None
     ledger_events = {}
     unverified_questions = []
@@ -4227,10 +4515,16 @@ def audit_game(public, game):
                         negative=sum(row["outcome"]=="refuted" for row in typed),
                         unresolved=len(support_queries)-sum(row["outcome"] in ("established","refuted") for row in typed),
                         selected=sorted(support_queries & requested)))
+                if closure_session.get("cognitive_closure_version",0)>=23 and not closure_session["frozen"]:
+                    candidates=[p for p in arbitration["candidates"] if p["source"]=="open_repair"]
+                    if {p["subject"] for p in candidates}!=set(open_waiting) or any(
+                            (p.get("repair_probe") or {}).get("request",p.get("repair_request"))!=open_waiting[p["subject"]]["request"]
+                            for p in candidates):
+                        raise ValueError("A pending open revision disappeared before the next arbitration")
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
-                    history_answer=history_answer,decision_at=decision_at)
+                    history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -4251,7 +4545,12 @@ def audit_game(public, game):
                 closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                     decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
                     endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
-                    circuit_gain=weights,circuit_effect_gain=projection))
+                    circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,open_waiting=open_waiting))
+                if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
+                    for row in check["effect_query_checks"]:
+                        if row["status"] in ("supported","refuted"):
+                            qualifications[(row["definition"],row["qualification"])]=dict(status=row["status"],event=ref)
+
                 closed = closure_verdicts[-1]
                 for request in closed.get("endpoint_support_requests", ()):
                     endpoint_waiting[request["scope"], ref] = request
@@ -4303,7 +4602,7 @@ def audit_game(public, game):
         p46 = p46 and closure_counts["N"]==len(obligations) and all(
             row["verdict"] in ("L","R") and row["independent"] for row in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
-    return {"game_id": game, "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
+    return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         "verified_support_relations":len(verified_support_relations),

@@ -168,6 +168,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
+        hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         if haskey(bindings,id)
             note=bindings[id]
             binding=(;definition=note["program"],publication=note["publication"],step=note["step"],
@@ -465,6 +466,12 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     event["event_id"] in state.receipts && return (;event=event["event_id"],before,after=before,questions=NamedTuple[])
     state.number <= ticket.round <= state.number + 1 || error("Stale service round")
     for question in ticket.blocked
+        request=get(get(ticket,:repair_blocked,Dict()),question,nothing)
+        if !isnothing(request)
+            state.blocked[question]=(;event=event["event_id"],reason=:awaiting_open_effect_binding,
+                resume=:matching_role_and_domain,request)
+            continue
+        end
         evidence=get(get(ticket,:control_blocked,Dict()),question,nothing)
         if !isnothing(evidence)
             old=get(state.blocked,question,(;))
@@ -495,7 +502,11 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             get(observations,:public,nothing),event["event_id"])
         spatial_probe=get(c,:spatial_probe,nothing)
         spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
-        status,reason = if !isnothing(measured)
+        answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
+        status,reason = if !isnothing(answer)
+            answer.truth==proven ? (:resolved,:observed_supporting_joint_response) :
+                (:pending,answer.truth==disproven ? :observed_contrary_joint_response : :awaiting_readable_joint_response)
+        elseif !isnothing(measured)
             measured.status,measured.reason
         elseif !isnothing(public_answer)
             public_answer.status,public_answer.reason
@@ -506,6 +517,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         end
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
+        isnothing(answer) || (last_result=merge(last_result,(repair_answer=answer,)))
         if hasproperty(c,:evidence)
             last_result=merge(last_result,(;c.evidence))
             isempty(c.evidence.roles) || (last_result=merge(last_result,

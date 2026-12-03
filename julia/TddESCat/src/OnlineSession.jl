@@ -47,10 +47,11 @@ mutable struct OnlineKnowledge
     association_indexes::Dict{Tuple,Any}
     numeric_rotation::Vector{Tuple{Symbol,String,Int}}
     role_language::Dict{String,NamedTuple}
+    open_repairs::Dict{String,NamedTuple}
 end
 
 OnlineKnowledge() = OnlineKnowledge(JointMechanism[],ActiveMechanism[],Dict(),PublicTrial[],0,Dict{String,Int}(),
-    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict())
+    Any[],Dict(),Any[],Dict(),Dict{String,PublicEffects}(),ProjectionMemory(),nothing,Dict(),Dict(),nothing,Dict(),Dict(),Dict(),Tuple{Symbol,String,Int}[],Dict(),Dict())
 
 trial_domain(obs) = (obs.game_id,obs.levels_completed,size(last(obs.frames)))
 
@@ -332,43 +333,7 @@ function update_joint_condition(current, rule, trial, trials, limits;knowledge=n
     return fit_joint_condition(rule,trials,limits;knowledge,frontier=isnothing(current) ? nothing : current.condition.frontier)
 end
 
-function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance,optimize)
-    for q in duty.queries
-        refuted=get(knowledge.query_feedback,(q.definition,q.qualification),nothing)
-        !isnothing(refuted) && refuted.status==:refuted && refuted.event==event ||
-            error("A necessary open-output counterexample lost its original withdrawal")
-    end
-    index=findfirst(m->m.rule.id==duty.rule.id,knowledge.active)
-    table=isnothing(index) ? knowledge.observed_conditions : knowledge.active
-    key=isnothing(index) ? findfirst(m->m.rule.id==duty.rule.id,table) : index
-    isnothing(key) && error("The refuted open effect has no condition owner")
-    source=findfirst(t->t.sample.event_id==event,knowledge.trials)
-    isnothing(source) && error("The open effect has no original confirmed intervention in its condition corpus")
-    current=table[key]
-    if any(isnothing,duty.fragments)
-        missing=findall(isnothing,duty.fragments)
-        return (;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status="awaiting_joint_binding",
-            missing,branches=NamedTuple[])
-    end
-    knowledge.trials[source].assessments[duty.rule]=JointTrialAssessment(disproven,effect_role.(duty.fragments),
-        measured_scope(duty.fragments))
-    branches=NamedTuple[]
-    certificate=(;store,branches,support_count=Ref(0),event,queries=getproperty.(duty.queries,:query_ref))
-    while true
-        empty!(branches)
-        current=optimize(()->fit_joint_condition(duty.rule,knowledge.trials,limits;
-            frontier=current.condition.frontier,knowledge,certificate))
-        event in current.counterexamples || error("An open-output condition did not retain the original counterexample")
-        table[key]=current
-        current.condition.complete && break
-        current.condition.visited>0 && !isnothing(current.condition.frontier) ||
-            error("Necessary open-output fitting did not advance its original condition domain")
-        advance()
-    end
-    status=iszero(certificate.support_count[]) ? "awaiting_supporting_response" : "finite_scope_evaluated"
-    return (;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status,branches,
-        counterexamples=sort!(copy(current.counterexamples)),replacement=active_id(current),meaning=mechanism_meaning(current))
-end
+include("MechanismLearning.jl")
 
 function active_id(model::ActiveMechanism)
     fields = Any[model.rule.id,predicate_record.(model.condition.atoms),model.condition.feasible,model.condition.complete]
@@ -595,6 +560,11 @@ function candidate_evaluation(active, before, groups, enclosure, action, history
         truth == disproven ? "learned_condition_false" : "learned_condition_unknown")
 end
 
+function effect_qualification_withdrawal(feedback,definition,qualification)
+    previous=get(feedback,(definition,qualification),nothing)
+    return !isnothing(previous) && previous.status==:refuted ? previous.event : nothing
+end
+
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope)
     (;version,digest,context,before_ref,action,qualification_prefix) = scope
@@ -610,8 +580,8 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
         for semantics in (:sufficient,:total)
             definition = complete_query_hash(expression_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
             qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
-            previous = get(feedback,(definition,qualification),nothing)
-            revoked = !isnothing(previous) && previous.status==:refuted
+            cause=effect_qualification_withdrawal(feedback,definition,qualification)
+            revoked=!isnothing(cause)
             revoked && isnothing(retired) && continue
             holds = isnothing(outcome.value) ? nothing : combined==proven ? true :
                 combined==disproven && semantics==:total ? false : nothing
@@ -622,7 +592,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
             isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
             if revoked
-                push!(retired,(;query,cause=previous.event))
+                push!(retired,(;query,cause))
             else
                 push!(queries,query)
             end
@@ -898,6 +868,10 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 definition_version=get(q,:definition_version,q.definition),semantic_digest=get(q,:semantic_digest,q.definition),
                 actual,raw_value=actual,raw_effect=effect,observable,observation_reason=reason,
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
+            if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
+                    hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
+                row=merge(row,(prior_evidence=get(knowledge.query_feedback,(row.definition,row.qualification),nothing),))
+            end
             push!(checks,row)
             if learn && status in (:supported,:refuted)
                 knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = (;status,event=effects.event_id)
@@ -1889,8 +1863,17 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
     end
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;learn=!frozen,boundary)
-    required_open=frozen ? NamedTuple[] : required_open_effect_repairs(item.forecasts,query_checks,
+    required_open=frozen ? NamedTuple[] : required_open_effect_repairs(knowledge,item.forecasts,query_checks,
         decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
+    continuations=NamedTuple[]
+    repair_readings=Dict{String,NamedTuple}()
+    for c in arbitration.contracts
+        hasproperty(c,:repair_probe) || continue
+        fragments=arbitration.repair_bindings[c.question]
+        answer=read_open_repair(knowledge,c,fragments,event,effects,sample.after,after_groups,boundary)
+        repair_readings[c.question]=answer
+        push!(continuations,(;answer,fragments))
+    end
     assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
         measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
             effects,groups=after_groups,boundary)
@@ -2203,7 +2186,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         previous
     else
         archive_trial!(knowledge,PublicTrial(sample,item.action,effects),limits;
-            deferred_open_rules=Set(r.rule.id for r in required_open))
+            deferred_open_rules=union(Set(r.rule.id for r in required_open),
+                Set(owner.request.rule for owner in values(knowledge.open_repairs) if owner.request.domain==knowledge.trial_scope)))
     end
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
@@ -2285,7 +2269,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
-        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,
+        observations=(;public=public_results,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -2340,7 +2324,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
-        (;results...,check=check_digest,required_open,required_program,open_limits=limits)
+        (;results...,check=check_digest,required_open,continuations,required_program,open_limits=limits)
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
@@ -3140,9 +3124,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
+        repair_offers=frozen || isempty(knowledge.open_repairs) ? () :
+            open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
         spatial_offer=spatial_choice
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
-            program=false,program_offers,goal_offers,continuing_contact,open_questions,
+            program=false,program_offers,goal_offers,continuing_contact,open_questions,repair_offers,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
@@ -3426,6 +3412,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
+                if hasproperty(c,:repair_probe)
+                    r=c.repair_probe.request
+                    union!(prediction.payload["event_reads"],[r.event,r.before])
+                    for port in c.repair_probe.ports
+                        union!(prediction.payload["event_reads"],port.reads)
+                    end
+                end
                 hasproperty(c,:evidence) && union!(prediction.payload["event_reads"],c.evidence.reads)
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
                 public_query=get(c,:public_query,nothing)
@@ -3473,7 +3466,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     designs=[circuit_designs[action_key(row.action)] for row in relation_comparison[].rows])
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
-                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,
+                arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_questions,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
@@ -3540,7 +3533,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
-            arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.program_binding_offers,contracts)
+            arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,arbitration.program_binding_offers,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,

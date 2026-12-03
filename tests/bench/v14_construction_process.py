@@ -270,7 +270,7 @@ def check_guard_clause_family(frontier, falsifiers, negative_events):
         raise ValueError("Guard clauses changed the complete family of original minimal conditions")
 
 
-def guard_evidence(public,events,*,source=None):
+def guard_reader(public,events,*,source=None):
     from scripts.v14_public_validation import (read_open_effect_value, transition_condition_effect, transition_condition_history,
         transition_condition_scene, transition_condition_truth)
 
@@ -304,6 +304,29 @@ def guard_evidence(public,events,*,source=None):
                 receipt_history=transition_condition_history(before,len(syntax[1]),lambda ref:(events[ref],raw(ref)),
                     set(reads),receipts=True)
             return transition_condition_truth([atom],raw(before)["frame"][-1],endpoint_scene(eid),history,receipt_history)
+        if atom["kind"]=="competing_guards":
+            branches=[[ground(q,eid,operand,port) for q in terms] for terms in atom["alternatives"]]
+            votes=[False if False in values else True if all(x is True for x in values) else None for values in branches]
+            return votes[0] if votes and all(x is votes[0] for x in votes) else None
+        if atom["kind"]=="previous_response_transient_color":
+            frames=raw(before)["frame"]
+            predecessor=events[before].get("before_ref")
+            base=raw(predecessor)["frame"][-1] if predecessor in events else frames[0]
+            mids=frames[:-1] if predecessor in events else frames[1:-1]
+            if any(len(f)!=len(base) or any(len(a)!=len(b) for a,b in zip(f,base)) for f in frames):
+                return None
+            return any(c==atom["color"] and c!=base[y][x] and c!=frames[-1][y][x]
+                       for f in mids for y,row in enumerate(f) for x,c in enumerate(row))
+        if atom["kind"]=="motion_role_boundary":
+            index=port or operand["default"]
+            support=operand["roles"][index-1]["support"] if index else None
+            if not support or support[0][2] not in atom["witnessed_role_colors"]:
+                return None
+            frame=raw(before)["frame"][-1]
+            x,y=min(p[0] for p in support),min(p[1] for p in support)
+            readings={frame[y+dy][x+dx]==color if 0<=y+dy<len(frame) and 0<=x+dx<len(frame[y+dy]) else None
+                      for (dx,dy),color in atom["offsets"]}
+            return readings.pop() if len(readings)==1 else None
         if atom["kind"]=="effect_port":
             return ground(atom["predicate"],eid,operand,atom["port"])
         if atom["kind"] in ("relative_component_color","destination_entry_color"):
@@ -350,6 +373,13 @@ def guard_evidence(public,events,*,source=None):
                 return None
             return pigment==atom["color"]
         return NotImplemented
+    return ground,raw,actual_parts,endpoint_scene
+
+
+def guard_evidence(public,events,*,source=None):
+    from scripts.v14_public_validation import read_open_effect_value, transition_condition_effect
+
+    ground,raw,actual_parts,endpoint_scene=guard_reader(public,events,source=source)
     certs=[]
     for path in (public/"learning"/"guard-proofs").glob("*/input.json"):
         inputs=load(path)

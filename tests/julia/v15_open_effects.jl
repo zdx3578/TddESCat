@@ -181,14 +181,14 @@ end
     groups=T.public_components(sample.before)
     fragment=T.result_model(model,sample.before,groups,[],action)
     output=(;query_ref="frozen-open",definition="effect",qualification="bound-role",definition_version=parent,
-        semantic_digest="scope",context="input",channel=T.scope_key(fragment),value=11,guard="proven",
+        semantic_digest=T.mechanism_digest(only(knowledge.active)),context="input",channel=T.scope_key(fragment),value=11,guard="proven",
         semantics=:sufficient,holds=true,port=1,open_owner=rule.id)
     prediction=(;choice=(;model=rule,fragments=[fragment]),claims=[output])
     effect=T.observed_effects(sample.pre,sample.post)
     measured=T.settle_effect_queries!(knowledge,[prediction],sample.after,effect,T.public_components(sample.after))
     @test only(measured).status==:refuted && only(measured).raw_value==2
     selected=(;source=:base,control=true,question="actual-control")
-    required_open=T.required_open_effect_repairs([prediction],measured,[output],selected,(),sample.event)
+    required_open=T.required_open_effect_repairs(knowledge,[prediction],measured,[output],selected,(),sample.event)
     @test only(required_open).parent==parent && only(only(required_open).queries).query_ref==output.query_ref
     T.archive_trial!(knowledge,T.PublicTrial(T.motion_example(sample.pre,sample.post),action,effect),limits;
         deferred_open_rules=(rule.id,))
@@ -196,10 +196,50 @@ end
     closure=T.InterventionClosure()
     state=(;knowledge,intervention_closure=closure,relations=(;transitions=T.TransitionMemory()))
     fit=(;roots=(),control=String[],check="original",required_endpoints=String[],required_open,open_limits=limits)
-    work=(;fit,required_endpoints=String[],source=(;learned=true),frozen=false,ticket=(;decision_sha256="original"))
+    work=(;fit,required_endpoints=String[],source=(;learned=false),frozen=false,ticket=(;decision_sha256="original"))
     closure.unfinished[sample.event]=work
     mktempdir() do path
         store=T.RunStore(path)
+        # A transferred model retains its original counterexample in a domain with no supporting trial.
+        waiting=deepcopy(state)
+        wk=waiting.knowledge
+        wk.trial_scope=T.trial_domain(sample.pre.observation)
+        filter!(t->t.sample.event_id==sample.event,wk.trials)
+        first_fit=T.adjudicate_intervention!(store,waiting,sample.post.event,work)
+        wait=only(first_fit.open_repairs)
+        @test wait.status=="awaiting_supporting_response" && wait.next_query.event==sample.event
+        outside=experience(9,9,"support-after-request")
+        observed=outside.pre.observation
+        base=(;action,reason="uncovered")
+        decide(obs)=T.open_repair_offers(wk,(ranked=[base],groups=T.public_components(last(obs.frames))),
+            obs,Int[],(),outside.before_ref)
+        dark=T.PublicObservation("public","session",[zeros(UInt8,12,12)],"NOT_FINISHED",0,1,action,[1],nothing)
+        @test isnothing(only(decide(dark)).observation)
+        packet=T.task_arbitration(base,nothing,nothing,nothing,nothing;program=false,conditional=false,
+            continuing_contact=false,object_probes=false,repair_offers=decide(observed))
+        contracts=T.freeze_question_contracts(packet,base,outside.before_ref,(),nothing)
+        c=only(c for c in contracts if c.source==:open_repair)
+        @test c.repair_probe.request==wait.next_query && !packet.choice.control
+        fragments=packet.repair_bindings[c.question]
+        effects=T.observed_effects(outside.pre,outside.post)
+        event=merge(outside.post.event,Dict("action"=>action))
+        answer=T.read_open_repair(wk,c,fragments,event,effects,outside.after,T.public_components(outside.after),
+            T.receipt_query_boundary(observed,outside.post.observation))
+        @test answer.truth==T.proven && answer.origin==sample.event
+        T.archive_trial!(wk,T.PublicTrial(T.motion_example(outside.pre,outside.post),action,effects),limits;
+            deferred_open_rules=(rule.id,))
+        later=merge(work,(fit=merge(fit,(;required_open=(),continuations=[(;answer,fragments)])),))
+        waiting.intervention_closure.unfinished[outside.event]=later
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(waiting))))
+        finished=T.adjudicate_intervention!(store,restored,event,restored.intervention_closure.unfinished[outside.event])
+        resumed_fit=only(finished.continued_open)
+        @test resumed_fit.result.status=="finite_scope_evaluated" && resumed_fit.origin==sample.event
+        @test sample.event in resumed_fit.result.counterexamples && isempty(restored.knowledge.open_repairs)
+        @test isempty(resumed_fit.result.gains)
+        @test finished.verdict=="L" && resumed_fit.gain.consumer=="candidate_evaluation"
+        @test !resumed_fit.gain.prior.feasible && resumed_fit.gain.revised.truth==T.proven
+        @test resumed_fit.result.original_domain==wait.original_domain && resumed_fit.result.domain.support==[outside.event]
+        @test resumed_fit.gain.revised.meaning==T.mechanism_digest(only(restored.knowledge.active))
         optimize_open=T.required_endpoint_optimizer(sample.event,1e-12;timing_scope="required_open_effect_optimization")
         @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,sample.post.event,work;optimize_open)
         @test isempty(closure.verdicts) && !only(knowledge.active).condition.complete
@@ -208,6 +248,7 @@ end
         final=T.adjudicate_intervention!(store,resumed,sample.post.event,saved)
         checked=only(final.open_repairs)
         @test final.necessary_complete && checked.counterexamples==[sample.event] && checked.status=="finite_scope_evaluated"
+        @test final.verdict=="L" && only(checked.gains).after.event==sample.event
         @test length(checked.branches)>=2 && only(resumed.knowledge.active).condition.complete
         @test all(b->T.read_json(T.store_path(store,"learning","guard-proofs",b.scope,b.proof*".json"))["complete"],checked.branches)
     end
