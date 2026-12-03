@@ -93,17 +93,21 @@ const T = TddESCat
         @test success(`$worker --manifest $(joinpath(input,"manifest.json")) --output $output`)
         packet=Dict("signature"=>sig,"definition_library"=>[doubled])
         evidence=joinpath(run,"relation.json")
-        T.atomic_json(evidence,Dict("packet"=>packet,"entry"=>definition,"open_programs"=>Dict(
+        operations=[("copy",4,0),("lookup",4,0,(2,4),(3,5)),
+            ("joint_lookup",4,0,(0,1),(2,0,4),(2,8,6),(3,0,5))]
+        support_images=[(;operation,image=T.compile_support_image(operation)) for operation in operations]
+        T.atomic_json(evidence,Dict("support_images"=>support_images,"packet"=>packet,"entry"=>definition,"open_programs"=>Dict(
             "unique_before_role_color"=>T.compile_relation_effect(:pigment).program,
             "unique_before_role_displacement"=>T.compile_relation_effect(:translation).program)))
         script="""
 import json,sys
 from tests.bench.v16_relation_evidence import guard_registry
-from scripts.v14_public_validation import open_role_row_program
+from scripts.v14_public_validation import open_role_row_program, support_row_image
 with open(sys.argv[1]) as f: data=json.load(f)
 _,defs=guard_registry(data['packet'],data['entry'])
 assert data['entry']['stable_id'] in defs
 assert all(open_role_row_program(k)==v for k,v in data['open_programs'].items())
+assert all(support_row_image(r['operation'])==r['image'] for r in data['support_images'])
 """
         python=get(ENV,"PYTHON","python3")
         @test success(pipeline(addenv(`$python -c $script $evidence`,"PYTHONPATH"=>join([root,joinpath(root,"python","src")],":"));stderr=stderr))

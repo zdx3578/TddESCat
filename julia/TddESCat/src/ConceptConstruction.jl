@@ -64,24 +64,32 @@ function compile_relation_effect(family)
     return (;signature=sig,program=render_term(query.term))
 end
 
-function evaluate_relation_effect(image,bindings,before_ref)
-    name="open-role-pair"
-    # Planning may evaluate a projected state with no real event. Its input
-    # witness has no event support and cannot be used as an observation.
+function bind_prediction_input!(evaluation,image,name,bindings;public_ref=nothing,complete=true)
+    atom=only(op for op in image.signature["operators"] if op["descriptor"]["kind"]=="Atom" &&
+        op["descriptor"]["layout"]["name"]==name)
+    header=query_columns(image.signature,atom["output"])
+    if !isnothing(public_ref)
+        return observe_relation!(evaluation,name,header,bindings;event_reads=[public_ref],domain_complete=complete)
+    end
+    # A supplied model parameter or hypothetical scene has no observation credit.
+    rows=Dict{Tuple,String}()
+    for row in bindings
+        length(row)==length(header) && all(relation_value(c[1],v) for (c,v) in zip(header,row)) ||
+            error("A supplied binding violates the compiled input header")
+        rows[row]=relation_witness!(evaluation,"supplied_input",();detail=[name,row])
+    end
+    proof=complete ? relation_witness!(evaluation,"supplied_domain",values(rows);detail=[name,sort!(collect(keys(rows)))]) : nothing
+    return evaluation.atoms[name]=RelationTable(header,evaluation.scope,rows,true,complete,true,proof,:input)
+end
+
+function evaluate_relation_effect(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true)
     hypothetical=isnothing(before_ref)
     scene=hypothetical ? semantic_hash(bindings) : before_ref
     scope=RelationScope(hypothetical ? "hypothetical-frame" : "visible-frame",scene,
         "components-exact",name,"before")
     evaluation=RelationEvaluation(scope,hypothetical ? Dict{String,Int}() : Dict(scene=>0),1)
-    atom=only(op for op in image.signature["operators"] if get(op["descriptor"],"kind","")=="Atom")
-    header=query_columns(image.signature,atom["output"])
-    if hypothetical
-        rows=Dict(row=>relation_witness!(evaluation,"supplied_input",();detail=[name,row]) for row in bindings)
-        complete=relation_witness!(evaluation,"supplied_domain",values(rows);detail=[name,sort!(collect(keys(rows)))])
-        evaluation.atoms[name]=RelationTable(header,scope,rows,true,true,true,complete,:input)
-    else
-        observe_relation!(evaluation,name,header,bindings;event_reads=[scene],domain_complete=true)
-    end
+    bind_prediction_input!(evaluation,image,name,bindings;public_ref=before_ref,complete)
+    isnothing(cases) || bind_prediction_input!(evaluation,image,"color-cases",cases)
     return evaluate_relation(image.program,evaluation,image.signature;slots=["SceneBefore"],purpose=:prediction)
 end
 
@@ -489,11 +497,70 @@ function compile_support_transfer(ink,selector,operation,sources,phase,registry)
     return (;rule,expression=(;body=render_term(transfer),sorts=solved.sorts,inputs))
 end
 
+function compile_support_image(operation)
+    kind=first(operation)
+    kind in ("copy","lookup","joint_lookup") || error("No finite output domain for this support relation")
+    offsets=support_source_offsets(operation)
+    width=length(offsets)
+    sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"support-image-v1",
+        "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],
+        "operators"=>Dict{String,Any}[])
+    columns=[fill(("Integer","before"),2);fill(("Color","before"),width)]
+    binding=relation_atom!(sig,"support-pixels",columns)
+    operands=[binding]
+    if kind=="copy"
+        color=wire_parameter(2)
+        constraint=wire_call(pure_scalar_operator!(sig,"true",String[]),[])
+    else
+        push!(operands,relation_atom!(sig,"color-cases",fill(("Color","timeless"),width+1)))
+        equal=pure_scalar_operator!(sig,"equal",["Color","Color"])
+        matches=[wire_call(equal,[wire_parameter(i+1),wire_parameter(i+width+1)]) for i in 1:width]
+        constraint=if width==1
+            only(matches)
+        else
+            both=pure_scalar_operator!(sig,"and",["Boolean","Boolean"])
+            reduce((a,b)->wire_call(both,[a,b]),matches)
+        end
+        color=wire_parameter(2+2*width)
+    end
+    output=[("Integer","after"),("Integer","after"),("Color","after")]
+    query=expected_rows_operator!(sig,operands,output,[wire_parameter(0),wire_parameter(1),color],constraint)
+    return (;signature=sig,program=render_term(query.term))
+end
+
+function support_image_input(rule,view,origin,proof,before_ref=nothing)
+    isnothing(proof) && return endpoint_input(rule,view,origin)
+    image=get(proof,:row_image,nothing)
+    isnothing(image) && return endpoint_input(rule,view,origin)
+    rule isa SupportTransform && !rule.total || error("Unsupported binding for learned pixel image")
+    selected,_=support_selection(rule,view,origin)
+    isempty(selected) && return nothing
+    points=sort!(collect(selected))
+    offsets=support_source_offsets(rule.operation)
+    bindings=Tuple[]
+    for (x,y) in points
+        inputs=Tuple(screen_color(view.frame,(x+dx,y+dy)) for (dx,dy) in offsets)
+        any(isnothing,inputs) || push!(bindings,(x,y,inputs...))
+    end
+    kind=first(rule.operation)
+    cases=kind=="copy" ? nothing : kind=="lookup" ? rule.operation[4:end] : rule.operation[5:end]
+    table=evaluate_relation_effect(image,bindings,before_ref;name="support-pixels",cases,
+        complete=length(bindings)==length(points))
+    values=Dict{Pixel,Int}()
+    for (x,y,color) in keys(table.rows)
+        (x,y) in selected || error("A support prediction escaped its bound cells")
+        get!(values,(x,y),color)==color || error("A functional color expression produced competing outputs")
+    end
+    # Each row is keyed by a fixed coordinate. An unread offset at a different
+    # coordinate cannot change its output. A missing table case stays unknown.
+    return [(x-origin[1],y-origin[2],1,get(values,(x,y),nothing)) for (x,y) in points]
+end
+
 function compile_support_offer(offer,registry)
     (;ink,selector,operation,proof,refinement,trigger,source)=offer
     seeds=isnothing(refinement) ? proof.reads[1:2] : proof.reads
     compiled=compile_support_transfer(ink,selector,operation,Tuple(seeds),proof.phase,registry)
-    proof=merge(proof,(;compiled.expression))
+    proof=merge(proof,(;compiled.expression,row_image=compile_support_image(compiled.rule.operation)))
     isnothing(refinement) || (proof=merge(proof,(;refinement)))
     return (;compiled.rule,trigger,source,proof)
 end

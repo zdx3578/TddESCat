@@ -283,11 +283,15 @@ end
         frozen=T.bind_transition_trials(agenda,offer,obs,action,groups;before_ref=source.prior.event["event_id"])
         task=T.relation_task_record(frozen)
         prediction=T.relation_prediction((before_ref=source.prior.event["event_id"],),only(ranking),nothing,task)
-        return (;frozen,task,prediction)
+        return (;frozen,task,prediction,offer)
     end
     held=experience((0x04,0x01),"source-external")
     dispatched=dispatch(held,agenda,key)
     trial=only(t for t in dispatched.task.transitions if t.key==key)
+    altered=merge(dispatched.offer,(transitions=[t.key==key ? merge(t,(signature="stale",)) : t
+        for t in dispatched.offer.transitions],))
+    @test_throws "changed between its proposal" T.bind_transition_trials(agenda,altered,held.prior.observation,
+        action,T.public_components(held.before);before_ref=held.prior.event["event_id"])
     @test dispatched.prediction.payload["predicted_values"]["endpoint-relation-"*key]==proof
     @test [r.predicted_value for r in trial.query_refs if hasproperty(r,:variable)]==[4,1]
     @test all(q->q.phase==1,[q for q in trial.query_refs if hasproperty(q,:variable)])
@@ -382,7 +386,9 @@ end
         outside=experience((0x03,0x02),"joint-unmeasured";observed=(0x05,0x07))
         outside.before[4,4]=outside.middle[4,4]=0x09
         view=T.EndpointView(outside.before,T.public_components(outside.before))
-        values=T.endpoint_input(rule,view,(0,0))
+        values=T.support_image_input(rule,view,(0,0),proof,outside.prior.event["event_id"])
+        @test values==T.endpoint_input(rule,view,(0,0))
+        @test length(filter(isnothing∘last,values))==1
         joint=T.endpoint_expectation(T.JointSupportTransform([rule]),[values],view,(0,0))
         @test joint.claims[1].cells==[(2,2,1,5)] && joint.claims[1].missing==[(3,2)]
         @test Set([(7,2),(3,3)]) ⊆ Set(joint.read_set) && joint.pending==[1]

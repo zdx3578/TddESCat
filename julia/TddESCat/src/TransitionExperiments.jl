@@ -382,7 +382,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             isnothing(proof) && found && isempty(get(observation,:residuals,())) && continue
         end
         before,after = ground(observation.before),ground(observation.after)
-        input = endpoint_input(rule,before,observation.origin)
+        input = support_image_input(rule,before,observation.origin,proof,observation.previous)
         isnothing(input) && continue
         expected = endpoint_expectation(rule,input,before,observation.origin)
         isnothing(expected) && continue
@@ -422,7 +422,7 @@ function expand_support_transitions!(memory,work;reinterpretations=NamedTuple[])
             Dict(),Dict(),Dict(),Set(),false,Set(),false)
         for (event,row) in bank
             b,a = ground(row.before),ground(row.after)
-            x = get(row,:aligned,true) ? endpoint_input(rule,b,row.origin) : nothing
+            x = get(row,:aligned,true) ? support_image_input(rule,b,row.origin,proof,row.previous) : nothing
             claim = isnothing(x) ? nothing : endpoint_expectation(rule,x,b,row.origin)
             snapshot=get(row,:condition_before,nothing)
             # A legacy graph carries no complete before-condition read.
@@ -736,7 +736,7 @@ function required_support_confirmation(candidate,relation,location,extent,guard)
     return nothing
 end
 
-function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}())
+function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT_HISTORY,condition_views=Dict{Pixel,NamedTuple}(),before_ref=nothing)
     binding = transition_binding(action,view.groups)
     isnothing(binding) && return NamedTuple[]
     trigger = (obs.levels_completed,action["id"],binding.profile)
@@ -744,7 +744,8 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
     for option in transition_options(memory,obs.levels_completed,action,binding,view)
         (;key,candidate,transfer)=option
         rule = candidate.rule
-        input = endpoint_input(rule,view,binding.origin)
+        support_relation=get(memory.support_relations.proofs,isnothing(transfer) ? key : transfer.source,nothing)
+        input = support_image_input(rule,view,binding.origin,support_relation,before_ref)
         isnothing(input) && continue
         numeric_applicability=proven
         if rule isa EdgeTransform && !isempty(candidate.numeric_guard)
@@ -805,7 +806,6 @@ function transition_trials(memory,obs,action,view,context;history=EMPTY_ENDPOINT
             expected = merge(expected,(frame_index=candidate.phase-1,recovery=recovery_ports(rule,input,expected,view)))
         end
         support_question && !any(p->p.independent && !isnothing(p.expected),endpoint_ports(rule,expected)) && continue
-        support_relation=get(memory.support_relations.proofs,isnothing(transfer) ? key : transfer.source,nothing)
         partial = expected.known < expected.total
         contrast = signature ∉ candidate.checked && (!candidate.supported || partial || !isnothing(support_relation)) ||
             !joint_applicable && any(s->!isnothing(s) && isnothing(s.evidence),slots) ||
@@ -1200,12 +1200,29 @@ function bind_transition_trials(agenda,proposal,obs,action,groups;context=relati
         !hasproperty(proposal,:transitions) && return proposal
     if !required_endpoint && !isnothing(proposal) && hasproperty(proposal,:transitions)
         trials=proposal.transitions
+        if !isnothing(before_ref) && any(t->hasproperty(get(t,:support_relation,nothing),:row_image),trials)
+            view=EndpointView(last(obs.frames),groups)
+            binding=transition_binding(action,groups)
+            for trial in trials
+                proof=get(trial,:support_relation,nothing)
+                hasproperty(proof,:row_image) || continue
+                isnothing(binding) && error("A selected pixel experiment lost its action binding")
+                candidate=transition_candidate(agenda.transitions,trial)
+                input=support_image_input(candidate.rule,view,binding.origin,proof,before_ref)
+                expected=endpoint_expectation(candidate.rule,input,view,binding.origin)
+                if candidate.phase>0
+                    expected=merge(expected,(frame_index=candidate.phase-1,recovery=recovery_ports(candidate.rule,input,expected,view)))
+                end
+                semantic_hash(input)==trial.signature && expected==trial.expected ||
+                    error("A selected pixel experiment changed between its proposal and its public before frame")
+            end
+        end
     else
         actions = get(agenda.transitions.actions,obs.levels_completed,nothing)
         already_seen=!isnothing(actions) && any(k->first(k)==action["id"],actions)
         required_endpoint || already_seen || any(k->first(k)==action["id"],keys(agenda.transitions.portable)) || return proposal
         trials = transition_trials(agenda.transitions,obs,action,EndpointView(last(obs.frames),groups),context;
-            history=endpoint_history(agenda,context;before_ref))
+            history=endpoint_history(agenda,context;before_ref),before_ref)
     end
     isempty(trials) && return proposal
     isnothing(proposal) && (proposal=(;action,intent=:apply_endpoint_transform,tests=NamedTuple[],reads=String[],obligation=nothing))

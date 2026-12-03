@@ -204,39 +204,83 @@ def directly_read_recolor(operand,before,after):
 OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement"}
 
 
-def open_role_row_program(kind):
-    """Rebuild the frozen image from the public port and ordered before binding."""
-    from tests.bench.v14_numeric_process import digest
+def relation_image_signature(signature_id, bindings, output, scalar_heads):
+    """Independently derive typed symbols, closure and the full joint row program."""
+    sorts = {s: dict(id=s) for s in ("Integer", "Color", "Boolean", "SceneBefore")}
+    ops = {}
 
     def header(columns):
-        return "rel_" + digest(dict(kind="relation", version="relation-columns-v1", columns=columns))
+        desc = dict(kind="relation", version="relation-columns-v1", columns=[list(c) for c in columns])
+        name = "rel_" + semantic_digest(desc)
+        sorts[name] = dict(id=name, descriptor=desc)
+        return name
 
-    def operator(inputs, output, descriptor, version="relation-operators-v1"):
-        return "op_" + digest(["operator-v1", inputs, output, list(range(len(inputs))), version, descriptor])
+    def operator(inputs, result, descriptor, version="relation-operators-v1"):
+        reads = list(range(len(inputs)))
+        name = "op_" + semantic_digest(["operator-v1", inputs, result, reads, version, descriptor])
+        ops[name] = dict(symbol=name, inputs=inputs, output=result, descriptor=descriptor,
+                         semantic_version=version, binder_children=[], read_rule=reads, purity="pure")
+        return name
 
-    def scalar(name, inputs, output):
-        return operator(inputs, output, dict(kind="PureScalar", operation=name), "relation-scalar-v1")
+    def scalar(name, inputs, result, *args):
+        symbol = operator(inputs, result, dict(kind="PureScalar", operation=name), "relation-scalar-v1")
+        return dict(kind="Call", operator=symbol, args=list(args))
 
-    params = ["Integer"] * 4 + ["Color"]
-    binding = header([(sort, "before") for sort in params])
-    atom = operator(["SceneBefore"], binding, dict(kind="Atom", layout=dict(name="open-role-pair", phase="before")))
-    def param(i):
-        return dict(kind="Param", index=i)
-
-    if kind == "unique_before_role_color":
-        head = [param(4)]
-        columns = [("Color", "after")]
-    elif kind == "unique_before_role_displacement":
-        subtract = scalar("subtract", ["Integer", "Integer"], "Integer")
-        head = [dict(kind="Call", operator=subtract, args=[param(i+2), param(i)]) for i in (0, 1)]
-        columns = [("Integer", "after")] * 2
-    else:
-        raise ValueError("No before binding for declared open output")
-    constraint = dict(kind="Call", operator=scalar("true", [], "Boolean"), args=[])
+    params, types, arguments = [], [], []
+    for name, columns in bindings:
+        typ = header(columns)
+        params.extend(c[0] for c in columns)
+        types.append(typ)
+        atom = operator(["SceneBefore"], typ, dict(kind="Atom", layout=dict(name=name, phase="before")))
+        arguments.append(f"({atom} $0)")
+    head, constraint = scalar_heads(lambda i: dict(kind="Param", index=i), scalar)
     layout = dict(version=1, result_role="prediction", parameter_sorts=params, scalar_dependencies=[],
                   head=head, constraint=constraint)
-    image = operator([binding], header(columns), dict(kind="ExpectedRows", layout=layout))
-    return f"({image} ({atom} $0))"
+    image = operator(types, header(output), dict(kind="ExpectedRows", layout=layout))
+    signature = dict(schema_version=3, signature_id=signature_id, sorts=list(sorts.values()), operators=list(ops.values()))
+    return dict(signature=signature, program=f"({image} {' '.join(arguments)})")
+
+
+def open_role_row_program(kind):
+    bindings = [("open-role-pair", [("Integer", "before")] * 4 + [("Color", "before")])]
+    if kind not in OPEN_ROLE_OUTPUTS:
+        raise ValueError("No before binding for declared open output")
+    pigment = kind == "unique_before_role_color"
+
+    def scalar_heads(param, scalar):
+        yes = scalar("true", [], "Boolean")
+        return ([param(4)] if pigment else [
+            scalar("subtract", ["Integer"] * 2, "Integer", param(i+2), param(i)) for i in (0, 1)
+        ]), yes
+
+    columns = [("Color", "after")] if pigment else [("Integer", "after")] * 2
+    return relation_image_signature("bound-role-image-v1", bindings, columns, scalar_heads)["program"]
+
+
+def support_row_image(operation):
+    if operation[0] not in ("copy", "lookup", "joint_lookup"):
+        raise ValueError("Unsupported support row image")
+    offsets, _ = support_operation_reads(operation)
+    width = len(offsets)
+    bindings = [("support-pixels", [("Integer", "before")] * 2 + [("Color", "before")] * width)]
+    copy_color = operation[0] == "copy"
+    if not copy_color:
+        bindings.append(("color-cases", [("Color", "timeless")] * (width + 1)))
+
+    def scalar_heads(param, scalar):
+        if copy_color:
+            color, constraint = param(2), scalar("true", [], "Boolean")
+        else:
+            matches = [scalar("equal", ["Color"] * 2, "Boolean", param(i+2), param(i+2+width))
+                       for i in range(width)]
+            constraint = matches[0]
+            for match in matches[1:]:
+                constraint = scalar("and", ["Boolean"] * 2, "Boolean", constraint, match)
+            color = param(2 + 2 * width)
+        return [param(0), param(1), color], constraint
+
+    return relation_image_signature("support-image-v1", bindings, [("Integer", "after")] * 2 + [("Color", "after")],
+                                    scalar_heads)
 
 
 def read_open_effect_value(expression,operand,before,cache):
@@ -289,12 +333,14 @@ def read_open_effect_value(expression,operand,before,cache):
     return values[0]
 
 
-def check_open_effect_value(query,before,cache):
+def check_open_effect_value(query,before,cache,*,require_image=False):
     expression=query.get("expression")
     if not isinstance(expression,dict) or expression.get("kind") not in OPEN_ROLE_OUTPUTS:
         if query.get("open_owner") and (expression is not None or query.get("holds") is not None or query.get("value") is not None):
             raise ValueError("Unsupported declared open output expression")
         return
+    if require_image and "row_program" not in expression:
+        raise ValueError("Open output omitted its frozen before-row program")
     if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
         raise ValueError("Open output does not follow from the frozen before-frame relation")
 
@@ -331,7 +377,7 @@ def check_joint_open_reads(queries):
                 raise ValueError("Joint open effect changed a shared role binding")
 
 
-def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None):
+def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None, require_image=False):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -419,7 +465,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if q.get("open_owner") is not None and (
                 pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
             raise ValueError("Open output changed its original condition owner or expression")
-        check_open_effect_value(q,prior["frame"][-1],open_reads)
+        check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image)
         if (question_effects is not None and q.get("numeric_scope") and q["window"]=="final" and
                 q["phase"]==-1 and q["holds"] is not None and
                 row.get("observable") is False and q["reads"] and receipt_boundary(event,prior,response)=="continuous"):
@@ -937,6 +983,8 @@ def check_support_refinement(proof, rule, observations, counter_event, prior, de
 
 
 def check_support_factor(proof, rule, dispatch, receipt, *, decision_at=None):
+    if "row_image" in proof and proof["row_image"] != support_row_image(rule["operation"]):
+        raise ValueError("Support factor changed its executable before-row image")
     from tests.bench.v14_numeric_process import support_phase_aligned
 
     events = [read["event"] for read in proof["reads"]]
@@ -1026,7 +1074,7 @@ def check_support_factor(proof, rule, dispatch, receipt, *, decision_at=None):
         raise ValueError("Support expression failed typed reconstruction of its sources")
 
 
-def checked_support_relations(decision, prediction, event, prior, earlier, receipt, verified, confirmations=None, *, decision_at=None):
+def checked_support_relations(decision, prediction, event, prior, earlier, receipt, verified, confirmations=None, *, decision_at=None, require_image=False):
     from tests.bench.v14_numeric_process import endpoint_port_matches
 
     trials = (decision.get("public_relation_task") or {}).get("transitions", ())
@@ -1042,6 +1090,8 @@ def checked_support_relations(decision, prediction, event, prior, earlier, recei
             if q or name in values:
                 raise ValueError("A constructed support prediction omitted its frozen factor")
             continue
+        if require_image and "row_image" not in proof:
+            raise ValueError("Support prediction omitted its executable before-row image")
         published.add(name)
         domain = trial["domain_definition"]
         reads = {ref for row in proof["reads"] for ref in (row["event"], row["before_ref"])}
@@ -3828,6 +3878,9 @@ def audit_game(public, game):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    image_version=closure_session.get("relation_image_version",0)
+    if type(image_version) is not int or image_version not in (0,1):
+        raise ValueError("Unsupported relation image version")
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     closure_counts = Counter(dict.fromkeys(("N","L","R","T","F","O"),0))
     closure_sources,closure_verdicts = {},[]
@@ -3991,12 +4044,12 @@ def audit_game(public, game):
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
-                                                         verified_support_relations,confirmed_support,decision_at=decision_at)
+                                                         verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
-                                                 question_effects=question_effects)
+                                                 question_effects=question_effects,require_image=image_version==1)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}

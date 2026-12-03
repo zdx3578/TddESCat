@@ -730,6 +730,9 @@ class QuestionEvidenceTest(unittest.TestCase):
         verified = set()
         checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
         self.assertEqual(len(verified),1)
+        with self.assertRaisesRegex(ValueError,"omitted its executable before-row image"):
+            checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,
+                                      verified,require_image=True)
         ports[0]["expected"] = 7
         with self.assertRaisesRegex(ValueError,"actual pre-action binding"):
             checked_support_relations(decision,prediction,dispatch,before,set(receipts),receipts.__getitem__,verified)
@@ -783,6 +786,10 @@ class QuestionEvidenceTest(unittest.TestCase):
         rule = dict(input_color=1,query_color=1,operation=["lookup",4,0,[2,4],[3,5]],total=False,
                     selectors=[dict(kind="shape",shape="[[0,0,1],[1,0,1]]",dx=0,dy=0)])
         dispatch = dict(action=self.action,sequence=7)
+        from scripts.v14_public_validation import support_row_image
+        proof["row_image"]=support_row_image(rule["operation"])
+        with self.assertRaisesRegex(ValueError,"executable before-row image"):
+            check_support_factor(dict(proof,row_image=support_row_image(["copy",4,0])),rule,dispatch,receipts.__getitem__)
         check_support_factor(proof,rule,dispatch,receipts.__getitem__)
         frame = receipts["before-2"][1]["frame"][0]
         scene = transition_condition_scene(frame,self.action)
@@ -1372,6 +1379,9 @@ class QuestionEvidenceTest(unittest.TestCase):
         frame=[[0,1,0,4,4]]
         role=[[1,0,1]]
         expression=dict(kind="unique_before_role_displacement",selectors=[semantic_digest([[0,0],[1,0]])])
+        from scripts.v14_public_validation import check_open_effect_value
+        with self.assertRaisesRegex(ValueError,"omitted its frozen"):
+            check_open_effect_value(dict(expression=expression,value=[2,0],operand=role),frame,{},require_image=True)
         expression["row_program"]=open_role_row_program(expression["kind"])
         self.assertEqual(read_open_effect_value(expression,role,frame,{}),[2,0])
         expression["row_program"]=open_role_row_program("unique_before_role_color")
