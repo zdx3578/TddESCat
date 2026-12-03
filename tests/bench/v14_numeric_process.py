@@ -364,6 +364,39 @@ def support_phase_aligned(plane, frames, stage):
         len(frame) == len(plane) and len(frame[0]) == len(plane[0]) for frame in frames[:stage+1])
 
 
+def recovery_question_vote(claim, q, result, before, boxes, raw, scoped):
+    """Reconstruct the final recovery reading from its own before-frame port."""
+    operand=q["operand"]
+    kind=claim["kind"]
+    if result.get("observation_reason")=="unbound_action_role":
+        return None
+    if operand[0]=="color" and kind=="support_transform":
+        point=operand[1:]
+        if point not in [cell[:2] for cell in claim["cells"]] and point not in claim["missing"]:
+            raise ValueError("Recovery color is outside the frozen support")
+        x,y=point
+        if not (0<=y<len(before) and 0<=x<len(before[y])):
+            raise ValueError("Recovery color lacks its before-frame coordinate")
+        expected=before[y][x]
+        independent=point not in claim["missing"]
+    elif operand[0]=="rectangle" and kind=="edge_displacement":
+        if operand[1]!=claim["source"] or boxes.get(tuple(operand[1]))!=claim["color"]:
+            raise ValueError("Recovery rectangle differs from its original component")
+        expected=claim["color"]
+        independent=True
+    else:
+        return None
+    if expected!=q["expected"] or q["independent"] is not independent:
+        raise ValueError("Recovery forecast changed its original measurement")
+    if (result["independent"] is not independent or result.get("raw_value")!=raw or
+            result["observable"] is not (raw is not None) or
+            result["applicability"]!=("applicable" if scoped else "unknown")):
+        raise ValueError("Recovery result differs from its scoped final reading")
+    if not independent or not scoped or raw is None:
+        return "unresolved"
+    return "established" if raw==expected else "refuted"
+
+
 def checked_endpoint_windows(decision, check, prediction, event, prior, response, earlier, *, support_questions=False):
     """Bind endpoint ports to dispatch and independently read the original ordered frames."""
     task = decision.get("public_relation_task") or {}
@@ -449,7 +482,10 @@ def checked_endpoint_windows(decision, check, prediction, event, prior, response
             if agreement in ("established", "refuted") and (not applicable or effect is not (agreement == "established")):
                 raise ValueError("Endpoint agreement has no observable support")
             question_vote = None
-            if support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
+            if support_questions and window=="recovery" and continuous and aligned and 0<=stage<len(frames):
+                question_vote=recovery_question_vote(claim,q,r,before,at(-1),raw,
+                    trial.get("numeric_applicability","proven")=="proven")
+            elif support and window != "recovery" and continuous and raw is not None and op[0] == "pixel" and r.get("observable") is True:
                 independent = expected is not None
                 if operand[0] == "part":
                     parts, index = claim["claims"], operand[1] - 1

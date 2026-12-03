@@ -1097,6 +1097,25 @@ class QuestionEvidenceTest(unittest.TestCase):
             checked_query_contracts(d, check, altered, self.event, self.prior, self.response,
                                     self.earlier, question_effects={})
 
+    def test_recovery_question_compares_the_original_color_only_at_the_final_window(self):
+        from tests.bench.v14_numeric_process import recovery_question_vote
+        frame=self.prior["frame"][0]
+        claim=dict(kind="support_transform",cells=[[1,0,1,5]],missing=[])
+        q=dict(operand=["color",1,0],expected=2,independent=True)
+        row=dict(applicability="applicable",independent=True,observable=True,raw_value=2)
+        self.assertEqual(recovery_question_vote(claim,q,row,frame,{},2,True),"established")
+        self.assertEqual(recovery_question_vote(claim,q,dict(row,raw_value=0),frame,{},0,True),"refuted")
+        with self.assertRaisesRegex(ValueError,"original measurement"):
+            recovery_question_vote(claim,dict(q,expected=5),row,frame,{},2,True)
+        with self.assertRaisesRegex(ValueError,"final reading"):
+            recovery_question_vote(claim,q,row,frame,{},0,True)
+        rectangle=dict(kind="edge_displacement",source=[1,0,1,0],color=2)
+        box=dict(q,operand=["rectangle",rectangle["source"]])
+        missing=dict(row,observable=False,raw_value=None)
+        self.assertEqual(recovery_question_vote(rectangle,box,missing,frame,{(1,0,1,0):2},None,True),"unresolved")
+        with self.assertRaisesRegex(ValueError,"original component"):
+            recovery_question_vote(rectangle,box,missing,frame,{},None,True)
+
     def test_endpoint_question_keeps_a_missing_role_unresolved(self):
         frame = self.prior["frame"][0]
         raw = bytes(frame[y][x] for x in range(4) for y in range(1))
