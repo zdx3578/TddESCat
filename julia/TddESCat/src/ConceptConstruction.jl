@@ -1545,7 +1545,7 @@ function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,
 end
 
 
-const OUTPUT_PREDICTION_CATALOG_VERSION=4
+const OUTPUT_PREDICTION_CATALOG_VERSION=5
 
 function before_residual_header(signature,definition)
     definition["parameter_sorts"]==["SceneBefore"] || return nothing
@@ -1933,15 +1933,16 @@ function measured_joint_prediction_head!(signature,output,headers,inputs,answers
     return head
 end
 
-function joint_residual_inputs(headers,parents,inputs,answers,baseline)
+function joint_residual_inputs(headers,parents,inputs,answers,baseline;before=())
     attributes=NamedTuple[]
     for (i,header) in pairs(headers)
-        i==baseline && continue
+        i==baseline && isempty(before) && continue
         for (k,(sort,_)) in pairs(header)
             attribute=(;definition=parents[i],column=k-1,sort)
             push!(attributes,(;attribute,values=[rows[i][k] for rows in inputs]))
         end
     end
+    append!(attributes,before)
     residuals=[output_row_residual(headers[baseline],rows[baseline],answer)
         for (rows,answer) in zip(inputs,answers)]
     return (;attributes,residuals)
@@ -1952,43 +1953,59 @@ function joint_residual_image(signature,library,operands,output,headers,parents,
     offsets=cumsum([0;length.(headers)])
     head_base=wire_parameter.(offsets[baseline] .+ (0:length(output)-1))
     positions=Dict(p=>offsets[i] for (i,p) in pairs(parents))
-    ports=[(;column=positions[a.definition]+a.column,a.sort) for a in partition.attributes]
+    relations=unique(a.relation for a in partition.attributes if hasproperty(a,:relation))
+    if !isempty(relations)
+        operands=copy(operands)
+        registry,_=registry_from(sig,library)
+        width=last(offsets)
+        for ref in relations
+            operand=(term=Call(ref,Slot(0)),sort=registry[ref]["output"])
+            push!(operands,operand)
+            positions[ref]=width
+            width+=length(query_columns(sig,operand.sort))
+        end
+    end
+    ports=[(;column=positions[residual_attribute_source(a)]+a.column,a.sort) for a in partition.attributes]
     (;head,constraint)=residual_class_expressions!(sig,output,head_base,ports,partition.cases)
-    image=expected_rows_operator!(sig,operands,output,head,constraint;library,joint=true)
+    image=expected_rows_operator!(sig,operands,output,head,constraint;library,joint=isempty(relations),
+        unique_before=!isempty(relations))
     info=partition.information
     scores=(;before=string(info.before),after=string(info.after),recovered=string(info.recovered))
-    input_partition=(;version=4,baseline=parents[baseline],partition.attributes,partition.cases,information=scores)
+    input_partition=(;version=isempty(relations) ? 4 : 7,baseline=parents[baseline],partition.attributes,
+        partition.cases,information=scores)
     return (;signature=sig,library,program=render_term(image.term),input_partition)
 end
 
-function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources)
+function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources;before=())
     images=NamedTuple[]
     answers=getproperty.(sources,:expected)
     for i in eachindex(headers)
         headers[i]==output || continue
         residual=try
-            joint_residual_inputs(headers,parents,inputs,answers,i)
+            joint_residual_inputs(headers,parents,inputs,answers,i;before)
         catch ex
             ex isa OverflowError || rethrow()
             continue
         end
         for partition in measured_residual_partitions(sources,residual.attributes,residual.residuals)
+            all(a->a.attribute in partition.attributes,before) || continue
             push!(images,joint_residual_image(signature,library,operands,output,headers,parents,i,partition))
         end
     end
     return images
 end
 
-function joint_prediction_seeds(front;required=nothing)
+function joint_prediction_seeds(front;required=nothing,required_attribute=nothing)
     sources=front.sources
     residual_sources_readable(sources) || return NamedTuple[]
     events=getproperty.(sources,:event)
     answers=getproperty.(sources,:expected)
     call(id)=wire_call(id,[wire_slot(0)])
+    registry,definitions=registry_from(front.signature,front.library)
     available=Dict{String,Vector{Tuple}}()
     for entry in front.library
         id=entry["stable_id"]
-        entry["definition"]["parameter_sorts"]==["SceneBefore"] || continue
+        scene_prediction_definition(entry["definition"],registry) || continue
         tested=get(front.tested,wire_text(call(id)),(;))
         readings=get(tested,:forecasts,nothing)
         isnothing(readings) && continue
@@ -1997,23 +2014,34 @@ function joint_prediction_seeds(front;required=nothing)
     end
     length(available)>=2 && (isnothing(required) || haskey(available,required)) || return NamedTuple[]
     names=sort!(collect(keys(available)))
-    fine=[Tuple(available[name][i] for name in names) for i in eachindex(events)]
-    definitions=Dict(e["stable_id"]=>e["definition"] for e in front.library)
+    before=residual_before_attributes(sources,measured_before_relations(front))
+    actions=[action_key(s.command) for s in sources]
+    predicted_rows=[Tuple(available[name][i] for name in names) for i in eachindex(events)]
+    context=residual_input_rows(before,length(events))
+    fine=[(r...,c...) for (r,c) in zip(predicted_rows,context)]
     seeds=NamedTuple[]
     for (;columns) in residual_input_partitions(fine,answers)
-        length(columns)>=2 || continue
-        parents=names[collect(columns)]
+        indices=[i for i in columns if i<=length(names)]
+        length(indices)>=2 || continue
+        parents=names[indices]
         isnothing(required) || required in parents || continue
-        inputs=[Tuple(row[i] for i in columns) for row in fine]
-        isnothing(joint_prediction_distinctions(parents,events,inputs,answers)) && continue
+        selected=[before[i-length(names)] for i in columns if i>length(names)]
+        isnothing(required_attribute) || any(a->a.attribute.relation==required_attribute,selected) || continue
+        inputs=[Tuple(row[i] for i in indices) for row in predicted_rows]
+        selected_rows=[Tuple(row[i] for i in columns) for row in fine]
+        distinctions=isempty(selected) ? input_distinction_events(events,selected_rows,answers) :
+            input_distinction_events(events,selected_rows,answers;actions)
+        isnothing(distinctions) && continue
         roots=call.(parents)
-        (;signature,library)=construction_vocabulary(front.signature,front.library,roots)
+        before_roots=call.(unique(a.attribute.relation for a in selected))
+        (;signature,library)=construction_vocabulary(front.signature,front.library,[roots;before_roots])
         sorts=[definitions[id]["result_sort"] for id in parents]
         headers=[query_columns(signature,sort) for sort in sorts]
         operands=[(term=registered_pattern(w),sort) for (w,sort) in zip(roots,sorts)]
-        head=measured_joint_prediction_head!(signature,front.output,headers,inputs,answers)
+        head=isempty(selected) ? measured_joint_prediction_head!(signature,front.output,headers,inputs,answers) : nothing
         if isnothing(head)
-            append!(seeds,joint_residual_images(signature,library,operands,front.output,headers,parents,inputs,sources))
+            append!(seeds,joint_residual_images(signature,library,operands,front.output,headers,parents,inputs,sources;
+                before=selected))
         else
             yes=pure_scalar_operator!(signature,"true",String[])
             compiled=expected_rows_operator!(signature,operands,front.output,head,wire_call(yes,[]);library,joint=true)
@@ -2175,6 +2203,12 @@ function residual_source_attributes(sources,output;parent=nothing,forecasts=noth
         orders=[role_pair_order(only(s.rows)) for s in sources]
         append!(attributes,source_columns((;atom=BEFORE_ROLE_ORDER),orders,first.(ROLE_ORDER_COLUMNS)))
     end
+    append!(attributes,residual_before_attributes(sources,before))
+    return attributes
+end
+
+function residual_before_attributes(sources,before)
+    attributes=NamedTuple[]
     for r in before, (i,(sort,_)) in pairs(r.header)
         sort in ("Integer","Color") || continue
         attribute=(;relation=r.definition,column=i-1,sort)

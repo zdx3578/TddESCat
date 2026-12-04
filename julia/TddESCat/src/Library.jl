@@ -280,21 +280,25 @@ function output_prediction_parents(body,registry,defs;role_bound=false)
     op=registry[body["operator"]]
     parents=String[]
     get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return parents
-    joint=op["descriptor"]["layout"]["version"]==2
+    version=op["descriptor"]["layout"]["version"]
+    joint=version==2
     for (i,arg) in enumerate(body["args"])
         id=get(arg,"operator","")
         haskey(defs,id) && scene_prediction_definition(defs[id],registry) || continue
         arg["args"]==[wire_parameter(role_bound ? i-1 : 0)] ||
             error("A composed prediction must read its declared before binding")
-        joint || defs[id]["result_sort"]==op["output"] ||
-            error("A prediction with a different header requires a joint output contract")
         push!(parents,id)
     end
     if joint
         length(parents)==length(body["args"]) && (role_bound || allunique(parents)) ||
             error("Joint output requires a published prediction for each declared binding")
+    elseif version==3 && length(parents)>1
+        allunique(parents) && length(parents)<length(body["args"]) ||
+            error("A joint residual needs distinct predictions and a before relation")
     else
         length(parents)<=1 || error("Several predicted inputs require a joint output contract")
+        all(id->defs[id]["result_sort"]==op["output"],parents) ||
+            error("A prediction with a different header requires a joint output contract")
     end
     return parents
 end
@@ -318,17 +322,18 @@ function prediction_parent_evidence(image,parent,samples;forecasts=nothing)
     return (;definition=parent,changed)
 end
 
-"""Each parent has a measured distinction with all other predicted rows fixed."""
-function joint_prediction_distinctions(parents,events,inputs,answers)
-    distinctions=NamedTuple[]
-    for (port,definition) in enumerate(parents)
+"""Find a measured pair for each input, keeping all the other inputs fixed."""
+function input_distinction_events(events,inputs,answers;actions=fill(nothing,length(events)))
+    isempty(inputs) && return nothing
+    distinctions=Vector{String}[]
+    for port in eachindex(first(inputs))
         buckets=Dict{Tuple,Int}()
         found=false
         for (i,rows) in enumerate(inputs)
-            key=Tuple(row for (j,row) in enumerate(rows) if j!=port)
+            key=(actions[i],Tuple(row for (j,row) in enumerate(rows) if j!=port))
             prior=get!(buckets,key,i)
             if answers[prior]!=answers[i] && inputs[prior][port]!=rows[port]
-                push!(distinctions,(;definition,events=[events[prior],events[i]]))
+                push!(distinctions,[events[prior],events[i]])
                 found=true
                 break
             end
@@ -338,13 +343,45 @@ function joint_prediction_distinctions(parents,events,inputs,answers)
     return distinctions
 end
 
-function joint_prediction_evidence(image,parents,samples)
+function joint_prediction_distinctions(parents,events,inputs,answers)
+    witnesses=input_distinction_events(events,inputs,answers)
+    isnothing(witnesses) && return nothing
+    return [(;definition,events) for (definition,events) in zip(parents,witnesses)]
+end
+
+function joint_prediction_evidence(image,parents,samples;before=(),attributes=())
     inputs=[merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])))) for parent in parents]
     events=[s["event"] for s in samples]
     rows=[Tuple(only(prediction_source_rows(input,s)) for input in inputs) for s in samples]
-    distinctions=joint_prediction_distinctions(parents,events,rows,[Tuple(s["expected"]) for s in samples])
-    isnothing(distinctions) && return nothing
-    return (;definitions=parents,readings=[(;event,rows=r) for (event,r) in zip(events,rows)],distinctions)
+    answers=[Tuple(s["expected"]) for s in samples]
+    readings=[(;event,rows=r) for (event,r) in zip(events,rows)]
+    if isempty(before)
+        distinctions=joint_prediction_distinctions(parents,events,rows,answers)
+        isnothing(distinctions) && return nothing
+        return (;definitions=parents,readings,distinctions)
+    end
+    columns=[a for a in attributes if haskey(a,"relation")]
+    residual_columns=residual_before_attributes(residual_proof_sources(samples),before)
+    selected=NamedTuple[]
+    for col in columns
+        choices=[a for a in residual_columns if parse_json(JSON.json(a.attribute))==col]
+        length(choices)==1 || error("A joint residual changed its measured before column")
+        push!(selected,only(choices))
+    end
+    context=residual_input_rows(selected,length(rows))
+    joint=[(r...,c...) for (r,c) in zip(rows,context)]
+    isnothing(scan_residual_cells(joint,answers,eachindex(first(joint))).conflict) || return nothing
+    actions=[action_key(s["command"]) for s in samples]
+    witnesses=input_distinction_events(events,joint,answers;actions)
+    isnothing(witnesses) && return nothing
+    distinctions=[(;definition,events=witnesses[i]) for (i,definition) in pairs(parents)]
+    before_distinctions=[merge(a.attribute,(;events=witnesses[length(parents)+i])) for (i,a) in pairs(selected)]
+    before_readings=[(;event,values=c) for (event,c) in zip(events,context)]
+    information=input_partition_information([(event=events[i],weight=1,action=actions[i],
+        old=rows[i],refined=joint[i],fine=joint[i],output=answers[i]) for i in eachindex(events)])
+    information.recovered>information.tolerance || return nothing
+    before_information=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
+    return (;definitions=parents,readings,distinctions,before_readings,before_distinctions,before_information)
 end
 
 residual_proof_sources(samples) = [(event=s["event"],rows=Tuple.(s["rows"]),expected=Tuple(s["expected"]),
@@ -369,13 +406,29 @@ end
 
 function verify_residual_image(image,partition,rebuilt)
     evidence=parse_json(JSON.json(rebuilt.input_partition))
-    scores=partition["information"]
     rebuilt.program==image.program && partition["version"]==evidence["version"] && partition["cases"]==evidence["cases"] &&
-        Set(keys(scores))==Set(keys(evidence["information"])) &&
-        all(k->scores[k] isa AbstractString &&
-            isapprox(parse(Float64,scores[k]),parse(Float64,evidence["information"][k]);atol=1e-10),keys(scores)) ||
+        same_input_information(partition["information"],evidence["information"]) ||
         error("A residual image changed its measured classes, information or constraint")
     return true
+end
+
+function same_input_information(scores,expected)
+    return scores isa AbstractDict && keys(scores)==keys(expected) &&
+        all(k->scores[k] isa AbstractString &&
+            isapprox(parse(Float64,scores[k]),parse(Float64,expected[k]);atol=1e-10),keys(expected))
+end
+
+function verify_joint_prediction_evidence(proof,evidence)
+    isnothing(evidence) && return false
+    recorded=get(proof,"prediction_parents",nothing)
+    recorded isa AbstractDict || return false
+    expected=parse_json(JSON.json(evidence))
+    if haskey(expected,"before_information")
+        recorded=copy(recorded)
+        same_input_information(pop!(recorded,"before_information",nothing),pop!(expected,"before_information")) ||
+            return false
+    end
+    return recorded==expected
 end
 
 function verified_before_residual_relations(image,ids,family,samples)
@@ -419,7 +472,7 @@ function verify_parent_residual_partition(image,parent,partition,samples,forecas
     return verify_residual_image(image,partition,rebuilt)
 end
 
-function verify_joint_residual_partition(image,parents,partition,samples,readings)
+function verify_joint_residual_partition(image,parents,partition,samples,readings;before=())
     baseline=findfirst(==(partition["baseline"]),parents)
     isnothing(baseline) && error("A joint residual must retain its original baseline")
     registry,_=registry_from(image.signature,image.library)
@@ -430,9 +483,12 @@ function verify_joint_residual_partition(image,parents,partition,samples,reading
     headers[baseline]==output || error("A joint residual changed its baseline output type")
     sources=residual_proof_sources(samples)
     inputs=getproperty.(readings,:rows)
-    (;attributes,residuals)=joint_residual_inputs(headers,parents,inputs,getproperty.(sources,:expected),baseline)
+    selected=[a for a in residual_before_attributes(sources,before) if
+        parse_json(JSON.json(a.attribute)) in partition["attributes"]]
+    (;attributes,residuals)=joint_residual_inputs(headers,parents,inputs,getproperty.(sources,:expected),baseline;
+        before=selected)
     measured=verified_residual_partition(sources,attributes,residuals,partition)
-    operands=[(term=registered_pattern(arg),sort=sort) for (arg,sort) in zip(body["args"],sorts)]
+    operands=[(term=registered_pattern(arg),sort=sort) for (arg,sort) in zip(body["args"][1:length(parents)],sorts)]
     rebuilt=joint_residual_image(image.signature,image.library,operands,output,headers,parents,baseline,measured)
     return verify_residual_image(image,partition,rebuilt)
 end
@@ -518,7 +574,7 @@ function verify_constructed_sources(rows,signature,entries)
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
             parents=output_prediction_parents(def["body"],registry,defs)
             partition=get(proof,"input_partition",nothing)
-            measured_before=!isnothing(partition) && partition["version"]==6
+            measured_before=!isnothing(partition) && partition["version"] in (6,7)
             layout=registry[def["body"]["operator"]]["descriptor"]["layout"]
             (layout["version"]==3)==measured_before || error("A residual prediction changed its unique before binding contract")
             before=()
@@ -530,12 +586,14 @@ function verify_constructed_sources(rows,signature,entries)
             end
             if length(parents)>1
                 all(in(published_outputs),parents) || error("Joint output lacks a parent's source evidence")
-                (isnothing(partition) || partition["version"]==4) && !haskey(proof,"prediction_parent") ||
+                (isnothing(partition) || partition["version"] in (4,7)) && !haskey(proof,"prediction_parent") ||
                     error("A joint output claimed an unrelated residual proof")
-                evidence=joint_prediction_evidence(image,parents,proof["samples"])
-                !isnothing(evidence) && get(proof,"prediction_parents",nothing)==parse_json(JSON.json(evidence)) ||
+                attributes=measured_before ? partition["attributes"] : ()
+                evidence=joint_prediction_evidence(image,parents,proof["samples"];before,attributes)
+                verify_joint_prediction_evidence(proof,evidence) ||
                     error("Joint output must reproduce the measured distinction of each parent")
-                isnothing(partition) || verify_joint_residual_partition(image,parents,partition,proof["samples"],evidence.readings)
+                isnothing(partition) || verify_joint_residual_partition(image,parents,partition,proof["samples"],
+                    evidence.readings;before)
             elseif isempty(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")

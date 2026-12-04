@@ -1273,7 +1273,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors,
         role_layout=task.role_layout,row_program=image.program,signature=compact.signature,library=compact.library,definition=compiled)
     partition=get(image,:input_partition,nothing)
-    if !isnothing(partition) && partition.version==6
+    if !isnothing(partition) && partition.version in (6,7)
         before_relations=sort!(unique(a.relation for a in partition.attributes if hasproperty(a,:relation)))
         structure=merge(structure,(;before_relations))
     end
@@ -1291,7 +1291,13 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     # A source question does not relearn its own accepted output through a descendant.
     !isempty(predictors) && any(in(task.accepted),parents) && return nothing
     composition=if length(predictors)>1
-        joint_prediction_evidence(compact,predictors,frozen_samples)
+        if !isnothing(partition) && partition.version==7
+            before=verified_before_residual_relations(compact,structure.before_relations,task.family,frozen_samples)
+            attributes=parse_json(JSON.json(partition.attributes))
+            joint_prediction_evidence(compact,predictors,frozen_samples;before,attributes)
+        else
+            joint_prediction_evidence(compact,predictors,frozen_samples)
+        end
     elseif length(predictors)==1
         proof=prediction_parent_evidence(compact,only(predictors),frozen_samples)
         isempty(proof.changed) ? nothing : proof
@@ -1516,7 +1522,8 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             if hasproperty(image,:attribute_probe)
                 length(candidate.forecasts)==length(task.front.sources) || continue
                 attribute=image.attribute_probe
-                seeds=residual_output_seeds(task.front,task.family;required_attribute=attribute)
+                seeds=collect(NamedTuple,residual_output_seeds(task.front,task.family;required_attribute=attribute))
+                append!(seeds,joint_prediction_seeds(task.front;required_attribute=attribute))
                 for parent in output_construction_seeds(task.front,task.family)
                     hasproperty(parent,:prediction_probe) || continue
                     prior=get(get(task.front.tested,parent.program,(;)),:forecasts,nothing)

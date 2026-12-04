@@ -245,6 +245,13 @@ def grounded_inputs(public,*,original=None):
     return by_event
 
 
+def conditional_output_entropy(cells, actions, answers):
+    scope = list(zip(actions, cells, strict=True))
+    masses = Counter(scope)
+    counts = Counter(zip(scope, answers, strict=True))
+    return fsum(n / len(scope) * log(masses[cell] / n) for (cell, _), n in counts.items())
+
+
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, role_pair_order
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
@@ -260,14 +267,14 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     if not quantity:
         supported["interface-component-count"] = ("Integer", "Integer", "Integer")
     version = proof["version"]
-    if (type(version) is not int or (version == 4) != (joint is not None)
-            or (version not in (5, 6) and (version == 3) != (parent is not None))):
+    if (type(version) is not int or (version in (4, 7)) != (joint is not None)
+            or (version not in (5, 6, 7) and (version == 3) != (parent is not None))):
         raise ValueError("Unsupported residual input partition")
     if version == 1:
         attributes = [proof["attribute"]]
     elif version == 2 and len(proof["attributes"]) > 1:
         attributes = proof["attributes"]
-    elif version in (3, 4, 5, 6) and proof["attributes"]:
+    elif version in (3, 4, 5, 6, 7) and proof["attributes"]:
         attributes = proof["attributes"]
     else:
         raise ValueError("Unsupported residual input partition")
@@ -278,15 +285,22 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     if version == 5:
         if quantity or not any(a.get("atom") == "before-role-order" for a in attributes):
             raise ValueError("A relative-role partition omitted its original order relation")
-    if not quantity and version in (5, 6):
+    if not quantity and version in (5, 6, 7):
         supported["before-role-order"] = ("Integer", "Integer")
+    allowed_atoms = set(supported) - {parent}
+    if joint is not None:
+        operands, measurements = joint
+        baseline_ref = proof["baseline"]
+        if baseline_ref not in operands or defs[baseline_ref]["result_sort"] != entry["definition"]["result_sort"]:
+            raise ValueError("A joint residual changed its baseline output type")
+        headers = {s["id"]: s.get("descriptor", {}).get("columns") for s in expression["signature"]["sorts"]}
+        supported = {name: tuple(col[0] for col in headers[defs[name]["result_sort"]]) for name in operands}
     before = []
-    if version == 6:
+    if version in (6, 7):
         before = sorted({a["relation"] for a in attributes if "relation" in a})
         if not before or before != expression.get("before_relations") or not set(before) <= set(entry["definition"]["dependencies"]):
             raise ValueError("Residual partition changed its declared before relations")
         header_columns = {s["id"]: s.get("descriptor", {}).get("columns") for s in expression["signature"]["sorts"]}
-        allowed_atoms = set(supported) - {parent}
         checked = set()
 
         def check_before(node):
@@ -315,23 +329,15 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                 raise ValueError("Residual relation needs comparable before columns")
             check_before(relation["body"])
             supported[ref] = tuple(sort for sort, _ in header)
-    if joint is not None:
-        operands, measurements = joint
-        baseline_ref = proof["baseline"]
-        if baseline_ref not in operands or defs[baseline_ref]["result_sort"] != entry["definition"]["result_sort"]:
-            raise ValueError("A joint residual changed its baseline output type")
-        headers = {s["id"]: s.get("descriptor", {}).get("columns") for s in expression["signature"]["sorts"]}
-        supported = {name: tuple(col[0] for col in headers[defs[name]["result_sort"]]) for name in operands}
-
     columns = []
     for a in attributes:
         if (set(a) == {"definition", "column", "sort"} and
                 (parent is not None and a["definition"] == parent or
-                 joint is not None and a["definition"] in operands and a["definition"] != baseline_ref)):
+                 joint is not None and a["definition"] in operands and (version == 7 or a["definition"] != baseline_ref))):
             source = a["definition"]
         elif joint is None and set(a) == {"atom", "column", "sort"} and a["atom"] in supported and a["atom"] not in defs:
             source = a["atom"]
-        elif version == 6 and set(a) == {"relation", "column", "sort"} and a["relation"] in before:
+        elif version in (6, 7) and set(a) == {"relation", "column", "sort"} and a["relation"] in before:
             source = a["relation"]
         else:
             raise ValueError("Residual partition does not read an original input")
@@ -340,19 +346,20 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                 if name not in before or sort in ("Integer", "Color")]
     if any(type(column) is not int for _, column, _ in columns) or columns != [c for c in declared if c in columns]:
         raise ValueError("Residual partition does not read a declared before column")
-    def readings(sample):
+    def readings(sample, measured):
         role, = sample["rows"]
-        data = {binding: tuple(role)}
+        raw = {binding: tuple(role)}
         if sample["previous_action"] is not None:
-            data["before-public-action"] = (sample["previous_action"],)
+            raw["before-public-action"] = (sample["previous_action"],)
         if len(sample["interface_rows"] or ()) == 1:
-            data["interface-component-count"] = tuple(sample["interface_rows"][0])
+            raw["interface-component-count"] = tuple(sample["interface_rows"][0])
+        if "before-role-order" in allowed_atoms:
+            raw["before-role-order"] = role_pair_order(role)
+        data = dict(raw) if measured is None else dict(zip(operands, measured["rows"], strict=True))
         if parent is not None:
             data[parent] = forecasts[sample["event"]]
-        if "before-role-order" in supported:
-            data["before-role-order"] = role_pair_order(role)
         if before:
-            tables = {name: {value} for name, value in data.items() if name != parent}
+            tables = {name: {value} for name, value in raw.items()}
             for ref in before:
                 values = guard_operand_rows(defs[ref]["body"], [None], ops, defs, tables)
                 if len(values) != 1:
@@ -360,12 +367,12 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                 data[ref] = next(iter(values))
         return data
 
-    inputs = ([readings(s) for s in samples] if joint is None else
-              [dict(zip(operands, row["rows"], strict=True)) for row in measurements])
-    shared = [p for p in supported if (joint is None or p != baseline_ref) and all(p in row for row in inputs)]
+    context_cols = [(name, column) for name, column, _ in columns if name in before]
+    inputs = [readings(s, row) for s, row in zip(samples, measurements if joint else [None] * len(samples), strict=True)]
+    shared = [p for p in supported if (version != 4 or p != baseline_ref) and all(p in row for row in inputs)]
     if any(name not in shared for name, _, _ in columns):
         raise ValueError("Residual partition omitted an unread input")
-    rows, cases = [], {}
+    rows, cases, context = [], {}, []
     for sample, data in zip(samples, inputs, strict=True):
         if parent is not None or quantity or joint is not None:
             baseline = data[baseline_ref]
@@ -380,13 +387,17 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
             raise ValueError("One conditioned output class has conflicting original residuals")
         command = sample["command"]
         action = (command["id"], command.get("x", -1), command.get("y", -1))
-        fine = tuple(v for p in shared for v in data[p])
+        context.append(tuple(data[name][column] for name, column in context_cols))
+        if version == 7:
+            fine = tuple(v for p in operands for v in data[p]) + context[-1]
+        else:
+            fine = tuple(v for p in shared for v in data[p])
         rows.append((action, fine, values, residual))
     expected_cases = [dict(residual=list(r), **(dict(value=v[0]) if version == 1 else dict(values=list(v))))
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
-    if version in (2, 3, 4, 5, 6):
+    if version in (2, 3, 4, 5, 6, 7):
         for removed in range(len(columns)):
             coarser = {}
             if all(coarser.setdefault(key[:removed]+key[removed+1:], residual) == residual
@@ -394,9 +405,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                 raise ValueError("Residual partition contains an unnecessary before column")
 
     def entropy(field):
-        masses = Counter((r[0], r[field]) for r in rows)
-        pairs = Counter(((r[0], r[field]), r[-1]) for r in rows)
-        return fsum(n / len(rows) * log(masses[cell] / n) for (cell, _), n in pairs.items())
+        return conditional_output_entropy([r[field] for r in rows], [r[0] for r in rows], [r[-1] for r in rows])
 
     fine = entropy(1)
     coarse = entropy(0)
@@ -409,6 +418,8 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
 
     if joint is None:
         operands = list(dict.fromkeys([baseline_ref, *(name for name, _, _ in columns)]))
+    elif version == 7:
+        operands = [*operands, *before]
 
     def expected_operand(arg, name):
         operator = arg.get("operator")
@@ -417,7 +428,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
         if joint is not None or name == parent or name in before:
             return operator == name
         return ops.get(operator, {}).get("descriptor") == dict(kind="Atom",layout=dict(name=name,phase="before"))
-    if (op["kind"] != "ExpectedRows" or (op["layout"]["version"] == 3) != (version == 6)
+    if (op["kind"] != "ExpectedRows" or (op["layout"]["version"] == 3) != (version in (6, 7))
             or len(body["args"]) != len(operands) or any(
             not expected_operand(arg, p)
             for arg, p in zip(body["args"], operands, strict=True))):
@@ -476,6 +487,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     layout = op["layout"]
     if scalar(layout["constraint"]) != constraint or list(map(scalar, layout["head"])) != outputs:
         raise ValueError("Residual image must preserve its measured classes and their closed input domain")
+    return context
 
 
 def quantity_scope_bindings(scope):
@@ -539,17 +551,20 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
         raise ValueError("Composition changed its original before binding")
     root_op = ops.get(body.get("operator"), {})
     root = root_op.get("descriptor", {})
-    joint = root.get("kind") == "ExpectedRows" and root["layout"]["version"] == 2
-    if joint and (len(predictor_refs) < 2 or len(predictor_refs) != len(body["args"])
-                  or len(set(predictor_refs)) != len(predictor_refs)):
+    layout_version = root["layout"]["version"] if root.get("kind") == "ExpectedRows" else None
+    partition = proof.get("input_partition")
+    conditioned_joint = partition is not None and partition["version"] == 7
+    joint = layout_version == 2 or conditioned_joint
+    if joint and (len(predictor_refs) < 2 or len(set(predictor_refs)) != len(predictor_refs)):
         raise ValueError("Joint output did not call distinct published predictions on the same binding")
-    if joint and root_op["inputs"] != [defs[ref]["result_sort"] for ref in predictor_refs]:
+    parent_sorts = [defs[ref]["result_sort"] for ref in predictor_refs]
+    if (layout_version == 2 and root_op["inputs"] != parent_sorts
+            or conditioned_joint and (len(body["args"]) <= len(predictor_refs)
+            or root_op["inputs"][:len(predictor_refs)] != parent_sorts)):
         raise ValueError("Joint output changed the typed order of its published predictions")
-    partition=proof.get("input_partition")
     if (len(predictor_refs) > 1 and not joint or
-            partition is not None and (partition["version"] == 4) != joint
-            or (root.get("kind") == "ExpectedRows" and root["layout"]["version"] == 3)
-            != (partition is not None and partition["version"] == 6)
+            partition is not None and (partition["version"] in (4, 7)) != joint
+            or (layout_version == 3) != (partition is not None and partition["version"] in (6, 7))
             or joint and "prediction_parent" in proof or not joint and "prediction_parents" in proof
             or not joint and any(defs[ref]["result_sort"] != entry["definition"]["result_sort"]
                                  for ref in predictor_refs)):
@@ -681,24 +696,51 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joi
             old=new
     if any(len(values) != 2 for values in observed_classes.values()):
         raise ValueError("Typed refinement lacks two confirmed receipts in its new output class")
+    context = []
     if partition is not None:
-        verified_residual_partition(expression, samples, partition, parent=parent, forecasts=forecasts,
-                                    joint=(predictor_refs, readings) if joint else None)
+        context = verified_residual_partition(expression, samples, partition, parent=parent, forecasts=forecasts,
+                                              joint=(predictor_refs, readings) if joint else None)
     if joint:
+        parent_labels = [dict(definition=ref) for ref in predictor_refs]
+        parent_rows = [tuple(map(tuple, r["rows"])) for r in readings]
+        answers = [tuple(sample["expected"]) for sample in samples]
+        if conditioned_joint:
+            before_labels = [a for a in partition["attributes"] if "relation" in a]
+            joint_rows = [a + b for a, b in zip(parent_rows, context, strict=True)]
+            actions = [(a["id"], a.get("x", -1), a.get("y", -1)) for a in (s["command"] for s in samples)]
+        else:
+            before_labels = []
+            joint_rows = parent_rows
+            actions = [None] * len(readings)
         distinctions = []
-        for port, ref in enumerate(predictor_refs):
+        for port, label in enumerate(parent_labels + before_labels):
             other_outputs = {}
-            for i, reading in enumerate(readings):
-                rows = reading["rows"]
-                key = tuple(tuple(row) for j, row in enumerate(rows) if j != port)
+            for i, rows in enumerate(joint_rows):
+                key = actions[i], rows[:port] + rows[port+1:]
                 previous = other_outputs.setdefault(key, i)
-                if samples[previous]["expected"] != samples[i]["expected"] and readings[previous]["rows"][port] != rows[port]:
-                    distinctions.append(dict(definition=ref, events=[readings[previous]["event"], reading["event"]]))
+                if answers[previous] != answers[i] and joint_rows[previous][port] != rows[port]:
+                    distinctions.append(dict(label, events=[readings[previous]["event"], readings[i]["event"]]))
                     break
             else:
-                raise ValueError("Joint output lacks a measured distinction for each parent")
-        derived = dict(definitions=predictor_refs, readings=readings, distinctions=distinctions)
-        if proof.get("prediction_parents") != derived:
+                kind = "input" if conditioned_joint else "parent"
+                raise ValueError(f"Joint output lacks a measured distinction for each {kind}")
+        derived = dict(definitions=predictor_refs, readings=readings, distinctions=distinctions[:len(parent_labels)])
+        recorded = proof.get("prediction_parents")
+        if conditioned_joint:
+            gain = conditional_output_entropy(parent_rows, actions, answers) - conditional_output_entropy(joint_rows, actions, answers)
+            if gain <= 1e-10:
+                raise ValueError("A joint before relation adds no measured information within the same action")
+            calculated = dict(before=gain, after=0.0, recovered=gain)
+            recorded = dict(recorded or {})
+            scores = recorded.pop("before_information", {})
+            if (not isinstance(scores, dict) or set(scores) != set(calculated) or
+                    any(not isinstance(scores[k], str) or not isclose(float(scores[k]), value, abs_tol=1e-10)
+                        for k, value in calculated.items())):
+                raise ValueError("Joint output changed the information recovered by its before relation")
+            derived["before_readings"] = [dict(event=r["event"], values=list(c))
+                                          for r, c in zip(readings, context, strict=True)]
+            derived["before_distinctions"] = distinctions[len(parent_labels):]
+        if recorded != derived:
             raise ValueError("Joint output changed its measured parent readings or distinctions")
     elif parent is None:
         if "prediction_parent" in proof:
@@ -760,7 +802,7 @@ def construction_sources(public,*,original=None):
         events, ref = e["events"], e["stable_id"]
         proof = e.get("typed_evidence", {})
         partition = proof.get("input_partition", {})
-        if partition.get("version") == 6 and any(
+        if partition.get("version") in (6, 7) and any(
                 a["relation"] not in defs for a in partition["attributes"] if "relation" in a):
             raise ValueError("Residual before relation lacks published source evidence")
         parent = proof.get("prediction_parent")

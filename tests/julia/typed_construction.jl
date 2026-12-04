@@ -569,6 +569,105 @@ function check_new_output_class(knowledge,definition,sample,directory,limits,las
     return (;release,proof,examples,attempts=[missing,a,b])
 end
 
+function check_joint_residual_before_relation(directory,earlier,parents,teachers,sample,task,limits)
+    correction(m,a)=(m==6)==(a==2) ? 2 : 5
+    positions=[(m,a,base) for m in (4,6) for a in (2,3) for base in (6,8)]
+    sources=[sample("joint-before-$i",m,a,base,correction(m,a);shift=i-1)
+        for (i,(m,a,base)) in enumerate(positions)]
+    held=sample("joint-before-held",6,4,9,correction(6,4);shift=2)
+    cutoff=maximum(r.result.event["sequence"] for r in teachers)
+    for (i,s) in enumerate([sources;held])
+        s.origin.event["sequence"]=cutoff+2i-1
+        s.result.event["sequence"]=cutoff+2i
+    end
+    mktempdir() do dir
+        release_name="construction-"*earlier.ref*".json"
+        cp(joinpath(directory,release_name),joinpath(dir,release_name))
+        T.atomic_json(joinpath(dir,"current.json"),Dict("construction"=>earlier.ref))
+        knowledge,original=task(sources,"joint-before-original",T.current_learning_library(dir))
+        program(id)=T.wire_text(T.wire_call(id,[T.wire_slot(0)]))
+        front=knowledge.constructions.tasks[original].front
+        measured(id)=length(get(get(front.tested,program(id),(;)),:forecasts,()))==length(sources)
+        for _ in 1:30
+            T.advance_output_constructions!(knowledge,1,dir,limits;query_work=256)
+            all(measured,parents) && break
+        end
+        @test all(measured,parents)
+        @test isempty(T.joint_prediction_seeds(front))
+
+        # The relation returns an unused anchor coordinate as well as its witnessed predicate.
+        sig=deepcopy(earlier.signature)
+        history=T.relation_atom!(sig,"before-public-action",[("Integer","before")])
+        filtered=T.relation_operator!(sig,"SelectEqual",[history.sort],history.sort;
+            layout=Dict("left"=>0,"value"=>2))
+        selected=(term=T.Call(filtered,history.term),sort=history.sort)
+        domain=T.relation_project!(sig,history,Int[])
+        count=T.relation_count_distinct!(sig,selected,domain;groups=Int[],distinct=[0])
+        role=T.relation_atom!(sig,"open-role-pair",T.output_input_columns(:translation))
+        x=T.relation_project!(sig,role,[0])
+        before=T.relation_join!(sig,x,count;shared=Tuple{Int,Int}[],output=[0,1])
+        entry=T.relation_definition(T.render_term(before.term),sig)
+        relation=entry["stable_id"]
+        observed=[sources[i].example.event for i in (1,3)]
+        schema=T.construction_source_schema(entry,entry["definition"]["body"],observed,["SceneBefore"],1)
+        T.publish_constructed_definitions!(dir,[schema],sig)
+        T.stage_relation_reinterpretations!(knowledge,dir,Set([relation]))
+        stage=only(q for q in knowledge.constructions.queue if relation in knowledge.constructions.tasks[q].inherited)
+        T.advance_output_constructions!(knowledge,length(knowledge.constructions.queue),dir,limits;query_work=1)
+        pending=knowledge.constructions.evaluations[stage]
+        @test pending.image.attribute_probe==relation && pending.run.purpose==:observation
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        @test restored.constructions.evaluations[stage].run.position==pending.run.position
+        adopted=T.advance_output_constructions!(restored,24length(restored.constructions.queue),dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        child=only(e for e in release.evidence if
+            get(get(e,"typed_evidence",Dict()),"question",nothing)==original &&
+            get(get(e["typed_evidence"],"input_partition",Dict()),"version",0)==7 &&
+            get(get(e["typed_evidence"],"prediction_parents",Dict()),"definitions",nothing)==parents)
+        proof=child["typed_evidence"]
+        before_columns=[a for a in proof["input_partition"]["attributes"] if haskey(a,"relation")]
+        @test before_columns==[Dict("relation"=>relation,"column"=>1,"sort"=>"Integer")]
+        @test proof["structure"]["before_relations"]==[relation]
+        comparisons=proof["prediction_parents"]
+        @test length(comparisons["distinctions"])==2 && length(comparisons["before_distinctions"])==1
+        @test parse(Float64,comparisons["before_information"]["recovered"])≈log(2)
+        @test [row["values"] for row in comparisons["before_readings"]]==[[s.example.previous_action==2 ? 1 : 0] for s in sources]
+        acceptance=only(a for a in adopted if a.definition==child["stable_id"])
+        item=only(T.ranked_public_actions(restored,held.origin.observation,[4],Dict(),0;
+            guard_source=held.example.before_ref).ranked)
+        forecast=only(f for f in item.forecasts if f.choice.model.id==acceptance.model)
+        @test only(forecast.choice.fragments).expected==(14,0)
+        @test any(q->Set(read.definition for read in q.output_reads)==Set([child["stable_id"];parents;relation]),forecast.claims)
+        after=last(held.result.observation.frames)
+        checks=T.settle_effect_queries!(restored,[forecast],after,held.trial.effects,T.public_components(after);
+            boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation))
+        @test any(c->c.status==:supported && c.raw_value==(14,0),checks)
+        expression=proof["structure"]
+        image=(signature=expression["signature"],library=expression["library"],program=expression["row_program"])
+        raw=only(forecast.choice.fragments).output_inputs
+        unread=T.evaluate_relation_effect(image,raw.bindings,held.example.before_ref;interface_rows=raw.counts)
+        @test !unread.domain_complete && isempty(unread.rows)
+
+        altered=deepcopy(child)
+        altered["typed_evidence"]["prediction_parents"]["before_readings"][1]["values"]=[0]
+        @test_throws ErrorException T.verify_constructed_sources([filter(e->e["stable_id"]!=child["stable_id"],release.evidence);altered],
+            release.signature,release.snapshot.entries)
+        if haskey(ENV,"TD_TEST_JOINT_BEFORE_RESIDUAL")
+            packets=map([p for s in [teachers;sources;held] for p in (s.origin,s.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            frozen=T.freeze_effect_values!(Dict{String,Any}(),[forecast])
+            T.atomic_json(ENV["TD_TEST_JOINT_BEFORE_RESIDUAL"],(;child,relation,parents,publication,packets,
+                held=held.example.event,claims=forecast.claims,checks,frozen))
+        end
+    end
+end
+
 function check_joint_residual_parents()
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     offset(marker)=marker==4 ? 1 : 2
@@ -579,7 +678,7 @@ function check_joint_residual_parents()
         for m in (4,6) for a in (2,3) for d in (3,5)]
     history=[motion_source("parent-history-$m-$a-$d",d;marker=m,previous_action=a,paint=a==2 ? 9 : 10)
         for m in (4,6) for a in (2,3) for d in (3,5)]
-    sample(name,m,a,base,correction)=motion_source(name,distance(m,base);marker=m,previous_action=a,
+    sample(name,m,a,base,correction;shift=0)=motion_source(name,distance(m,base);marker=m,previous_action=a,offset=shift,
         residual=offset(m)+correction)
     sources=[sample("joint-residual-$m-$a-$base",m,a,base,correction)
         for (m,a,correction) in ((4,2,2),(4,3,5),(6,2,7)) for base in (6,8)]
@@ -711,6 +810,8 @@ function check_joint_residual_parents()
             T.atomic_json(ENV["TD_TEST_UNSEEN_OUTPUT_CLASS"],(;publication,packets,original=child,
                 extension.proof,extension.attempts,held=last(extension.examples).example.event))
         end
+        check_joint_residual_before_relation(dir,earlier,sort([distance_parent["stable_id"],color_parent["stable_id"]]),
+            [displacement;color],sample,task,limits)
     end
 end
 
