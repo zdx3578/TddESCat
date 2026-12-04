@@ -460,7 +460,8 @@ end
 function observe_relations!(agenda,before,after,effects,contact,site_changes,proposal;
                             groups=nothing,after_groups=nothing,after_regions=nothing,
                             context_obligation=nothing,scientific=nothing,
-                            confirmation_group::Union{Nothing,String}=nothing)
+                            confirmation_group::Union{Nothing,String}=nothing,
+                            role_binding_contracts=(),learning_changes=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
     nothing_visible = same_intervention_context(prev,next) && all(==(last(prev.frames)),next.frames)
@@ -487,6 +488,12 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     push!(agenda.samples,sample)
     index = length(agenda.samples)
     agenda.confirmation_groups[index] = isnothing(confirmation_group) ? effects.event_id : confirmation_group
+    role_bindings=if !isempty(role_binding_contracts)
+        settle_role_binding_probes!(agenda,role_binding_contracts,before,after,index;
+            groups=isnothing(groups) ? public_components(last(prev.frames)) : groups,
+            after_groups=isnothing(after_groups) ? public_components(last(next.frames)) : after_groups,
+            boundary=receipt_query_boundary(prev,next),changes=learning_changes)
+    end
     action = action_key(effects.action)
     previous = previous_key(agenda,sample.preceding)
     push!(get!(Vector{Int},agenda.visits,(sample.context,action)),index)
@@ -637,6 +644,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         reached=(;advanced,state=next.state),binding,contact=isnothing(contact) ? nothing : contact.event,
         site_transitions=[row.observed for row in site_changes],producer=contract,feedback,failure,unresolved,
         public_outcome,fact_flow,residual_questions,transition_observations=transitions.learned,witnessed_transitions=transitions.witnessed)
+    isnothing(role_bindings) || (observation=merge(observation,(;role_bindings)))
     return isnothing(comparison) ? observation : merge(observation,(;context_comparison=comparison))
 end
 
@@ -1160,6 +1168,7 @@ end
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
+    append!(offers,role_binding_offers(agenda,obs,decision))
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

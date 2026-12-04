@@ -213,6 +213,10 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 error("Frontier preparation belongs to a different command")
             record=merge(record,(;p.frontier_preparation))
         end
+        if hasproperty(p,:role_binding_probe)
+            p.role_binding_probe.premise.action==item.action || error("Role experiment used a different command")
+            record=merge(record,(;p.role_binding_probe))
+        end
         hasproperty(p,:program_validation) && (record=merge(record,(;p.program_validation)))
         if haskey(bindings,id)
             note=bindings[id]
@@ -622,6 +626,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         preparation=hasproperty(c,:frontier_preparation) ? observations.frontier_preparations[c.question] : nothing
+        role_binding=hasproperty(c,:role_binding_probe) ? observations.role_bindings[c.question] : nothing
         projected=hasproperty(c,:projected_distinction) ? c.projected_distinction : nothing
         bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
         control=get(c,:control_use,nothing)
@@ -640,6 +645,8 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             isnothing(output_answer.value) ? (:pending,:output_class_unobserved) : (:resolved,:output_class_observed)
         elseif !isnothing(preparation)
             (:resolved,preparation.matched ? :frontier_step_observed : :frontier_step_refuted)
+        elseif !isnothing(role_binding)
+            role_binding_service(c.role_binding_probe,role_binding)
         elseif !isnothing(projected)
             outcome=get(observations,:abstraction,nothing)
             if projected.phase=="preparation"
@@ -668,6 +675,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         isnothing(answer) || (last_result=merge(last_result,(repair_answer=answer,)))
         isnothing(output_answer) || (last_result=merge(last_result,(;output_answer)))
         isnothing(preparation) || (last_result=merge(last_result,(frontier_preparation_answer=preparation,)))
+        isnothing(role_binding) || (last_result=merge(last_result,(role_binding_answer=role_binding,)))
         if hasproperty(c,:evidence)
             last_result=merge(last_result,(;c.evidence))
             isempty(c.evidence.roles) || (last_result=merge(last_result,

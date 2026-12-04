@@ -28,6 +28,7 @@ from scripts.v14_public_prefix import (
     checked_source_epoch, joint_composition_path, live_cognitive_progress, public_blob, read_public_file, tracks_cognitive_closure,
     tracks_source_semantics,
 )
+from scripts.v14_role_binding import checked_role_bindings, role_outcome
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
 from tddesc_tools.public_run import compute_paths
@@ -3905,7 +3906,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
-                              control_use=None, frontier_preparations=None, projected_distinctions=None):
+                              control_use=None, frontier_preparations=None, projected_distinctions=None,
+                              role_bindings=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3928,7 +3930,17 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if c.get("projected_distinction"):
+        if c.get("role_binding_probe"):
+            probe = c["role_binding_probe"]
+            answer = (role_bindings or {}).get(c["question"])
+            refs = set(probe["reads"])
+            if probe["validation"] is not None:
+                refs.update(probe["validation"]["reads"])
+            if (answer is None or row.get("role_binding_answer") != answer or
+                    not refs <= set((prediction or {}).get("event_reads", ()))):
+                raise ValueError("Motion-role question did not read its frozen sources and original response")
+            expected = role_outcome(probe, answer)
+        elif c.get("projected_distinction"):
             expected = (projected_distinctions or {}).get(c["question"])
             if expected is None:
                 raise ValueError("Projected distinction lacks its independently verified receipt")
@@ -4232,6 +4244,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if (row["status"], row["reason"]) != expected:
                 raise ValueError("Scientific question status contradicts its own public observations")
             verified[c["question"]] = expected
+    if role_bindings is not None and not role_bindings.keys() <= verified.keys():
+        raise ValueError("Motion-role question lost its settled outcome")
     return verified
 
 
@@ -6617,7 +6631,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
-                          control_use=None,typed_control_gains=()):
+                          control_use=None,typed_control_gains=(),role_bindings=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -6823,6 +6837,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                                    "unqualified" if gain["previous"] is None else "qualified",
                                    "unqualified" if gain["current"] is None else "qualified",gain)
     if signed_learning:
+        for answer in role_bindings:
+            if answer["previous"] != answer["current"]:
+                scope = answer["scope"]
+                record_learning_change(learning_changes,ref,"motion_role_binding",scope,scope,
+                    answer["previous"],answer["current"],answer)
         learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
     else:
         learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
@@ -7094,6 +7113,10 @@ def audit_game(public, game):
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
     if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1):
         raise ValueError("Unsupported projected distinction version")
+    role_binding_version=closure_session.get("role_binding_version",0)
+    if type(role_binding_version) is not int or role_binding_version not in (0,1):
+        raise ValueError("Unsupported motion-role experiment version")
+    role_binding_history={}
     literal_distinction_version=closure_session.get("literal_distinction_version",0)
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
         raise ValueError("Unsupported literal distinction version")
@@ -7222,6 +7245,8 @@ def audit_game(public, game):
             binding_gain=None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
                 frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
+            role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
+                frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version==1)
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
                                 if projected_preparation else None)
@@ -7354,6 +7379,8 @@ def audit_game(public, game):
                 required=projected_distinction_version==1)
             if projected_distinctions and not check.get("question_settlement"):
                 raise ValueError("A prepared distinction lost its question settlement")
+            if role_bindings and not check.get("question_settlement"):
+                raise ValueError("A motion-role comparison lost its question settlement")
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
@@ -7388,7 +7415,7 @@ def audit_game(public, game):
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
                     control_use=scoped_control,frontier_preparations=frontier_preparations,
-                    projected_distinctions=projected_distinctions)
+                    projected_distinctions=projected_distinctions,role_bindings=role_bindings)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -7418,7 +7445,7 @@ def audit_game(public, game):
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
                         output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
-                        typed_control_gains=typed_control_gains))
+                        typed_control_gains=typed_control_gains,role_bindings=role_bindings.values()))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):

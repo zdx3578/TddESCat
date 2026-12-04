@@ -374,7 +374,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         context_obligation = isnothing(context_contract) ? nothing : last(arbitration.contracts[context_contract].subject)
         observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
-            confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
+            confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
+            role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes)
         paused=Set(key for work in values(state.intervention_closure.unfinished)
             for key in get(work,:required_endpoints,()))
         if !frozen && !isnothing(observation.feedback)
@@ -817,6 +818,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
+            role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict()),
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -2102,6 +2104,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     end
                     omission=c.frontier_preparation.question.omission
                     isnothing(omission) || union!(prediction.payload["event_reads"],[omission.writer,omission.consumer])
+                end
+                if hasproperty(c,:role_binding_probe)
+                    probe=c.role_binding_probe
+                    union!(prediction.payload["event_reads"],probe.reads)
+                    isnothing(probe.validation) || union!(prediction.payload["event_reads"],probe.validation.reads)
                 end
                 public_query=get(c,:public_query,nothing)
                 if !isnothing(public_query) && public_query.kind==:delayed_response

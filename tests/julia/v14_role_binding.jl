@@ -1,0 +1,140 @@
+using Test, TddESCat
+const T = TddESCat
+
+@testset "Same-looking motion roles use their own confirmed intervention" begin
+    scene(origins...;width=14) = begin
+        frame = zeros(UInt8,12,width)
+        for (x,y) in origins
+            frame[y+1:y+2,x+1:x+2] .= 0x04
+        end
+        frame
+    end
+    action = Dict("id"=>2)
+    rows = NamedTuple[]
+    previous = nothing
+    function entry(ref,pixels;command=Dict("id"=>0),level=0)
+        observation = T.PublicObservation("roles","fixture-session",[pixels],"NOT_FINISHED",level,2,command,[1,2],false)
+        event = Dict{String,Any}("event_id"=>ref,"before_ref"=>previous,"sequence"=>length(rows)+1,
+            "action"=>command,"completion"=>"confirmed","response_blob"=>T.content_hash(ref))
+        previous = ref
+        return (;event,observation)
+    end
+    function save(entry;decision=(;),check=(;),prediction=(;))
+        obs = entry.observation
+        response = (;obs.game_id,obs.guid,obs.state,obs.levels_completed,obs.available_actions,obs.full_reset,
+            frame=[[collect(row) for row in eachrow(f)] for f in obs.frames])
+        push!(rows,(;entry.event,response,decision,check,prediction))
+    end
+    agenda = T.RelationAgenda()
+    left,right = (2,2),(8,7)
+    moved_left,moved_right = (4,2),(10,7)
+    training_before = entry("training-before",scene(left))
+    save(training_before)
+    training = entry("training",scene(moved_left);command=action)
+    T.begin_relation_attempt!(agenda,nothing;observation=training_before.observation)
+    trained = T.observe_relations!(agenda,training_before,training,T.observed_effects(training_before,training),
+        nothing,NamedTuple[],nothing)
+    @test !isnothing(trained.producer)
+    save(training;check=(public_relation_feedback=trained,))
+    mixed = T.OnlineKnowledge()
+    train_rule = agenda.producers[trained.producer.key].rule
+    push!(mixed.rules,train_rule)
+    role_scene = scene(left,right)
+    @test T.evaluate_joint_rule(train_rule,role_scene,T.public_components(role_scene),[],action).truth == T.unknown_truth
+
+    function observed_case(ref,pixels;group=nothing,before_frame=role_scene,level=0,expect_offer=true)
+        before = entry(ref*"-before",before_frame)
+        save(before)
+        obs = before.observation
+        T.begin_relation_attempt!(agenda,nothing;observation=obs)
+        ranked = T.ranked_public_actions(mixed,obs,[0],Dict(),16)
+        offers = [t for t in T.relation_experiments(agenda,obs,ranked,nothing,T.relation_context(obs))
+            if hasproperty(t,:role_binding_probe) && t.role_binding_probe.premise.training=="training"]
+        @test length(offers) == Int(expect_offer)
+        if !expect_offer
+            return nothing
+        end
+        offer = only(offers)
+        item = only(x for x in ranked.ranked if x.action==action)
+        service = T.ServiceRound()
+        arb = T.task_arbitration(item,nothing,nothing,offers,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,service)
+        @test isnothing(arb.relation_offer)
+        # The ordinary coverage route may own the same command.
+        arb = merge(arb,(;choice=arb.baseline))
+        contracts = T.freeze_question_contracts(arb,item,before.event["event_id"],(),nothing)
+        contract = only(c for c in contracts if hasproperty(c,:role_binding_probe))
+        @test contract.role_binding_probe == offer.role_binding_probe
+        @test contract.question in arb.served
+        after = entry(ref,pixels;command=action,level)
+        changes = NamedTuple[]
+        feedback = T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],
+            nothing;confirmation_group=group,role_binding_contracts=contracts,learning_changes=changes)
+        public_results = (;event=ref,window=:final,advanced=level>0,level,after.observation.available_actions,
+            after.observation.state)
+        result = T.settle_service!(service,merge(arb,(;contracts)),after.event;
+            observations=(;role_bindings=feedback.role_bindings,public=public_results))
+        measured = only(r for r in result.questions if r.question==contract.question)
+        @test measured.role_binding_answer == feedback.role_bindings[contract.question]
+        @test length(changes) == Int(measured.role_binding_answer.previous!=measured.role_binding_answer.current)
+        @test all(c->c.consumer=="motion_role_binding",changes)
+        decision = (task_arbitration=(;arb.choice,arb.candidates,arb.served),question_contracts=contracts,
+            repeat_confirmation=isnothing(group) ? nothing : (;group))
+        check = (public_relation_feedback=feedback,coverage=(confirmation_group=group,),
+            question_settlement=result,role_changes=changes)
+        save(after;decision,check,prediction=(event_reads=offer.reads,))
+        return (;measured,offer,answer=measured.role_binding_answer)
+    end
+
+    unread = observed_case("unread",scene(left,moved_right);level=1)
+    @test unread.measured.reason == :role_binding_unread
+    @test unread.answer.window.reason == :level_boundary && isempty(unread.answer.refuted)
+    @test unread.answer.possible == [left,right]
+    @test unread.answer.current.status == :unobserved
+
+    distinguished = observed_case("first",scene(moved_left,right))
+    @test distinguished.measured.reason == :role_binding_distinguished
+    @test distinguished.answer.compatible == [left] && distinguished.answer.refuted == [right]
+    @test distinguished.answer.current == (status=:distinguished,possible=[left],distinct_groups=false)
+
+    agenda = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(agenda))))
+    repeated = observed_case("same-group",scene(moved_left,right);group="first")
+    @test repeated.offer.role_binding_probe.validation.reads == ["first"]
+    @test repeated.measured.reason == :awaiting_distinct_role_confirmation
+    @test repeated.answer.previous == repeated.answer.current
+    confirmed = observed_case("other-group",scene(moved_left,right))
+    @test confirmed.offer.role_binding_probe.validation.reads == ["first"]
+    @test confirmed.measured.reason == :role_binding_confirmed
+    @test confirmed.answer.current.distinct_groups
+    observed_case("already-confirmed",role_scene;expect_offer=false)
+
+    wider = scene(left,right;width=15)
+    opposite = observed_case("another-context",scene(moved_left,right;width=15);before_frame=wider)
+    conflicted = observed_case("conflict",scene(left,moved_right;width=15);before_frame=wider)
+    @test opposite.answer.scope == conflicted.answer.scope != confirmed.answer.scope
+    @test conflicted.measured.reason == :role_binding_conflicted
+    @test conflicted.answer.current == (status=:conflicted,possible=[left,right],distinct_groups=false)
+    observed_case("already-conflicted",wider;before_frame=wider,expect_offer=false)
+
+    outside = (13,9)
+    other = scene(left,right,outside;width=15)
+    ambiguous = observed_case("out-of-frame",scene(moved_left,right,outside;width=15);before_frame=other)
+    @test ambiguous.measured.reason == :role_binding_ambiguous
+    @test ambiguous.answer.compatible == [left] && ambiguous.answer.refuted == [right]
+    @test ambiguous.answer.possible == [left,outside]
+
+    adjacent = (11,7)
+    merging = scene(left,right,adjacent;width=17)
+    measured = observed_case("merged-target",scene(moved_left,right,adjacent;width=17);before_frame=merging)
+    @test measured.measured.reason == :role_binding_ambiguous
+    @test measured.answer.possible == [left,right]
+    @test only(c for c in measured.offer.role_binding_probe.premise.cases if c.origin==right).forecast == "unread"
+
+    stationary = scene(left,right;width=16)
+    rejected = observed_case("no-motion",stationary;before_frame=stationary)
+    @test rejected.measured.reason == :role_motion_refuted
+    @test isempty(rejected.answer.possible)
+
+    path = get(ENV,"TD_TEST_ROLE_BINDING",nothing)
+    isnothing(path) || write(path,T.JSON.json(rows))
+end

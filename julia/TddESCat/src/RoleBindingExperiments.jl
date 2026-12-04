@@ -1,0 +1,168 @@
+function separate_motion_footprint(frame,shape,delta)
+    support=effect_points(shape)
+    moved=Set(p .+ delta for p in support)
+    color=last(first(shape))
+    same_stationary_color(x,y) = (x,y) ∉ support && checkbounds(Bool,frame,y+1,x+1) && frame[y+1,x+1]==color
+    for (x,y) in moved
+        same_stationary_color(x,y) && return false
+        for (dx,dy) in FOUR_NEIGHBORS
+            p=(x+dx,y+dy)
+            p ∉ moved && same_stationary_color(p...) && return false
+        end
+    end
+    return true
+end
+
+function motion_role_design(agenda,producer_key,obs,groups,action)
+    producer=agenda.producers[producer_key]
+    rule=producer.rule
+    id=action["id"]
+    id==rule.action_id && id∉(0,6) && id in obs.available_actions && length(rule.effects)==1 || return nothing
+    model=only(rule.effects)
+    model.family==:translation && !model.enclosed && isnothing(model.output_relation) || return nothing
+    source=findfirst(i->relation_ref(agenda.samples[i])==rule.training_event,producer.support)
+    isnothing(source) && return nothing
+    training=agenda.samples[producer.support[source]]
+    training.effects.complete && isempty(training.effects.live_meters) || return nothing
+    template=shape_template(model.template)
+    shapes=sort!([s for s in groups if length(s)==length(template) && shape_template(s)==template];by=anchor)
+    length(shapes)>=2 || return nothing
+    anchors=anchor.(shapes)
+    delta=Tuple(model.values)
+    frame=last(obs.frames)
+    cases=map(shapes) do shape
+        origin=anchor(shape)
+        destination=origin .+ delta
+        colors=destination_colors(frame,[(basis=shape,expected=delta)])
+        forecast=isnothing(colors) || !separate_motion_footprint(frame,shape,delta) ? "unread" :
+            colors==rule.entry_colors ? "predicted" : "outside_entry_scope"
+        return (;origin,destination,forecast)
+    end
+    separation=count(c->c.forecast=="predicted",cases)-1
+    separation>0 || return nothing
+    context=relation_context(obs)
+    cell=public_history_cell(agenda,context,agenda.previous)
+    history=(;cell.definition,cell.scope.width,cell.scope.receipts,cell.value)
+    premise=(;game=obs.game_id,level=obs.levels_completed,context,history,action,producer=producer_key,
+        version=rule.id,training=relation_ref(training),training_before=training.effects.before_id,template,
+        delta,entry_colors=rule.entry_colors,anchors,cases)
+    return (;scope=semantic_hash(premise),premise,separation,reads=unique([relation_refs(training);cell.reads]))
+end
+
+motion_role_trials(producer,scope) = get(producer.competition_trials,(:motion_role_binding,scope),())
+
+function motion_role_state(trials,initial)
+    isempty(trials) && return (;status=:unobserved,possible=initial,distinct_groups=false)
+    possible=reduce(intersect,[row.possible for row in trials])
+    if isempty(possible) && any(row->!isempty(row.possible),trials)
+        return (;status=:conflicted,possible=sort!(unique([p for r in trials for p in r.possible])),distinct_groups=false)
+    end
+    status=isempty(possible) ? :refuted : length(possible)==1 && all(r->r.status==:distinguished,trials) ?
+        :distinguished : :ambiguous
+    return (;status,possible,distinct_groups=status==:distinguished && !allequal(row.group for row in trials))
+end
+
+function motion_role_validation(agenda,trials,state)
+    state.status==:distinguished && !state.distinct_groups || return nothing
+    return (;origin=only(state.possible),reads=[relation_ref(agenda.samples[r.index]) for r in trials
+        if r.status==:distinguished])
+end
+
+function role_binding_offers(agenda,obs,decision)
+    offers=NamedTuple[]
+    for item in decision.ranked
+        id=item.action["id"]
+        id in (0,6) && continue
+        compared=Set{Tuple}()
+        for key in get(agenda.by_action,primitive_profile(id),())
+            design=motion_role_design(agenda,key,obs,decision.groups,item.action)
+            isnothing(design) && continue
+            premise=design.premise
+            # Multiple producers can explain the same public comparison.
+            identity=(Tuple(premise.template),premise.delta,Tuple(premise.entry_colors))
+            identity in compared && continue
+            push!(compared,identity)
+            trials=motion_role_trials(agenda.producers[key],design.scope)
+            possible=[c.origin for c in design.premise.cases if c.forecast!="outside_entry_scope"]
+            state=motion_role_state(trials,possible)
+            validation=motion_role_validation(agenda,trials,state)
+            state.status==:unobserved || !isnothing(validation) || continue
+            probe=(;design...,validation)
+            reads=isnothing(validation) ? design.reads : union(design.reads,validation.reads)
+            intent=isnothing(validation) ? :distinguish_role_bindings : :revalidate_role_binding
+            push!(offers,(;item.action,intent,tests=NamedTuple[],reads,obligation=(;design.scope,
+                producer=key,training=design.premise.training),role_binding_probe=probe,separation=design.separation))
+        end
+    end
+    return offers
+end
+
+function role_binding_observation(probe,boundary,groups)
+    window=query_window(boundary,:final,-1;global_extent=true)
+    premise=probe.premise
+    open=[c.origin for c in premise.cases if c.forecast=="unread"]
+    prior=[c.origin for c in premise.cases if c.forecast!="outside_entry_scope"]
+    if !window.readable
+        return (;window,anchors=nothing,status=:unread,compatible=Pixel[],refuted=Pixel[],possible=prior)
+    end
+    anchors=sort!([anchor(s) for s in groups if length(s)==length(premise.template) && shape_template(s)==premise.template])
+    removed=setdiff(premise.anchors,anchors)
+    added=setdiff(anchors,premise.anchors)
+    compatible,refuted=Pixel[],Pixel[]
+    for c in premise.cases
+        c.forecast=="predicted" || continue
+        if removed==[c.origin] && added==[c.destination]
+            push!(compatible,c.origin)
+        else
+            push!(refuted,c.origin)
+        end
+    end
+    possible=sort!([compatible;open])
+    status=isempty(possible) ? :refuted : length(compatible)==1 && isempty(open) ? :distinguished : :ambiguous
+    return (;window,anchors,status,compatible,refuted,possible)
+end
+
+function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,after_groups,boundary,changes)
+    results=Dict{String,NamedTuple}()
+    for contract in contracts
+        hasproperty(contract,:role_binding_probe) || continue
+        probe=contract.role_binding_probe
+        premise=probe.premise
+        contract.before_ref==before.event["event_id"]==after.event["before_ref"] &&
+            contract.action==premise.action==after.observation.action || error("Role experiment changed its public command")
+        design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action)
+        !isnothing(design) && merge(design,(validation=probe.validation,))==probe ||
+            error("Role experiment changed its original candidate scope")
+        producer=agenda.producers[premise.producer]
+        trials=motion_role_trials(producer,probe.scope)
+        possible=[c.origin for c in premise.cases if c.forecast!="outside_entry_scope"]
+        previous=motion_role_state(trials,possible)
+        motion_role_validation(agenda,trials,previous)==probe.validation ||
+            error("Role experiment did not read the original binding evidence")
+        measured=role_binding_observation(probe,boundary,after_groups)
+        ref=after.event["event_id"]
+        group=relation_trial_origin(agenda,index)
+        if measured.status!=:unread && !any(r->r.group==group && r.status==measured.status &&
+                r.possible==measured.possible,trials)
+            trials=get!(Vector{NamedTuple},producer.competition_trials,(:motion_role_binding,probe.scope))
+            push!(trials,(;index,group,measured.status,measured.possible))
+        end
+        current=motion_role_state(trials,possible)
+        answer=(;event=ref,scope=probe.scope,group,measured...,previous,current)
+        if previous!=current
+            record_learning_change!(changes,ref,"motion_role_binding",probe.scope,probe.scope,previous,current,answer)
+        end
+        results[contract.question]=answer
+    end
+    return results
+end
+
+function role_binding_service(probe,answer)
+    answer.status==:unread && return (:pending,:role_binding_unread)
+    answer.current.status==:conflicted && return (:resolved,:role_binding_conflicted)
+    answer.status==:refuted && return (:resolved,:role_motion_refuted)
+    answer.status==:ambiguous && return (:pending,:role_binding_ambiguous)
+    isnothing(probe.validation) && return (:resolved,:role_binding_distinguished)
+    return answer.current.distinct_groups ? (:resolved,:role_binding_confirmed) :
+        (:pending,:awaiting_distinct_role_confirmation)
+end
