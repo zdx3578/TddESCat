@@ -115,8 +115,14 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
     for id in arbitration.served
         p = arbitration.choice.question==id ? arbitration.choice : first(p for p in arbitration.candidates
             if p.question==id && p.action==item.action && get(p,:ready,true))
+        distinction=get(p,:output_distinction,nothing)
+        bound_distinction=!isnothing(distinction) && !isnothing(circuit) &&
+            distinction.condition==response_digest(output_distinction_condition(circuit)) &&
+            any(v->v==distinction.view,get(circuit,:effect_query_bindings,()))
         model = if p.source==:circuit && !isnothing(circuit)
-            (;kind=:circuit,digest=circuit.digest,model_ref=circuit.model_ref)
+            if isnothing(distinction) || bound_distinction
+                (;kind=:circuit,digest=circuit.digest,model_ref=circuit.model_ref)
+            end
         elseif p.reason=="test_history_response" && !isnothing(history)
             target=get(something(p.subject[5],(;)),:history,nothing)
             ticket=isnothing(target) ? nothing : get(target,:ticket,nothing)
@@ -137,6 +143,8 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         numeric = p.source==:program && p.reason=="test_program_numeric_step" ? program_numeric : nothing
         references = if !isnothing(numeric)
             [port.query for port in numeric.ports]
+        elseif bound_distinction
+            distinction.view.queries
         elseif !isnothing(observation)
             [q.query_ref for q in observation.predictions]
         elseif p.source == :effect_discrimination
@@ -167,6 +175,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         public_query=isnothing(prefix_queries) ? public_relation_question(p) :
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        isnothing(distinction) || (record=merge(record,(;output_distinction=distinction)))
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
@@ -352,6 +361,19 @@ function question_result(contract,checks,observations;event=nothing)
         scored = get(observations,:circuit,nothing)
         if !isnothing(frozen) && !isnothing(scored) && response_field(scored,:prediction)==frozen.digest &&
                 response_field(scored,:model_ref)==frozen.model_ref
+            if hasproperty(contract,:output_distinction)
+                learned=response_field(scored,:effect_refinement)
+                if !isnothing(learned)
+                    target=contract.output_distinction
+                    if response_digest(response_field(learned,:parent))==response_digest(target.parent) &&
+                            response_digest(response_field(learned,:view))==response_digest(target.view) &&
+                            response_digest(response_field(response_field(learned,:refined),:partition))==response_digest(target.mapping)
+                        return (:resolved,:output_distinction_refined)
+                    end
+                end
+                return (:pending,response_field(scored,:mass_status)=="structural_zero" ? :model_members_revised :
+                    :awaiting_output_distinction)
+            end
             members = response_field(scored,:members,())
             statuses = [response_field(m,:status) for m in members]
             isempty(statuses) && return (:pending,:needs_model_prediction)

@@ -1280,7 +1280,7 @@ function effect_query_information(prediction,views)
             structure,parameter)) for view in views]
 end
 
-function read_effect_partitions(design,mappings,ensemble,worker)
+function read_effect_partitions(design,mappings,ensemble,worker;cache=Dict())
     (isempty(mappings) || isnothing(design.declared_model_information)) && return design
     sizes=[length(t["domain"]) for t in design.targets]
     projections=unique([(;classes=output_partition_classes(sizes,mapping)) for mapping in mappings])
@@ -1288,23 +1288,33 @@ function read_effect_partitions(design,mappings,ensemble,worker)
     evidence=[Any[design.conditions...;fill(nothing,length(job["schema"])-length(design.conditions))]]
     members=map(design.members) do member
         member.weight_status=="supported" || return member
+        recorded=get(member.forecast,"projections",[])
+        known=Set(Tuple(r["partition"]["classes"]) for r in recorded if haskey(r,"partition"))
+        missing=filter(p->Tuple(p.classes) ∉ known,projections)
+        isempty(missing) && return member
         model=only(m for m in ensemble.models if m.id==member.id)
         payload=(;artifact=model.model["artifact"],evidence,target=Int.(job["targets"]).-1,
-            random_evidence=[design.random],projections,model.posterior,contract=job["posterior_contract"],
+            random_evidence=[design.random],projections=missing,model.posterior,contract=job["posterior_contract"],
             schema_sha256=job["schema_digest"])
-        reply=compute_request!(worker,design.scope,"query_circuit",payload;evidence_cutoff=design.before_ref)
-        compute_has_value(reply) || return member
-        read=only(reply.value["rows"])
-        read["status"]=="supported" || return member
+        key=(design.scope,member.id,Tuple(design.conditions),Tuple(design.random),
+            Tuple(Tuple(p.classes) for p in missing))
+        read=get(cache,key,nothing)
+        if isnothing(read)
+            reply=compute_request!(worker,design.scope,"query_circuit",payload;evidence_cutoff=design.before_ref)
+            compute_has_value(reply) || return member
+            read=only(reply.value["rows"])
+            read["status"]=="supported" || return member
+            cache[key]=read
+        end
         fields=("posterior","structural_support","log_evidence","log_probabilities","probabilities","parameter_information")
         all(k->isequal(read[k],member.forecast[k]),fields) ||
             error("Effect queries changed the frozen posterior or action predictions")
         rows=read["projections"]
-        length(rows)==length(projections) &&
-            all(row["partition"]["classes"]==p.classes for (row,p) in zip(rows,projections)) ||
+        length(rows)==length(missing) &&
+            all(row["partition"]["classes"]==p.classes for (row,p) in zip(rows,missing)) ||
             error("Inference changed the declared effect-query output classes")
         return merge(member,(;forecast=merge(member.forecast,
-            Dict("projections"=>[get(member.forecast,"projections",[])...;rows...]))))
+            Dict("projections"=>[recorded;rows]))))
     end
     return merge(design,(;members))
 end
@@ -1481,11 +1491,11 @@ function effect_refinement_parent(memory,events,targets,bindings;scope,stratum)
     return (;mapping,source,reads)
 end
 
-function effect_refinement_plan(memory,design,bindings)
+function effect_refinement_plan(memory,design,bindings;coordinates=true,preference=nothing)
     isnothing(response_field(design,:declared_model_information)) && return nothing
     targets=response_field(design,:targets)
-    effects=effect_projection_positions(targets,Int[];contract=3)
-    isempty(effects) && return nothing
+    effects=coordinates ? effect_projection_positions(targets,Int[];contract=3) : NamedTuple[]
+    isempty(bindings) && isempty(effects) && return nothing
     sort!(effects;by=c->(length(c.added),Tuple(c.added)))
     forecasts=[response_field(m,:forecast) for m in response_field(design,:members)
         if response_field(m,:weight_status)=="supported"]
@@ -1497,7 +1507,13 @@ function effect_refinement_plan(memory,design,bindings)
     parent_classes=output_partition_classes(domain,parent.mapping)
     candidates=NamedTuple[]
     seen=Set{Vector{Int}}()
-    for view in [bindings;[(;mapping=(;positions=c.added)) for c in effects]]
+    views=[bindings;[(;mapping=(;positions=c.added)) for c in effects]]
+    if !isnothing(preference)
+        at=findfirst(v->effect_view_identity(v)==effect_view_identity(response_field(preference,:view)),views)
+        isnothing(at) && error("The dispatched distinction lost its output query")
+        pushfirst!(views,popat!(views,at))
+    end
+    for view in views
         mapping=refined_effect_mapping(parent.mapping,response_field(view,:mapping))
         classes=output_partition_classes(domain,mapping)
         # The common partition can only split parent classes. Ignore relabelings.
@@ -1510,7 +1526,7 @@ function effect_refinement_plan(memory,design,bindings)
     return (;parent,parent_classes,candidates)
 end
 
-function effect_refinement_record(design,plan,bindings)
+function compare_effect_refinements(design,plan)
     active=[m for m in response_field(design,:members) if response_field(m,:weight_status)=="supported"]
     weights=Float64[response_field(m,:weight) for m in active]
     weights./=sum(weights)
@@ -1540,11 +1556,43 @@ function effect_refinement_record(design,plan,bindings)
         push!(candidates,(;parent,view,refined,witnesses,structure_gain=max(0.0,sg),
             parameter_gain=isnothing(pg) ? nothing : max(0.0,pg),classes=length(logs)))
     end
+    return (;effect_parent_loss,log_fine,candidates)
+end
+
+function effect_refinement_score(candidate,joint)
+    return merge(candidate,(;gain=candidate.structure_gain+(joint ? candidate.parameter_gain : 0.0),
+        information_target=joint ? "structure_and_finite_posterior_draws" : "structure"))
+end
+
+function check_effect_distinction(candidate,distinction)
+    response_digest(candidate.parent)==response_digest(response_field(distinction,:parent)) &&
+        response_digest(candidate.view)==response_digest(response_field(distinction,:view)) &&
+        response_digest(candidate.refined.partition)==response_digest(response_field(distinction,:mapping)) ||
+        error("The dispatched distinction changed its original output mapping")
+    for key in (:gain,:structure_gain,:parameter_gain)
+        a,b=getproperty(candidate,key),response_field(distinction,key)
+        (a===b || !isnothing(a) && !isnothing(b) && isapprox(a,b;atol=1e-9,rtol=1e-8)) ||
+            error("The dispatched distinction changed its frozen information")
+    end
+    candidate.gain>1e-8 && candidate.information_target==response_field(distinction,:information_target) ||
+        error("A distinction has no qualified expected information on its declared target")
+end
+
+function effect_refinement_record(design,plan,bindings;preference=nothing)
+    (;effect_parent_loss,log_fine,candidates)=compare_effect_refinements(design,plan)
     joint=all(c->!isnothing(c.parameter_gain),candidates)
-    gain(c)=c.structure_gain+(joint ? c.parameter_gain : 0.0)
-    effect_refinement_tests=[merge(c,(;gain=gain(c),information_target=joint ?
-        "structure_and_finite_posterior_draws" : "structure")) for c in candidates if gain(c)>1e-8]
+    scored=[effect_refinement_score(c,joint) for c in candidates]
+    effect_refinement_tests=filter(c->c.gain>1e-8,scored)
     sort!(effect_refinement_tests;by=c->(-round(c.gain;digits=10),c.classes,isnothing(response_field(c.view,:version))))
+    if !isnothing(preference)
+        i=findfirst(c->effect_view_identity(c.view)==effect_view_identity(response_field(preference,:view)),candidates)
+        isnothing(i) && error("The preferred output distinction has no frozen witness")
+        joint=response_field(preference,:information_target)=="structure_and_finite_posterior_draws"
+        c=effect_refinement_score(candidates[i],joint)
+        check_effect_distinction(c,preference)
+        filter!(r->r.view!=c.view,effect_refinement_tests)
+        pushfirst!(effect_refinement_tests,c)
+    end
     state=plan.parent
     effect_abstraction=isnothing(state.source) ? nothing :
         (;state.source...,mapping=state.mapping,bindings=state.reads,
@@ -1565,9 +1613,10 @@ end
 
 function confirm_refined_effect_partition(memory,p,actual,mass_status)
     bindings=p["effect_query_bindings"]
-    plan=effect_refinement_plan(memory,p,bindings)
+    preference=get(p,"selected_output_distinction",nothing)
+    plan=effect_refinement_plan(memory,p,bindings;preference)
     isnothing(plan) && error("An unresolved model froze an effect refinement")
-    expected=effect_refinement_record(p,plan,bindings)
+    expected=effect_refinement_record(p,plan,bindings;preference)
     all(p[string(k)]==parse_json(JSON.json(v)) for (k,v) in pairs(expected)) ||
         error("The effect refinement differs from the original comparison")
     p["provenance"]=="live_decision" || return (;refinement=nothing,observation=nothing)
@@ -2331,7 +2380,8 @@ function circuit_confidence_references(job,members,random)
              reset=circuit_structure_reference(job,members,random))
 end
 
-function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;provenance="live_decision")
+function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
+        provenance="live_decision",preference=nothing)
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
@@ -2348,11 +2398,16 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     query_views=effect_query_output_views(design.targets,declarations,before_ref,item.action)
     numeric_ports=frozen_numeric_effect_ports(design.targets,declarations,before_ref,item.action)
     bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action)
-    plan=effect_refinement_plan(memory,design,bindings)
+    plan=effect_refinement_plan(memory,design,bindings;preference)
+    if !isnothing(preference)
+        plan!==nothing && preference.condition==response_digest(output_distinction_condition(design)) ||
+            error("The dispatched distinction changed its before-action conditions")
+        design=merge(design,(;selected_output_distinction=preference))
+    end
     mappings=NamedTuple[v.mapping for v in query_views]
     isnothing(plan) || append!(mappings,[plan.parent.mapping;getproperty.(plan.candidates,:mapping)])
     design=read_effect_partitions(design,mappings,memory.ensemble,worker)
-    isnothing(plan) || (design=merge(design,effect_refinement_record(design,plan,bindings)))
+    isnothing(plan) || (design=merge(design,effect_refinement_record(design,plan,bindings;preference)))
     confidence_references = circuit_confidence_references(job,design.members,design.random)
     change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
         reference=confidence_references.reset)
@@ -2689,9 +2744,83 @@ function circuit_information_proposals(decision,scores,scope;designs=Dict())
     return offers
 end
 
+function output_distinction_condition(design)
+    return (;design.before_ref,design.action,design.scope,design.stratum,design.model_ref,
+        design.weight_version,design.weight_events,design.conditions,design.random,design.comparison_domain,
+        design.question_scope,design.covered_members)
+end
+
+function output_distinction_proposals(memory,decision,designs,worker)
+    compared=Dict{PublicActionKey,NamedTuple}()
+    prepared=Dict{PublicActionKey,Any}()
+    groups=Dict{Tuple{String,String},Vector{NamedTuple}}()
+    cache=Dict()
+    for item in decision.ranked
+        key=action_key(item.action)
+        design=get(designs,key,nothing)
+        isnothing(design) && continue
+        declarations=get(item,:forecasts,())
+        views=effect_query_output_views(design.targets,declarations,design.before_ref,item.action)
+        bindings=effect_refinement_bindings(views,declarations,design.before_ref,item.action)
+        plan=effect_refinement_plan(memory,design,bindings;coordinates=false)
+        (isnothing(plan) || isempty(plan.candidates)) && continue
+        supported=compare_effect_refinements(design,plan).candidates
+        tests=if isempty(supported)
+            supported
+        else
+            mappings=[plan.parent.mapping;[c.refined.partition for c in supported]]
+            measured=read_effect_partitions(design,mappings,memory.ensemble,worker;cache)
+            prepared[key]=measured
+            compare_effect_refinements(measured,plan).candidates
+        end
+        refs=Set(r for b in bindings for r in b.queries)
+        claims=[q for q in frozen_final_effect_claims(declarations,design.before_ref,item.action)
+            if response_field(q,:query_ref) in refs]
+        conditions=output_distinction_condition(design)
+        fields=(:query_ref,:definition,:definition_version,:semantic_digest,:before_ref,:action,
+            :window,:phase,:guard,:holds,:channel,:value)
+        compact=[NamedTuple{fields}(Tuple(response_field(q,k) for k in fields)) for q in claims]
+        measured_parameters=Dict(effect_view_identity(c.view)=>!isnothing(c.parameter_gain) for c in tests)
+        compared[key]=(;conditions,claims=compact,bindings,parent=plan.parent.mapping,measured_parameters)
+        for c in tests
+            question_scope=response_digest((;design.question_scope,parent=c.parent,view=effect_view_identity(c.view)))
+            push!(get!(Vector{NamedTuple},groups,(question_scope,design.comparison_domain)),(;c,conditions,
+                reads=unique([design.before_ref;design.reads;design.weight_events;
+                    reduce(vcat,(q.reads for q in claims if q.query_ref in c.view.queries);init=String[])])))
+        end
+    end
+    offers=NamedTuple[]
+    for ((question_scope,domain),rows) in sort!(collect(groups);by=first)
+        joint=all(r->!isnothing(r.c.parameter_gain),rows)
+        for (;c,conditions,reads) in rows
+            scored=effect_refinement_score(c,joint)
+            scored.gain>1e-8 || continue
+            (;view,parent,gain,structure_gain,parameter_gain,information_target)=scored
+            comparison_scope=response_digest((;domain,question_scope,information_target))
+            distinction=(;condition=response_digest(conditions),question_scope,parent,view,mapping=scored.refined.partition,
+                gain,structure_gain,parameter_gain,information_target)
+            push!(offers,(;conditions.action,intent=:test_output_distinction,tests=NamedTuple[],reads,information=gain,
+                obligation=(;circuit=conditions.scope,question_scope,comparison_scope,output_distinction=distinction)))
+        end
+    end
+    return (;offers,compared,prepared)
+end
+
+function output_distinction_comparison(arbitration,compared)
+    choice=arbitration.choice
+    hasproperty(choice,:output_distinction) || return nothing
+    test=choice.output_distinction
+    design=compared[action_key(choice.action)].conditions
+    alternatives=[a for (_,a) in sort!(collect(compared);by=first) if
+        a.conditions.comparison_domain==design.comparison_domain &&
+        a.conditions.question_scope==design.question_scope && a.parent==test.parent &&
+        any(v->effect_view_identity(v)==effect_view_identity(test.view),a.bindings)]
+    return (;choice.question,scope=choice.comparison_scope,alternatives)
+end
+
 function circuit_comparison_receipt(arbitration,designs)
     choice=arbitration.choice
-    choice.source==:circuit || return nothing
+    choice.source==:circuit && !hasproperty(choice,:output_distinction) || return nothing
     ready=[p for p in arbitration.candidates if p.ready && p.question in arbitration.ready]
     compared=[p for p in ready if p.comparison_scope==choice.comparison_scope]
     rows = map(compared) do p

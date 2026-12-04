@@ -49,6 +49,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
         add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
             contrast=c.information>0,information=c.information,measure=target)
+        hasproperty(c.obligation,:output_distinction) &&
+            (proposals[end]=merge(last(proposals),(;c.obligation.output_distinction)))
     end
     for c in as_offers(contrast)
         ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))

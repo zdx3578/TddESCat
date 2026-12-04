@@ -479,7 +479,7 @@ def coordinate_fibres(shape, positions):
 
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
                alternative_quotients=(), coordinate_projections=(), query_fibres=(), event_cells=None,
-               repeat_prediction=False):
+               repeat_prediction=False, qualify_queries=False):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -538,9 +538,23 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     norm=log_sum(log_weights)
     logs=[log_sum(w+row[i] for w,row in zip(log_weights,log_means,strict=True))-norm for i in range(len(supported))]
     weights=[math.exp(w-norm) for w in log_weights]
-    def integrate(fibres):
-        return ([math.exp(log_sum(logs[i] for i in f)) for f in fibres],
-            information(weights, [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]))
+    def integrate(fibres, qualify=False):
+        projected = [math.exp(log_sum(logs[i] for i in f)) for f in fibres]
+        distributions = [[math.exp(log_sum(row[i] for i in f)) for f in fibres] for row in log_means]
+        info = information(weights, distributions)
+        if not qualify:
+            return projected, info
+        if draws[0] is None:
+            return projected, info, True
+        boundaries=list(itertools.accumulate((len(c["draws"]) for c in chain["chains"]),initial=0))
+        for mass, cells in zip(projected, zip(*distributions,strict=True),strict=True):
+            if max(cells)-min(cells)<=1e-14:
+                continue
+            centered=[len(draws)*w*(p-mass) for w,p in zip(weights,cells,strict=True)]
+            error,status=scalar_chain_error([centered[a:b] for a,b in itertools.pairwise(boundaries)],chain["policy"])
+            if status!="qualified" or error>chain["policy"]["max_probability_mcse"]:
+                return projected, info, False
+        return projected, info, True
 
     def project(mapping):
         position, classes = mapping
@@ -554,7 +568,7 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
     if coordinate_projections:
         result=(*result,{key:integrate(coordinate_fibres(shape,key)) for key in coordinate_projections})
     if query_fibres:
-        result=(*result,{groups:integrate(groups) for groups in query_fibres})
+        result=(*result,{groups:integrate(groups,qualify_queries) for groups in query_fibres})
     if event_cells is None:
         return result
     event_logs=[log_sum(draw[i] for i in event_cells) for draw in log_means]
@@ -704,7 +718,11 @@ def refined_effect_mapping(parent, added):
     return dict(parts=[parent,added])
 
 
-def planned_effect_refinements(p, decision, values):
+def effect_view_identity(view):
+    return digest({k:view.get(k) for k in ("mapping","version","definitions")})
+
+
+def planned_effect_refinements(p, decision, values, *, coordinates=True):
     definitions = {}
     for claim in frozen_claims(decision):
         if (claim.get("guard") != "proven" or claim.get("holds") is not True or claim.get("window") != "final"
@@ -722,9 +740,7 @@ def planned_effect_refinements(p, decision, values):
     effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
     parent = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
     published, reads = None, []
-    def identity(view):
-        return digest({k:view.get(k) for k in ("mapping","version","definitions")})
-    available = {identity(view):view for view in bindings}
+    available = {effect_view_identity(view):view for view in bindings}
     for event in p["weight_events"]:
         prior = values(event)[1]["circuit_prediction_feedback"]
         insist((prior["scope"],prior["stratum"]) == (p["scope"],p["stratum"]),
@@ -746,7 +762,7 @@ def planned_effect_refinements(p, decision, values):
                 continue
             view = proof["view"]
             if "version" in view:
-                current = available.get(identity(view))
+                current = available.get(effect_view_identity(view))
                 if current is None:
                     continue
                 reads.append(current)
@@ -758,9 +774,15 @@ def planned_effect_refinements(p, decision, values):
     dimensions = [len(t["domain"]) for t in targets]
     parent_groups = tuple(map(tuple,output_partition_fibres(parent,dimensions)))
     coordinate_views = [dict(mapping=dict(positions=list(group))) for count in range(1,len(effects)+1)
-                        for group in itertools.combinations(effects,count)]
+                        for group in itertools.combinations(effects,count)] if coordinates else []
+    views = [*bindings,*coordinate_views]
+    preferred = p.get("selected_output_distinction")
+    if preferred:
+        found = next((i for i,v in enumerate(views) if effect_view_identity(v)==effect_view_identity(preferred["view"])),None)
+        insist(found is not None,"Selected distinction lost its bound output query")
+        views.insert(0,views.pop(found))
     candidates, seen = [], set()
-    for view in (*bindings,*coordinate_views):
+    for view in views:
         mapping = refined_effect_mapping(parent,view["mapping"])
         groups = tuple(map(tuple,output_partition_fibres(mapping,dimensions)))
         canonical = tuple(sorted(groups))
@@ -841,6 +863,17 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         c.update(gain=c["structure_gain"]+(c["parameter_gain"] if joint else 0.),information_target=target)
     expected = sorted(((c,groups) for c,groups in scored if c["gain"]>1e-8),
                       key=lambda row:(-round(row[0]["gain"],10),row[0]["classes"],"version" not in row[0]["view"]))
+    preferred = p.get("selected_output_distinction")
+    if preferred:
+        insist(preferred["condition"]==digest(output_distinction_condition(p)),"Selected distinction changed its frozen input")
+        selection=next(((c,g) for c,g in scored if c["view"]==preferred["view"]),None)
+        insist(selection is not None,"Selected distinction lacked a supported comparison")
+        candidate,groups=selection
+        child=checked_output_distinction_score(preferred,candidate["parent"],candidate["view"],
+                                               candidate["refined"]["partition"],candidate["structure_gain"],
+                                               candidate["parameter_gain"])
+        preferred_test=dict(candidate,gain=child,information_target=preferred["information_target"])
+        expected=[(preferred_test,groups),*((c,g) for c,g in expected if c["view"]!=candidate["view"])]
     tests = p["effect_refinement_tests"]
     insist(same(tests,[r for r,_ in expected]),"Frozen effect refinements changed their common measure or witnesses")
     outcomes = itertools.product(*(t["domain"] for t in p["targets"]))
@@ -2373,6 +2406,9 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
         if not prediction:
             insist(model is None and not feedback, "Circuit question lost its frozen forecast")
             return ("pending","needs_qualified_model_observation")
+        if contract["reason"]=="test_output_distinction":
+            return checked_output_distinction_answer(contract,decision,event,prediction,feedback,blob,cache,values,
+                                                     lambda:replay(event["event_id"]),prior=ledger[event["before_ref"]][1])
         trial=decision.get("circuit_experiment") or {}
         obligation=trial.get("obligation",{})
         arb=decision["task_arbitration"]
@@ -2489,6 +2525,178 @@ def design_information(design, blob, cache):
     insist(close(total,design["declared_model_information"]) and close(total,design["value"]),
            "Comparative information did not follow the circuit draws")
     return total
+
+
+def output_distinction_condition(design):
+    return {k:design[k] for k in ("before_ref","action","scope","stratum","model_ref","weight_version","weight_events",
+                                  "conditions","random","comparison_domain","question_scope","covered_members")}
+
+
+def checked_output_distinction_score(scored,parent,view,mapping,structural,parameter):
+    joint=scored["information_target"]=="structure_and_finite_posterior_draws"
+    insist(not joint or parameter is not None,"An output distinction used unqualified parameter information")
+    gain=structural+(parameter if joint else 0.)
+    insist(scored["information_target"] in ("structure","structure_and_finite_posterior_draws")
+           and (scored["parent"],scored["view"],scored["mapping"])==(parent,view,mapping)
+           and (scored["parameter_gain"] is None if parameter is None else close(scored["parameter_gain"],parameter))
+           and close(scored["structure_gain"],structural) and close(scored["gain"],gain) and gain>1e-8,
+           "Output distinction changed its frozen mapping or conditional information")
+    return gain
+
+
+def output_distinction_domains(design,parent,view,target):
+    question=digest(dict(question_scope=design["question_scope"],parent=parent,view=effect_view_identity(view)))
+    comparison=digest(dict(domain=design["comparison_domain"],question_scope=question,information_target=target))
+    return question,dict(unit="nats",target=comparison)
+
+
+def compared_output_distinction(alternative,preferred,prediction,blob,cache,values,*,prior=None):
+    design=alternative["conditions"]
+    insist(all(design[k]==prediction[k] for k in
+               ("before_ref","scope","model_ref","comparison_domain","question_scope","covered_members")),
+           "Output distinctions compared different model sets or pre-action inputs")
+    report=blob(design["model_ref"])
+    job=report["job"]
+    phase=public_phase_contract(job["schema"])
+    targets=[i-1 for i in job["targets"]]
+    inputs=[job["schema"][i] for i in phase["before"]]
+    command=design["action"]
+    if prior is not None:
+        insist(command["id"] in prior["available_actions"] and (command["id"]!=6 or
+               0<=command["x"]<64 and 0<=command["y"]<64),"Output experiment offered an unavailable command")
+    insist(len(design["conditions"])==len(inputs) and phase==job["posterior_contract"]
+           and set(design["random"])<=set(phase["before"]) and set(targets)<=set(phase["receipt"]),
+           "Output experiment conditioned on an undeclared variable")
+    for pos,field in enumerate(inputs):
+        name=field["kind"]
+        if name in ("action","x","y"):
+            value=command.get("id" if name=="action" else name)
+            expected=field["domain"].index(value) if value is not None else None
+            insist(design["conditions"][pos]==expected,"Output experiment changed its legal command encoding")
+        elif name in ("last_action","public_history"):
+            insist(design["conditions"][pos]==prediction["conditions"][pos],
+                   "Actions on the same prefix used different pre-action histories")
+        elif name=="role" and prior is not None:
+            role=clicked_role(prior["frame"][-1],command)
+            expected=field["domain"].index(role) if role in field["domain"] else None
+            insist(design["conditions"][pos]==expected,"Output experiment changed its pre-action object binding")
+    p=dict(design,targets=[job["schema"][i] for i in targets],effect_query_bindings=alternative["bindings"])
+    parent,coarse,_,_,candidates=planned_effect_refinements(p,dict(effect_declarations=alternative["claims"]),values,
+                                                         coordinates=False)
+    identity=effect_view_identity(preferred["view"])
+    selected=next(((view,mapping,groups) for view,mapping,groups in candidates if effect_view_identity(view)==identity),None)
+    insist(parent==alternative["parent"]==preferred["parent"],"Output comparison changed its coarse abstraction")
+    if selected is None:
+        return None
+    view,mapping,fine=selected
+    evidence=design["conditions"]+[None]*len(phase["receipt"])
+    weights,coarse_rows,fine_rows,parameter,qualified=[],[],[],[],[]
+    supported=set()
+    for member in design["covered_members"]:
+        saved=report["members"][member["id"]]
+        insist(saved["parameter_status"]=="qualified" and saved["posterior"]==member["posterior_ref"],
+               "Output distinction changed its posterior member")
+        artifact,chain=blob(saved["artifact"])["artifact"],blob(saved["posterior"])
+        posterior_identity(job,artifact,chain)
+        key=("output_distinction",saved["artifact"],saved["posterior"],tuple(evidence),tuple(targets),
+             tuple(design["random"]),coarse,fine)
+        if key not in cache:
+            cache[key]=enumerated(artifact,chain,evidence,targets,design["random"],
+                                  query_fibres=(coarse,fine),qualify_queries=True)
+        result=cache[key]
+        projections=result[-1]
+        before,part_before,before_ok=projections[coarse]
+        after,part_after,after_ok=projections[fine]
+        weights.append(member["weight"])
+        coarse_rows.append(before)
+        fine_rows.append(after)
+        parameter.append(part_after-part_before)
+        qualified.append(before_ok and after_ok)
+        supported.update(i for i,present in enumerate(result[4]) if present)
+    coarse_labels=class_labels(coarse,math.prod(len(t["domain"]) for t in p["targets"]))
+    admitted_children=Counter(coarse_labels[group[0]] for group in fine if supported.intersection(group))
+    if max(admitted_children.values(),default=0)<2:
+        insist(identity not in alternative["measured_parameters"],"Output experiment offered an unobservable distinction")
+        return None
+    insist(identity in alternative["measured_parameters"] and close(math.fsum(weights),1.),
+           "The output experiment lost its qualified comparison")
+    measured=alternative["measured_parameters"][identity]
+    insist(not measured or all(qualified),"Unqualified projected parameter values influenced experiment selection")
+    structural=information(weights,fine_rows)-information(weights,coarse_rows)
+    param=math.fsum(w*v for w,v in zip(weights,parameter,strict=True)) if measured else None
+    return view,mapping,max(0.,structural),None if param is None else max(0.,param)
+
+
+def verified_output_distinction_order(decision,event,prediction,blob,cache,values,*,prior=None):
+    from tests.bench.v14_program_process import frozen_history_priority, select_frozen_offer
+
+    proof=decision.get("output_distinction_comparison")
+    task=decision["task_arbitration"]
+    choice=task["choice"]
+    preferred=choice.get("output_distinction")
+    insist(bool(proof)==bool(preferred) and preferred==prediction.get("selected_output_distinction"),
+           "The actual output experiment lost its pre-action selection")
+    if not proof:
+        return None
+    comparison_scope=choice["comparison_scope"]
+    insist(proof["scope"]==comparison_scope and proof["question"]==choice["question"] and
+           choice["reason"]=="test_output_distinction" and not choice["control"] and
+           choice["question"] in task["served"] and
+           event["action"]==choice["action"]==prediction["action"] and
+           preferred["condition"]==digest(output_distinction_condition(prediction)),
+           "Output experiment was not the actual experimental dispatch")
+    alternatives={}
+    for row in proof["alternatives"]:
+        key=tuple(action_key(row["conditions"]["action"]))
+        insist(key not in alternatives,"Output experiment counted one action twice")
+        alternatives[key]=compared_output_distinction(row,preferred,prediction,blob,cache,values,prior=prior)
+    qualified={a:r for a,r in alternatives.items() if r is not None}
+    joint=all(r[3] is not None for r in qualified.values())
+    target="structure_and_finite_posterior_draws" if joint else "structure"
+    expected={a:r for a,r in qualified.items() if r[2]+(r[3] if joint else 0.)>1e-8}
+    offered=[p for p in task["candidates"] if p["ready"] and p["comparison_scope"]==comparison_scope]
+    insist(set(expected)=={tuple(action_key(p["action"])) for p in offered} and len(expected)==len(offered),
+           "The output frontier omitted a competing ready distinction")
+    for row in offered:
+        scored=row["output_distinction"]
+        view,mapping,structural,parameter=expected[tuple(action_key(row["action"]))]
+        design=next(a["conditions"] for a in proof["alternatives"] if a["conditions"]["action"]==row["action"])
+        question_scope,domain=output_distinction_domains(design,preferred["parent"],view,target)
+        insist(scored["condition"]==digest(design)
+               and scored["question_scope"]==question_scope==row["subject"] and domain==row["comparison_domain"]
+               and digest(domain)==row["comparison_scope"] and scored["information_target"]==target
+               and close(row["information"],checked_output_distinction_score(
+                   scored,preferred["parent"],view,mapping,structural,parameter)),
+               "Output experiment used incomparable information in the actual arbiter")
+    ready=[p for p in task["candidates"] if p["ready"]]
+    pick=select_frozen_offer(ready,set(task["ready"]),task["service_index"],priority=frozen_history_priority(task))
+    insist(pick==choice,"Output distinction did not win the original public comparison")
+    return {"event":event["event_id"],"domain":comparison_scope,"rows":len(offered),"action":event["action"],
+            "numerical_alternatives":len({r["information"] for r in offered}),"output_distinction":True}
+
+
+def checked_output_distinction_answer(contract,decision,event,prediction,feedback,blob,cache,values,replay,*,prior=None):
+    task=decision["task_arbitration"]
+    scored=contract["output_distinction"]
+    choices=[p for p in task["candidates"] if p["question"]==contract["question"] and p["action"]==event["action"] and p["ready"]]
+    insist(len(choices)==1 and choices[0]["output_distinction"]==scored and choices[0]["subject"]==contract["subject"]
+           and contract["question"] in task["served"],"Output question changed its frozen design")
+    bound=(scored["condition"]==digest(output_distinction_condition(prediction))
+           and scored["view"] in prediction.get("effect_query_bindings",()))
+    if not bound:
+        insist(contract["model"] is None and not contract["queries"],"An unbound output distinction claimed a measured query")
+        return ("pending","needs_qualified_model_observation")
+    insist(contract["model"]==dict(kind="circuit",digest=prediction["digest"],model_ref=prediction["model_ref"])
+           and contract["queries"]==scored["view"]["queries"] and feedback,
+           "Output question changed its original certified receipt queries")
+    replay()
+    if task["choice"]["question"]==contract["question"]:
+        verified_output_distinction_order(decision,event,prediction,blob,cache,values,prior=prior)
+    learned=feedback.get("effect_refinement")
+    if learned and (learned["parent"],learned["view"],learned["refined"]["partition"])==(
+            scored["parent"],scored["view"],scored["mapping"]):
+        return ("resolved","output_distinction_refined")
+    return ("pending","model_members_revised" if feedback["mass_status"]=="structural_zero" else "awaiting_output_distinction")
 
 
 def verified_information_order(decision,event,prediction,blob,cache):
@@ -4081,6 +4289,8 @@ def observe(public):
         trial=d.get("circuit_experiment") or {}
         if row["live"]:
             order,secondary=verified_information_order(d,e,p,blob,cache)
+            if p.get("selected_output_distinction") or d.get("output_distinction_comparison"):
+                order=verified_output_distinction_order(d,e,p,blob,cache,values,prior=ledger[e["before_ref"]][1])
             if order:
                 information_orders.append(order)
                 if order["numerical_alternatives"]>1:

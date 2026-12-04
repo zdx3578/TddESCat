@@ -814,8 +814,9 @@ end
             agenda,memory=T.RelationAgenda(),T.ResponseLearning()
             function item(i,id;meaning="typed-count")
                 action=Dict("id"=>id)
+                ref="count-query-"*string(i)*(id==1 ? "" : "-other")
                 query=(;definition="count-effect",definition_version="original-count",semantic_digest=meaning,
-                    context="origin",qualification="selected",query_ref="count-query-"*string(i),
+                    context="origin",qualification="selected",query_ref=ref,
                     before_ref="before-event-"*string(i),action,window=:final,phase=-1,predicate="applicable",
                     semantics=:sufficient,channel="count-effect",guard="proven",holds=true,value=1,reads=String[],port=1)
                 return (;action,forecasts=[(;claims=[query],choice=nothing,qualification="original")],
@@ -824,19 +825,21 @@ end
             checks(i,value)=isnothing(value) ? NamedTuple[] :
                 [(;definition="count-effect",channel="count-effect",event="event-"*string(i),actual=value)]
             for i in 1:15
-                id,observed=((1,0),(1,1),(2,2))[mod1(i,3)]
+                id,observed=i<14 ? (1,mod(i,2)) : (2,2)
                 choice=item(i,id)
-                record_state_sample!(agenda,memory,id,true;attempt=i,declarations=choice.forecasts,checks=checks(i,observed))
+                record_state_sample!(agenda,memory,id,i!=14;attempt=i,declarations=choice.forecasts,checks=checks(i,observed))
             end
             schema=T.parse_json(T.JSON.json(memory.schema))
             at(id)=only(findall(v->v["id"]==id,schema))
             control,count,response=at.(("public-action","count-effect","public-action-response"))
             @test schema[count]["domain"]==["i0;","i1;","i2;"]
             indicator(i,value)=(;kind="indicator",variable=i-1,value)
-            normal=T.circuit_product([indicator(control,0),T.circuit_mixture([indicator(count,0),indicator(count,1)])])
-            other=T.circuit_product([indicator(control,1),indicator(count,2)])
+            normal=T.circuit_product([indicator(control,0),indicator(response,0),
+                T.circuit_mixture([indicator(count,0),indicator(count,1)])])
+            other=T.circuit_product([indicator(control,1),indicator(count,2),
+                T.circuit_mixture([indicator(response,0),indicator(response,1)])])
             shared=[T.circuit_leaf(i) for i in setdiff(eachindex(schema),[control,count,response])]
-            tree=T.circuit_product([shared;indicator(response,0);T.circuit_mixture([normal,other])])
+            tree=T.circuit_product([shared;T.circuit_mixture([normal,other])])
             original=fit_fixture_response_model!(memory,store,agenda,worker,schema,tree,[count,response])
             @test memory.circuit_ref==original && only(memory.ensemble.models).parameter_status=="qualified"
             freeze(i,choice)=begin
@@ -857,8 +860,34 @@ end
                 feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,declarations,checks=observed,worker)
                 return (;event,feedback,declarations,observed)
             end
-            first_item=item(16,1)
-            first=freeze(16,first_item)
+            before="before-event-16"
+            baseline=merge(item(16,2),(;rank=(1,0)))
+            first_item=merge(item(16,1),(;rank=(2,0)))
+            decision=(;ranked=[baseline,first_item],groups=[])
+            designs=T.evaluate_circuit_designs(memory,agenda,"origin",decision,worker;before_ref=before)
+            output=T.output_distinction_proposals(memory,decision,designs,worker)
+            offer=only(output.offers)
+            @test offer.action==first_item.action && offer.information>0
+            @test offer.obligation.output_distinction.information_target=="structure_and_finite_posterior_draws"
+            whole_output=T.circuit_information_proposal(decision,T.circuit_design_scores(designs),memory.scope;designs)
+            @test whole_output.action==baseline.action && whole_output.information>offer.information
+            select(service)=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;circuit=output.offers,
+                service,program=false,continuing_contact=false,conditional=false,object_probes=false)
+            initial=select(T.ServiceRound())
+            question=only(p.question for p in initial.candidates if p.source==:circuit)
+            arbitration=select(T.ServiceRound(1,Set([question]),Dict{String,NamedTuple}(),Set{String}()))
+            @test arbitration.choice.action==first_item.action && arbitration.choice.reason=="test_output_distinction"
+            @test arbitration.without_circuit.action==baseline.action
+            @test !arbitration.choice.control && only(arbitration.served)==question
+            comparison=T.output_distinction_comparison(arbitration,output.compared)
+            @test length(comparison.alternatives)==2 && all(a->a.conditions.before_ref==before,comparison.alternatives)
+            preference=arbitration.choice.output_distinction
+            first=T.freeze_circuit_prediction(memory,agenda,"origin",decision,first_item,worker,before,"command-16",
+                output.prepared;preference)
+            @test_throws ErrorException T.freeze_circuit_prediction(memory,agenda,"origin",decision,first_item,worker,
+                before,"command-16",output.prepared;preference=merge(preference,(condition="different-input",)))
+            contract=only(T.freeze_question_contracts(arbitration,first_item,before,(),nothing;circuit=first))
+            @test contract.model.digest==first.digest && contract.queries==["count-query-16"]
             @test first.effect_projection_contract==4 && isnothing(first.effect_abstraction)
             chosen=Base.first(first.effect_refinement_tests)
             @test chosen.view.queries==["count-query-16"] && chosen.parameter_gain>0 && chosen.classes==8
@@ -866,6 +895,12 @@ end
             receipt=receive(16,first_item,first,1)
             proof=receipt.feedback["effect_refinement"]
             @test proof["view"]["queries"]==["count-query-16"]
+            use(feedback)=T.question_result(contract,Dict(),(;circuit=feedback))
+            @test use(receipt.feedback)==(:resolved,:output_distinction_refined)
+            @test use(nothing)==(:pending,:needs_qualified_model_observation)
+            altered=copy(receipt.feedback)
+            delete!(altered,"effect_refinement")
+            @test use(altered)==(:pending,:awaiting_output_distinction)
             gain=T.circuit_effect_projection_learning(memory,first,receipt.feedback)
             @test gain.event=="event-16" && gain.consumer=="published_effect_projection"
 

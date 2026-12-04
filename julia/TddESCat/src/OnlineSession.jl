@@ -1574,6 +1574,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             evaluate_circuit_designs(responses,relations,context,decision,backends["circuit_query"];before_ref=rec.before_ref) : Dict()
         circuit_scores = circuit_design_scores(circuit_designs)
         circuit_offers = relation_tasks ? circuit_information_proposals(decision,circuit_scores,responses.scope;designs=circuit_designs) : NamedTuple[]
+        output_distinctions = if !isempty(circuit_scores)
+            output_distinction_proposals(responses,decision,circuit_designs,backends["circuit_query"])
+        else
+            (;offers=NamedTuple[],compared=Dict(),prepared=Dict())
+        end
         relation_scores = comparable_circuit_design_scores(circuit_designs,circuit_scores)
         relation_comparison = isempty(relation_scores) ? nothing : Ref{Any}(nothing)
         relation_offers = if relation_tasks
@@ -1613,7 +1618,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         repair_offers=frozen || isempty(knowledge.open_repairs) ? () :
             open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
         spatial_offer=spatial_choice
-        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=circuit_offers,qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
+        arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;contrast=contrast_rows,circuit=[circuit_offers;output_distinctions.offers],qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
             program=false,program_offers,goal_offers,continuing_contact,open_questions,repair_offers,
             conditional=!isnothing(goal_cursor) || !isnothing(item.follow) ||
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
@@ -1672,11 +1677,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         circuit_index = findfirst(c->c.action==selected.action,circuit_offers)
         circuit_offer = isnothing(circuit_index) ? nothing : circuit_offers[circuit_index]
         served_circuit = !isnothing(circuit_offer) && any(p->p.source==:circuit && p.action==selected.action &&
-            p.question in arbitration.served,arbitration.candidates)
+            p.question in arbitration.served && !hasproperty(p,:output_distinction),arbitration.candidates)
         relation_proposal = if relation_tasks
             if !isnothing(relation_policy)
                 relation_policy.proposal
-            elseif served_circuit && arbitration.choice.source==:circuit
+            elseif served_circuit && arbitration.choice.source==:circuit && !hasproperty(selected,:output_distinction)
                 circuit_offer
             elseif !isnothing(relation_choice) && relation_choice.action == selected.action
                 relation_choice
@@ -1703,6 +1708,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
         isnothing(live_history) || append!(plan_reads,live_history.reads)
+        if any(p->p.action==item.action && p.question in arbitration.served && hasproperty(p,:output_distinction),
+                arbitration.candidates)
+            evidence=output_distinctions.compared[action_key(item.action)].conditions
+            union!(plan_reads,evidence.weight_events)
+        end
         for p in arbitration.candidates
             p.source==:relation && p.action==item.action && p.question in arbitration.served || continue
             if p.reason=="distinguish_changed_context"
@@ -1850,8 +1860,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
         end
         if relation_tasks && haskey(backends,"circuit_query")
+            design_key=action_key(item.action)
+            selected_designs=haskey(output_distinctions.prepared,design_key) ? output_distinctions.prepared : circuit_designs
             circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
-                backends["circuit_query"],rec.before_ref,id,circuit_designs)
+                backends["circuit_query"],rec.before_ref,id,selected_designs;preference=get(selected,:output_distinction,nothing))
             isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
         end
         if !isempty(shared_goals)
@@ -1949,6 +1961,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     without_circuit=arbitration.without_circuit.action,
                     comparison=circuit_comparison_receipt(arbitration,circuit_designs))
             end
+            output_comparison=output_distinction_comparison(arbitration,output_distinctions.compared)
+            isnothing(output_comparison) || (decision_record["output_distinction_comparison"]=output_comparison)
             if !isnothing(relation_comparison) && !isnothing(relation_comparison[])
                 decision_record["circuit_relation_order"]=(;relation_comparison[]...,
                     designs=[circuit_designs[action_key(row.action)] for row in relation_comparison[].rows])
