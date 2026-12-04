@@ -173,9 +173,9 @@ def guard_operand_rows(node, params, ops, defs, tables):
     if kind == "ExpectedRows":
         version = layout.get("version")
         if (layout["result_role"] != "prediction" or type(version) is not int
-                or version not in (1, 2) or len(args) < version):
+                or version not in (1, 2, 3) or len(args) < (1 if version == 1 else 2)):
             raise ValueError("Row image has no prediction contract")
-        if version == 2 and any(len(rows) != 1 for rows in args):
+        if version in (2, 3) and any(len(rows) != 1 for rows in args):
             return set()
         rows = {sum(combo, ()) for combo in product(*args)}
         return {tuple(row_scalar(w, row, ops, defs) for w in layout["head"]) for row in rows

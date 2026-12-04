@@ -537,6 +537,18 @@ def typed_output_read_scopes(query, prior, cache):
     expression = query["expression"]
     ops, defs = open_effect_registry(expression, cache)
     root = expression["definition"]["stable_id"]
+    body = defs[root]["body"]
+    layout = ops.get(body.get("operator"), {}).get("descriptor", {}).get("layout", {})
+    declared = tuple(expression.get("before_relations", ()))
+    before_relations = ()
+    if layout.get("version") == 3 and layout.get("result_role") == "prediction":
+        operands = [arg.get("operator") for arg in body["args"]]
+        before_relations = tuple(sorted({ref for ref in operands if ref in defs
+                                        and not scene_prediction_definition(defs[ref], ops)}))
+        if not before_relations:
+            raise ValueError("Measured before relation is missing from its original prediction")
+    if declared != before_relations:
+        raise ValueError("Residual output changed its before definition dependencies")
     key = ("typed_read_plan", root)
     if key not in cache:
         @lru_cache(maxsize=None)
@@ -561,8 +573,9 @@ def typed_output_read_scopes(query, prior, cache):
             visit(defs[ref]["body"])
             return ancestors, atoms
 
-        parents = sorted(ref for ref in definition_reads(root)[0]
-                         if scene_prediction_definition(defs[ref], ops))
+        ancestors = definition_reads(root)[0]
+        parents = sorted(ref for ref in ancestors
+                         if ref in before_relations or scene_prediction_definition(defs[ref], ops))
         cache[key] = [(ref, sorted(definition_reads(ref)[1])) for ref in (root, *parents)]
     frame = prior["frame"][-1]
     domain = [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]

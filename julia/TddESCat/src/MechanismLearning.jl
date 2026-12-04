@@ -1272,6 +1272,11 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     selectors=isnothing(task.selector) ? String[] : [task.selector]
     structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors,
         role_layout=task.role_layout,row_program=image.program,signature=compact.signature,library=compact.library,definition=compiled)
+    partition=get(image,:input_partition,nothing)
+    if !isnothing(partition) && partition.version==6
+        before_relations=sort!(unique(a.relation for a in partition.attributes if hasproperty(a,:relation)))
+        structure=merge(structure,(;before_relations))
+    end
     sources=[r.event for r in rows]
     samples=[(;s.event,s.before,s.role,s.operand,s.rows,s.expected,s.observed_windows,s.residual_sources,s.command,
         s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
@@ -1314,7 +1319,6 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     schemas=NamedTuple[]
     params=only(op["descriptor"]["layout"]["parameter_sorts"] for op in image.signature["operators"] if op["symbol"]==body["operator"])
     layout=registry[body["operator"]]["descriptor"]["layout"]
-    partition=get(image,:input_partition,nothing)
     # The branch head has a default only within the proved constraint.
     # Sharing it as a scalar would give that default to unseen input classes.
     heads=isnothing(partition) && isnothing(composition) ? layout["head"] : ()
@@ -1357,7 +1361,7 @@ function advance_output_judgment!(bank,key,task,image,work)
     state=get!(bank.evaluations,key) do
         start=(;image,source=1,run=nothing,evaluation=nothing,
             observation=(supported=String[],refuted=String[],unknown=String[],errors=String[]))
-        hasproperty(image,:prediction_probe) ? merge(start,(;forecasts=Dict{String,Tuple}())) : start
+        isnothing(output_probe(image)) ? start : merge(start,(;forecasts=Dict{String,Tuple}()))
     end
     while state.source<=length(task.front.sources) && work>0
         source=task.front.sources[state.source]
@@ -1375,8 +1379,9 @@ function advance_output_judgment!(bank,key,task,image,work)
                     relation_effect_inputs(state.image,source.rows,source.before;providers,name=primary_output_atom(task.family),
                         previous_action=get(source,:previous_action,nothing),interface_rows=get(source,:interface_rows,nothing))
                 end
+                purpose=hasproperty(state.image,:attribute_probe) ? :observation : :prediction
                 run=relation_execution(state.image.program,evaluation,state.image.signature;
-                    slots=["SceneBefore"],library=state.image.library,purpose=:prediction)
+                    slots=["SceneBefore"],library=state.image.library,purpose)
                 state=merge(state,(;run,evaluation))
                 bank.evaluations[key]=state
             end
@@ -1385,9 +1390,9 @@ function advance_output_judgment!(bank,key,task,image,work)
                 work-=r.work
                 r.status==:incomplete && return nothing
                 r.status==:completed || error("A frozen construction input changed during evaluation")
-                if hasproperty(state,:forecasts) && r.table.enumerated && r.table.domain_complete &&
-                        !isnothing(r.table.completion_ref) && length(r.table.rows)==1
-                    state.forecasts[source.event]=only(keys(r.table.rows))
+                if hasproperty(state,:forecasts)
+                    row=singleton_output_row(r.table)
+                    isnothing(row) || (state.forecasts[source.event]=row)
                 end
                 output_verdict(r.table,source.expected)
             catch ex
@@ -1403,7 +1408,11 @@ function advance_output_judgment!(bank,key,task,image,work)
     state.source<=length(task.front.sources) && return nothing
     delete!(bank.evaluations,key)
     forecasts=get(state,:forecasts,nothing)
-    task.front.tested[state.image.program]=isnothing(forecasts) ? state.observation : merge(state.observation,(;forecasts))
+    measured=isnothing(forecasts) ? state.observation : merge(state.observation,(;forecasts))
+    if hasproperty(state.image,:attribute_probe)
+        measured=merge(measured,(attribute_probe=state.image.attribute_probe,))
+    end
+    task.front.tested[state.image.program]=measured
     return (;state.image,state.observation,forecasts)
 end
 
@@ -1476,6 +1485,7 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         push!(bank.queue,key)
         task=bank.tasks[key]
         if get(task,:prediction_catalog_version,0)!=OUTPUT_PREDICTION_CATALOG_VERSION && !haskey(bank.evaluations,key)
+            key==task.base_question && register_output_construction_interest!(knowledge,task)
             isnothing(library) && (library=current_learning_library(directory))
             reopen_prediction_catalog!(knowledge,task,library)
             queue_output_seeds!(task,joint_prediction_seeds(task.front))
@@ -1496,15 +1506,27 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         end
         isnothing(image) && continue
         cached=get(task.front.tested,image.program,(;))
-        candidate=if hasproperty(image,:prediction_probe) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)
+        candidate=if !isnothing(output_probe(image)) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)
             (;image,observation=cached,forecasts=cached.forecasts)
         else
             advance_output_judgment!(bank,key,task,image,query_work)
         end
         isnothing(candidate) && continue
         if !isnothing(candidate.forecasts)
-            seeds=joint_prediction_seeds(task.front;required=image.prediction_probe)
-            append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts))
+            if hasproperty(image,:attribute_probe)
+                length(candidate.forecasts)==length(task.front.sources) || continue
+                attribute=image.attribute_probe
+                seeds=residual_output_seeds(task.front,task.family;required_attribute=attribute)
+                for parent in output_construction_seeds(task.front,task.family)
+                    hasproperty(parent,:prediction_probe) || continue
+                    prior=get(get(task.front.tested,parent.program,(;)),:forecasts,nothing)
+                    isnothing(prior) && continue
+                    append!(seeds,corrected_prediction_seeds(task.front,parent,prior;required_attribute=attribute))
+                end
+            else
+                seeds=joint_prediction_seeds(task.front;required=image.prediction_probe)
+                append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts))
+            end
             queue_output_seeds!(task,seeds)
             continue
         end

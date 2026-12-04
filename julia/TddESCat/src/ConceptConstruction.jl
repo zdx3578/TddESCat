@@ -56,7 +56,9 @@ function typed_output_read_plan(structure)
     library=[structure.library;[root]]
     registry=Dict(op["symbol"]=>op for op in structure.signature["operators"])
     used=construction_vocabulary(structure.signature,library,[root["definition"]["body"]]).library
-    parents=sort!(filter(e->scene_prediction_definition(e["definition"],registry),used);by=e->e["stable_id"])
+    before=get(structure,:before_relations,())
+    parents=sort!(filter(e->e["stable_id"] in before || scene_prediction_definition(e["definition"],registry),used);
+        by=e->e["stable_id"])
     return map([root;parents]) do e
         vocabulary=construction_vocabulary(structure.signature,library,[e["definition"]["body"]])
         atoms=sort!([op["descriptor"]["layout"]["name"] for op in vocabulary.signature["operators"]
@@ -1543,7 +1545,38 @@ function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,
 end
 
 
-const OUTPUT_PREDICTION_CATALOG_VERSION=3
+const OUTPUT_PREDICTION_CATALOG_VERSION=4
+
+function before_residual_header(signature,definition)
+    definition["parameter_sorts"]==["SceneBefore"] || return nothing
+    sort=findfirst(s->s["id"]==definition["result_sort"],signature["sorts"])
+    isnothing(sort) && return nothing
+    descriptor=get(signature["sorts"][sort],"descriptor",Dict())
+    get(descriptor,"kind",nothing)=="relation" || return nothing
+    header=relation_columns(descriptor["columns"])
+    all(c->c[2] in ("before","timeless"),header) && any(c->c[1] in ("Integer","Color"),header) || return nothing
+    return header
+end
+
+function before_residual_vocabulary(signature,library,ref,family)
+    entry=findfirst(e->e["stable_id"]==ref,library)
+    isnothing(entry) && return nothing
+    definition=library[entry]["definition"]
+    header=before_residual_header(signature,definition)
+    isnothing(header) && return nothing
+    call=wire_call(ref,[wire_slot(0)])
+    vocabulary=construction_vocabulary(signature,library,[call])
+    available=output_atoms(family)
+    all(vocabulary.signature["operators"]) do op
+        desc=get(op,"descriptor",Dict())
+        kind=get(desc,"kind",nothing)
+        kind=="Atom" && return desc["layout"]["phase"]=="before" && desc["layout"]["name"] in available
+        return kind in ("Join","Project","SelectEqual","Union","CountDistinct")
+    end || return nothing
+    return (;vocabulary...,program=wire_text(call),header)
+end
+
+output_probe(image) = get(image,:prediction_probe,get(image,:attribute_probe,nothing))
 
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
 function output_construction_language(family,library;access=nothing)
@@ -1603,9 +1636,12 @@ function output_construction_language(family,library;access=nothing)
         end
         backed=Set(e["stable_id"] for e in get(library,:evidence,()) if haskey(e,"typed_evidence"))
         predictions=Set(id for id in backed if scene_prediction_definition(defs[id],registry))
+        before=Set(e["stable_id"] for e in library.snapshot.entries if
+            !isnothing(before_residual_header(library.signature,defs[e["stable_id"]])) &&
+            !isnothing(before_residual_vocabulary(library.signature,library.snapshot.entries,e["stable_id"],family)))
         ids=union(predictions,Set(id for id in candidates if defs[id]["result_sort"] in allowed &&
             all(in(allowed),defs[id]["parameter_sorts"]) &&
-            (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs))))
+            (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs))),before)
         filter!(ids) do id
             used=construction_vocabulary(library.signature,library.snapshot.entries,[wire_call(id,[])])
             all(used.signature["operators"]) do op
@@ -1662,13 +1698,22 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
         inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
         prediction_catalog_version=library_ready ? language.version : 0)
     push!(bank.queue,question)
+    register_output_construction_interest!(knowledge,bank.tasks[question])
+end
+
+function register_output_construction_interest!(knowledge,task)
     kinds=Set{String}()
-    for r in front.rules, s in [r.result;r.inputs]
+    for r in task.front.rules, s in [r.result;r.inputs]
         (startswith(s,"scalar/") || startswith(s,"relation/")) && push!(kinds,last(split(s,'/')))
     end
-    watches=[(kind=:interest,space="typed-output-construction",pattern=(s,)) for s in sort!(collect(kinds))]
+    space="typed-output-construction"
+    watches=NamedTuple[(;kind=:interest,space,pattern=(s,)) for s in sort!(collect(kinds))]
+    push!(watches,(;kind=:interest,space,pattern=("before-relation",string(task.family))))
+    question=task.base_question
+    sources=task.front.sources
+    layout=task.role_layout
     register_consumer!(knowledge.dependencies,"construction/"*question,(;kind=:typed_construction,key=question);
-        reads=unique([source_schema;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
+        reads=unique([task.parent;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
 end
 
 function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing)
@@ -1767,10 +1812,14 @@ function output_construction_seeds(front,family)
     registry,defs=registry_from(signature,front.library)
     for entry in front.library
         ref=entry["stable_id"]
-        scene_prediction_definition(defs[ref],registry) || continue
-        parent=wire_call(ref,[wire_slot(0)])
-        vocabulary=construction_vocabulary(signature,front.library,[parent])
-        push!(seeds,(;vocabulary...,program=wire_text(parent),prediction_probe=ref))
+        if scene_prediction_definition(defs[ref],registry)
+            parent=wire_call(ref,[wire_slot(0)])
+            vocabulary=construction_vocabulary(signature,front.library,[parent])
+            push!(seeds,(;vocabulary...,program=wire_text(parent),prediction_probe=ref))
+        else
+            vocabulary=before_residual_vocabulary(signature,front.library,ref,family)
+            isnothing(vocabulary) || push!(seeds,(;vocabulary...,attribute_probe=ref))
+        end
     end
     for entry in front.library
         ref=entry["stable_id"]
@@ -1825,7 +1874,7 @@ function constant_residual_seeds(base,operand,output,baseline,residual)
     return [(;signature,program=render_term(typed.term),library)]
 end
 
-function corrected_prediction_seeds(front,image,forecasts)
+function corrected_prediction_seeds(front,image,forecasts;required_attribute=nothing)
     length(forecasts)==length(front.sources) && residual_sources_readable(front.sources) || return NamedTuple[]
     registry,_=registry_from(image.signature,image.library)
     parent=decode_program(image.program,registry)
@@ -1838,8 +1887,9 @@ function corrected_prediction_seeds(front,image,forecasts)
         return NamedTuple[]
     end
     if !allequal(residuals)
-        return conditioned_residual_outputs(front,image,residuals;forecasts)
+        return conditioned_residual_outputs(front,image,residuals;forecasts,required_attribute)
     end
+    isnothing(required_attribute) || return NamedTuple[]
     operand=(term=registered_pattern(parent),sort=parent_sort)
     baseline=wire_parameter.(0:length(front.output)-1)
     return constant_residual_seeds(image,operand,front.output,baseline,first(residuals))
@@ -1973,7 +2023,7 @@ function joint_prediction_seeds(front;required=nothing)
     return seeds
 end
 
-residual_attribute_source(a) = hasproperty(a,:definition) ? a.definition : a.atom
+residual_attribute_source(a) = hasproperty(a,:relation) ? a.relation : hasproperty(a,:definition) ? a.definition : a.atom
 
 function residual_class_expressions!(signature,columns,baseline,ports,cases)
     integers=Int[v for c in cases for (v,p) in zip(c.values,ports) if p.sort=="Integer"]
@@ -2001,9 +2051,16 @@ function residual_class_expressions!(signature,columns,baseline,ports,cases)
     return (;head,constraint)
 end
 
-function residual_output_image(base,columns,attributes,cases,information)
+function residual_output_image(base,columns,attributes,cases,information;catalog=base)
     signature=deepcopy(base.signature)
     library=get(base,:library,Dict{String,Any}[])
+    relations=unique(a.relation for a in attributes if hasproperty(a,:relation))
+    if !isempty(relations)
+        dependencies=construction_vocabulary(catalog.signature,catalog.library,
+            [wire_call(ref,[wire_slot(0)]) for ref in relations])
+        merge_semantic_signature!(signature,dependencies.signature)
+        library=unique(e->e["stable_id"],[library;dependencies.library])
+    end
     registry,_=registry_from(signature,library)
     body=decode_program(base.program,registry)
     op=registry[body["operator"]]
@@ -2022,22 +2079,29 @@ function residual_output_image(base,columns,attributes,cases,information)
     end
     for atom in unique(residual_attribute_source(a) for a in attributes)
         haskey(offsets,atom) && continue
-        header=if atom=="open-role-pair"
-            output_input_columns(:translation)
-        elseif atom==BEFORE_ROLE_ORDER
-            ROLE_ORDER_COLUMNS
+        operand=if atom in relations
+            (term=Call(atom,Slot(0)),sort=registry[atom]["output"])
         else
-            fill(("Integer","before"),atom=="interface-component-count" ? 3 : 1)
+            header=if atom=="open-role-pair"
+                output_input_columns(:translation)
+            elseif atom==BEFORE_ROLE_ORDER
+                ROLE_ORDER_COLUMNS
+            else
+                fill(("Integer","before"),atom=="interface-component-count" ? 3 : 1)
+            end
+            relation_atom!(signature,atom,header)
         end
-        push!(operands,relation_atom!(signature,atom,header))
+        push!(operands,operand)
         offsets[atom]=width
-        width+=length(header)
+        width+=length(query_columns(signature,operand.sort))
     end
     ports=[(;column=offsets[residual_attribute_source(a)]+a.column,a.sort) for a in attributes]
     (;head,constraint)=residual_class_expressions!(signature,columns,baseline,ports,cases)
-    image=expected_rows_operator!(signature,operands,columns,head,constraint;library)
+    image=expected_rows_operator!(signature,operands,columns,head,constraint;library,unique_before=!isempty(relations))
     scores=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
-    partition=if any(a->get(a,:atom,nothing)==BEFORE_ROLE_ORDER,attributes)
+    partition=if !isempty(relations)
+        (;version=6,attributes,cases,information=scores)
+    elseif any(a->get(a,:atom,nothing)==BEFORE_ROLE_ORDER,attributes)
         (;version=5,attributes,cases,information=scores)
     elseif !isnothing(parent)
         (;version=3,attributes,cases,information=scores)
@@ -2090,7 +2154,7 @@ function residual_input_partitions(fine,residuals)
     return sufficient
 end
 
-function residual_source_attributes(sources,output;parent=nothing,forecasts=nothing)
+function residual_source_attributes(sources,output;parent=nothing,forecasts=nothing,before=())
     function source_columns(source,rows,sorts)
         return [(;attribute=(;source...,column=i-1,sort),values=[r[i] for r in rows]) for (i,sort) in enumerate(sorts)]
     end
@@ -2110,6 +2174,11 @@ function residual_source_attributes(sources,output;parent=nothing,forecasts=noth
     if !quantity_output(family)
         orders=[role_pair_order(only(s.rows)) for s in sources]
         append!(attributes,source_columns((;atom=BEFORE_ROLE_ORDER),orders,first.(ROLE_ORDER_COLUMNS)))
+    end
+    for r in before, (i,(sort,_)) in pairs(r.header)
+        sort in ("Integer","Color") || continue
+        attribute=(;relation=r.definition,column=i-1,sort)
+        push!(attributes,(;attribute,values=[r.readings[s.event][i] for s in sources]))
     end
     return attributes
 end
@@ -2139,11 +2208,28 @@ function measured_residual_partitions(sources,attributes,residuals)
     return candidates
 end
 
-function conditioned_residual_outputs(front,base,residuals;forecasts=nothing)
+function measured_before_relations(front)
+    readings=NamedTuple[]
+    hasproperty(front,:library) || return readings
+    for e in sort!(copy(front.library);by=e->e["stable_id"])
+        definition=e["stable_id"]
+        program=wire_text(wire_call(definition,[wire_slot(0)]))
+        tested=get(front.tested,program,(;))
+        get(tested,:attribute_probe,nothing)==definition || continue
+        all(s->haskey(tested.forecasts,s.event),front.sources) || continue
+        header=before_residual_header(front.signature,e["definition"])
+        isnothing(header) || push!(readings,(;definition,header,readings=tested.forecasts))
+    end
+    return readings
+end
+
+function conditioned_residual_outputs(front,base,residuals;forecasts=nothing,required_attribute=nothing)
     sources=front.sources
-    attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts)
-    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information)
-        for c in measured_residual_partitions(sources,attributes,residuals)]
+    before=measured_before_relations(front)
+    attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts,before)
+    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information;catalog=front)
+        for c in measured_residual_partitions(sources,attributes,residuals) if isnothing(required_attribute) ||
+            any(a->get(a,:relation,nothing)==required_attribute,c.attributes)]
 end
 
 function base_output_residuals(family,columns,sources)
@@ -2162,16 +2248,16 @@ function base_output_residuals(family,columns,sources)
 end
 
 """Propose a typed output whose existing expression has a shared residual within each observed input class."""
-function residual_output_seeds(front,family)
+function residual_output_seeds(front,family;required_attribute=nothing)
     # A comparison uses the full original source population. The existing
     # grammar can still evaluate candidates when some sources have open reads.
     residual_sources_readable(front.sources) || return NamedTuple[]
     (;base,operand,head,residuals)=base_output_residuals(family,front.output,front.sources)
     if allequal(residuals)
-        quantity_output(family) || return NamedTuple[]
+        isnothing(required_attribute) && quantity_output(family) || return NamedTuple[]
         return constant_residual_seeds(base,operand,front.output,head,first(residuals))
     end
-    return conditioned_residual_outputs(front,base,residuals)
+    return conditioned_residual_outputs(front,base,residuals;required_attribute)
 end
 
 function stage_output_catalog!(knowledge,original,language,introduced)
@@ -2185,11 +2271,12 @@ function stage_output_catalog!(knowledge,original,language,introduced)
         output_atoms(original.family),language.output,original.front.sources)
     front.introduced=fresh
     front.tested=original.front.tested
-    registry,_=registry_from(front.signature,front.library)
-    new_predictions=any(e->e["stable_id"] in fresh && scene_prediction_definition(e["definition"],registry),front.library)
-    seeds=filter(output_construction_seeds(front,original.family)) do image
-        if new_predictions && hasproperty(image,:prediction_probe)
-            return image.prediction_probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts)
+    candidates=output_construction_seeds(front,original.family)
+    new_probe=any(image->output_probe(image) in fresh,candidates)
+    seeds=filter(candidates) do image
+        probe=output_probe(image)
+        if new_probe && !isnothing(probe)
+            return probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts)
         end
         haskey(front.tested,image.program) && return false
         root=decode_program(image.program,first(registry_from(image.signature,image.library)))
@@ -2197,7 +2284,7 @@ function stage_output_catalog!(knowledge,original,language,introduced)
         any(e->e["stable_id"] in fresh,used)
     end
     # Read the definition which reopened this problem before filling missing peer readings.
-    new_predictions && sort!(seeds;by=image->get(image,:prediction_probe,nothing) ∉ fresh)
+    new_probe && sort!(seeds;by=image->output_probe(image) ∉ fresh)
     bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
     push!(bank.queue,key)
 end
@@ -2216,6 +2303,12 @@ function stage_output_catalogs!(knowledge,library,added)
                 push!(updates,(;kind=:interest,space,values=(column,),id))
             end
         end
+        if !isnothing(before_residual_header(library.signature,e["definition"]))
+            for family in (:translation,:pigment,:count,:measurement)
+                isnothing(before_residual_vocabulary(library.signature,library.snapshot.entries,id,family)) && continue
+                push!(updates,(;kind=:interest,space,values=("before-relation",string(family)),id))
+            end
+        end
     end
     for hit in affected_by(knowledge.dependencies;updates)
         original=knowledge.constructions.tasks[hit.origin.key]
@@ -2229,7 +2322,8 @@ function reopen_prediction_catalog!(knowledge,task,library)
     old=Set(e["stable_id"] for e in task.front.library)
     registry,_=registry_from(language.sig,language.entries)
     introduced=Set(e["stable_id"] for e in language.entries if
-        e["stable_id"] ∉ old && scene_prediction_definition(e["definition"],registry))
+        e["stable_id"] ∉ old && (scene_prediction_definition(e["definition"],registry) ||
+            !isnothing(before_residual_vocabulary(language.sig,language.entries,e["stable_id"],task.family))))
     return stage_output_catalog!(knowledge,task,language,introduced)
 end
 

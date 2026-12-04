@@ -821,6 +821,146 @@ end
     end
 end
 
+@testset "Published before relations reclassify the original residuals" begin
+    function source(id,x,other,row,rise;aligned=2,diagonal=5)
+        correction=x==other || rise==0 ? aligned : diagonal
+        return motion_source(id,other-x;residual=correction,offset=x-3,row,rise)
+    end
+    positions=[(8,8,6,4),(11,11,8,-3),(5,10,8,0),(7,13,6,0),
+        (6,12,5,4),(12,7,9,-3),(8,13,7,-4),(13,8,8,3)]
+    training=[source("before-relation-$i",p...) for (i,p) in enumerate(positions)]
+    held=source("before-relation-held",14,9,10,0)
+    newer=[source("before-correction-$i",p...;aligned=3,diagonal=8) for (i,p) in enumerate(positions)]
+    corrected_held=source("before-correction-held",14,9,10,0;aligned=3,diagonal=8)
+    examples=[training;held;newer;corrected_held]
+    for (i,r) in enumerate(examples)
+        r.origin.event["sequence"]=2i-1
+        r.result.event["sequence"]=2i
+        r.result.event["action"]=r.result.observation.action
+        r.result.event["completion"]="confirmed"
+    end
+    knowledge=T.OnlineKnowledge()
+    append!(knowledge.trials,getproperty.(training,:trial))
+    example=first(training).example
+    marker=only(g for g in T.public_components(example.before) if first(g)[3]==0x04)
+    selector=T.open_role_geometry(marker)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        initial=T.current_learning_library(dir)
+        T.register_output_construction!(knowledge,(;ref="before-relation-job"),getproperty.(training,:example),
+            first(training).model,initial;new_roles=[selector])
+        key=only(knowledge.constructions.queue)
+        task=knowledge.constructions.tasks[key]
+        older=only(s for s in T.residual_output_seeds(task.front,task.family) if
+            s.input_partition.version==5 && all(a->a.atom=="before-role-order",s.input_partition.attributes))
+        hx,hy=T.anchor(held.example.effect.before)
+        bx,by=T.anchor(only(g for g in T.public_components(held.example.before) if first(g)[3]==0x04))
+        bound=[(hx,hy,bx,by,4)]
+        original=T.evaluate_relation_effect(older,bound,held.example.before_ref)
+        @test original.domain_complete && isempty(original.rows)
+
+        sig=deepcopy(task.front.signature)
+        roles=T.relation_atom!(sig,"open-role-pair",T.output_input_columns(:translation))
+        matches=[T.Call(T.relation_operator!(sig,"SelectEqual",[roles.sort],roles.sort;
+            layout=Dict("left"=>i,"right"=>i+2)),roles.term) for i in 0:1]
+        either=T.relation_operator!(sig,"Union",[roles.sort,roles.sort],roles.sort)
+        aligned=(term=T.Call(either,matches...),sort=roles.sort)
+        active_binding=T.relation_project!(sig,roles,Int[])
+        indicator=T.relation_count_distinct!(sig,aligned,active_binding;groups=Int[],distinct=collect(0:4))
+        entry=T.relation_definition(T.render_term(indicator.term),sig)
+        definition=entry["stable_id"]
+        @test !any(e->e["stable_id"]==definition,task.front.library)
+        previous=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        previous.constructions.tasks[key]=merge(previous.constructions.tasks[key],(;prediction_catalog_version=3))
+        T.forget_consumer!(previous.dependencies,"construction/"*key)
+
+        sources=[training[i].example.event for i in (1,5)]
+        source_schema=T.construction_source_schema(entry,entry["definition"]["body"],sources,["SceneBefore"],1)
+        T.publish_constructed_definitions!(dir,[source_schema],sig)
+        T.stage_relation_reinterpretations!(knowledge,dir,Set([definition]))
+        stage=only(q for q in knowledge.constructions.queue if q!=key)
+        @test knowledge.constructions.tasks[stage].inherited==Set([definition])
+        @test knowledge.constructions.tasks[stage].front.sources==task.front.sources
+        @test knowledge.constructions.tasks[stage].front.tested===task.front.tested
+        T.advance_output_constructions!(previous,1,dir,limits;query_work=1)
+        @test haskey(previous.constructions.tasks,stage)
+        T.advance_output_constructions!(knowledge,length(knowledge.constructions.queue),dir,limits;query_work=1)
+        pending=knowledge.constructions.evaluations[stage]
+        @test pending.image.attribute_probe==definition && pending.run.purpose==:observation
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        @test restored.constructions.evaluations[stage].run.position==pending.run.position
+        adopted=T.advance_output_constructions!(restored,14length(restored.constructions.queue),dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        child=only(e for e in release.evidence if get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
+            get(get(e["typed_evidence"],"input_partition",Dict()),"version",0)==6)
+        proof=child["typed_evidence"]
+        @test proof["structure"]["before_relations"]==[definition]
+        @test proof["input_partition"]["attributes"]==[Dict("relation"=>definition,"column"=>0,"sort"=>"Integer")]
+        @test proof["input_partition"]["cases"]==[
+            Dict("values"=>[0],"residual"=>[5,0]),Dict("values"=>[1],"residual"=>[2,0])]
+        @test parse(Float64,proof["input_partition"]["information"]["recovered"])≈log(2)
+        @test Set(child["events"])==Set(getproperty.(getproperty.(training,:example),:event))
+        accepted=only(a for a in adopted if a.definition==child["stable_id"])
+        item=only(T.ranked_public_actions(restored,held.origin.observation,[0],Dict(),0;
+            guard_source=held.example.before_ref).ranked)
+        forecast=only(f for f in item.forecasts if f.choice.model.id==accepted.model)
+        @test only(forecast.choice.fragments).expected==(-3,0)
+        @test any(q->Set(r.definition for r in q.output_reads)==Set([child["stable_id"],definition]),forecast.claims)
+        checks=T.settle_effect_queries!(restored,[forecast],last(held.result.observation.frames),held.trial.effects,
+            T.public_components(last(held.result.observation.frames));
+            boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation))
+        @test any(r->r.status==:supported && r.raw_value==(-3,0),checks)
+        expr=proof["structure"]
+        image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
+        ambiguous=T.evaluate_relation_effect(image,[bound;[(hx,hy,bx,by+1,4)]],"ambiguous-role")
+        @test !ambiguous.domain_complete && isempty(ambiguous.rows)
+        altered=deepcopy(child)
+        empty!(altered["typed_evidence"]["structure"]["before_relations"])
+        @test_throws ErrorException T.verify_constructed_sources([altered],release.signature,release.snapshot.entries)
+
+        later=T.OnlineKnowledge()
+        append!(later.trials,getproperty.(newer,:trial))
+        T.register_output_construction!(later,(;ref="before-relation-correction"),getproperty.(newer,:example),
+            first(newer).model,release;new_roles=[selector])
+        later_key=only(later.constructions.queue)
+        corrections=T.advance_output_constructions!(later,28,dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        revised=only(e for e in release.evidence if
+            get(get(e,"typed_evidence",Dict()),"question",nothing)==later_key &&
+            get(get(e["typed_evidence"],"input_partition",Dict()),"version",0)==6 &&
+            get(get(e["typed_evidence"],"prediction_parent",Dict()),"definition",nothing)==child["stable_id"])
+        @test revised["typed_evidence"]["input_partition"]["cases"]==[
+            Dict("values"=>[0],"residual"=>[3,0]),Dict("values"=>[1],"residual"=>[1,0])]
+        amended=only(a for a in corrections if a.definition==revised["stable_id"])
+        next_item=only(T.ranked_public_actions(later,corrected_held.origin.observation,[0],Dict(),0;
+            guard_source=corrected_held.example.before_ref).ranked)
+        next_prediction=only(f for f in next_item.forecasts if f.choice.model.id==amended.model)
+        @test only(next_prediction.choice.fragments).expected==(-2,0)
+        @test any(q->Set(r.definition for r in q.output_reads)==Set([revised["stable_id"],child["stable_id"],definition]),
+            next_prediction.claims)
+        next_frame=last(corrected_held.result.observation.frames)
+        next_checks=T.settle_effect_queries!(later,[next_prediction],next_frame,corrected_held.trial.effects,
+            T.public_components(next_frame);
+            boundary=T.receipt_query_boundary(corrected_held.origin.observation,corrected_held.result.observation))
+        @test any(r->r.status==:supported && r.raw_value==(-2,0),next_checks)
+        if haskey(ENV,"TD_TEST_BEFORE_RELATION_RESIDUAL")
+            packets=map([p for r in examples for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            frozen=T.freeze_effect_values!(Dict{String,Any}(),[forecast])
+            correction=(;held=corrected_held.example.event,claims=next_prediction.claims,checks=next_checks,
+                frozen=T.freeze_effect_values!(Dict{String,Any}(),[next_prediction]))
+            T.atomic_json(ENV["TD_TEST_BEFORE_RELATION_RESIDUAL"],(;publication,definition,child,revised,packets,
+                held=held.example.event,claims=forecast.claims,checks,frozen,correction))
+        end
+    end
+end
+
 @testset "Joint before attributes separate residuals without filling an unobserved combination" begin
     # Each complete input has two original receipts. Neither role color nor
     # preceding command alone determines its displacement correction.

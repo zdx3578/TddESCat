@@ -397,9 +397,10 @@ impl Registry {
         };
         for (name, image) in &self.images {
             let ports = &self.ports[name];
+            let minimum_inputs = if image.version == 1 { 1 } else { 2 };
             ensure!(
-                matches!(image.version, 1 | 2)
-                    && ports.inputs.len() >= image.version as usize
+                matches!(image.version, 1..=3)
+                    && ports.inputs.len() >= minimum_inputs
                     && image.result_role == "prediction",
                 "invalid predicted relation"
             );

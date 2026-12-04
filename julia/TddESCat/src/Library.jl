@@ -378,22 +378,40 @@ function verify_residual_image(image,partition,rebuilt)
     return true
 end
 
-function verify_base_role_residual_partition(image,family,partition,samples)
+function verified_before_residual_relations(image,ids,family,samples)
+    measured=NamedTuple[]
+    for definition in ids
+        input=before_residual_vocabulary(image.signature,image.library,definition,family)
+        isnothing(input) && error("A residual feature must be an executable before relation")
+        readings=Dict{String,Tuple}()
+        for s in samples
+            evaluation=relation_effect_inputs(input,Tuple.(s["rows"]),s["before"];name=primary_output_atom(family),
+                previous_action=s["previous_action"],interface_rows=isnothing(s["interface_rows"]) ? nothing : Tuple.(s["interface_rows"]))
+            row=singleton_output_row(evaluate_relation(input.program,evaluation,input.signature;slots=["SceneBefore"],library=input.library))
+            isnothing(row) && error("A before relation did not have one complete row at its source")
+            readings[s["event"]]=row
+        end
+        push!(measured,(;definition,input.header,readings))
+    end
+    return measured
+end
+
+function verify_base_residual_partition(image,family,partition,samples;before=())
     sources=residual_proof_sources(samples)
     all(s->length(s.rows)==1,sources) || error("A role residual requires unambiguous source bindings")
     columns=output_columns(family)
     (;base,residuals)=base_output_residuals(family,columns,sources)
-    attributes=residual_source_attributes(sources,columns)
+    attributes=residual_source_attributes(sources,columns;before)
     measured=verified_residual_partition(sources,attributes,residuals,partition)
-    rebuilt=residual_output_image(base,columns,measured.attributes,measured.cases,measured.information)
+    rebuilt=residual_output_image(base,columns,measured.attributes,measured.cases,measured.information;catalog=image)
     return verify_residual_image(image,partition,rebuilt)
 end
 
-function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
+function verify_parent_residual_partition(image,parent,partition,samples,forecasts;before=())
     registry,_=registry_from(image.signature,image.library)
     output=query_columns(image.signature,registry[parent]["output"])
     sources=residual_proof_sources(samples)
-    attributes=residual_source_attributes(sources,output;parent,forecasts)
+    attributes=residual_source_attributes(sources,output;parent,forecasts,before)
     residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
     measured=verified_residual_partition(sources,attributes,residuals,partition)
     probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
@@ -500,6 +518,16 @@ function verify_constructed_sources(rows,signature,entries)
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
             parents=output_prediction_parents(def["body"],registry,defs)
             partition=get(proof,"input_partition",nothing)
+            measured_before=!isnothing(partition) && partition["version"]==6
+            layout=registry[def["body"]["operator"]]["descriptor"]["layout"]
+            (layout["version"]==3)==measured_before || error("A residual prediction changed its unique before binding contract")
+            before=()
+            if measured_before
+                ids=sort!(unique(a["relation"] for a in partition["attributes"] if haskey(a,"relation")))
+                !isempty(ids) && get(expr,"before_relations",nothing)==ids && all(haskey(defs,id) for id in ids) &&
+                    all(in(def["dependencies"]),ids) || error("A residual partition changed its published before definitions")
+                before=verified_before_residual_relations(image,ids,Symbol(expr["family"]),proof["samples"])
+            end
             if length(parents)>1
                 all(in(published_outputs),parents) || error("Joint output lacks a parent's source evidence")
                 (isnothing(partition) || partition["version"]==4) && !haskey(proof,"prediction_parent") ||
@@ -511,21 +539,21 @@ function verify_constructed_sources(rows,signature,entries)
             elseif isempty(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
-                (isnothing(partition) || partition["version"] in (1,2,5)) || error("A parent residual partition has no parent")
-                if !isnothing(partition) && partition["version"]==5
-                    verify_base_role_residual_partition(image,Symbol(expr["family"]),partition,proof["samples"])
+                (isnothing(partition) || partition["version"] in (1,2,5,6)) || error("A parent residual partition has no parent")
+                if !isnothing(partition) && partition["version"] in (5,6)
+                    verify_base_residual_partition(image,Symbol(expr["family"]),partition,proof["samples"];before)
                 end
             else
                 parent=only(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 parent in published_outputs || error("Composed output lacks its parent's source evidence")
-                (isnothing(partition) || partition["version"] in (3,5)) || error("A composed residual partition changed its baseline")
+                (isnothing(partition) || partition["version"] in (3,5,6)) || error("A composed residual partition changed its baseline")
                 forecasts=isnothing(partition) ? nothing : Dict{String,Tuple}()
                 evidence=prediction_parent_evidence(image,parent,proof["samples"];forecasts)
                 !isempty(evidence.changed) &&
                     get(proof,"prediction_parent",nothing)==parse_json(JSON.json(evidence)) ||
                     error("Composed output did not verify a changed parent prediction")
-                isnothing(partition) || verify_parent_residual_partition(image,parent,partition,proof["samples"],forecasts)
+                isnothing(partition) || verify_parent_residual_partition(image,parent,partition,proof["samples"],forecasts;before)
             end
             for r in proof["samples"]
                 t=evaluate_relation_effect(image,Tuple.(r["rows"]),r["before"];previous_action=r["previous_action"],

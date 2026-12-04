@@ -556,9 +556,9 @@ function validate_expected_rows_descriptor!(signature,op,registry,definitions)
     layout = op["descriptor"]["layout"]
     version=get(layout,"version",nothing)
     Set(keys(layout)) == Set(("version","result_role","parameter_sorts","head","constraint","scalar_dependencies")) &&
-        strict_integer(version) && version in (1,2) && layout["result_role"]=="prediction" ||
+        strict_integer(version) && version in (1,2,3) && layout["result_role"]=="prediction" ||
         error("Invalid ExpectedRows descriptor")
-    length(op["inputs"])>=version || error("ExpectedRows is missing required input bindings")
+    length(op["inputs"])>=(version==1 ? 1 : 2) || error("ExpectedRows is missing required input bindings")
     params = [c[1] for sort in op["inputs"] for c in query_columns(signature,sort)]
     params == layout["parameter_sorts"] || error("ExpectedRows parameter sorts differ from its inputs")
     output = first.(query_columns(signature,op["output"]))
@@ -572,12 +572,14 @@ function validate_expected_rows_descriptor!(signature,op,registry,definitions)
     return nothing
 end
 
-function expected_rows_operator!(signature,operands,columns,head,constraint;library=[],joint=false)
+function expected_rows_operator!(signature,operands,columns,head,constraint;library=[],joint=false,unique_before=false)
     inputs = [operand.sort for operand in operands]
     params = [c[1] for sort in inputs for c in query_columns(signature,sort)]
     registry,definitions = registry_from(signature,library)
     dependencies = expected_scalar_dependencies([head;[constraint]],params,registry,definitions)
-    layout = Dict("version"=>joint ? 2 : 1,"result_role"=>"prediction","parameter_sorts"=>params,"head"=>head,
+    joint && unique_before && error("ExpectedRows can use only one binding contract")
+    version=joint ? 2 : unique_before ? 3 : 1
+    layout = Dict("version"=>version,"result_role"=>"prediction","parameter_sorts"=>params,"head"=>head,
         "constraint"=>constraint,"scalar_dependencies"=>dependencies)
     output = query_sort!(signature,columns)
     validate_expected_rows_descriptor!(signature,Dict("inputs"=>inputs,"output"=>output,
@@ -611,11 +613,13 @@ function evaluate_pure_scalar_wire(node,params,registry,definitions)
 end
 
 function joint_prediction_unresolved(evaluation,tables,header,layout)
-    layout["version"]==2 || return nothing
+    version=layout["version"]
+    version in (2,3) || return nothing
     scope=scope_identity(evaluation.scope)
     all(t->scope_identity(t.scope)==scope,tables) || error("Cannot mix joint prediction bindings")
+    row_count=version==2 ? <=(1) : ==(1)
     all(t->t.enumerated && t.domain_complete && t.witnesses_complete &&
-        !isnothing(t.completion_ref) && length(t.rows)<=1,tables) && return nothing
+        !isnothing(t.completion_ref) && row_count(length(t.rows)),tables) && return nothing
     return RelationTable(header,evaluation.scope,Dict(),false,false,false,nothing,:prediction)
 end
 
