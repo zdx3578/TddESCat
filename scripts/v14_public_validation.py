@@ -4715,7 +4715,8 @@ def checked_open_condition_scope(public, repair, decision, queries, cutoff):
     return {corpus[i-1] for i in positive}
 
 
-def checked_open_effect_fits(public, event, decision, check, proof, opening, *, qualifications=None, waiting=None):
+def checked_open_effect_fits(public, event, decision, check, proof, opening, *, qualifications=None, waiting=None,
+                            require_recomputations=False):
 
     required={} if proof["frozen"] else required_open_refutations(public,event,decision,check)
     repairs=proof.get("open_repairs",[])
@@ -4744,6 +4745,8 @@ def checked_open_effect_fits(public, event, decision, check, proof, opening, *, 
                 raise ValueError("Open condition gain differs from the original qualification change")
             changes.extend(gains)
         checked_open_condition_scope(public,repair,decision,queries,event["sequence"])
+        if require_recomputations or "recomputed" in repair:
+            checked_open_query_recomputations(public, event, event, repair, queries)
         if waiting is not None:
             original=repair["original_domain"]
             if (original["version"]!=repair["parent"] or not original["feasible"] or
@@ -4755,14 +4758,10 @@ def checked_open_effect_fits(public, event, decision, check, proof, opening, *, 
     return changes
 
 
-def checked_revised_consumer(public,event,fit,probe,revised):
+def revised_condition_votes(public, event, fit):
     from tests.bench.v14_construction_process import guard_reader
 
-    meaning=fit["meaning"]
-    if (revised["meaning"]!=semantic_digest(meaning) or revised["version"]!=fit["replacement"]
-            or revised["feasible"]!=meaning["feasible"]):
-        raise ValueError("Ordinary consumer did not read the completed open condition")
-    terms=meaning["conditions"]
+    terms=fit["meaning"]["conditions"]
     def history_width(term):
         if term["kind"]=="competing_guards":
             return max((history_width(t) for branch in term["alternatives"] for t in branch),default=0)
@@ -4781,12 +4780,57 @@ def checked_revised_consumer(public,event,fit,probe,revised):
     branch=fit["branches"][0]
     inputs=json.loads(read_public_file(public,Path("learning/guard-proofs")/branch["scope"]/"input.json")[0])
     binding=inputs["operands"][inputs["events"].index(event["event_id"])]
+    return binding, [ground(t,event["event_id"],binding) for t in terms]
+
+
+def checked_open_query_recomputations(public, current, origin, fit, queries):
+    reports = fit.get("recomputed", [])
+    if "domain" not in fit:
+        if reports:
+            raise ValueError("An unfinished condition claims a recomputed output")
+        return
+    if [r["query"] for r in reports] != [q["query_ref"] for q in queries]:
+        raise ValueError("Refitted condition lost its original output query")
+    for row, q in zip(reports, queries, strict=True):
+        source, event, version = origin["event_id"], current["event_id"], fit["replacement"]
+        scope = {k: q[k] for k in ("channel", "window", "phase")}
+        scope["binding"] = semantic_digest(q["operand"])
+        expected = dict(id=semantic_digest(["open-query-recomputation", event, q["query_ref"], version]),
+                        kind="original_query_recomputation", event=event, cutoff=current["sequence"], source=source,
+                        before=origin["before_ref"], action=origin["action"], query=q["query_ref"],
+                        previous_version=fit["parent"], version=version, meaning=fit["domain"]["meaning"],
+                        scope=scope, semantics=q["semantics"], original=q["value"])
+        if any(row[k] != value for k, value in expected.items()):
+            raise ValueError("Recomputed output changed its original before input or revised version")
+        status, truth = row["status"], row["truth"]
+        if status in ("predicted", "inapplicable", "absent"):
+            binding, votes = revised_condition_votes(public, origin, fit)
+            if binding["before"] != origin["before_ref"] or not fit["domain"]["feasible"]:
+                raise ValueError("Recomputed output requires a feasible guard on its original input")
+            if status == "predicted":
+                if truth != "proven" or row["value"] != q["value"] or not all(v is True for v in votes):
+                    raise ValueError("An output prediction did not follow the revised guard")
+            elif (truth != "disproven" or not any(v is False for v in votes)
+                  or status != ("absent" if q["semantics"] == "total" else "inapplicable")):
+                raise ValueError("A refitted guard was not false on its original binding")
+        elif status not in ("unresolved", "unresolved_binding") or truth == "disproven" or (
+                status == "unresolved_binding" and truth != "unknown_truth"):
+            raise ValueError("Recomputed output changed its missing-input semantics")
+        if status != "predicted" and row["value"] is not None:
+            raise ValueError("An unresolved or excluded output cannot supply a value")
+
+
+def checked_revised_consumer(public,event,fit,probe,revised):
+    meaning=fit["meaning"]
+    if (revised["meaning"]!=semantic_digest(meaning) or revised["version"]!=fit["replacement"]
+            or revised["feasible"]!=meaning["feasible"]):
+        raise ValueError("Ordinary consumer did not read the completed open condition")
+    binding, votes = revised_condition_votes(public, event, fit)
     if binding["before"]!=event["before_ref"] or len(binding["roles"])!=len(probe["ports"]):
         raise ValueError("Revised guard changed the observed binding")
     for operand,port in zip(binding["roles"],probe["ports"]):
         if operand["family"] in ("translation","selection","pigment") and operand["support"]!=port["operand"]:
             raise ValueError("Revised guard read another public role")
-    votes=[ground(t,event["event_id"],binding) for t in terms]
     if revised["truth"]=="proven" and (not meaning["feasible"] or not all(v is True for v in votes)):
         raise ValueError("Revised guard does not qualify its new public support")
     if meaning["feasible"] and all(v is True for v in votes) and revised["reason"] in (
@@ -4794,7 +4838,7 @@ def checked_revised_consumer(public,event,fit,probe,revised):
         raise ValueError("Ordinary consumer hid a newly qualifying open domain")
 
 
-def checked_open_continuations(public,event,decision,check,proof,opening,waiting):
+def checked_open_continuations(public,event,decision,check,proof,opening,waiting,*,require_recomputations=False):
     serviced={c["question"]:c for c in decision["question_contracts"] if c.get("repair_probe")}
     answers=[r["repair_answer"] for r in check["question_settlement"]["questions"] if r["question"] in serviced]
     expected=[a["request"] for a in answers]
@@ -4822,6 +4866,9 @@ def checked_open_continuations(public,event,decision,check,proof,opening,waiting
                     or fit["original_domain"]!=owner["last_fit"]["original_domain"] or "domain" not in fit):
                 raise ValueError("Continued open fit substituted a different original responsibility")
             positives=checked_open_condition_scope(public,fit,owner["decision"],owner["roots"],event["sequence"])
+            if require_recomputations or "recomputed" in fit:
+                queries = {q["query_ref"]: q for q in owner["decision"]["effect_declarations"]}
+                checked_open_query_recomputations(public,event,origin,fit,[queries[q["query_ref"]] for q in owner["roots"]])
             supported=answer["truth"]=="proven"
             if positives is None or (event["event_id"] in positives)!=supported or (
                     not supported and event["event_id"] not in fit["counterexamples"]):
@@ -4833,6 +4880,16 @@ def checked_open_continuations(public,event,decision,check,proof,opening,waiting
                 raise ValueError("Open continuation omitted its ordinary before and after reads")
             if revised is not None:
                 checked_revised_consumer(public,event,fit,contract["repair_probe"],revised)
+                if require_recomputations or "evaluation" in work:
+                    version = revised["version"]
+                    expected = dict(id=semantic_digest(["learning-evaluation", event["event_id"], work["request"], version]),
+                        kind="learning_evaluation", event=event["event_id"], cutoff=event["sequence"],
+                        before=event["before_ref"], action=event["action"], query=work["request"], version=version,
+                        truth=revised["truth"], meaning=revised["meaning"], consumer="candidate_evaluation")
+                    if work.get("evaluation") != expected:
+                        raise ValueError("The learning evaluation did not read the revised definition")
+            elif "evaluation" in work:
+                raise ValueError("An absent learning evaluation claims a revised read")
             changed=(supported and prior is not None and not prior["feasible"] and revised is not None and
                      revised["truth"]=="proven" and prior["meaning"]!=revised["meaning"])
             if bool(gain)!=changed:
@@ -5551,10 +5608,134 @@ def check_output_observation_gains(check, root, gains, proof=None):
     return verified
 
 
+def receipt_effect_reads(event, decision, check):
+    uses = defaultdict(list)
+    for proof in decision.get("adopted_proofs", ()):
+        if proof["kind"] == "effect":
+            uses[proof["query_ref"]].append(dict(kind="control", question=proof["question"], consumer=proof["consumer"]))
+    for contract in decision["question_contracts"]:
+        for ref in contract.get("queries", ()):
+            uses[ref].append(dict(kind="question", question=contract["question"], consumer=contract["source"]))
+    if not uses:
+        return []
+    declarations = decision.get("effect_declarations", ())
+    direct = {q["query_ref"]: q for q in declarations if q["query_ref"] in uses}
+    if not direct:
+        return []
+    statuses = {r["query_ref"]: r["status"] for r in check["effect_query_checks"]}
+    groups = {(q["definition_version"], q["channel"]): [] for q in direct.values()}
+    for q in declarations:
+        group = groups.get((q["definition_version"], q["channel"]))
+        if group is not None:
+            group.append(q)
+
+    def proof(q):
+        operands = [{k: dep[k] for k in ("definition", "scope")} for dep in q.get("output_reads", ())]
+        return dict(query=q["query_ref"], definition=q["definition"], qualification=q["qualification"],
+                    status=statuses[q["query_ref"]], operands=operands)
+
+    keys = ("context", "port", "phase", "window", "operand", "value", "holds", "semantics", "before_ref", "action")
+    reads = []
+    for ref, q in sorted(direct.items()):
+        alternatives = sorted((p for p in groups[q["definition_version"], q["channel"]] if p["query_ref"] != ref
+                               and statuses[p["query_ref"]] == "supported" and all(p[k] == q[k] for k in keys)),
+                              key=lambda p: p["query_ref"])
+        selected = proof(q)
+        equivalent = list(map(proof, alternatives))
+        refs = {event["event_id"], event["before_ref"], ref}
+        watches = []
+        for p, witness in zip([q, *alternatives], [selected, *equivalent], strict=True):
+            refs.update([p["definition_version"], *p.get("definition_reads", ()), *p.get("reads", ()),
+                         *(r["definition"] for r in p.get("relation_reads", ()))])
+            for definition, bound in [(witness["definition"], witness["qualification"]),
+                                      *((r["definition"], r["scope"]) for r in witness["operands"])]:
+                watch = dict(kind="range", space=["effect-qualification", definition], pattern=[bound])
+                if watch not in watches:
+                    watches.append(watch)
+        scope = {k: q[k] for k in ("context", "channel", "window", "phase")}
+        scope["binding"] = semantic_digest(q["operand"])
+        authorized = []
+        for use in uses[ref]:
+            if use not in authorized:
+                authorized.append(use)
+        origin = dict(kind="effect_adjudication", event=event["event_id"], before=event["before_ref"],
+                      cutoff=event["sequence"], action=event["action"], query=ref, version=q["definition_version"],
+                      scope=scope, uses=authorized, choice=selected, equivalent=equivalent)
+        reads.append(dict(id=semantic_digest(["effect-adjudication", event["event_id"], ref]),
+                          origin=origin, reads=sorted(refs), watches=watches))
+    return reads
+
+
+def checked_effect_adjudication_reads(public, event, decision, check, proof, expected=None):
+    if expected is None:
+        expected = [] if proof["frozen"] else receipt_effect_reads(event, decision, check)
+    trace = proof.get("effect_reads")
+    if expected:
+        if not trace or type(trace.get("count")) is not int or trace["count"] != len(expected):
+            raise ValueError("Receipt lost an actual effect adjudication read")
+        if json.loads(public_blob(public, trace["reads"])) != expected:
+            raise ValueError("Effect adjudication changed its source, operand or alternative proof")
+    elif trace is not None:
+        raise ValueError("Receipt claims unused effect adjudication reads")
+
+
+def checked_effect_read_impacts(event, decision, check, earlier_reads, read_check):
+    reports = check.get("effect_read_impacts", [])
+    if not reports:
+        return
+    declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    measured = set()
+    for row in check["effect_query_checks"]:
+        if row["status"] not in ("supported", "refuted"):
+            continue
+        measured.add((row["definition"], row["qualification"]))
+        q = declarations[row["query_ref"]]
+        if row["status"] == "refuted" and row.get("typed_observation") and q["semantics"] == "sufficient":
+            operands = q.get("output_reads")
+            if operands:
+                measured.add((operands[0]["definition"], operands[0]["scope"]))
+    sources = [r["source"] for r in reports]
+    if sources != sorted(set(sources)):
+        raise ValueError("A change reported the same effect dependency more than once")
+    for row in reports:
+        original = earlier_reads.get(row["source"])
+        if original is None:
+            raise ValueError("An effect impact named an unread source")
+        origin = original["origin"]
+        expected = dict(id=semantic_digest(["effect-impact", event["event_id"], row["source"]]),
+                        kind="effect_impact", event=event["event_id"], cutoff=event["sequence"],
+                        source_event=origin["event"], query=origin["query"], version=origin["version"], scope=origin["scope"])
+        if any(row[k] != value for k, value in expected.items()):
+            raise ValueError("An effect impact changed the original consumer or scope")
+        causes = row["causes"]
+        if not causes or len({semantic_digest(c) for c in causes}) != len(causes) or any(
+                dict(kind=c["kind"], space=c["space"], pattern=c["values"]) not in original["watches"]
+                or (c["space"][1], c["values"][0]) not in measured for c in causes):
+            raise ValueError("An effect impact has no changed qualification at the watched binding")
+        survivor = row["survivor"]
+        if row["status"] == "recheck" and survivor is None:
+            continue
+        if row["status"] != "preserved" or not survivor:
+            raise ValueError("An effect impact has no surviving proof or pending reread")
+        witness = next((r for r in [origin["choice"], *origin["equivalent"]] if r["query"] == survivor["query"]), None)
+        if witness is None:
+            raise ValueError("An effect impact substituted a proof from another use")
+        supported_at = survivor["event"]
+        if supported_at is None:
+            valid = witness["status"] == "supported"
+        else:
+            support = check if supported_at == event["event_id"] else read_check(supported_at)
+            valid = support is not None and any(
+                (r["definition"], r["qualification"], r["status"]) ==
+                (witness["definition"], witness["qualification"], "supported") for r in support["effect_query_checks"])
+        if not valid:
+            raise ValueError("A preserved effect impact has no supporting receipt for its proof")
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
-                          recovered_refutations=None,joint_output_gains=(),output_observation_gains=()):
+                          recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -5593,6 +5774,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
              if compact else declared)
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
+    effect_dependencies = session.get("effect_read_dependencies_version", 0)
+    if effect_dependencies == 1 or "effect_reads" in proof:
+        checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
                                    before=source["public_before"],after=source["public_after"]))
@@ -5613,10 +5797,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if session["cognitive_closure_version"] >= 11:
         changes=checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
                                          qualifications=qualifications if session["cognitive_closure_version"]>=23 else None,
-                                         waiting=open_waiting if session["cognitive_closure_version"]>=23 else None)
+                                         waiting=open_waiting if session["cognitive_closure_version"]>=23 else None,
+                                         require_recomputations=effect_dependencies==1)
         if session["cognitive_closure_version"]>=23:
             changes.extend(checked_open_continuations(public,event,decision,check,proof,
-                parent["cognitive_progress"]["open"][ref],open_waiting))
+                parent["cognitive_progress"]["open"][ref],open_waiting,require_recomputations=effect_dependencies==1))
         repairs_learned=repairs_learned or bool(changes)
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
@@ -5921,6 +6106,10 @@ def audit_game(public, game):
     typed_outputs_version=closure_session.get("typed_output_revalidation_version",0)
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
         raise ValueError("Unsupported typed output revalidation version")
+    effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1):
+        raise ValueError("Unsupported effect read dependency version")
+    effect_read_origins={}
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     final_progress = None
     if closure_tracked:
@@ -5947,6 +6136,10 @@ def audit_game(public, game):
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
         return json.loads((public/"decisions"/(command+".json")).read_bytes())
+    @lru_cache(maxsize=4)
+    def effect_check_at(ref):
+        command=json.loads(read_public_file(public, Path("events")/(ref+".json"))[0])["command_ref"]
+        return json.loads(read_public_file(public, Path("checks")/(command+".json"))[0])
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
     observation_learning=closure_session.get("cognitive_closure_version",0)>=27 and not closure_session["frozen"]
@@ -6106,6 +6299,12 @@ def audit_game(public, game):
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains)
+            effect_reads=None
+            if effect_dependencies == 1 and not closure_session["frozen"]:
+                checked_effect_read_impacts(event,decision,check,effect_read_origins,
+                                           lambda ref: effect_check_at(ref) if ref in earlier else None)
+                effect_reads=receipt_effect_reads(event,decision,check)
+                effect_read_origins.update((r["id"], dict(origin=r["origin"], watches=r["watches"])) for r in effect_reads)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}
@@ -6178,7 +6377,7 @@ def audit_game(public, game):
                         circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
-                        output_observation_gains=output_observation_gains))
+                        output_observation_gains=output_observation_gains,effect_reads=effect_reads))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):

@@ -1,6 +1,10 @@
-function open_repair_consumer(model,frame,groups,action,history,meters,before;transients=nothing)
-    result=candidate_evaluation(model,frame,groups,enclosure_pairs(groups),action,history;
+function open_repair_evaluation(model,frame,groups,action,history,meters,before;transients=nothing)
+    return candidate_evaluation(model,frame,groups,enclosure_pairs(groups),action,history;
         source=before,meters,transients,components=color_components(frame))
+end
+
+function open_repair_consumer(model,frame,groups,action,history,meters,before;transients=nothing)
+    result=open_repair_evaluation(model,frame,groups,action,history,meters,before;transients)
     return (;version=active_id(model),meaning=mechanism_digest(model),model.condition.feasible,
         truth=result.truth,reason=result.reason)
 end
@@ -79,12 +83,12 @@ function effect_qualification_withdrawal(feedback,definition,qualification)
     return !isnothing(previous) && previous.status==:refuted ? previous.event : nothing
 end
 
-function typed_output_revalidation(feedback,definition,qualification,reads,sequences)
+function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head=false)
     support=get(feedback,(definition,qualification),nothing)
     cutoff(e)=isnothing(sequences) ? get(e,:sequence,0) : get(sequences,e.event,get(e,:sequence,0))
     pending=NamedTuple[]
     events=String[]
-    for dependency in Iterators.drop(reads,1)
+    for dependency in Iterators.drop(reads,Int(!include_head))
         refutation=get(feedback,(dependency.definition,dependency.scope),nothing)
         isnothing(refutation) && continue
         push!(events,refutation.event)

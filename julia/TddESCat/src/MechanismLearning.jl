@@ -470,11 +470,13 @@ function effect_query_interface(q)
     return isnothing(definition) ? nothing : response_field(definition,:stable_id)
 end
 
-function record_typed_output_refutation!(feedback,head,event,query,sequence)
+function record_typed_output_refutation!(feedback,head,event,query,sequence;dependencies=nothing,updates=nothing)
     key=(head.definition,head.scope)
     previous=get(feedback,key,nothing)
     if isnothing(previous) || (previous.sequence,previous.query) < (sequence,query)
-        feedback[key]=(;status=:refuted,event,query,sequence)
+        evidence=(;status=:refuted,event,query,sequence)
+        effect_feedback_changed!(updates,dependencies,key,previous,evidence)
+        feedback[key]=evidence
     end
 end
 
@@ -499,7 +501,7 @@ function learn_joint_output!(access,observation,claims,effects)
 end
 
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
-                                original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing)
+                                original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -592,7 +594,8 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                         reads=get(q,:output_reads,())
                         if status==:refuted && q.semantics==:sufficient && !isempty(reads)
                             first(reads).definition==head || error("A typed counterexample changed its output definition")
-                            record_typed_output_refutation!(knowledge.query_feedback,first(reads),effects.event_id,q.query_ref,sequence)
+                            record_typed_output_refutation!(knowledge.query_feedback,first(reads),effects.event_id,q.query_ref,sequence;
+                                dependencies=knowledge.dependencies,updates=dependency_updates)
                         end
                     end
                 end
@@ -603,7 +606,9 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 evidence=(;status,event=effects.event_id)
                 hasproperty(q,:output_reads) && (evidence=merge(evidence,(;sequence)))
                 composed && status==:supported && (evidence=merge(evidence,(;joint=true)))
-                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))]=evidence
+                key=(q.definition,get(q,:qualification,q.context))
+                effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,get(knowledge.query_feedback,key,nothing),evidence)
+                knowledge.query_feedback[key]=evidence
             end
         end
     end

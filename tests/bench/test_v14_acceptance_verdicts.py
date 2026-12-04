@@ -71,6 +71,49 @@ class OriginalGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validation.action_closure_totals(dict(counts,N=4))
 
+    def test_effect_read_trace_keeps_the_adopted_binding(self):
+        import json
+        from copy import deepcopy
+
+        event = dict(event_id="receipt", before_ref="pre", sequence=3, action=dict(id=1))
+        q = dict(query_ref="observed", definition="guard", qualification="scope", definition_version="model",
+                 channel="output", context="context", port=1, phase=-1, window="final", before_ref=event["before_ref"],
+                 action=event["action"], operand=[[2, 1, 4]], value=7, holds=True, semantics="sufficient")
+        alternative = dict(q, query_ref="equivalent", definition="other")
+        unrelated = dict(q, query_ref="different", operand=[[3, 1, 4]])
+        decision = dict(effect_declarations=[q, alternative, unrelated], question_contracts=[],
+                        adopted_proofs=[dict(kind="effect", query_ref=q["query_ref"], question="used", consumer="base")])
+        check = dict(effect_query_checks=[dict(query_ref=p["query_ref"], status="supported")
+                                          for p in decision["effect_declarations"]])
+        reads = validation.receipt_effect_reads(event, decision, check)
+        self.assertEqual([r["origin"]["query"] for r in reads], ["observed"])
+        self.assertEqual([p["query"] for p in reads[0]["origin"]["equivalent"]], ["equivalent"])
+        proof = dict(frozen=False, effect_reads=dict(count=1, reads="blob"))
+        with patch.object(validation, "public_blob", return_value=json.dumps(reads).encode()):
+            validation.checked_effect_adjudication_reads(None, event, decision, check, proof)
+        with self.assertRaisesRegex(ValueError, "lost an actual"):
+            validation.checked_effect_adjudication_reads(None, event, decision, check, dict(frozen=False))
+        tampered = deepcopy(reads)
+        tampered[0]["origin"]["scope"]["binding"] = validation.semantic_digest(unrelated["operand"])
+        with patch.object(validation, "public_blob", return_value=json.dumps(tampered).encode()):
+            with self.assertRaisesRegex(ValueError, "changed its source"):
+                validation.checked_effect_adjudication_reads(None, event, decision, check, proof)
+
+        source, origin = reads[0]["id"], reads[0]["origin"]
+        current = dict(event, event_id="other-receipt", sequence=4)
+        impact = dict(id=validation.semantic_digest(["effect-impact", current["event_id"], source]),
+                      kind="effect_impact", event=current["event_id"], cutoff=4, source=source,
+                      source_event=event["event_id"], query=q["query_ref"], version=q["definition_version"],
+                      scope=origin["scope"], status="preserved", survivor=dict(query="equivalent", event=None),
+                      causes=[dict(kind="range", space=["effect-qualification", "guard"], values=["scope"])])
+        checked = dict(effect_read_impacts=[impact],
+                       effect_query_checks=[dict(query_ref=q["query_ref"], definition=q["definition"],
+                                                 qualification=q["qualification"], status="refuted")])
+        validation.checked_effect_read_impacts(current, decision, checked, {source:reads[0]}, lambda _: None)
+        impact["causes"][0]["values"] = ["wrong-scope"]
+        with self.assertRaisesRegex(ValueError, "watched binding"):
+            validation.checked_effect_read_impacts(current, decision, checked, {source:reads[0]}, lambda _: None)
+
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
         def check(f,**work):

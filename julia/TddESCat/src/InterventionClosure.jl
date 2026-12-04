@@ -441,7 +441,10 @@ function required_open_effect_repairs(knowledge,forecasts,checks,proofs,choice,c
             isnothing(slot) && error("The used open output has no scientific owner")
             domain=open_condition_domain(first(slot)[last(slot)])
             domain.version==parent || error("The open counterexample changed its original model")
-            push!(duties,(;rule,parent,domain,queries,prior,group.choice.fragments))
+            bindings=[(;q.query_ref,q.channel,q.port,q.value,q.semantics,q.window,q.phase,
+                before=q.before_ref,q.action,binding=semantic_hash(q.operand))
+                for q in members if !isnothing(get(q,:before_ref,nothing)) && !isnothing(get(q,:action,nothing))]
+            push!(duties,(;rule,parent,domain,queries,prior,group.choice.fragments,bindings))
         end
     end
     return sort!(duties;by=d->d.parent)
@@ -629,9 +632,11 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
                 row.before_ref==reading.before || error("Output observation gain differs from its checked receipt")
         end
     end
+    effect_reads=compact && !frozen && haskey(event,"sequence") ?
+        receipt_effect_reads(claims,check["effect_query_checks"],proofs,contracts,event) : NamedTuple[]
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
-        joint_output_gains,output_observation_gains,learning_primary=compact)
+        joint_output_gains,output_observation_gains,effect_reads,learning_primary=compact)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -698,6 +703,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     for duty in required_open[length(open_repairs)+1:end]
         advance()
         result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
+        result=record_open_query_rechecks!(state.knowledge,duty,result,event)
         install_open_repair!(state.knowledge,duty,result)
         push!(open_repairs,result)
         remember((completed_open_repairs=copy(open_repairs),))
@@ -714,17 +720,21 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         result=nothing
         gain=nothing
         revised=nothing
+        evaluation=nothing
         if answer.truth!=unknown_truth
             source=only(t for t in state.knowledge.trials if t.sample.event_id==ref)
             source.assessments[owner.duty.rule]=JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments))
             result=repair_open_effect_condition!(store,state.knowledge,owner.duty,answer.origin,fit.open_limits;
                 advance,optimize=optimize_open,continuation=ref)
+            result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event)
             slot=open_condition_slot(state.knowledge,owner.duty.rule.id)
             if answer.truth==proven && !isnothing(slot) && !isnothing(answer.prior) &&
                     !answer.prior.feasible && answer.prior.truth==unknown_truth
                 sample=source.sample
                 revised=open_repair_consumer(first(slot)[last(slot)],sample.before,public_components(sample.before),
                     source.action,sample.previous_actions,trial_meters(source.effects),sample.before_id;transients=sample.previous_transients)
+                haskey(event,"sequence") &&
+                    (evaluation=register_learning_evaluation!(state.knowledge,answer,source,revised,event))
                 if revised.truth==proven && revised.meaning!=answer.prior.meaning
                     gain=(consumer="candidate_evaluation",before=sample.before_id,prior=answer.prior,revised)
                 end
@@ -737,7 +747,8 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             end
         end
         owner.attempts[answer.scope]=ref
-        push!(continued,(;answer.request,answer.origin,answer.event,answer.scope,answer.truth,result,revised,gain))
+        record=(;answer.request,answer.origin,answer.event,answer.scope,answer.truth,result,revised,gain)
+        push!(continued,isnothing(evaluation) ? record : merge(record,(;evaluation)))
         remember((continued_open=copy(continued),))
         advance()
     end
@@ -811,6 +822,8 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     isnothing(program_interface_gain) || (proof=merge(proof,(;program_interface_gain)))
     isempty(joint_output_gains) || (proof=merge(proof,(;joint_output_gains)))
     isempty(observation_gains) || (proof=merge(proof,(output_observation_gains=observation_gains,)))
+    effect_trace=get(fit,:effect_trace,nothing)
+    isnothing(effect_trace) || (proof=merge(proof,(effect_reads=effect_trace,)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

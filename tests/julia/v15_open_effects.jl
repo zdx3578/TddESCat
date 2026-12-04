@@ -182,7 +182,8 @@ end
     fragment=T.result_model(model,sample.before,groups,[],action)
     output=(;query_ref="frozen-open",definition="effect",qualification="bound-role",definition_version=parent,
         semantic_digest=T.mechanism_digest(only(knowledge.active)),context="input",channel=T.scope_key(fragment),value=11,guard="proven",
-        semantics=:sufficient,holds=true,port=1,open_owner=rule.id)
+        semantics=:sufficient,holds=true,port=1,open_owner=rule.id,operand=T.program_input(fragment),
+        before_ref=sample.before_ref,action,window=:final,phase=-1)
     prediction=(;choice=(;model=rule,fragments=[fragment]),claims=[output])
     effect=T.observed_effects(sample.pre,sample.post)
     measured=T.settle_effect_queries!(knowledge,[prediction],sample.after,effect,T.public_components(sample.after))
@@ -198,6 +199,53 @@ end
     fit=(;roots=(),control=String[],check="original",required_endpoints=String[],required_open,open_limits=limits)
     work=(;fit,required_endpoints=String[],source=(;learned=false),frozen=false,ticket=(;decision_sha256="original"))
     closure.unfinished[sample.event]=work
+    original=merge(sample.post.event,Dict("action"=>action,"sequence"=>3))
+    @testset "A refutation reaches only the matching frozen effect use" begin
+        indexed=T.OnlineKnowledge()
+        positive=first(sources)
+        part=T.result_model(model,positive.before,T.public_components(positive.before),[],action)
+        claim=merge(output,(;value=4,before_ref=positive.before_ref,operand=T.program_input(part)))
+        alternative=merge(claim,(;definition="other-guard",query_ref="other-query"))
+        different=merge(claim,(;definition="other-binding",qualification="unrelated",query_ref="different-query",
+            operand=T.ColorCell[(7,4,0x04)]))
+        pending=merge(claim,(;definition="empty-guard",query_ref="pending-query",holds=nothing))
+        consider(sample,claims;updates=nothing,sequence=1)=T.settle_effect_queries!(indexed,
+            [(;choice=(;model=rule,fragments=[part]),claims)],sample.after,T.observed_effects(sample.pre,sample.post),
+            T.public_components(sample.after);sequence,dependency_updates=updates)
+        claims=[claim,alternative,different,pending]
+        checks=consider(positive,claims)
+        original_use=merge(positive.post.event,Dict("action"=>action,"sequence"=>1))
+        proofs=[(;kind=:effect,query_ref=claim.query_ref,question="control",consumer=:base)]
+        contracts=[(;source=:effect_discrimination,question="experiment",queries=[pending.query_ref])]
+        read=T.receipt_effect_reads(claims,checks,proofs,contracts,original_use)
+        @test length(read)==2
+        adopted=only(r for r in read if r.origin.query==claim.query_ref)
+        empty_read=only(r for r in read if r.origin.query==pending.query_ref)
+        @test only(adopted.origin.equivalent).query==alternative.query_ref
+        @test empty_read.origin.choice.status==:unknown
+        T.register_receipt_effect_reads!(indexed.dependencies,read)
+        outside=experience(4,2,"first-refutation")
+        function apply_receipt(source,proposals,sequence)
+            updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
+            event=merge(source.post.event,Dict("action"=>action,"sequence"=>sequence))
+            consider(source,[merge(q,(;before_ref=source.before_ref,query_ref=q.query_ref*source.event))
+                for q in proposals];updates,sequence)
+            return T.apply_effect_read_impacts!(indexed,updates,event)
+        end
+        @test isempty(apply_receipt(outside,[different],2))
+        retained=only(apply_receipt(outside,[claim],2))
+        @test retained.source==adopted.id && retained.source_event==original_use["event_id"]
+        @test retained.status==:preserved && retained.survivor.query==alternative.query_ref
+        @test isempty(indexed.dependencies.invalid)
+        removed=only(apply_receipt(experience(4,2,"other-refutation"),[alternative],3))
+        @test removed.status==:recheck && isnothing(removed.survivor)
+        @test indexed.dependencies.invalid==Set([adopted.id])
+        reopened=only(apply_receipt(experience(4,4,"missing-watch-is-filled"),[merge(pending,(holds=true,))],4))
+        @test reopened.source==empty_read.id && reopened.status==:preserved
+        saved=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;knowledge=indexed)))))
+        @test saved.knowledge.dependencies.invalid==Set([adopted.id])
+        @test saved.knowledge.dependencies.owners[adopted.id].origin==adopted.origin
+    end
     mktempdir() do path
         store=T.RunStore(path)
         # A transferred model retains its original counterexample in a domain with no supporting trial.
@@ -205,7 +253,7 @@ end
         wk=waiting.knowledge
         wk.trial_scope=T.trial_domain(sample.pre.observation)
         filter!(t->t.sample.event_id==sample.event,wk.trials)
-        first_fit=T.adjudicate_intervention!(store,waiting,sample.post.event,work)
+        first_fit=T.adjudicate_intervention!(store,waiting,original,work)
         wait=only(first_fit.open_repairs)
         @test wait.status=="awaiting_supporting_response" && wait.next_query.event==sample.event
         outside=experience(9,9,"support-after-request")
@@ -222,7 +270,7 @@ end
         @test c.repair_probe.request==wait.next_query && !packet.choice.control
         fragments=packet.repair_bindings[c.question]
         effects=T.observed_effects(outside.pre,outside.post)
-        event=merge(outside.post.event,Dict("action"=>action))
+        event=merge(outside.post.event,Dict("action"=>action,"sequence"=>4))
         answer=T.read_open_repair(wk,c,fragments,event,effects,outside.after,T.public_components(outside.after),
             T.receipt_query_boundary(observed,outside.post.observation))
         @test answer.truth==T.proven && answer.origin==sample.event
@@ -240,6 +288,15 @@ end
         @test !resumed_fit.gain.prior.feasible && resumed_fit.gain.revised.truth==T.proven
         @test resumed_fit.result.original_domain==wait.original_domain && resumed_fit.result.domain.support==[outside.event]
         @test resumed_fit.gain.revised.meaning==T.mechanism_digest(only(restored.knowledge.active))
+        evaluation=resumed_fit.evaluation
+        @test evaluation.before==outside.before_ref && evaluation.version==resumed_fit.gain.revised.version
+        @test restored.knowledge.dependencies.owners[evaluation.id].origin.kind==:learning_evaluation
+        recomputed=only(resumed_fit.result.recomputed)
+        @test recomputed.query==output.query_ref && recomputed.before==sample.before_ref && recomputed.cutoff==4
+        @test recomputed.previous_version==parent && recomputed.version==resumed_fit.result.replacement
+        @test recomputed.scope.binding==T.semantic_hash(output.operand)
+        @test recomputed.status==:inapplicable && isnothing(recomputed.value)
+        @test restored.knowledge.dependencies.owners[recomputed.id].origin.kind==:original_query_recomputation
         branch=first(resumed_fit.result.branches)
         guard_input=T.read_json(T.store_path(store,"learning","guard-proofs",branch.scope,"input.json"))
         information=guard_input["input_information"]
@@ -247,11 +304,11 @@ end
             (sample.event,[1,-1,-1],false),(outside.event,[1,-1,-1],true)]
         @test any(row->row["status"]=="measured" && isapprox(row["recovered"],log(2)),information["entries"])
         optimize_open=T.required_endpoint_optimizer(sample.event,1e-12;timing_scope="required_open_effect_optimization")
-        @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,sample.post.event,work;optimize_open)
+        @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,original,work;optimize_open)
         @test isempty(closure.verdicts) && !only(knowledge.active).condition.complete
         resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
         saved=resumed.intervention_closure.unfinished[sample.event]
-        final=T.adjudicate_intervention!(store,resumed,sample.post.event,saved)
+        final=T.adjudicate_intervention!(store,resumed,original,saved)
         checked=only(final.open_repairs)
         @test final.necessary_complete && checked.counterexamples==[sample.event] && checked.status=="finite_scope_evaluated"
         @test final.verdict=="L" && only(checked.gains).after.event==sample.event

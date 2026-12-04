@@ -336,8 +336,15 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         Dict{String,NamedTuple}()
     end
     joint_output_gains=NamedTuple[]
+    effect_updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
-        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains)
+        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
+        dependency_updates=effect_updates)
+    effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event)
+    if !isempty(effect_read_impacts)
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
+    end
     required_open=frozen ? NamedTuple[] : required_open_effect_repairs(knowledge,item.forecasts,query_checks,
         decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
     continuations=NamedTuple[]
@@ -816,6 +823,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
     isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
+    isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
@@ -831,8 +839,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit || !isempty(required_recovered_programs)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions)
+        effect_trace=if !isempty(results.effect_reads)
+            mark_cognitive_write!(:knowledge)
+            mark_cognitive_write!(:relations)
+            register_receipt_effect_reads!(knowledge.dependencies,results.effect_reads)
+            reads=write_blob(store,codeunits(JSON.json(results.effect_reads)))
+            (;reads,count=length(results.effect_reads))
+        end
         stored_check=compact_fit ? check_digest : write_blob(store,read(check_path))
-        (;results...,check=stored_check,required_open,continuations,required_program,required_recovered_programs,open_limits=limits)
+        (;Base.structdiff(results,(;effect_reads=nothing))...,effect_trace,check=stored_check,required_open,continuations,
+            required_program,required_recovered_programs,open_limits=limits)
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1
