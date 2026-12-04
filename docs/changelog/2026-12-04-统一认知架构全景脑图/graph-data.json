@@ -1,0 +1,6469 @@
+{
+  "title": "自主生长的因果世界模型｜统一认知架构全景脑图",
+  "date": "2026-12-04",
+  "sourceCommit": "0a81b3f7ce7c06be8829c1dec1fb30db180c1212",
+  "sourcePaths": [
+    "docs/changelog/2026-12-03-V12至V16架构迭代反思与MECE整合/00-核心架构底板.md",
+    "docs/changelog/2026-12-03-V12至V16架构迭代反思与MECE整合/03-核心架构文字版与模块交互.md"
+  ],
+  "root": "UnifiedCognitiveArchitecture",
+  "groupKeys": [
+    "PublicGameEnvironment",
+    "CognitiveTransaction",
+    "SemanticGrounding",
+    "WorldModelLearning",
+    "PredictionExperimentControl",
+    "ExecutableKnowledgeSemantics",
+    "ActionObjectMinimalCausalUnit",
+    "SharedCognitiveEvaluation",
+    "KnowledgeOrganization",
+    "SharedMathematicalComputation",
+    "ArchitectureEvolution",
+    "LongTermPrinciples"
+  ],
+  "types": {
+    "responsibility": [
+      "Architectural Responsibility",
+      "架构职责",
+      "#64748b"
+    ],
+    "concept": [
+      "Knowledge and Concept",
+      "知识与概念",
+      "#2563eb"
+    ],
+    "operation": [
+      "Cognitive and Computational Operation",
+      "认知与计算操作",
+      "#b45309"
+    ],
+    "result": [
+      "Computational and Cognitive Result",
+      "计算与认知结果",
+      "#15803d"
+    ],
+    "organization": [
+      "Knowledge Organization and Semantic Relation",
+      "知识组织与语义关系",
+      "#7c3aed"
+    ],
+    "feedback": [
+      "Real Action and Feedback",
+      "真实行动与反馈",
+      "#dc2626"
+    ],
+    "constraint": [
+      "Evaluation and Design Constraint",
+      "评价与设计约束",
+      "#0f766e"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "UnifiedCognitiveArchitecture",
+      "en": "Unified Cognitive Architecture for Self-Growing Causal World Models",
+      "cn": "自主生长的因果世界模型",
+      "type": "responsibility",
+      "parent": null,
+      "detail": "从空任务知识和公开真实交互产生、验证、精化、组合及复用因果知识；计算压缩与抽象、预测、控制共同生长。此中心仅为总览，不是新运行模块。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PublicGameEnvironment",
+      "en": "Public Game Environment",
+      "cn": "真实公开游戏环境",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "原版游戏通过公开应用程序接口接收合法命令，返回全部有序画面、公开状态和进度；它是证据来源，不是学习器。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "CognitiveTransaction",
+      "en": "Public Interaction and Cognitive Transaction",
+      "cn": "真实交互与认知事务",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "把每次动作发出前的预测、真实回执、逐项核验、修订责任和恢复保存为同一可追踪过程。它负责事务完整性，不负责推断世界规律。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "SemanticGrounding",
+      "en": "Dynamic Bidirectional Semantic Grounding",
+      "cn": "动态双向语义扎根",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "从公开像素发现可读区域、对象、属性及角色，再用真实作用反向修正对象解释，并将抽象角色重新绑定到当前具体像素、参数和合法动作。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "WorldModelLearning",
+      "en": "World Model Learning and Abstraction",
+      "cn": "世界模型与抽象学习",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "比较和学习动作、对象、条件、历史与效果的竞争性解释，发现可执行定义，验证和修订机制，组合成高层抽象和程序。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "PredictionExperimentControl",
+      "en": "Prediction, Experimentation and Action Control",
+      "cn": "预测、实验与行动控制",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "读取同一个世界模型，判断下一步可能发生什么、怎样区分未解假设、怎样实现目标，最后选出唯一合法动作。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "KnowledgeOrganization",
+      "en": "Unified Knowledge Organization",
+      "cn": "统一知识组织",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "给同一知识定义、实例、范围、证据、依赖及版本建立可验证身份，支持多维检索、反查和局部撤回。它不独立决定因果真假。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "SharedMathematicalComputation",
+      "en": "Shared Mathematical Computation and Continuous Optimization",
+      "cn": "共同数学计算与持续优化",
+      "type": "responsibility",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "用同一类型、域与合法运算完成关系、约束、电路、因子、概率、程序构造与计算优化；数学证明不自动授予现实控制资格。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "ExecutableKnowledgeSemantics",
+      "en": "Executable Knowledge Semantics",
+      "cn": "共同可执行知识语义",
+      "type": "organization",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "约定所有模块如何表达并计算同一个事实、定义、角色、条件、作用、查询和证据。它是一套接口合同，不是另一份知识库。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "ActionObjectMinimalCausalUnit",
+      "en": "Action–Object Minimal Causal Unit",
+      "cn": "动作—对象最小因果单元",
+      "type": "organization",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "表达某个完整动作在具体对象、角色、条件和时间下引起哪些效果、保持哪些状态、还有哪些未知；是学习和控制共同使用的基本因果粒度。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "SharedCognitiveEvaluation",
+      "en": "Shared Cognitive Evaluation",
+      "cn": "共同认知评价",
+      "type": "organization",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "用实际观察与事前预测比较，确定哪些预测、表示、条件、结构或控制责任需要修订；不是单独的世界模型或评分器。",
+      "overview": true,
+      "source": "00 §2"
+    },
+    {
+      "id": "PerceptionAndPhaseDifference",
+      "en": "Exact Perception and Phase Difference",
+      "cn": "精确感知与相位差分",
+      "type": "responsibility",
+      "parent": "SemanticGrounding",
+      "detail": "从真实有序回执读取每帧像素、同色四连通区域和八连通候选关系，确定精确成员、变化、已读保持及不可对齐范围。输出交给对象结构解释、属性与状态读取和残差构造；统一知识组织登记来源，共同数学计算复用位集和关系运算。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "ObjectMembersAndCorrespondence",
+      "en": "Object Structure, Membership and Correspondence",
+      "cn": "对象结构、成员与跨帧对应",
+      "type": "responsibility",
+      "parent": "SemanticGrounding",
+      "detail": "从区域及真实跨帧变化提出对象成员、部件、复合结构和多对多对应候选。输出交给属性与状态读取、联合绑定和竞争作用构造；世界模型从真实响应反过来修正候选，不能仅凭共动就宣布两个区域属于同一功能对象。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "PropertyRelationAndStateReading",
+      "en": "Property, Relation and Dynamic State Reading",
+      "cn": "属性、关系与动态状态读取",
+      "type": "responsibility",
+      "parent": "SemanticGrounding",
+      "detail": "计算颜色、形状、集合、邻接、计量、历史以及已学动态状态等当前可读关系。输出供条件学习、竞争模型构造、共同模型预测和主动实验使用；新定义与真实反例返回后重新解释当前实例，保留未读与未知。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "RoleParameterBinding",
+      "en": "Joint Role and Parameter Binding",
+      "cn": "当前角色与参数联合绑定",
+      "type": "responsibility",
+      "parent": "SemanticGrounding",
+      "detail": "把抽象定义所要求的选择对象、受作用对象、条件对象、共享变量和程序参数，在当前真实画面及公开动作域中一起绑定。输出当前可执行动作和必要输出的读法，供预测、实验、目标和统一仲裁使用；多个相容绑定保留竞争，缺少前提时交目标回归，错误绑定反馈世界模型与对象解释。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "ResidualAbductionAndCompetingEffects",
+      "en": "Residual Abduction and Competing Effect Construction",
+      "cn": "残差溯因与竞争作用构造",
+      "type": "responsibility",
+      "parent": "WorldModelLearning",
+      "detail": "从首个真实动作、未解释变化或保持、以及当前任务缺口出发，构造可以解释同一证据的多个动作、角色、条件、历史与作用关系候选。数学因子和索引只提供线索；输出可执行候选及未解问题，交给条件学习、递归构造、对象校准、预测和区别实验。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "IntensionExtensionAndGuardLearning",
+      "en": "Joint Intension–Extension and Applicability Learning",
+      "cn": "内涵外延联合与适用条件学习",
+      "type": "responsibility",
+      "parent": "WorldModelLearning",
+      "detail": "外延是满足、反驳或尚未判明某概念的真实实例集合；内涵是使这些实例成立的可执行共同条件。通过正反未知证据、概念闭包、共同参数及最小区别条件生成适用域和守卫，交给新定义构造、当前绑定和预测实验；新反例使条件精化而非覆盖原证据。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "HypothesisAndRecursiveGrowth",
+      "en": "Dynamic Hypotheses and Recursive Knowledge Growth",
+      "cn": "动态假设与递归知识生长",
+      "type": "responsibility",
+      "parent": "WorldModelLearning",
+      "detail": "当已有语言不能解释真实反馈时，学习新的变量、状态、谓词、关系、模型结构与参数，保留竞争版本和搜索前沿。通过统一知识组织发布定义，唤醒旧材料和普通消费者，让已学定义成为下一代候选的真实构造部件；发布不自动取得控制资格。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "AbstractionAndProgramComposition",
+      "en": "Cross-Level Abstraction and Mechanism–Program Composition",
+      "cn": "跨层抽象与机制程序组合",
+      "type": "responsibility",
+      "parent": "WorldModelLearning",
+      "detail": "把多个具体作用按共享接口组织成更一般的作用或程序，并检查向上投影和向下合法动作细化是否保持必要查询。处理分解、组合、泛化、具体化及五类组合；输出抽象映射、程序、共享参数和失败条件给联合绑定及目标回归，真实接口失败交回竞争模型和新定义学习。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "SharedModelPrediction",
+      "en": "Shared-Model Prediction",
+      "cn": "共同模型预测",
+      "type": "responsibility",
+      "parent": "PredictionExperimentControl",
+      "detail": "在当前合法角色与参数绑定上，读取各竞争模型的逐项输出及联合后继，分别返回确定、可能、保证、合格概率和未知结果。实验使用预测分歧，目标回归使用合格后继，仲裁与事务使用实际用途和事前预测；不维护另一套预测真值。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "ActiveCausalExperiment",
+      "en": "Active Causal Experimentation and Stability Verification",
+      "cn": "主动因果实验与稳定性验证",
+      "type": "responsibility",
+      "parent": "PredictionExperimentControl",
+      "detail": "比较候选预测，选择最小改变、可比重复、最大区别或信息增益的公开动作；已有对象遇到新角色、条件、历史或参数仍可探索。需要先准备条件时与目标回归协作，全部提案交统一仲裁；真实结果反馈对象解释、模型学习和知识依赖。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "GoalRegressionAndControl",
+      "en": "Goal Regression and Compositional Control",
+      "cn": "目标回归与组合控制",
+      "type": "responsibility",
+      "parent": "PredictionExperimentControl",
+      "detail": "从公开进度和待验证目标出发，反查可能产生所需效果的作用或程序，计算前像和缺少的准备条件，组成顺序、分支和重复控制。输出可执行准备或目标步骤及必要证据，交联合绑定与统一仲裁；确认输出推进程序，失败交回原模型修订和重规划。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "UnifiedActionArbitration",
+      "en": "Unified Multi-Purpose Action Arbitration",
+      "cn": "多用途动作统一仲裁",
+      "type": "responsibility",
+      "parent": "PredictionExperimentControl",
+      "detail": "在所有合法的实验、确认、准备和控制提案之间，根据实际资格、区分价值、稳定性与目标可达性决定唯一命令。若同一命令可服务多个问题，合并用途但分别冻结必要查询；输出交真实交互事务唯一派发，不能由其它模块绕开仲裁直接发动作。",
+      "overview": true,
+      "source": "00 §4"
+    },
+    {
+      "id": "SpatiotemporalPartialOrder",
+      "en": "Spatiotemporal Multidimensional Partial Order",
+      "cn": "时空多维偏序比较",
+      "type": "responsibility",
+      "parent": "KnowledgeOrganization",
+      "detail": "定义两个知识在集合、属性、条件、对象、机制、时间上的包含、蕴含、相容、细化和合法等价。例如同一对象在较强条件下的作用可细化较一般条件下的作用，前提是声明域和输出保持得到核验。比较关系供世界模型产生泛化和具体化、语义扎根重新绑定、控制筛选合法候选；不把相似度当蕴含。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "CandidateAndFrontierIndex",
+      "en": "Dynamic Candidate and Search Frontier Index",
+      "cn": "动态候选与搜索前沿索引",
+      "type": "responsibility",
+      "parent": "KnowledgeOrganization",
+      "detail": "按共同知识身份引用世界模型的竞争候选、正反未知外延、作用域与未完成搜索位置。让模型构造和实验能快速找到仍可能成立、应被精化或尚需区别的解释；不保存第二套科学真值。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "CausalAbstractionMaps",
+      "en": "Causal Abstraction Mapping and Interface Network",
+      "cn": "因果抽象映射与接口网络",
+      "type": "responsibility",
+      "parent": "KnowledgeOrganization",
+      "detail": "登记对象、状态、动作、输出及程序接口之间有方向的抽象和细化映射，核验多父路径相容。输出供跨层抽象、当前角色绑定及目标控制使用；真实反例使实际依赖的映射局部修订。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "JointRetrievalAndProducerLookup",
+      "en": "Multidimensional Joint Retrieval and Effect Producer Lookup",
+      "cn": "多维联合检索与作用生产者反查",
+      "type": "responsibility",
+      "parent": "KnowledgeOrganization",
+      "detail": "在同一身份和共享变量下联合查询内涵、外延、条件、角色、历史、反例及作用输出；从目标效果找到可能产生它的机制或程序，从新定义找到相关旧材料。为语义扎根、模型生成与控制提供候选；索引命中不自动证明当前绑定或因果资格。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "ProvenanceDependencyVersion",
+      "en": "Evidence Provenance, Dependency and Version Maintenance",
+      "cn": "证据溯源、依赖与版本维护",
+      "type": "responsibility",
+      "parent": "KnowledgeOrganization",
+      "detail": "保存实际读、空/否定查询范围、证据截止、替代证明以及语义和物理工件版本；新定义还须唤醒没有旧读者的相关历史模式。发生真实反例或定义发布时定位实际影响，交各责任模块撤回、重算和重新验证，而非全库失效。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "TypedRelationalAlgebra",
+      "en": "Typed Relational and Set Computation",
+      "cn": "类型化关系与集合计算",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "使用公开网格、位集、集合及类型化关系执行连接、投影、聚合、消元、后继复合及合法否定。Functional Aggregate Query（函数聚合查询）和 Galley、Finch 稀疏执行后端减少重复计算；输出可用于当前共享绑定、模型外延与作用，以及目标前像。事实与计算不直接赋因果。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "ConstraintSolvingAndSynthesis",
+      "en": "Constraint Solving and Inverse Synthesis",
+      "cn": "约束求解与逆向合成",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "在声明合法域内求满足共同变量赋值、适用条件、蕴含或反例的表达。Satisfiability（可满足性）、Satisfiability Modulo Theories（可满足性模理论）及 Syntax-Guided Synthesis（语法引导合成）分别提供逻辑判定、带理论约束的判定及按语法生成表达。模型内可行不代表真实可控。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "ExactCircuitAndFactor",
+      "en": "Exact Circuit and Factor Computation",
+      "cn": "精确电路与因子计算",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "Tree Decision Diagram（树决策图）、Algebraic Tree Decision Diagram（代数树决策图，依项目因子秩术语）、Factor Rank（因子秩）、有理张量、规范等价及变量树描述和共享合法有限函数。输出精确等价、共同因子及结构线索供知识检索和模型构造；秩不等于语义或因果最小单元。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "ProbabilityHistoryInformation",
+      "en": "Probabilistic, Historical and Information Computation",
+      "cn": "概率、历史与信息评价计算",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "Probabilistic Circuits（概率电路）、Algebraic Model Counting（代数模型计数）、梯度、模型结构与参数后验、Predictive State Representations（预测状态表示）、历史响应、信息量与惊奇，在各自合格数学域计算。输出真实预测质量、历史状态候选、区分价值和修订见证；无概率资格时保留关系和未知，不制造概率。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "AntiUnificationAndProgramLearning",
+      "en": "Anti-Unification and Structural Program Learning",
+      "cn": "反统一与结构程序学习",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "Anti-Unification（反统一）从多个表达式提取共同结构和参数；Inductive Logic Programming（归纳逻辑程序设计）及 E-Stitch、egg 的结构搜索、谓词和程序合成、条件重写与证明生成可执行候选。由世界模型验证，经知识组织发布后进入下一轮构造及实际控制；源回代和压缩不等于来源外控制。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "SharedIncrementalCompression",
+      "en": "Shared Computation, Incremental Continuation and Continuous Compression",
+      "cn": "共享计算、增量续算与七类压缩",
+      "type": "responsibility",
+      "parent": "SharedMathematicalComputation",
+      "detail": "在同一数学语义下复用关系、绑定、证明及子表达式，选择物理计划，维护索引与受影响增量，保存真实搜索续位并核算所有成本。覆盖数据、关系、代数计算、语义、程序、动态状态和搜索压缩；不删历史、候选或未知来换速度。",
+      "overview": true,
+      "source": "00 §5"
+    },
+    {
+      "id": "FreezeAndDispatch",
+      "en": "Pre-action Freezing and Unique Dispatch",
+      "cn": "事前冻结与唯一动作派发",
+      "type": "responsibility",
+      "parent": "CognitiveTransaction",
+      "detail": "保存选中的完整合法动作、当前绑定、候选预测、全部服务问题及实际控制采用；之后只能从此入口派发一次。",
+      "overview": true,
+      "source": "00 §6.2"
+    },
+    {
+      "id": "ConfirmAndRecord",
+      "en": "Receipt Confirmation and Single Recording",
+      "cn": "真实确认与一次入账",
+      "type": "responsibility",
+      "parent": "CognitiveTransaction",
+      "detail": "收到合法真实回执后保存原始有序帧、会话状态与确认水位，生成唯一证据事件。多个相位、用途或重解释不能重复算独立干预。",
+      "overview": true,
+      "source": "00 §6.2"
+    },
+    {
+      "id": "SettleQueriesAndRepair",
+      "en": "Per-query Settlement and Repair Handoff",
+      "cn": "逐查询结算与必要修订交接",
+      "type": "responsibility",
+      "parent": "CognitiveTransaction",
+      "detail": "从真实回执逐项读取原冻结问题，判定支持、反驳、未知或不适用；知识组织定位实际依赖，原语义扎根、世界模型及计算责任处理修订，行动控制承接确实需要的新证据请求。",
+      "overview": true,
+      "source": "00 §6.2"
+    },
+    {
+      "id": "ClosureAndRecovery",
+      "en": "Action-level Closure and Recovery",
+      "cn": "逐动作闭合裁决与恢复",
+      "type": "responsibility",
+      "parent": "CognitiveTransaction",
+      "detail": "核对当前必须完成的工作、实际语义变化和真实控制证据，保留全部未完成责任、原票据、确认水位与认知水位，按真实状态继续或恢复；不以日志数或队列暂空签收。",
+      "overview": true,
+      "source": "00 §6.2"
+    },
+    {
+      "id": "ArchitectureEvolution",
+      "en": "Architecture Evolution and Orthogonal Dimensions",
+      "cn": "架构目标与演化关系",
+      "type": "organization",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "仅为阅读分组，不是运行模块。三个正交维度与四组双向演化关系组织同一架构。",
+      "overview": true,
+      "source": "00 §1"
+    },
+    {
+      "id": "LongTermPrinciples",
+      "en": "Long-Term Core Principles",
+      "cn": "长期核心原则",
+      "type": "constraint",
+      "parent": "UnifiedCognitiveArchitecture",
+      "detail": "36项不可变设计约束；不是新验收门、模块或执行顺序。",
+      "overview": true,
+      "source": "00 §7"
+    },
+    {
+      "id": "PublicGrid",
+      "en": "Public Grid and Pixel Values",
+      "cn": "公开网格与像素",
+      "type": "concept",
+      "parent": "PublicGameEnvironment",
+      "detail": "最大64×64；只读公开颜色与位置；原始事实不可由解释覆盖。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "LegalActionDomain",
+      "en": "Complete Legal Action Domain",
+      "cn": "完整合法动作域",
+      "type": "concept",
+      "parent": "PublicGameEnvironment",
+      "detail": "ACTION1–7及实际合法参数；ACTION6全部坐标和当前映射；ACTION7与RESET边界分别处理。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PublicGameProgress",
+      "en": "Public Game State and Progress",
+      "cn": "公开状态与关卡进度",
+      "type": "feedback",
+      "parent": "PublicGameEnvironment",
+      "detail": "公开状态和关卡完成进度；目标假设及真实控制验证的来源。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RawOrderedReceipt",
+      "en": "Raw Ordered Frame–Action–Frame Receipt",
+      "cn": "真实有序帧—动作—帧回执",
+      "type": "feedback",
+      "parent": "PublicGameEnvironment",
+      "detail": "一次公开命令对应原动作前帧、全部有序后继帧和状态；不只读最终帧。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RealActionCommand",
+      "en": "Actual Legal Action Command",
+      "cn": "真实合法动作命令",
+      "type": "feedback",
+      "parent": "PublicGameEnvironment",
+      "detail": "由唯一事务入口执行的完整真实动作及参数。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ExecutePublicAction",
+      "en": "Execute the Public Action",
+      "cn": "执行公开动作",
+      "type": "operation",
+      "parent": "PublicGameEnvironment",
+      "detail": "通过严格公开应用程序接口执行命令并接收真实回执；非学习操作。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ActionProposal",
+      "en": "Multi-Purpose Action Proposal",
+      "cn": "多用途行动提案",
+      "type": "result",
+      "parent": "UnifiedActionArbitration",
+      "detail": "带合法绑定、真实目标或科学问题、预期效果、所需观察查询及实际采用资格。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FrozenActionTicket",
+      "en": "Frozen Action and Observation Ticket",
+      "cn": "事前冻结行动票据",
+      "type": "result",
+      "parent": "FreezeAndDispatch",
+      "detail": "完整命令、各用途、原事前预测、查询、读域、证据截止与实际控制采用；之后不能回填。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FreezeAndIssue",
+      "en": "Freeze and Issue Once",
+      "cn": "冻结并唯一派发",
+      "type": "operation",
+      "parent": "FreezeAndDispatch",
+      "detail": "冻结查询及实际用途；仅从这一入口派发一次。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UniqueEvidenceEvent",
+      "en": "Unique Confirmed Evidence Event",
+      "cn": "唯一真实证据事件",
+      "type": "result",
+      "parent": "ConfirmAndRecord",
+      "detail": "原参数、全部相位、公开状态、确认水位和事件身份；多个视图不是新干预。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConfirmReceipt",
+      "en": "Confirm and Record Receipt",
+      "cn": "确认回执并一次入账",
+      "type": "operation",
+      "parent": "ConfirmAndRecord",
+      "detail": "核验真实公开回执及原票据，分离确认失败和真实机制反例。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObservationQuery",
+      "en": "Observation Query and Output Port",
+      "cn": "观察查询与输出端口",
+      "type": "concept",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "明确需要从真实回执读取的对象、相位、关系或值；查询身份不含预测答案。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "QuerySettlement",
+      "en": "Per-Query Settlement",
+      "cn": "逐查询真实结算",
+      "type": "result",
+      "parent": "SettleQueriesAndRepair",
+      "detail": "每项支持、反驳、未知、不适用及独立联合端口见证。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ReadAndSettle",
+      "en": "Read and Settle Frozen Queries",
+      "cn": "读取并结算冻结查询",
+      "type": "operation",
+      "parent": "SettleQueriesAndRepair",
+      "detail": "用原冻结查询和真实回执进行逐用途、逐相位结算；原预测不被学习后预测替换。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RepairObligations",
+      "en": "Required Revision Obligations",
+      "cn": "当前必要修订责任",
+      "type": "result",
+      "parent": "SettleQueriesAndRepair",
+      "detail": "受影响的原知识、具体缺证据问题及可算必要任务；不另设修订学习器。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ClosureVerdict",
+      "en": "Action Closure Verdict",
+      "cn": "逐动作闭合裁决",
+      "type": "result",
+      "parent": "ClosureAndRecovery",
+      "detail": "逐动作判定有效学习与精化、可靠复用与控制、真实计算超时、失败、已确认未裁决。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UnfinishedWork",
+      "en": "Pending Roots and Watermarks",
+      "cn": "未完根、续算位置与两种水位",
+      "type": "result",
+      "parent": "ClosureAndRecovery",
+      "detail": "保留原票据、确认及认知完成水位、各未完根及精确续位；已确认命令不重发。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AdjudicateAndResume",
+      "en": "Adjudicate Closure and Resume",
+      "cn": "裁决闭合并安全恢复",
+      "type": "operation",
+      "parent": "ClosureAndRecovery",
+      "detail": "只有必要责任结清或真实超时后证明隔离才继续；当前可算必须处理。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EffectiveLearning",
+      "en": "Learning and Refinement",
+      "cn": "有效学习与精化",
+      "type": "result",
+      "parent": "ClosureVerdict",
+      "detail": "真实语义、证据资格、可查询定义或实际消费者发生有意义改变；不以日志数代签。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "VerifiedControlReuse",
+      "en": "Verified Reuse and Control",
+      "cn": "可靠复用与控制",
+      "type": "result",
+      "parent": "ClosureVerdict",
+      "detail": "实际采用合格知识且必要输出经真实回执核验。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ActualComputationTimeout",
+      "en": "Actual Computation Timeout",
+      "cn": "真实计算超时",
+      "type": "feedback",
+      "parent": "ClosureVerdict",
+      "detail": "确有计算未完成的事实；留原责任和续位，不视为正常学习。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ClosureFailure",
+      "en": "Failed Closure",
+      "cn": "闭合失败",
+      "type": "feedback",
+      "parent": "ClosureVerdict",
+      "detail": "当前责任或合同违反尚未纠正，不视为正常通过。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UnadjudicatedAction",
+      "en": "Confirmed but Unadjudicated Action",
+      "cn": "已确认但尚未裁决",
+      "type": "feedback",
+      "parent": "ClosureVerdict",
+      "detail": "已确认真实命令但认知尚未闭合；计入完整分母。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PixelRegions",
+      "en": "Pixel Regions and Membership",
+      "cn": "像素区域与精确成员",
+      "type": "concept",
+      "parent": "PerceptionAndPhaseDifference",
+      "detail": "同色四连通区域及八连通候选；可读范围与精确位置。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObservedMinimalPattern",
+      "en": "Observed Minimal Change Pattern",
+      "cn": "具体最小变化模式",
+      "type": "result",
+      "parent": "PerceptionAndPhaseDifference",
+      "detail": "变化、已读保持、未知/不可对齐、中间改变再恢复及相位完整保留。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ReadPixelAndPhase",
+      "en": "Read Pixels and Compute Phase Differences",
+      "cn": "精确读像素与计算相位差分",
+      "type": "operation",
+      "parent": "PerceptionAndPhaseDifference",
+      "detail": "逐帧、逐像素比较并计算连通候选、集合和差分，不把未知当假。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObjectConcept",
+      "en": "Object and Part",
+      "cn": "对象与部件",
+      "type": "concept",
+      "parent": "ObjectMembersAndCorrespondence",
+      "detail": "候选对象有成员、部件及跨帧身份；功能对象需要作用证据。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObjectInterpretation",
+      "en": "Competing Object Interpretations",
+      "cn": "对象结构与跨帧解释候选",
+      "type": "result",
+      "parent": "ObjectMembersAndCorrespondence",
+      "detail": "多对多对应、分裂合并、复合成员及竞争身份。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "InferObjectCorrespondence",
+      "en": "Infer Object Membership and Correspondence",
+      "cn": "推断成员与跨帧对应",
+      "type": "operation",
+      "parent": "ObjectMembersAndCorrespondence",
+      "detail": "对区域、共变和作用响应构造并校准对象解释。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PropertyRelationState",
+      "en": "Properties, Relations and Dynamic State",
+      "cn": "属性、关系与动态状态",
+      "type": "concept",
+      "parent": "PropertyRelationAndStateReading",
+      "detail": "颜色、形状、位置、数量、资源、邻接、历史及学得动态状态；可读或未知。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CurrentStateReading",
+      "en": "Current Typed State Reading",
+      "cn": "当前类型化状态读取",
+      "type": "result",
+      "parent": "PropertyRelationAndStateReading",
+      "detail": "已读属性、关系、值域、历史及实际读取证书；未知保留。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ReadTypedProperties",
+      "en": "Read Typed Properties and History",
+      "cn": "读取属性、关系及历史",
+      "type": "operation",
+      "parent": "PropertyRelationAndStateReading",
+      "detail": "执行类型化查询、聚合、历史响应计算，产生当前可读状态。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RoleAndParameter",
+      "en": "Object Roles and Action Parameters",
+      "cn": "对象角色与完整动作参数",
+      "type": "concept",
+      "parent": "RoleParameterBinding",
+      "detail": "选择、控制、受作用、条件角色可不同；共享变量、完整合法坐标及程序参数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CurrentJointBinding",
+      "en": "Current Joint Role Binding",
+      "cn": "当前联合角色与参数绑定",
+      "type": "result",
+      "parent": "RoleParameterBinding",
+      "detail": "满足定义、合法动作域与共同约束的多个竞争赋值及读法。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SolveCurrentBinding",
+      "en": "Solve Joint Role and Parameter Binding",
+      "cn": "求当前角色与参数联合绑定",
+      "type": "operation",
+      "parent": "RoleParameterBinding",
+      "detail": "将抽象角色、变量、程序参数落实到真实对象和完整动作。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ResidualConflict",
+      "en": "Residual and Joint Conflict",
+      "cn": "未解释变化、保持与联合冲突",
+      "type": "result",
+      "parent": "ResidualAbductionAndCompetingEffects",
+      "detail": "原冻结预测或当前语义无法解释的真实证据；未辨别不等于否定。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CompetingEffects",
+      "en": "Competing Executable Effect Hypotheses",
+      "cn": "竞争性可执行作用假设",
+      "type": "result",
+      "parent": "ResidualAbductionAndCompetingEffects",
+      "detail": "多个对象、条件、历史及效果的竞争解释，明确未解域。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbduceEffects",
+      "en": "Abduce Competing Explanations",
+      "cn": "残差溯因并生成竞争解释",
+      "type": "operation",
+      "parent": "ResidualAbductionAndCompetingEffects",
+      "detail": "从首次真实动作、残差或目标缺口生成可执行候选。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Intension",
+      "en": "Concept Intension",
+      "cn": "概念内涵",
+      "type": "concept",
+      "parent": "IntensionExtensionAndGuardLearning",
+      "detail": "定义一个概念或作用成立的共同可执行条件。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Extension",
+      "en": "Concept Extension",
+      "cn": "概念外延",
+      "type": "concept",
+      "parent": "IntensionExtensionAndGuardLearning",
+      "detail": "支持、反驳、未知的实例及作用域，保留真实来源。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ApplicabilityGuard",
+      "en": "Executable Applicability Condition",
+      "cn": "可执行适用条件与作用域",
+      "type": "result",
+      "parent": "IntensionExtensionAndGuardLearning",
+      "detail": "可事前读取的守卫、非空域、正反未知及共享参数。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "LearnIntensionExtension",
+      "en": "Learn Intension, Extension and Guards",
+      "cn": "内涵外延联合学习与条件精化",
+      "type": "operation",
+      "parent": "IntensionExtensionAndGuardLearning",
+      "detail": "由真实实例、概念闭包、反例与最小区别条件学习守卫及外延。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "TypedVariablePredicate",
+      "en": "Typed Variable, Predicate and Relation",
+      "cn": "类型变量、谓词及关系",
+      "type": "concept",
+      "parent": "HypothesisAndRecursiveGrowth",
+      "detail": "新的可执行变量、状态、谓词、关系及模型结构参数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SearchFrontier",
+      "en": "Open Search Frontier",
+      "cn": "开放候选与搜索前沿",
+      "type": "organization",
+      "parent": "HypothesisAndRecursiveGrowth",
+      "detail": "未计算位置、已算域、失败证明及可撤回未知；不是科学未知的同义词。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "NewExecutableDefinition",
+      "en": "New Executable Semantic Definition",
+      "cn": "新可执行语义定义",
+      "type": "result",
+      "parent": "HypothesisAndRecursiveGrowth",
+      "detail": "真实新语义及证据资格；发布后被普通消费者与下一代构造实际读取。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "InventAndRefine",
+      "en": "Invent and Refine Model Structure",
+      "cn": "发明并精化模型结构",
+      "type": "operation",
+      "parent": "HypothesisAndRecursiveGrowth",
+      "detail": "分解、参数化、谓词发明、状态精化与开放结构搜索，不限固定模型。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ExecutableEffectConcept",
+      "en": "Executable Effect Concept",
+      "cn": "可执行作用概念",
+      "type": "concept",
+      "parent": "WorldModelLearning",
+      "detail": "类型化输入、角色、适用域、关系或函数、输出相位及资格；兼有正向后继和反向前像。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbstractMechanism",
+      "en": "Abstract Mechanism and Abstraction Map",
+      "cn": "抽象机制及上下层映射",
+      "type": "result",
+      "parent": "AbstractionAndProgramComposition",
+      "detail": "多父偏序、共同细化、向上投影及向下合法细化的声明保持。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ControlProgram",
+      "en": "Parameterized Compositional Control Program",
+      "cn": "参数化组合控制程序",
+      "type": "result",
+      "parent": "AbstractionAndProgramComposition",
+      "detail": "联合、顺序、上下文等合法组合；共享变量、分支、重复、失败、退出及中间状态。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ComposeAndAbstract",
+      "en": "Compose, Abstract and Refine",
+      "cn": "组合、抽象与精化",
+      "type": "operation",
+      "parent": "AbstractionAndProgramComposition",
+      "detail": "按声明接口组合与分解；泛化、具体化、映射保持与反例拆分。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PredictOutputs",
+      "en": "Compute Joint Predictions",
+      "cn": "计算局部输出与联合后继",
+      "type": "operation",
+      "parent": "SharedModelPrediction",
+      "detail": "对同一作用定义和当前绑定求确定、可能、保证、合格概率或未知。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FrozenPrediction",
+      "en": "Frozen Pre-Action Prediction",
+      "cn": "事前冻结预测",
+      "type": "result",
+      "parent": "SharedModelPrediction",
+      "detail": "完整动作、作用域、输出端口和证据截止上的事前结果；学习后另算。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PossibleAndGuaranteedSuccessors",
+      "en": "Possible, Guaranteed and Probabilistic Successors",
+      "cn": "可能、保证及概率后继",
+      "type": "result",
+      "parent": "SharedModelPrediction",
+      "detail": "各资格严格区分；局部输出不自动取得联合资格。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PredictionDisagreement",
+      "en": "Competing Prediction Disagreement",
+      "cn": "竞争预测分歧",
+      "type": "result",
+      "parent": "SharedModelPrediction",
+      "detail": "不同候选对同一可读输出的预测差异，指导区别实验。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "DesignDiscriminatingExperiment",
+      "en": "Design Discriminating and Repeated Experiments",
+      "cn": "设计区别与重复实验",
+      "type": "operation",
+      "parent": "ActiveCausalExperiment",
+      "detail": "最小改变、可比重复、最大区别与信息增益；真实目标统一仲裁。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ExperimentProposal",
+      "en": "Active Causal Experiment Proposal",
+      "cn": "主动因果实验提案",
+      "type": "result",
+      "parent": "ActiveCausalExperiment",
+      "detail": "具体可达的动作及可检验问题，必要时包含目标准备。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MinimalIntervention",
+      "en": "Minimal Intervention",
+      "cn": "最小改变因果干预",
+      "type": "operation",
+      "parent": "DesignDiscriminatingExperiment",
+      "detail": "尽可能保持其他条件，区分动作、对象、参数、历史与上下文机制。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ComparableRepetition",
+      "en": "Comparable Repetition",
+      "cn": "可比重复稳定验证",
+      "type": "operation",
+      "parent": "DesignDiscriminatingExperiment",
+      "detail": "在声明条件重复真实干预；同回执多相位不当独立样本。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MaximalDiscrimination",
+      "en": "Maximal Discrimination and Information Gain",
+      "cn": "最大区别与信息探索",
+      "type": "operation",
+      "parent": "DesignDiscriminatingExperiment",
+      "detail": "按预测分歧或合法期望信息增益选择可达实验，不固定比例。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "GoalHypothesis",
+      "en": "Public Goal and Preparation Hypothesis",
+      "cn": "公开目标与准备假设",
+      "type": "concept",
+      "parent": "GoalRegressionAndControl",
+      "detail": "从公开进度与已知机制提出可检验目标，不预置正确通关规则。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RegressAndPlan",
+      "en": "Regress Goals and Compose Plans",
+      "cn": "目标回归与程序规划",
+      "type": "operation",
+      "parent": "GoalRegressionAndControl",
+      "detail": "同一作用定义反查生产者、求前像与准备、组合程序并重规划。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "GoalPreimage",
+      "en": "Goal Preimage and Preparation Conditions",
+      "cn": "目标前像及准备条件",
+      "type": "result",
+      "parent": "GoalRegressionAndControl",
+      "detail": "可能、保证、概率前像分别求；缺少条件形成准备任务。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "GoalControlProposal",
+      "en": "Executable Preparation or Control Proposal",
+      "cn": "可执行准备或控制提案",
+      "type": "result",
+      "parent": "GoalRegressionAndControl",
+      "detail": "程序下一步、必要输出、失败/退出与实际目标用途。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SelectOneAction",
+      "en": "Arbitrate and Select One Action",
+      "cn": "统一仲裁唯一行动",
+      "type": "operation",
+      "parent": "UnifiedActionArbitration",
+      "detail": "合并相同命令用途并逐项冻结查询；比较合法性、资格、区分价值、稳定性及目标可达。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "KnowledgeIdentity",
+      "en": "Unified Knowledge Identity",
+      "cn": "统一知识身份",
+      "type": "organization",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "事实、定义、实例、绑定、查询、预测、证据、用途、工件与版本身份分别管理。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "TypesAndDomains",
+      "en": "Typed Domains and Legal Algebra",
+      "cn": "类型、合法域与代数",
+      "type": "organization",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "布尔存在、整数、有理、概率、代价与溯源不混用；变量和输出类型域明确。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObservationQualifications",
+      "en": "Evidence and Usage Qualifications",
+      "cn": "证据与用途资格",
+      "type": "constraint",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "可计算、源内相容、统计稳定、因果区分、源外泛化和可靠控制独立取证。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PhysicalRepresentation",
+      "en": "Physical Computational Views",
+      "cn": "物理计算视图",
+      "type": "concept",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "位集、稀疏关系、精确/概率电路、因子、程序与执行计划；不改变语义身份。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "OriginalFacts",
+      "en": "Original Public Facts",
+      "cn": "不可覆写的原始公开事实",
+      "type": "concept",
+      "parent": "ExecutableKnowledgeSemantics",
+      "detail": "真实事件、完整回执、公开合法域及状态不被新解释覆盖。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MinimalCausalContract",
+      "en": "Minimal Causal Transition Contract",
+      "cn": "最小因果转移合同",
+      "type": "organization",
+      "parent": "ActionObjectMinimalCausalUnit",
+      "detail": "事前状态、完整动作、共享绑定、适用条件、输出约束与有序相位构成同一作用合同。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EffectAndInvariance",
+      "en": "Effects, Invariance and Unknowns",
+      "cn": "作用、保持与未知",
+      "type": "concept",
+      "parent": "ActionObjectMinimalCausalUnit",
+      "detail": "变化、已读保持、未知、不适用以及联合输出和独立端口。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ActionObjectClosure",
+      "en": "Action–Object Causal Coverage and Closure",
+      "cn": "动作—对象因果覆盖与闭合",
+      "type": "constraint",
+      "parent": "ActionObjectMinimalCausalUnit",
+      "detail": "完整动作/对象/角色/参数/上下文/历史/相位/域的预测、因果、稳定、置信与真实控制证据。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CompareKnowledge",
+      "en": "Compare and Refine Partial Orders",
+      "cn": "比较、蕴含与偏序精化",
+      "type": "operation",
+      "parent": "SpatiotemporalPartialOrder",
+      "detail": "按六维同域或有证映射比较包含、相容、蕴含与等价。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MultidimensionalPartialOrder",
+      "en": "Spatiotemporal Multidimensional Knowledge Order",
+      "cn": "时空多维知识偏序",
+      "type": "organization",
+      "parent": "SpatiotemporalPartialOrder",
+      "detail": "多维、多父、可共同细化；不是固定线性知识层级。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "IndexOpenCandidates",
+      "en": "Index Candidates and Continuations",
+      "cn": "索引竞争候选及搜索续位",
+      "type": "operation",
+      "parent": "CandidateAndFrontierIndex",
+      "detail": "以共同身份引用未决域、正反未知及未完前沿。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CandidateIndex",
+      "en": "Candidate and Frontier Index",
+      "cn": "竞争候选与前沿索引",
+      "type": "organization",
+      "parent": "CandidateAndFrontierIndex",
+      "detail": "支持查找仍可成立或待区分的解释，不保存第二套真值。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MaintainAbstractionMaps",
+      "en": "Maintain Abstraction and Interface Mappings",
+      "cn": "维护抽象及组合接口映射",
+      "type": "operation",
+      "parent": "CausalAbstractionMaps",
+      "detail": "登记有向投影、细化、组合接口与多父路径相容；反例局部修订。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbstractionInterfaceNetwork",
+      "en": "Causal Abstraction and Interface Network",
+      "cn": "因果抽象及组合接口网络",
+      "type": "organization",
+      "parent": "CausalAbstractionMaps",
+      "detail": "结构保持、合法跨层绑定和多路径证据，区别于物理变量树。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "JointQueryAndLookup",
+      "en": "Jointly Retrieve and Look Up Producers",
+      "cn": "多维联合检索与反查生产者",
+      "type": "operation",
+      "parent": "JointRetrievalAndProducerLookup",
+      "detail": "按共同变量查询角色、条件、历史、外延、反例及目标输出。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ProducerAndEvidenceCandidates",
+      "en": "Effect Producers and Comparable Evidence",
+      "cn": "作用生产者及可比证据",
+      "type": "result",
+      "parent": "JointRetrievalAndProducerLookup",
+      "detail": "可供预测、条件学习、目标回归的候选；命中不等于成立。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EvidenceProvenance",
+      "en": "Evidence Provenance and Alternative Proofs",
+      "cn": "证据溯源与替代证明",
+      "type": "organization",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "实际读取、事件截止、来源、替代证明与独立支持。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ReverseDependencies",
+      "en": "Reverse Dependencies and Query Ranges",
+      "cn": "反向依赖与查询范围",
+      "type": "organization",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "真实读取、空结果/负事实及新词汇召回；仅修订实际影响。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PublishVersion",
+      "en": "Publish, Retract and Reinterpret",
+      "cn": "发布、局部撤回与重解释",
+      "type": "operation",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "原子发布定义、范围、资格，通知真实消费者、旧问题与受影响计算。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PublishedVersion",
+      "en": "Published Semantic Version and Affected Consumers",
+      "cn": "发布版本及受影响消费者",
+      "type": "result",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "保留旧证据与替代证明；新定义真正进入下一轮构造、绑定及控制。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RelationalSetOperations",
+      "en": "Relational and Set Operations",
+      "cn": "连接、投影、聚合、消元及集合运算",
+      "type": "operation",
+      "parent": "TypedRelationalAlgebra",
+      "detail": "按声明代数/量词求成员、后继复合、前像及共同查询；保持合法未知。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RelationalResults",
+      "en": "Typed Relational Results",
+      "cn": "类型化关系与集合结果",
+      "type": "result",
+      "parent": "TypedRelationalAlgebra",
+      "detail": "合法元组、共享绑定、精确后继/前像、外延和查询结果。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConstraintSearch",
+      "en": "Constraint Solving and Inverse Synthesis",
+      "cn": "求约束、反例与逆向合成",
+      "type": "operation",
+      "parent": "ConstraintSolvingAndSynthesis",
+      "detail": "在声明域内求满足赋值、蕴含、反例、守卫及候选程序。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConstraintWitness",
+      "en": "Assignment, Proof or Counterexample",
+      "cn": "约束赋值、证明或反例",
+      "type": "result",
+      "parent": "ConstraintSolvingAndSynthesis",
+      "detail": "模型内可行性、可验证反例及语法候选；非真实控制证明。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ExactFactorization",
+      "en": "Exact Circuit Evaluation and Factorization",
+      "cn": "精确电路求值与因子分解",
+      "type": "operation",
+      "parent": "ExactCircuitAndFactor",
+      "detail": "树决策图、代数树决策图、有理张量及因子秩；合法规范等价。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CommonFactorWitness",
+      "en": "Common Factors and Exact Equivalence",
+      "cn": "共同因子及精确等价见证",
+      "type": "result",
+      "parent": "ExactCircuitAndFactor",
+      "detail": "共享函数结构、变量树与等价证明，为模型构造提供线索而非因果证明。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ProbabilisticHistoricalInference",
+      "en": "Probabilistic, Historical and Information Inference",
+      "cn": "概率、历史与信息推断",
+      "type": "operation",
+      "parent": "ProbabilityHistoryInformation",
+      "detail": "合格概率电路、计数、后验、历史响应及信息评价。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PosteriorHistoryResults",
+      "en": "Posterior, Historical State and Information Results",
+      "cn": "后验、历史状态与信息结果",
+      "type": "result",
+      "parent": "ProbabilityHistoryInformation",
+      "detail": "结构/参数后验、动态状态候选、预测质量及区分价值；无资格保留未知。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AntiUnifyAndSynthesize",
+      "en": "Anti-Unification and Program Synthesis",
+      "cn": "反统一、谓词发明与程序合成",
+      "type": "operation",
+      "parent": "AntiUnificationAndProgramLearning",
+      "detail": "从真实关系与可执行定义提取共同结构、参数和新程序。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "LearnedStructuralCandidate",
+      "en": "Learned Structural or Program Candidate",
+      "cn": "共同结构与程序候选",
+      "type": "result",
+      "parent": "AntiUnificationAndProgramLearning",
+      "detail": "反统一结构、条件重写、程序及证明；需世界模型与来源外验证。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "OptimizeSharedComputation",
+      "en": "Optimize and Continue Shared Computation",
+      "cn": "共享计算、增量重算与续算",
+      "type": "operation",
+      "parent": "SharedIncrementalCompression",
+      "detail": "复用实际查询/绑定/证明，局部更新，选择物理计划及压缩，核算全部真实成本。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "OptimizedExecutionPlan",
+      "en": "Verified Physical Plan and Net Benefit",
+      "cn": "保真物理计划、续位与净收益",
+      "type": "result",
+      "parent": "SharedIncrementalCompression",
+      "detail": "数学/语义保持、真实全成本、编译/桥接/分配/恢复及控制收益分别验证。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PreActionEvaluation",
+      "en": "Before-Action Evaluation",
+      "cn": "事前评价",
+      "type": "operation",
+      "parent": "SharedCognitiveEvaluation",
+      "detail": "预测分歧、期望信息增益、稳定性、目标及合法性共同评价。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ExpectedInformationGain",
+      "en": "Expected Information Gain",
+      "cn": "期望信息增益",
+      "type": "constraint",
+      "parent": "PreActionEvaluation",
+      "detail": "同一合法事件域上未来后验相对事前信念的期望差异；不同重叠信息不重复计数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PostActionEvaluation",
+      "en": "Post-Action Pre-Update Evaluation",
+      "cn": "行动后更新前评价",
+      "type": "operation",
+      "parent": "SharedCognitiveEvaluation",
+      "detail": "冻结预测与真实回执比较，求关系残差、联合冲突、惊奇、变化证据和信息损失。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SurpriseMeasures",
+      "en": "Eighteen Surprise Definitions",
+      "cn": "十八种惊奇定义",
+      "type": "constraint",
+      "parent": "PostActionEvaluation",
+      "detail": "十个定义族、合计十八种；按同一冻结事件/域/权重和合法数学资格，未知或不适用不造值。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "InputOutputInformationLoss",
+      "en": "Input and Output Information Loss",
+      "cn": "输入输出信息损失及恢复",
+      "type": "constraint",
+      "parent": "PostActionEvaluation",
+      "detail": "同一细域、测度、动作、输出和证据截止的条件互信息；零损失仅局部。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AfterLearningEvaluation",
+      "en": "After-Learning Evaluation",
+      "cn": "学习后评价",
+      "type": "operation",
+      "parent": "SharedCognitiveEvaluation",
+      "detail": "新语义/资格、信念与预测变化、源外用途及计算净收益，交实际消费者和闭合。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RevisionWitness",
+      "en": "Cognitive Revision Witness",
+      "cn": "认知修订与信息差异见证",
+      "type": "result",
+      "parent": "SharedCognitiveEvaluation",
+      "detail": "保留精确冲突、参数、结构、表示、竞争、抽象、控制和计算共享机会。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "HistoricalRevisionResponsibilities",
+      "en": "Nine Historical Revision Responsibilities",
+      "cn": "九类历史修订责任",
+      "type": "constraint",
+      "parent": "SharedCognitiveEvaluation",
+      "detail": "覆盖历史两套修订口径，允许同一反例有多种修订；不是九个评分器、学习器或固定路由。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MathematicalComputability",
+      "en": "Mathematical Computability",
+      "cn": "数学可计算资格",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "类型、域、合法运算、求值及证明符合计算合同。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SourceCompatibility",
+      "en": "Source Compatibility",
+      "cn": "源内相容与回代资格",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "原用于构造候选的历史可重现；不是新干预。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "StatisticalStability",
+      "en": "Statistical Stability and Confidence",
+      "cn": "统计稳定性与置信资格",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "可比真实重复、合法概率和作用域；低样本与相关性不可伪装稳定。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CausalDiscrimination",
+      "en": "Causal Discrimination",
+      "cn": "因果区分资格",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "经主动干预区别竞争机制；未能区别保留未知。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SourceExternalValidation",
+      "en": "Source-External Validation",
+      "cn": "来源之外的泛化验证",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "未参与候选构造的真实后续事件验证相同作用。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ReliableControlQualification",
+      "en": "Reliable Control Qualification",
+      "cn": "可靠控制资格",
+      "type": "constraint",
+      "parent": "ObservationQualifications",
+      "detail": "真实采用、所需输出及作用域全部核验；单个端口资格不等于联合控制。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Decomposition",
+      "en": "Decomposition",
+      "cn": "分解",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "将复合结构拆为保持语义的局部作用及接口。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Composition",
+      "en": "Composition",
+      "cn": "组合",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "按共享类型和中间变量连接已有结构。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Generalization",
+      "en": "Generalization",
+      "cn": "泛化",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "保持声明查询及控制区别，扩大适用范围。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Specialization",
+      "en": "Specialization",
+      "cn": "具体化",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "使用真实反例、条件与角色精化一般定义。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "JointComposition",
+      "en": "Joint Composition",
+      "cn": "联合组合",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "同一事件共享变量上的连接及约束合取；真实必要联合输出，不能假定统计独立",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SequentialComposition",
+      "en": "Sequential Composition",
+      "cn": "顺序组合",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "中间状态/角色/参数连接和消元；真实连续来源、前提、共享值、失败及逐步确认",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ContextualComposition",
+      "en": "Contextual Composition",
+      "cn": "上下文组合",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "条件激活、交叠及竞争；未决条件不默认激活；状态切换与机制改变不同",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbstractionComposition",
+      "en": "Abstraction Composition",
+      "cn": "抽象组合",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "多实例或局部模型经类型映射共享定义；保留查询、合法动作细化、源外使用",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CompetitiveModelAggregation",
+      "en": "Competitive Model Aggregation",
+      "cn": "竞争模型汇总",
+      "type": "operation",
+      "parent": "ComposeAndAbstract",
+      "detail": "可能后继集合或合格概率模型平均；同域权重、归一化及未知成员；不是物理同时作用",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SetOrderDimension",
+      "en": "Set Order Dimension",
+      "cn": "集合维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "同域成员包含/交差；共同部件、分解组合、联合成员绑定",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PropertyOrderDimension",
+      "en": "Property Order Dimension",
+      "cn": "属性维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "属性值域/谓词约束及蕴含；共同内涵、闭包、范围检索与跨实例",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConditionOrderDimension",
+      "en": "Condition Order Dimension",
+      "cn": "条件维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "合法非空域蕴含、相容及等价；最小守卫、泛化具体化、安全剪枝",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObjectOrderDimension",
+      "en": "Object Order Dimension",
+      "cn": "对象维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "成员精化、有类型结构/对应；跨帧重绑、同功能异外形、真实身份校准",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MechanismOrderDimension",
+      "en": "Mechanism Order Dimension",
+      "cn": "机制维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "角色/条件/动作/输出映射及后继保持；作用复用、反例、作用生产者反查、目标前像",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "TimeOrderDimension",
+      "en": "Time Order Dimension",
+      "cn": "时间维偏序",
+      "type": "organization",
+      "parent": "MultidimensionalPartialOrder",
+      "detail": "前缀/窗口、程序结构与未来响应；延迟、重复、历史状态与前瞻实验",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RawDataCompression",
+      "en": "Raw Data Compression",
+      "cn": "原始数据压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：原帧、动作、顺序、公开状态可逆；主要协作：真实公开游戏环境与真实交互事务、精确感知与相位差分、证据溯源、依赖与版本维护、共享计算、增量续算与七类压缩",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "RelationalCompression",
+      "en": "Relational Compression",
+      "cn": "关系压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：合法元组、域、正负未知、相位、证明；主要协作：多维联合检索与作用生产者反查、类型化关系与集合计算、动态双向语义扎根、世界模型与抽象学习、预测、实验与行动控制",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AlgebraicComputationCompression",
+      "en": "Algebraic Computation Compression",
+      "cn": "代数计算压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：同域同代数精确函数与合法运算；主要协作：精确电路与因子计算/共享计算、增量续算与七类压缩、证据溯源、依赖与版本维护",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SemanticCompression",
+      "en": "Semantic Compression",
+      "cn": "语义压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：查询、适用域、控制区别；真实反例可拆分；主要协作：内涵外延联合与适用条件学习/跨层抽象与机制程序组合、统一知识组织、动态双向语义扎根/预测、实验与行动控制",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ProgramCompression",
+      "en": "Program Compression",
+      "cn": "程序压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：参数、共享接口、分支、失败、退出及真实用途；主要协作：跨层抽象与机制程序组合、反统一与结构程序学习、统一知识组织、目标回归与组合控制",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "DynamicStateCompression",
+      "en": "Dynamic State Compression",
+      "cn": "动态状态压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：未来响应、历史区别及合法控制保持；主要协作：属性、关系与动态状态读取/动态假设与递归知识生长、概率、历史与信息评价计算、预测、实验与行动控制",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SearchCompression",
+      "en": "Search Compression",
+      "cn": "搜索压缩",
+      "type": "operation",
+      "parent": "OptimizeSharedComputation",
+      "detail": "必须保持：合法未知、真实前沿、有证据的剪枝及反例后重开；主要协作：世界模型与抽象学习/预测、实验与行动控制、时空多维偏序比较/多维联合检索与作用生产者反查/证据溯源、依赖与版本维护、约束求解与逆向合成/共享计算、增量续算与七类压缩",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EvidenceIntegrityAndInsufficientInformation",
+      "en": "Evidence Integrity and Insufficient Information",
+      "cn": "证据完整性与信息不足",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "先检查原始证据是否真实、合法、在截止范围内；证据合法但不足则形成明确缺证据问题。计算未完与环境信息不足分开。；真实交互事务核验来源和相位；世界模型提出未决解释，主动因果实验取得区分证据，共同数学计算继续必要求值。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CompetingExplanationCoverage",
+      "en": "Competing Explanation Coverage",
+      "cn": "竞争解释覆盖",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "不同对象、条件、状态或作用解释尚未被区分，不能过早关闭候选。；动态假设与递归知识生长保留竞争版本，统一知识组织安全召回，主动因果实验比较预测。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "StructuralExpressivityGap",
+      "en": "Structural Expressivity Gap",
+      "cn": "结构表达缺口",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "现有表达无法解释实际变化、保持或联合约束。；残差溯因与竞争作用构造生成新表达，内涵外延学习及递归知识生长吸收真实证据，关系、约束、因子和程序计算提供结构线索。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "DiscriminatingExperimentation",
+      "en": "Discriminating Experimentation",
+      "cn": "区分性实验",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "需要真实可达的动作来区别竞争解释或验证稳定性。；共同模型预测提供分歧，主动因果实验提出最小改变与重复，目标回归安排准备，统一仲裁与事务冻结并结算。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "en": "Abstraction Quotient Compression and Held-Out Validation",
+      "cn": "抽象商压缩与留出验证",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "合并重复实例或表达时，必须保留任务所需差异并验证来源外用途。；跨层抽象提出映射；知识组织登记接口；精确电路、信息评价、反统一和压缩提供保真见证；控制在来源之外验证。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ContextPartitioningAndApplicabilityRevision",
+      "en": "Context Partitioning and Applicability Revision",
+      "cn": "上下文分区与适用条件修订",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "同一作用在不同条件下输出不同，需学习真正可执行的适用条件。；内涵外延联合学习提出守卫，时空偏序和联合检索找正反未知，约束求解核验，主动实验对照。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObjectIdentityAndMembershipRevision",
+      "en": "Object Identity and Membership Revision",
+      "cn": "对象身份与成员修订",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "真实响应可能反驳原对象成员、跨帧对应或选择/受作用角色。；对象结构解释和角色联合绑定保留竞争，世界模型以作用回证，统一知识组织维护依赖，主动实验区分。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "TemporalAttributionAndDynamicStateRevision",
+      "en": "Temporal Attribution and Dynamic State Revision",
+      "cn": "时间归因与动态状态修订",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "相同当前画面出现不同未来响应，可能需要新的历史变量或动态状态。；属性关系与状态读取提供历史，递归模型学习提出新状态，概率历史计算评价，主动实验与目标回归取得前瞻响应。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "KnowledgeLifecycleAndReverseDependencies",
+      "en": "Knowledge Lifecycle and Reverse Dependencies",
+      "cn": "知识生命周期与反向依赖",
+      "type": "constraint",
+      "parent": "HistoricalRevisionResponsibilities",
+      "detail": "新证据、定义、范围或资格改变后，只处理实际受影响的消费者。；证据溯源、依赖与版本维护定位读者、空范围和新定义兴趣，真实交互事务提交，共同计算增量重算，各原模块重新核验。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbsoluteErrorSurprise",
+      "en": "Absolute Error Surprise",
+      "cn": "绝对误差惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的绝对误差（向量使用绝对值之和）。需要合法量纲与数值编码。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbsoluteErrorSurpriseMixedPrediction",
+      "en": "Absolute Error Surprise — Mixed Prediction",
+      "cn": "绝对误差惊奇（混合预测）",
+      "type": "constraint",
+      "parent": "AbsoluteErrorSurprise",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的绝对误差（向量使用绝对值之和）。需要合法量纲与数值编码。；本项使用混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AbsoluteErrorSurpriseOldModelPrediction",
+      "en": "Absolute Error Surprise — Old-Model Prediction",
+      "cn": "绝对误差惊奇（旧模型预测）",
+      "type": "constraint",
+      "parent": "AbsoluteErrorSurprise",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的绝对误差（向量使用绝对值之和）。需要合法量纲与数值编码。；本项使用旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SquaredErrorSurprise",
+      "en": "Squared Error Surprise",
+      "cn": "平方误差惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的平方误差（向量使用平方和）。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SquaredErrorSurpriseMixedPrediction",
+      "en": "Squared Error Surprise — Mixed Prediction",
+      "cn": "平方误差惊奇（混合预测）",
+      "type": "constraint",
+      "parent": "SquaredErrorSurprise",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的平方误差（向量使用平方和）。；本项使用混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SquaredErrorSurpriseOldModelPrediction",
+      "en": "Squared Error Surprise — Old-Model Prediction",
+      "cn": "平方误差惊奇（旧模型预测）",
+      "type": "constraint",
+      "parent": "SquaredErrorSurprise",
+      "detail": "分别对混合预测及旧模型预测，计算实际结果与冻结期望的平方误差（向量使用平方和）。；本项使用旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UnsignedRewardPredictionError",
+      "en": "Unsigned Reward Prediction Error",
+      "cn": "无符号奖励预测误差",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "对原规范两种预测分别计算：实际奖励与折扣后的后继状态价值之和，减去当前状态的动作价值，再取绝对值。需要真实奖励、价值与折扣合同。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UnsignedRewardPredictionErrorMixedPrediction",
+      "en": "Unsigned Reward Prediction Error — Mixed Prediction",
+      "cn": "无符号奖励预测误差（原规范混合预测）",
+      "type": "constraint",
+      "parent": "UnsignedRewardPredictionError",
+      "detail": "对原规范两种预测分别计算：实际奖励与折扣后的后继状态价值之和，减去当前状态的动作价值，再取绝对值。需要真实奖励、价值与折扣合同。；本项使用原规范混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "UnsignedRewardPredictionErrorOldModelPrediction",
+      "en": "Unsigned Reward Prediction Error — Old-Model Prediction",
+      "cn": "无符号奖励预测误差（原规范旧模型预测）",
+      "type": "constraint",
+      "parent": "UnsignedRewardPredictionError",
+      "detail": "对原规范两种预测分别计算：实际奖励与折扣后的后继状态价值之和，减去当前状态的动作价值，再取绝对值。需要真实奖励、价值与折扣合同。；本项使用原规范旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ShannonSurprise",
+      "en": "Shannon Surprise",
+      "cn": "香农惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别取混合预测与旧模型预测赋予实际结果的概率的负自然对数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ShannonSurpriseMixedPrediction",
+      "en": "Shannon Surprise — Mixed Prediction",
+      "cn": "香农惊奇（混合预测）",
+      "type": "constraint",
+      "parent": "ShannonSurprise",
+      "detail": "分别取混合预测与旧模型预测赋予实际结果的概率的负自然对数。；本项使用混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ShannonSurpriseOldModelPrediction",
+      "en": "Shannon Surprise — Old-Model Prediction",
+      "cn": "香农惊奇（旧模型预测）",
+      "type": "constraint",
+      "parent": "ShannonSurprise",
+      "detail": "分别取混合预测与旧模型预测赋予实际结果的概率的负自然对数。；本项使用旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "StatePredictionError",
+      "en": "State Prediction Error",
+      "cn": "状态预测误差",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别以一减去混合预测与旧模型预测赋予实际结果的概率；适用于同一离散事件域。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "StatePredictionErrorMixedPrediction",
+      "en": "State Prediction Error — Mixed Prediction",
+      "cn": "状态预测误差（混合预测）",
+      "type": "constraint",
+      "parent": "StatePredictionError",
+      "detail": "分别以一减去混合预测与旧模型预测赋予实际结果的概率；适用于同一离散事件域。；本项使用混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "StatePredictionErrorOldModelPrediction",
+      "en": "State Prediction Error — Old-Model Prediction",
+      "cn": "状态预测误差（旧模型预测）",
+      "type": "constraint",
+      "parent": "StatePredictionError",
+      "detail": "分别以一减去混合预测与旧模型预测赋予实际结果的概率；适用于同一离散事件域。；本项使用旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "BayesFactorSurprise",
+      "en": "Bayes Factor Surprise",
+      "cn": "贝叶斯因子惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "变化模型赋予实际结果的概率除以旧模型赋予该结果的概率；需要事前定义变化对照及合法分母。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConfidenceCorrectedSurprise",
+      "en": "Confidence-Corrected Surprise",
+      "cn": "置信度修正惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别计算旧信念相对于平坦参考先验更新后信念、重置参考先验更新后信念的库尔贝克—莱布勒散度。参考先验须正规。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConfidenceCorrectedSurpriseFlatPrior",
+      "en": "Confidence-Corrected Surprise — Flat Reference Prior",
+      "cn": "置信度修正惊奇（平坦参考先验）",
+      "type": "constraint",
+      "parent": "ConfidenceCorrectedSurprise",
+      "detail": "分别计算旧信念相对于平坦参考先验更新后信念、重置参考先验更新后信念的库尔贝克—莱布勒散度。参考先验须正规。；本项使用平坦参考先验口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConfidenceCorrectedSurpriseResetPrior",
+      "en": "Confidence-Corrected Surprise — Reset Reference Prior",
+      "cn": "置信度修正惊奇（重置参考先验）",
+      "type": "constraint",
+      "parent": "ConfidenceCorrectedSurprise",
+      "detail": "分别计算旧信念相对于平坦参考先验更新后信念、重置参考先验更新后信念的库尔贝克—莱布勒散度。参考先验须正规。；本项使用重置参考先验口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "BayesianSurprise",
+      "en": "Bayesian Surprise",
+      "cn": "贝叶斯惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别计算传播信念相对于更新后信念、旧信念相对于更新后信念的库尔贝克—莱布勒散度，严格保持原规范的旧到新方向。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "BayesianSurprisePropagatedBelief",
+      "en": "Bayesian Surprise — Propagated Belief",
+      "cn": "贝叶斯惊奇（传播信念）",
+      "type": "constraint",
+      "parent": "BayesianSurprise",
+      "detail": "分别计算传播信念相对于更新后信念、旧信念相对于更新后信念的库尔贝克—莱布勒散度，严格保持原规范的旧到新方向。；本项使用传播信念口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "BayesianSurpriseOldBelief",
+      "en": "Bayesian Surprise — Old Belief",
+      "cn": "贝叶斯惊奇（旧信念）",
+      "type": "constraint",
+      "parent": "BayesianSurprise",
+      "detail": "分别计算传播信念相对于更新后信念、旧信念相对于更新后信念的库尔贝克—莱布勒散度，严格保持原规范的旧到新方向。；本项使用旧信念口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PostdictiveSurprise",
+      "en": "Postdictive Surprise",
+      "cn": "后验预测惊奇",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PostdictiveSurpriseMixedPrediction",
+      "en": "Postdictive Surprise — Mixed Prediction",
+      "cn": "后验预测惊奇（混合预测）",
+      "type": "constraint",
+      "parent": "PostdictiveSurprise",
+      "detail": "分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。；本项使用混合预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PostdictiveSurpriseOldModelPrediction",
+      "en": "Postdictive Surprise — Old-Model Prediction",
+      "cn": "后验预测惊奇（旧模型预测）",
+      "type": "constraint",
+      "parent": "PostdictiveSurprise",
+      "detail": "分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。；本项使用旧模型预测口径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "MinimizedFreeEnergy",
+      "en": "Minimized Free Energy",
+      "cn": "最小化变分自由能",
+      "type": "constraint",
+      "parent": "SurpriseMeasures",
+      "detail": "在真实变分分布族中，最小化该分布对「其自身对数密度减去给定事前输入的模型参数与实际结果的联合对数密度」的期望。需要真实变分模型和优化合同。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleStrictPublicEnvironmentBoundary",
+      "en": "Strict Public Environment Boundary",
+      "cn": "真实边界",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第1条：Strict Public Application Programming Interface（严格公开应用程序接口）：学习仅使用公开网格、合法命令、真实回执。禁止debug/private/隐藏元数据、预知内部状态或任意设隐藏状态；原版真实原生运行，禁虚拟化、替身游戏及假回执代签。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleTaskKnowledgeColdStart",
+      "en": "Task-Knowledge Cold Start",
+      "cn": "冷启动",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第2条：初始任务知识为空；通用数学原语及明确表示先验允许，不预置游戏机制/对象/正确目标/通关轨迹；独立冷启动与同局跨关累积、迁移分别标明。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleCompleteLegalActionDomain",
+      "en": "Complete Legal Action Domain",
+      "cn": "完整动作域",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第3条：ACTION1–7按真实合法域；ACTION6完整坐标参数及当前映射，代表点不等于全坐标；ACTION7/RESET真实语义和关卡边界分别检验。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleUniqueEvidenceRecording",
+      "en": "Unique Evidence Recording",
+      "cn": "证据唯一",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第4条：一次确认仅入账一次；全部有序回执、真实状态/合法域、原参数、历史保留。确认失败、未读、跨界与真实机制反例不同；离线复算不是新干预。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrinciplePerActionSemanticGrounding",
+      "en": "Per-Action Semantic Grounding",
+      "cn": "逐动作语义",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第5条：每步形成可查询的最小变化模式，保留已读保持/未知/中间恢复；无高层抽象时仍进入多事件持续归纳。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleUnifiedSemanticIdentity",
+      "en": "Unified Semantic Identity",
+      "cn": "统一身份",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第6条：定义、实例、绑定、观察查询、冻结预测、真实证据、用途、工件及版本分开；同一语义一个身份体系，类型/域/相位不误合。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleThreeAxisOrthogonality",
+      "en": "Three-Axis Orthogonality",
+      "cn": "三轴正交",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第7条：知识抽象层次、运行过程和横向共同基础分离；统一知识组织与共同数学计算贯穿动态双向语义扎根、世界模型与抽象学习、预测、实验与行动控制/真实交互与认知事务。MECE划分权威职责，非要求物理因素独立或每框一个文件。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleBidirectionalSemanticGrounding",
+      "en": "Bidirectional Semantic Grounding",
+      "cn": "双向扎根",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第8条：真实作用反向校准对象、成员、角色、条件、状态；抽象/目标向下绑定当前合法动作。连通区域、形状、颜色、共动均非功能对象的最终证明。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleActionObjectMinimalCausalUnitClosure",
+      "en": "Action–Object Minimal Causal Unit Closure",
+      "cn": "因果单元",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第9条：动作、完整参数、角色、事前条件/历史、效果/保持、相位、适用域、正反未知和真实用途共同闭合。选择/受作用角色区分，独立端口不自动联合。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleSeparationOfEvidenceAndUsageQualifications",
+      "en": "Separation of Evidence and Usage Qualifications",
+      "cn": "资格分离",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第10条：数学可计算、源内相容/回代、统计稳定、因果区分、源外泛化、真实控制各自取证。概率置信不是控制资格，未辨别不是否定。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleOpenCompetingHypotheses",
+      "en": "Open Competing Hypotheses",
+      "cn": "开放竞争",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第11条：首次真实事件即构造竞争解释，保存未覆盖域。不能以预设作用类别、相似度、单一赢家、已访问或零惊奇封闭假设空间。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleJointIntensionExtensionLearning",
+      "en": "Joint Intension–Extension Learning",
+      "cn": "内涵外延",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第12条：从真实外延发现共同内涵及有效区分条件，守卫须事前可执行；非空作用域、正反未知及竞争保留。守卫不适用不等于动作整体无效果。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleGenerativeStructuralLearning",
+      "en": "Generative Structural Learning",
+      "cn": "结构生成",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第13条：分解、组合、泛化、具体化、对应、参数化、反统一、谓词发明、状态精化共同生成新关系/算子；不只拟合参数、不按游戏类别写正确学习器。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleRecursiveKnowledgeGrowth",
+      "en": "Recursive Knowledge Growth",
+      "cn": "递归生长",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第14条：新可执行定义发布后进入普通消费者及下一轮构造语言，相关旧模式重解释；更高层定义具有新语义，不以更名、恒等包装、内联或库深度代签。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleCrossLevelAbstractionAndRefinement",
+      "en": "Cross-Level Abstraction and Refinement",
+      "cn": "跨层抽象",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第15条：多维多父及共同细化；向上投影/向下合法细化保持所声明查询、干预、联合后继及必要区别；反例可拆分重组。三种最小性分开。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleMultipleFormsOfComposition",
+      "en": "Multiple Forms of Composition",
+      "cn": "多类组合",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第16条：联合、顺序、上下文、抽象、竞争模型汇总分别保持语义；共享变量、前提、失败/未知及中间状态。模型平均不是物理联合作用。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleSharedMathematicalComputation",
+      "en": "Shared Mathematical Computation",
+      "cn": "共同计算",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第17条：类型化关系/函数跨层共享；正向后继与反向前像同一作用定义。合法代数、量词、随机来源、精度、域及覆盖保持。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleBidirectionalComputationCognitionEvolution",
+      "en": "Bidirectional Computation–Cognition Evolution",
+      "cn": "计算认知双向",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第18条：因子/闭包/共同查询/电路/程序共享向世界模型与抽象学习提供结构线索；新语义反向改善变量组织、计算和访问；低秩或压缩非因果证明。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleSixDimensionalJointIndexing",
+      "en": "Six-Dimensional Joint Indexing",
+      "cn": "六维索引",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第19条：集合、属性、条件、对象、机制、时间及跨维联合检索始终服务生成、反例、预测、目标控制；合法映射核验，不漏合法候选或未知。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleReverseDependencyTracking",
+      "en": "Reverse Dependency Tracking",
+      "cn": "反向依赖",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第20条：实际读取、查询范围/空结果/负事实、替代证明、真实用途及版本决定影响；新词汇唤醒旧问题；无关更新不全局失效。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleSevenFormsOfContinuousCompression",
+      "en": "Seven Forms of Continuous Compression",
+      "cn": "七类压缩",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第21条：数据、关系、代数、语义、程序、动态状态、搜索持续压缩并可反向精化；保真先于收益，失败约束有证明/域且可撤回。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleNetBenefitOfIncrementalComputation",
+      "en": "Net Benefit of Incremental Computation",
+      "cn": "增量净收益",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第22条：区分事实、语义和物理变化；全历史保留不意味着全重算。共享绑定/查询/证明与续位，核算全部真实成本；不删候选/未知/历史或降低运行参数换速度。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleMultilevelSurpriseEvaluation",
+      "en": "Multilevel Surprise Evaluation",
+      "cn": "多层惊奇",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第23条：同源冻结联合预测、域、权重；交叉重叠不重复计，结构零/下溢/未完成分开；按资格启用18定义，无概率仍需精确学习。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleInformationLossAndRecovery",
+      "en": "Information Loss and Recovery",
+      "cn": "信息损失",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第24条：输入/输出损失与恢复量固定细域、测度、动作、输出，实际驱动表示精化及控制；零损失仅相对于声明细域，不能外推。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleJointEvidenceDrivenRevision",
+      "en": "Joint Evidence-Driven Revision",
+      "cn": "联合修订",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第25条：精确反例、参数、表示、结构、竞争、抽象、控制及共享机会各有实际见证；同一冲突允许多个修订方向竞争；九类历史修订责任归位原职责。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleActiveCausalExperimentation",
+      "en": "Active Causal Experimentation",
+      "cn": "主动实验",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第26条：最小改变因果区分、可比重复稳定、最大区别/信息探索与真实目标统一；不设固定比例/次数，相关帧不当独立重复。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleNewQuestionsAboutFamiliarObjects",
+      "en": "New Questions About Familiar Objects",
+      "cn": "熟悉对象新问题",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第27条：已访问、已有稳定效果或旧问题完成不等于新角色/参数/历史/相位已覆盖；新词汇/目标/反例唤醒实际新问题。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleForwardAndBackwardControl",
+      "en": "Forward and Backward Control",
+      "cn": "正反向控制",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第28条：公开目标/准备假设、效果反查、共享绑定、前像、可能/保证/概率、程序顺序/分支/重复及失败/退出均保留；真实回执推动下一步或重规划。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleUniqueActionDispatch",
+      "en": "Unique Action Dispatch",
+      "cn": "唯一派发",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第29条：同一命令多用途只执行/入账一次，冻结各查询及实际采用；不另立控制器，不用旧兼容回退路径绕回专用路径。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleFeedbackDrivenRetraction",
+      "en": "Feedback-Driven Retraction",
+      "cn": "反馈撤回",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第30条：原相位/查询/必要输出逐项结算；局部撤回实际依赖，保留独立支持和替代证明；新解释不回填原预测。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleLearningOrVerifiedApplication",
+      "en": "Learning or Verified Application",
+      "cn": "学习或可靠应用",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第31条：目标每一步有效学习与精化或可靠复用与控制；学习须有实际可查询语义及消费者、完成必要责任，不能以日志/条数/回代代签；兼有两者保留实际事实。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleRequiredWorkAndOpenSearchFrontier",
+      "en": "Required Work and Open Search Frontier",
+      "cn": "必要工作与开放前沿",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第32条：本次可算必要修订、真实反例及依赖必须处理；真缺新环境证据生成具体可达问题；开放语法可跨事件续算，不强求穷尽，也不将未算完伪称未知。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleRecoveryAndCompleteAccountingDenominator",
+      "en": "Recovery and Complete Accounting Denominator",
+      "cn": "恢复及分母",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第33条：确认/认知完成水位、各未完根与原票据分别保存；真实超时留真实计算超时事实和续位，独立派发需证明隔离；全量确认普通动作总数 = 有效学习与精化次数 + 可靠复用与控制次数 + 真实计算超时次数 + 失败次数 + 已确认但尚未裁决次数，不删未完成。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleCompleteCausalAndControlClosure",
+      "en": "Complete Causal and Control Closure",
+      "cn": "完整闭环",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第34条：按真实动作/对象/角色/条件/相位/域检查预测、因果区分、稳定、置信、实际控制、源外反例与下一用途；不以模块数量、有效学习与精化比例、局部微基准或普通游戏分数波动代签。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleEngineeringConstraints",
+      "en": "Engineering Constraints",
+      "cn": "工程约束",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第35条：唯一生产入口与原语义所有者，配置文件而非环境变量，禁止任意低预算及兼容回退路径；保留原过程与实现验收事项及正式原生验收门槛，不借架构整合降要求。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PrincipleArchitecturalEvolutionInvariants",
+      "en": "Architectural Evolution Invariants",
+      "cn": "迭代不变量",
+      "type": "constraint",
+      "parent": "LongTermPrinciples",
+      "detail": "第36条：新增/合并/下架职责须核对原功能、实际生产者/消费者、反向反馈、保真、效率及恢复；有等价替代才退役。核心图与文字版同时原位更新，依据及施工独立留档。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SemanticAbstractionAxis",
+      "en": "Knowledge Abstraction Dimension",
+      "cn": "知识抽象维度",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "从原始事实、对象、关系到动态状态、机制及程序，允许横向和多父抽象。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CognitiveProcessAxis",
+      "en": "Dynamic Cognitive Process Dimension",
+      "cn": "动态认知过程维度",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "真实事务、动态双向扎根、世界模型学习及预测实验控制循环。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SharedFoundationAxis",
+      "en": "Shared Foundation Dimension",
+      "cn": "横向共同基础维度",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "知识组织与数学计算直接服务所有过程。",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ObservationRepresentationAndCausalEffects",
+      "en": "Observation Representation and Causal Effects",
+      "cn": "观测表示 ⇄ 因果作用",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "真实作用帮助识别功能对象，成员/角色/状态修订又改善因果解释；动态双向语义扎根⇄世界模型与抽象学习⇄预测、实验与行动控制，统一知识组织与共同数学计算支持",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ConcreteInstancesAndAbstractConcepts",
+      "en": "Concrete Instances and Abstract Concepts",
+      "cn": "具体实例 ⇄ 抽象概念",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "从外延产生内涵，从具体观测提升抽象机制；抽象反向绑定新实例的角色、参数与合法动作；动态双向语义扎根⇄世界模型与抽象学习⇄统一知识组织，世界模型与抽象学习⇄预测、实验与行动控制",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CognitiveAndComputationalStructures",
+      "en": "Cognitive and Computational Structures",
+      "cn": "认知结构 ⇄ 计算结构",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "**计算结构压缩 ⇄ 认知语义抽象**：因子、索引和共同结构促进新概念，新定义反向减少重复计算、搜索和学习；共同数学计算与持续优化⇄统一知识组织⇄世界模型与抽象学习，统一知识组织与共同数学计算直接服务动态双向语义扎根/预测、实验与行动控制",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "KnowledgeModelsAndRealControl",
+      "en": "Knowledge Models and Real Control",
+      "cn": "知识模型 ⇄ 真实控制",
+      "type": "organization",
+      "parent": "ArchitectureEvolution",
+      "detail": "**因果知识 ⇄ 真实行动**：知识改善实验、预测和控制，真实反馈验证、精化及扩展知识；世界模型与抽象学习⇄预测、实验与行动控制⇄真实公开游戏环境与真实交互事务⇄动态双向语义扎根/统一知识组织与共同数学计算",
+      "overview": true,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FunctionalAggregateQuery",
+      "en": "Functional Aggregate Query",
+      "cn": "函数聚合查询",
+      "type": "concept",
+      "parent": "RelationalSetOperations",
+      "detail": "统一查询、连接、投影和聚合；Galley、Finch为稀疏执行后端。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "Satisfiability",
+      "en": "Satisfiability",
+      "cn": "可满足性",
+      "type": "concept",
+      "parent": "ConstraintSearch",
+      "detail": "布尔逻辑可满足性判定。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SatisfiabilityModuloTheories",
+      "en": "Satisfiability Modulo Theories",
+      "cn": "可满足性模理论",
+      "type": "concept",
+      "parent": "ConstraintSearch",
+      "detail": "带背景理论的约束判定。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "SyntaxGuidedSynthesis",
+      "en": "Syntax-Guided Synthesis",
+      "cn": "语法引导合成",
+      "type": "concept",
+      "parent": "ConstraintSearch",
+      "detail": "从合法语法与约束构造表达；cvc5等工具求解。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "TreeDecisionDiagram",
+      "en": "Tree Decision Diagram",
+      "cn": "树决策图",
+      "type": "concept",
+      "parent": "ExactFactorization",
+      "detail": "结构化有限函数的精确决策表示；与同缩写张量决策图不混同。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AlgebraicTreeDecisionDiagram",
+      "en": "Algebraic Tree Decision Diagram",
+      "cn": "代数树决策图",
+      "type": "concept",
+      "parent": "ExactFactorization",
+      "detail": "依本项目因子秩术语的代数化精确计算。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FactorRank",
+      "en": "Factor Rank",
+      "cn": "因子秩",
+      "type": "concept",
+      "parent": "ExactFactorization",
+      "detail": "固定切分的精确函数秩，不等于因果单元数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "VariableTree",
+      "en": "Variable Tree",
+      "cn": "变量树",
+      "type": "concept",
+      "parent": "ExactFactorization",
+      "detail": "物理计算分解结构；不同于知识语义偏序。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ProbabilisticCircuits",
+      "en": "Probabilistic Circuits",
+      "cn": "概率电路",
+      "type": "concept",
+      "parent": "ProbabilisticHistoricalInference",
+      "detail": "在合格模型中执行概率边缘化、条件质量等查询。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AlgebraicModelCounting",
+      "en": "Algebraic Model Counting",
+      "cn": "代数模型计数",
+      "type": "concept",
+      "parent": "ProbabilisticHistoricalInference",
+      "detail": "按声明代数组合及聚合合法模型的权重。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "PredictiveStateRepresentations",
+      "en": "Predictive State Representations",
+      "cn": "预测状态表示",
+      "type": "concept",
+      "parent": "ProbabilisticHistoricalInference",
+      "detail": "由历史—未来测试响应表达动态状态，需前瞻真实验证。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "HankelRank",
+      "en": "Hankel Rank",
+      "cn": "汉克尔秩",
+      "type": "concept",
+      "parent": "ProbabilisticHistoricalInference",
+      "detail": "历史响应结构秩，不等于因子秩或因果机制数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "AntiUnification",
+      "en": "Anti-Unification",
+      "cn": "反统一",
+      "type": "concept",
+      "parent": "AntiUnifyAndSynthesize",
+      "detail": "由多个表达式得到共同结构及可替换参数。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "InductiveLogicProgramming",
+      "en": "Inductive Logic Programming",
+      "cn": "归纳逻辑程序设计",
+      "type": "concept",
+      "parent": "AntiUnifyAndSynthesize",
+      "detail": "归纳可执行谓词与规则；真实证据独立验证。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EStitch",
+      "en": "E-Stitch",
+      "cn": "等价图辅助结构程序学习工具 E-Stitch",
+      "type": "concept",
+      "parent": "AntiUnifyAndSynthesize",
+      "detail": "从程序语料中提取共享抽象；压缩及源回代不等于真实控制。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "EggEqualitySaturation",
+      "en": "egg Equality Saturation",
+      "cn": "等价饱和与条件重写工具 egg",
+      "type": "concept",
+      "parent": "AntiUnifyAndSynthesize",
+      "detail": "保留等价候选和证明，用于程序及表达重写。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ProvenanceSemirings",
+      "en": "Provenance Semirings",
+      "cn": "溯源半环",
+      "type": "concept",
+      "parent": "EvidenceProvenance",
+      "detail": "表达替代证明与来源组合，不表示物理因果强度。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "KullbackLeiblerDivergence",
+      "en": "Kullback–Leibler Divergence",
+      "cn": "库尔贝克—莱布勒散度",
+      "type": "concept",
+      "parent": "SurpriseMeasures",
+      "detail": "同一共同测度上的有向分布差异；不能在不相容支持上直接比较。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "FormalConceptAnalysis",
+      "en": "Formal Concept Analysis",
+      "cn": "形式概念分析与概念闭包",
+      "type": "concept",
+      "parent": "LearnIntensionExtension",
+      "detail": "从对象—属性关系发现闭合的内涵外延；只有可执行条件和真实证据才能支持因果用途。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "CategoryComposition",
+      "en": "Category-Theoretic Composition",
+      "cn": "范畴结构组合与接口保持",
+      "type": "concept",
+      "parent": "ComposeAndAbstract",
+      "detail": "按类型接口及声明保持组合与抽象，不是独立世界模型。",
+      "overview": false,
+      "source": "00核心架构底板"
+    },
+    {
+      "id": "ComputedSurpriseValues",
+      "en": "Computed Surprise Values and Applicability",
+      "cn": "惊奇计算值与适用资格",
+      "type": "result",
+      "parent": "PostActionEvaluation",
+      "detail": "在同一原冻结预测、合法测度和读出事件上实际计算的各项数值、界或不适用/未知；定义族不被计算生成。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "ComputedInformationLoss",
+      "en": "Computed Information Loss and Recovered Information",
+      "cn": "实际输入输出信息损失及恢复量",
+      "type": "result",
+      "parent": "PostActionEvaluation",
+      "detail": "同一细域、固定输出、完整动作与共同测度下计算的损失、界和恢复量；局部零损失不可外推。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "ComputedExperimentValue",
+      "en": "Computed Expected Information Gain and Discrimination Value",
+      "cn": "实际求得的区别与期望信息价值",
+      "type": "result",
+      "parent": "PreActionEvaluation",
+      "detail": "只有合法概率时计算期望信息增益；无概率仍可使用精确预测分歧，不造数值。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "LearningAndReuseEvidence",
+      "en": "Observed Learning and Reuse Evidence",
+      "cn": "有效学习与真实可靠采用见证",
+      "type": "result",
+      "parent": "AfterLearningEvaluation",
+      "detail": "实际新语义、实际消费者、已采用输出、结算及独立证据；供事务裁决，不等同于最终闭合类别。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "LearnedIntensionExtension",
+      "en": "Learned Intension and Evidence Extension",
+      "cn": "已学内涵与真实实例外延",
+      "type": "result",
+      "parent": "IntensionExtensionAndGuardLearning",
+      "detail": "从真实正反未知实例得到的可执行共同条件、实际实例域与相关证据；与一般内涵、外延概念分开。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "LearnedExecutableVocabulary",
+      "en": "Learned Executable Vocabulary",
+      "cn": "新学得的可执行变量与谓词词汇",
+      "type": "result",
+      "parent": "HypothesisAndRecursiveGrowth",
+      "detail": "新变量、状态、谓词、关系及其定义版本，作为后续构造的真实操作数；不能只改名字。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "ValidateAndQualifyMechanism",
+      "en": "Validate and Qualify Causal Mechanisms",
+      "cn": "验证机制稳定性、因果及控制资格",
+      "type": "operation",
+      "parent": "ActiveCausalExperiment",
+      "detail": "按完整动作对象上下文与真实正反证据，分别检查可计算、统计稳定、因果区分、来源外泛化、实际控制；不会从一个相关性或一次成功自动授予联合资格。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "QualifiedControlMechanism",
+      "en": "Evidence-Qualified Control Mechanism",
+      "cn": "已具声明控制资格的作用机制",
+      "type": "result",
+      "parent": "ValidateAndQualifyMechanism",
+      "detail": "具有明确适用域、对象绑定、因果证据、稳定性与置信证据、来源外和真实控制使用资格的机制；未取得的资格仍明确标为未知或不满足。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "AuditActionObjectCoverage",
+      "en": "Audit Action–Object Causal Coverage",
+      "cn": "核对动作—对象最小因果覆盖",
+      "type": "operation",
+      "parent": "ActionObjectMinimalCausalUnit",
+      "detail": "共享核验责任：按完整合法动作、对象、角色、参数、条件、历史、相位及实际可达域核对覆盖；逐项分离预测、因果、稳定、置信及控制；不要求每一步穷尽全游戏域。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    },
+    {
+      "id": "ActionObjectCoverageEvidence",
+      "en": "Action–Object Coverage Evidence and Gaps",
+      "cn": "动作—对象因果覆盖证据及未覆盖范围",
+      "type": "result",
+      "parent": "ActionObjectMinimalCausalUnit",
+      "detail": "本次必要作用域与全局尚未覆盖域分别记录；保留正反未知、当前置信、控制资格及具体可继续的区别问题。不能以地图节点数量或得分代替覆盖。",
+      "overview": true,
+      "source": "综合语义区分：00 §3/6/7；03 §8/9"
+    }
+  ],
+  "edges": [
+    {
+      "from": "RealActionCommand",
+      "to": "ExecutePublicAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "ExecutePublicAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutePublicAction",
+      "to": "RawOrderedReceipt",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutePublicAction",
+      "to": "PublicGrid",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutePublicAction",
+      "to": "PublicGameProgress",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ActionProposal",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FrozenPrediction",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FreezeAndIssue",
+      "to": "FrozenActionTicket",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FreezeAndIssue",
+      "to": "RealActionCommand",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FrozenActionTicket",
+      "to": "ConfirmReceipt",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RawOrderedReceipt",
+      "to": "ConfirmReceipt",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConfirmReceipt",
+      "to": "UniqueEvidenceEvent",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "ReadPixelAndPhase",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublicGrid",
+      "to": "ReadPixelAndPhase",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReadPixelAndPhase",
+      "to": "PixelRegions",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReadPixelAndPhase",
+      "to": "ObservedMinimalPattern",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PixelRegions",
+      "to": "InferObjectCorrespondence",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "InferObjectCorrespondence",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectConcept",
+      "to": "InferObjectCorrespondence",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "InferObjectCorrespondence",
+      "to": "ObjectInterpretation",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectInterpretation",
+      "to": "ReadTypedProperties",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "ReadTypedProperties",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReadTypedProperties",
+      "to": "CurrentStateReading",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectInterpretation",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RoleAndParameter",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SolveCurrentBinding",
+      "to": "CurrentJointBinding",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectInterpretation",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ResidualConflict",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CommonFactorWitness",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbduceEffects",
+      "to": "CompetingEffects",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "LearnIntensionExtension",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ProducerAndEvidenceCandidates",
+      "to": "LearnIntensionExtension",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "LearnIntensionExtension",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LearnIntensionExtension",
+      "to": "ApplicabilityGuard",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ApplicabilityGuard",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LearnedStructuralCandidate",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PosteriorHistoryResults",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SearchFrontier",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "InventAndRefine",
+      "to": "NewExecutableDefinition",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "InventAndRefine",
+      "to": "SearchFrontier",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "NewExecutableDefinition",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionInterfaceNetwork",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LearnedStructuralCandidate",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ComposeAndAbstract",
+      "to": "AbstractMechanism",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ComposeAndAbstract",
+      "to": "ControlProgram",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ApplicabilityGuard",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PredictOutputs",
+      "to": "FrozenPrediction",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PredictOutputs",
+      "to": "PossibleAndGuaranteedSuccessors",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PredictOutputs",
+      "to": "PredictionDisagreement",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PredictionDisagreement",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalHypothesis",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SearchFrontier",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "DesignDiscriminatingExperiment",
+      "to": "ExperimentProposal",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalHypothesis",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublicGameProgress",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ProducerAndEvidenceCandidates",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PossibleAndGuaranteedSuccessors",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RegressAndPlan",
+      "to": "GoalPreimage",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RegressAndPlan",
+      "to": "GoalControlProposal",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExperimentProposal",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalControlProposal",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SelectOneAction",
+      "to": "ActionProposal",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FrozenActionTicket",
+      "to": "ReadAndSettle",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "ReadAndSettle",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "ReadAndSettle",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "ReadAndSettle",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReadAndSettle",
+      "to": "QuerySettlement",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReadAndSettle",
+      "to": "RepairObligations",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AdjudicateAndResume",
+      "to": "ClosureVerdict",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AdjudicateAndResume",
+      "to": "UnfinishedWork",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeIdentity",
+      "to": "CompareKnowledge",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractMechanism",
+      "to": "CompareKnowledge",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompareKnowledge",
+      "to": "MultidimensionalPartialOrder",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "IndexOpenCandidates",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SearchFrontier",
+      "to": "IndexOpenCandidates",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ApplicabilityGuard",
+      "to": "IndexOpenCandidates",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "IndexOpenCandidates",
+      "to": "CandidateIndex",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractMechanism",
+      "to": "MaintainAbstractionMaps",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "MaintainAbstractionMaps",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeIdentity",
+      "to": "MaintainAbstractionMaps",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "MaintainAbstractionMaps",
+      "to": "AbstractionInterfaceNetwork",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "MultidimensionalPartialOrder",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CandidateIndex",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionInterfaceNetwork",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalHypothesis",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "EvidenceProvenance",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "JointQueryAndLookup",
+      "to": "ProducerAndEvidenceCandidates",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "NewExecutableDefinition",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractMechanism",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishVersion",
+      "to": "PublishedVersion",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishVersion",
+      "to": "EvidenceProvenance",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishVersion",
+      "to": "ReverseDependencies",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PhysicalRepresentation",
+      "to": "RelationalSetOperations",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "RelationalSetOperations",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "RelationalSetOperations",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PixelRegions",
+      "to": "RelationalSetOperations",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "RelationalSetOperations",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalSetOperations",
+      "to": "RelationalResults",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "ConstraintSearch",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "ConstraintSearch",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "ConstraintSearch",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalHypothesis",
+      "to": "ConstraintSearch",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "ConstraintSearch",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConstraintSearch",
+      "to": "ConstraintWitness",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PhysicalRepresentation",
+      "to": "ExactFactorization",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "ExactFactorization",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "ExactFactorization",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExactFactorization",
+      "to": "CommonFactorWitness",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FrozenPrediction",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ProbabilisticHistoricalInference",
+      "to": "PosteriorHistoryResults",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CommonFactorWitness",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AntiUnifyAndSynthesize",
+      "to": "LearnedStructuralCandidate",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PhysicalRepresentation",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CommonFactorWitness",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReverseDependencies",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SearchFrontier",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizeSharedComputation",
+      "to": "OptimizedExecutionPlan",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PredictionDisagreement",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PosteriorHistoryResults",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "GoalHypothesis",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "FrozenPrediction",
+      "to": "PostActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "PostActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "PostActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PosteriorHistoryResults",
+      "to": "PostActionEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PostActionEvaluation",
+      "to": "ResidualConflict",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PostActionEvaluation",
+      "to": "RevisionWitness",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取／作为输入",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AfterLearningEvaluation",
+      "to": "RevisionWitness",
+      "kind": "output",
+      "label": "产生／更新",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "ActionObjectMinimalCausalUnit",
+      "kind": "support",
+      "label": "提供逐动作具体模式",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ActionObjectMinimalCausalUnit",
+      "to": "MinimalCausalContract",
+      "kind": "defines",
+      "label": "统一作用粒度与合同",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "MinimalCausalContract",
+      "to": "ExecutableEffectConcept",
+      "kind": "defines",
+      "label": "规定可执行作用结构",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "MinimalCausalContract",
+      "to": "EffectAndInvariance",
+      "kind": "defines",
+      "label": "声明变化、保持、未知与联合输出",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableKnowledgeSemantics",
+      "to": "KnowledgeIdentity",
+      "kind": "defines",
+      "label": "统一身份",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableKnowledgeSemantics",
+      "to": "TypesAndDomains",
+      "kind": "defines",
+      "label": "统一类型与合法运算",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableKnowledgeSemantics",
+      "to": "ObservationQuery",
+      "kind": "defines",
+      "label": "统一观察合同",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ExecutableKnowledgeSemantics",
+      "to": "ObservationQualifications",
+      "kind": "defines",
+      "label": "统一证据资格",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "OriginalFacts",
+      "kind": "defines",
+      "label": "不可覆写的真实来源",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "EvidenceProvenance",
+      "kind": "support",
+      "label": "真实事件作为来源",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublicGrid",
+      "to": "PixelRegions",
+      "kind": "support",
+      "label": "区域成员由公开像素产生",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectInterpretation",
+      "to": "ObjectConcept",
+      "kind": "feedback",
+      "label": "校准对象身份及成员",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "NewExecutableDefinition",
+      "to": "ExecutableEffectConcept",
+      "kind": "output",
+      "label": "发布候选作用定义",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ApplicabilityGuard",
+      "to": "MinimalCausalContract",
+      "kind": "defines",
+      "label": "声明事前适用条件",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "MinimalCausalContract",
+      "kind": "support",
+      "label": "落实共享角色和参数",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "EffectAndInvariance",
+      "kind": "support",
+      "label": "提供相位及具体变化证据",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "ObjectInterpretation",
+      "kind": "feedback",
+      "label": "真实作用回证修订对象解释",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "NewExecutableDefinition",
+      "to": "CurrentStateReading",
+      "kind": "feedback",
+      "label": "新变量及状态重解释",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractMechanism",
+      "to": "CurrentJointBinding",
+      "kind": "feedback",
+      "label": "抽象向下合法细化",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "CurrentJointBinding",
+      "kind": "input",
+      "label": "程序参数和接口绑定",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ProducerAndEvidenceCandidates",
+      "to": "LearnIntensionExtension",
+      "kind": "support",
+      "label": "召回正反未知实例",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "AbduceEffects",
+      "kind": "feedback",
+      "label": "新语义唤醒旧模式",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "新定义进入共同预测",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "当前绑定读取已发布定义",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "普通目标控制使用已学定义",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReverseDependencies",
+      "to": "PublishVersion",
+      "kind": "feedback",
+      "label": "影响范围与替代证明",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "EvidenceProvenance",
+      "kind": "support",
+      "label": "实际查询来源与用途",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "ObservationQualifications",
+      "kind": "support",
+      "label": "按真实证据核验不同资格",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "AbduceEffects",
+      "kind": "feedback",
+      "label": "未解释变化和竞争修订",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "LearnIntensionExtension",
+      "kind": "feedback",
+      "label": "条件反例与外延修订",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "InventAndRefine",
+      "kind": "feedback",
+      "label": "新状态、变量与结构修订",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "ComposeAndAbstract",
+      "kind": "feedback",
+      "label": "抽象保持或程序接口反例",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "InferObjectCorrespondence",
+      "kind": "feedback",
+      "label": "对象成员与身份修订",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "RegressAndPlan",
+      "kind": "feedback",
+      "label": "真实控制失败与重规划",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "feedback",
+      "label": "具体可达缺证据问题",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "PublishVersion",
+      "kind": "feedback",
+      "label": "实际依赖局部撤回及发布",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "OptimizeSharedComputation",
+      "kind": "feedback",
+      "label": "当前必要计算及真实续位",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "SelectOneAction",
+      "kind": "feedback",
+      "label": "正常闭合或已证隔离后下次选择",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "AdjudicateAndResume",
+      "kind": "feedback",
+      "label": "恢复原根而非重发已确认命令",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PublicGameProgress",
+      "to": "GoalHypothesis",
+      "kind": "support",
+      "label": "提出可检验目标与准备",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "StatisticalStability",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "稳定与置信证据",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CausalDiscrimination",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "真实因果区分证据",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SourceExternalValidation",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "来源外泛化证据",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ReliableControlQualification",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "真实采用的控制证据",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "逐相位逐用途真实结算",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ActionObjectClosure",
+      "to": "ClosureVerdict",
+      "kind": "constraint",
+      "label": "核对覆盖与闭合不能只看分数",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "SolveCurrentBinding",
+      "kind": "support",
+      "label": "联合关系赋值",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "SolveCurrentBinding",
+      "kind": "support",
+      "label": "共同约束满足或反例",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "PredictOutputs",
+      "kind": "support",
+      "label": "精确联合后继",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "RegressAndPlan",
+      "kind": "support",
+      "label": "合法前像及准备",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CommonFactorWitness",
+      "to": "LearnIntensionExtension",
+      "kind": "support",
+      "label": "共同结构而非因果证明",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CommonFactorWitness",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "support",
+      "label": "共享计算提供抽象线索",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "LearnedStructuralCandidate",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "产生新语义候选",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "NewExecutableDefinition",
+      "to": "OptimizeSharedComputation",
+      "kind": "feedback",
+      "label": "新定义改善计算组织",
+      "primary": true,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ProducerAndEvidenceCandidates",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "support",
+      "label": "可比历史和未决候选",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "RelationalSetOperations",
+      "kind": "support",
+      "label": "同语义物理计划",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "ConstraintSearch",
+      "kind": "support",
+      "label": "共享计算与可续搜索",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "ExactFactorization",
+      "kind": "support",
+      "label": "共享因子和精确计算",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "support",
+      "label": "合法增量概率计算",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "support",
+      "label": "共享程序和证明",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PreActionEvaluation",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "support",
+      "label": "事前评价用于实验",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AfterLearningEvaluation",
+      "to": "AdjudicateAndResume",
+      "kind": "support",
+      "label": "实际学习和可靠用途见证",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "HistoricalRevisionResponsibilities",
+      "to": "RepairObligations",
+      "kind": "defines",
+      "label": "覆盖检查而非固定派发器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "SelectOneAction",
+      "kind": "constraint",
+      "label": "仅合法资格支持实际控制",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "PredictOutputs",
+      "kind": "constraint",
+      "label": "数学及概率资格分离",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "PublishVersion",
+      "kind": "constraint",
+      "label": "发布定义不自动获控制资格",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SearchFrontier",
+      "to": "UnfinishedWork",
+      "kind": "support",
+      "label": "保存未算完和真实续位",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "EvidenceIntegrityAndInsufficientInformation",
+      "to": "ConfirmReceipt",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "EvidenceIntegrityAndInsufficientInformation",
+      "to": "AbduceEffects",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "EvidenceIntegrityAndInsufficientInformation",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "EvidenceIntegrityAndInsufficientInformation",
+      "to": "OptimizeSharedComputation",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingExplanationCoverage",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingExplanationCoverage",
+      "to": "JointQueryAndLookup",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CompetingExplanationCoverage",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "StructuralExpressivityGap",
+      "to": "AbduceEffects",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "StructuralExpressivityGap",
+      "to": "LearnIntensionExtension",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "StructuralExpressivityGap",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "StructuralExpressivityGap",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "DiscriminatingExperimentation",
+      "to": "PredictOutputs",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "DiscriminatingExperimentation",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "DiscriminatingExperimentation",
+      "to": "RegressAndPlan",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "DiscriminatingExperimentation",
+      "to": "FreezeAndIssue",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "to": "ComposeAndAbstract",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "to": "MaintainAbstractionMaps",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "to": "ExactFactorization",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "to": "PostActionEvaluation",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "AbstractionQuotientCompressionAndHeldOutValidation",
+      "to": "RegressAndPlan",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ContextPartitioningAndApplicabilityRevision",
+      "to": "LearnIntensionExtension",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ContextPartitioningAndApplicabilityRevision",
+      "to": "CompareKnowledge",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ContextPartitioningAndApplicabilityRevision",
+      "to": "ConstraintSearch",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ContextPartitioningAndApplicabilityRevision",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectIdentityAndMembershipRevision",
+      "to": "InferObjectCorrespondence",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectIdentityAndMembershipRevision",
+      "to": "SolveCurrentBinding",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObjectIdentityAndMembershipRevision",
+      "to": "AbduceEffects",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TemporalAttributionAndDynamicStateRevision",
+      "to": "ReadTypedProperties",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TemporalAttributionAndDynamicStateRevision",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TemporalAttributionAndDynamicStateRevision",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "TemporalAttributionAndDynamicStateRevision",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeLifecycleAndReverseDependencies",
+      "to": "PublishVersion",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeLifecycleAndReverseDependencies",
+      "to": "OptimizeSharedComputation",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeLifecycleAndReverseDependencies",
+      "to": "AdjudicateAndResume",
+      "kind": "constraint",
+      "label": "覆盖原责任；不设独立学习器",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleStrictPublicEnvironmentBoundary",
+      "to": "PublicGameEnvironment",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleStrictPublicEnvironmentBoundary",
+      "to": "ExecutePublicAction",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleTaskKnowledgeColdStart",
+      "to": "WorldModelLearning",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleTaskKnowledgeColdStart",
+      "to": "OriginalFacts",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleCompleteLegalActionDomain",
+      "to": "LegalActionDomain",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleCompleteLegalActionDomain",
+      "to": "SolveCurrentBinding",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleUniqueEvidenceRecording",
+      "to": "ConfirmReceipt",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleUniqueEvidenceRecording",
+      "to": "UniqueEvidenceEvent",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrinciplePerActionSemanticGrounding",
+      "to": "ReadPixelAndPhase",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrinciplePerActionSemanticGrounding",
+      "to": "ObservedMinimalPattern",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleUnifiedSemanticIdentity",
+      "to": "KnowledgeIdentity",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleThreeAxisOrthogonality",
+      "to": "ArchitectureEvolution",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalSemanticGrounding",
+      "to": "InferObjectCorrespondence",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalSemanticGrounding",
+      "to": "SolveCurrentBinding",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalSemanticGrounding",
+      "to": "AbduceEffects",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleActionObjectMinimalCausalUnitClosure",
+      "to": "ActionObjectClosure",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleActionObjectMinimalCausalUnitClosure",
+      "to": "MinimalCausalContract",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSeparationOfEvidenceAndUsageQualifications",
+      "to": "ObservationQualifications",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleOpenCompetingHypotheses",
+      "to": "CompetingEffects",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleOpenCompetingHypotheses",
+      "to": "SearchFrontier",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleJointIntensionExtensionLearning",
+      "to": "LearnIntensionExtension",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleJointIntensionExtensionLearning",
+      "to": "ApplicabilityGuard",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleGenerativeStructuralLearning",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleGenerativeStructuralLearning",
+      "to": "AntiUnifyAndSynthesize",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRecursiveKnowledgeGrowth",
+      "to": "PublishedVersion",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRecursiveKnowledgeGrowth",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleCrossLevelAbstractionAndRefinement",
+      "to": "ComposeAndAbstract",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleCrossLevelAbstractionAndRefinement",
+      "to": "AbstractionInterfaceNetwork",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleMultipleFormsOfComposition",
+      "to": "ComposeAndAbstract",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleMultipleFormsOfComposition",
+      "to": "ControlProgram",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSharedMathematicalComputation",
+      "to": "RelationalSetOperations",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSharedMathematicalComputation",
+      "to": "ExecutableEffectConcept",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalComputationCognitionEvolution",
+      "to": "CommonFactorWitness",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalComputationCognitionEvolution",
+      "to": "OptimizeSharedComputation",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleBidirectionalComputationCognitionEvolution",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSixDimensionalJointIndexing",
+      "to": "MultidimensionalPartialOrder",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSixDimensionalJointIndexing",
+      "to": "JointQueryAndLookup",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleReverseDependencyTracking",
+      "to": "ReverseDependencies",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleReverseDependencyTracking",
+      "to": "PublishVersion",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleSevenFormsOfContinuousCompression",
+      "to": "OptimizeSharedComputation",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleNetBenefitOfIncrementalComputation",
+      "to": "OptimizedExecutionPlan",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleMultilevelSurpriseEvaluation",
+      "to": "SurpriseMeasures",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleMultilevelSurpriseEvaluation",
+      "to": "PostActionEvaluation",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleInformationLossAndRecovery",
+      "to": "InputOutputInformationLoss",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleInformationLossAndRecovery",
+      "to": "InventAndRefine",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleJointEvidenceDrivenRevision",
+      "to": "HistoricalRevisionResponsibilities",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleJointEvidenceDrivenRevision",
+      "to": "RepairObligations",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleActiveCausalExperimentation",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleNewQuestionsAboutFamiliarObjects",
+      "to": "SearchFrontier",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleNewQuestionsAboutFamiliarObjects",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleForwardAndBackwardControl",
+      "to": "PredictOutputs",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleForwardAndBackwardControl",
+      "to": "RegressAndPlan",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleUniqueActionDispatch",
+      "to": "FreezeAndIssue",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleUniqueActionDispatch",
+      "to": "SelectOneAction",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleFeedbackDrivenRetraction",
+      "to": "ReadAndSettle",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleFeedbackDrivenRetraction",
+      "to": "PublishVersion",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleLearningOrVerifiedApplication",
+      "to": "EffectiveLearning",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleLearningOrVerifiedApplication",
+      "to": "VerifiedControlReuse",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleLearningOrVerifiedApplication",
+      "to": "AdjudicateAndResume",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRequiredWorkAndOpenSearchFrontier",
+      "to": "SearchFrontier",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRequiredWorkAndOpenSearchFrontier",
+      "to": "RepairObligations",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRecoveryAndCompleteAccountingDenominator",
+      "to": "UnfinishedWork",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleRecoveryAndCompleteAccountingDenominator",
+      "to": "ClosureVerdict",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleCompleteCausalAndControlClosure",
+      "to": "ActionObjectClosure",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleEngineeringConstraints",
+      "to": "CognitiveTransaction",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleEngineeringConstraints",
+      "to": "PublicGameEnvironment",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleEngineeringConstraints",
+      "to": "SharedMathematicalComputation",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleArchitecturalEvolutionInvariants",
+      "to": "ArchitectureEvolution",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "PrincipleArchitecturalEvolutionInvariants",
+      "to": "KnowledgeOrganization",
+      "kind": "constraint",
+      "label": "约束该责任或产物",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "原有序回执/冻结查询（边界：原预测不回填）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "实际读取、对齐范围及绑定（边界：原预测不回填）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "WorldModelLearning",
+      "kind": "contract",
+      "label": "对象/属性/关系/角色/状态及残差（边界：实例不等于稳定定义）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "WorldModelLearning",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "新定义、作用回证、对象/条件/历史修订（边界：实例不等于稳定定义）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "当前合法动作/参数及角色绑定（边界：不发非法命令）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "目标、准备及科学区别所需绑定（边界：不发非法命令）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "WorldModelLearning",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "竞争预测、适用域、局部/联合及程序接口（边界：预测符合不自动证明因果）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "WorldModelLearning",
+      "kind": "contract",
+      "label": "真实区别、实际控制、目标/准备失败和反例（边界：预测符合不自动证明因果）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "KnowledgeOrganization",
+      "kind": "contract",
+      "label": "成员、对应、读取范围及事实来源（边界：签名不等于绑定）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "KnowledgeOrganization",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "同一身份、新语义和索引召回（边界：签名不等于绑定）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "WorldModelLearning",
+      "to": "KnowledgeOrganization",
+      "kind": "contract",
+      "label": "竞争候选、内涵外延、映射、定义/反例（边界：无第二模型库）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "KnowledgeOrganization",
+      "to": "WorldModelLearning",
+      "kind": "contract",
+      "label": "偏序比较、多维召回、版本/依赖、相关旧语义重入（边界：无第二模型库）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "KnowledgeOrganization",
+      "kind": "contract",
+      "label": "真实访问模式、实际读取及用途（边界：空索引不等于不可达）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "KnowledgeOrganization",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "作用生产者、历史、条件、当前资格与候选（边界：空索引不等于不可达）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "SharedMathematicalComputation",
+      "kind": "contract",
+      "label": "当前成员、类型关系及绑定约束（边界：未读不当假）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SharedMathematicalComputation",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "精确联合计算、结构候选及可读范围（边界：未读不当假）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "WorldModelLearning",
+      "to": "SharedMathematicalComputation",
+      "kind": "contract",
+      "label": "构造语言、候选及真实评价域（边界：计算最小性不代签因果）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SharedMathematicalComputation",
+      "to": "WorldModelLearning",
+      "kind": "contract",
+      "label": "因子、约束、反统一、概率/历史及新结构线索（边界：计算最小性不代签因果）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "SharedMathematicalComputation",
+      "kind": "contract",
+      "label": "同一作用预测、实验、目标访问（边界：量词、概率资格保持）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SharedMathematicalComputation",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "后继、前像、合法联合约束、信息与实际成本（边界：量词、概率资格保持）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "KnowledgeOrganization",
+      "to": "SharedMathematicalComputation",
+      "kind": "contract",
+      "label": "同一身份、索引、真实范围及合法域（边界：物理身份非语义身份）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SharedMathematicalComputation",
+      "to": "KnowledgeOrganization",
+      "kind": "contract",
+      "label": "共享计算、规范因子、增量计划、工件/成本及依赖（边界：物理身份非语义身份）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "KnowledgeOrganization",
+      "kind": "contract",
+      "label": "原票据、实际用途、真实变更与水位（边界：无关变更不全局失效）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "KnowledgeOrganization",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "受影响实际读和范围、撤回/发布与恢复（边界：无关变更不全局失效）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "SharedMathematicalComputation",
+      "kind": "contract",
+      "label": "原冻结问题、当前必要处理（边界：不以队列空或普通轮转代签）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SharedMathematicalComputation",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "实际语义更新、证明/续位、具体缺证据问题（边界：不以队列空或普通轮转代签）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "WorldModelLearning",
+      "kind": "contract",
+      "label": "原冻结问题、当前必要处理",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "WorldModelLearning",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "实际语义更新、证明/续位、具体缺证据问题",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "SemanticGrounding",
+      "kind": "contract",
+      "label": "原冻结问题、当前必要处理",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "SemanticGrounding",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "实际语义更新、证明/续位、具体缺证据问题",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "逐用途真实结算及当前资格（边界：已确认不重发）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "重新选择、合法命令及多用途冻结（边界：已确认不重发）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PredictionExperimentControl",
+      "to": "PublicGameEnvironment",
+      "kind": "contract",
+      "label": "唯一合法真实行动（边界：不存在旁路派发）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "PublicGameEnvironment",
+      "to": "PredictionExperimentControl",
+      "kind": "contract",
+      "label": "实际公开变化及进度（边界：不存在旁路派发）",
+      "primary": false,
+      "source": "03 §9"
+    },
+    {
+      "from": "CognitiveTransaction",
+      "to": "PublicGameEnvironment",
+      "kind": "contract",
+      "label": "唯一合法命令，经严格公开接口",
+      "primary": true,
+      "source": "00 §2"
+    },
+    {
+      "from": "PublicGameEnvironment",
+      "to": "CognitiveTransaction",
+      "kind": "contract",
+      "label": "真实确认及完整有序回执",
+      "primary": true,
+      "source": "00 §2"
+    },
+    {
+      "from": "ObservationRepresentationAndCausalEffects",
+      "to": "SemanticGrounding",
+      "kind": "defines",
+      "label": "观测表示与真实作用双向校准",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ObservationRepresentationAndCausalEffects",
+      "to": "WorldModelLearning",
+      "kind": "defines",
+      "label": "因果解释反向校准对象",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConcreteInstancesAndAbstractConcepts",
+      "to": "ComposeAndAbstract",
+      "kind": "defines",
+      "label": "具体提升及向下细化",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "ConcreteInstancesAndAbstractConcepts",
+      "to": "SolveCurrentBinding",
+      "kind": "defines",
+      "label": "抽象角色重新绑定具体实例",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CognitiveAndComputationalStructures",
+      "to": "SharedMathematicalComputation",
+      "kind": "defines",
+      "label": "计算结构促进新语义",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "CognitiveAndComputationalStructures",
+      "to": "WorldModelLearning",
+      "kind": "defines",
+      "label": "新语义减少重复计算",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeModelsAndRealControl",
+      "to": "PredictionExperimentControl",
+      "kind": "defines",
+      "label": "知识驱动真实控制",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "KnowledgeModelsAndRealControl",
+      "to": "CognitiveTransaction",
+      "kind": "defines",
+      "label": "真实反馈验证知识",
+      "primary": false,
+      "source": "综合连接：00/03"
+    },
+    {
+      "from": "SurpriseMeasures",
+      "to": "PostActionEvaluation",
+      "kind": "defines",
+      "label": "规定合格惊奇计算",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "PostActionEvaluation",
+      "to": "ComputedSurpriseValues",
+      "kind": "output",
+      "label": "计算惊奇值或不适用",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ComputedSurpriseValues",
+      "to": "RevisionWitness",
+      "kind": "support",
+      "label": "评价见证，不是唯一原因标签",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "InputOutputInformationLoss",
+      "to": "PostActionEvaluation",
+      "kind": "defines",
+      "label": "规定可比较的条件互信息及损失计算",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "PostActionEvaluation",
+      "to": "ComputedInformationLoss",
+      "kind": "output",
+      "label": "求实际损失及恢复量",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ComputedInformationLoss",
+      "to": "InventAndRefine",
+      "kind": "feedback",
+      "label": "实际损失驱动表示或抽象精化",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ComputedInformationLoss",
+      "to": "ComposeAndAbstract",
+      "kind": "feedback",
+      "label": "实际损失驱动表示或抽象精化",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ExpectedInformationGain",
+      "to": "PreActionEvaluation",
+      "kind": "defines",
+      "label": "规定合格期望信息增益",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "PreActionEvaluation",
+      "to": "ComputedExperimentValue",
+      "kind": "output",
+      "label": "计算可比较实验价值",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ComputedExperimentValue",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "实际事前实验评价",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ComputedExperimentValue",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "实际事前实验评价",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "EffectiveLearning",
+      "kind": "output",
+      "label": "可能的正常裁决类别",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "VerifiedControlReuse",
+      "kind": "output",
+      "label": "可能的正常裁决类别",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "ActualComputationTimeout",
+      "kind": "output",
+      "label": "非正常完成类别，保留事实",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "ClosureFailure",
+      "kind": "output",
+      "label": "非正常完成类别，保留事实",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "UnadjudicatedAction",
+      "kind": "output",
+      "label": "非正常完成类别，保留事实",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "AfterLearningEvaluation",
+      "to": "LearningAndReuseEvidence",
+      "kind": "output",
+      "label": "实际语义与采用见证",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearningAndReuseEvidence",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "用于逐动作闭合裁决",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "Intension",
+      "to": "LearnIntensionExtension",
+      "kind": "defines",
+      "label": "规定学习对象与语义",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "Extension",
+      "to": "LearnIntensionExtension",
+      "kind": "defines",
+      "label": "规定学习对象与语义",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnIntensionExtension",
+      "to": "LearnedIntensionExtension",
+      "kind": "output",
+      "label": "得到当前内涵外延及证据",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnedIntensionExtension",
+      "to": "CompareKnowledge",
+      "kind": "input",
+      "label": "比较实际知识定义及作用域",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnedIntensionExtension",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "新结构候选的已学条件与证据",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "PropertyRelationState",
+      "to": "ReadTypedProperties",
+      "kind": "defines",
+      "label": "规定属性、关系及历史读取语义",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "TypedVariablePredicate",
+      "to": "InventAndRefine",
+      "kind": "defines",
+      "label": "规定待发明的语义类型",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "InventAndRefine",
+      "to": "LearnedExecutableVocabulary",
+      "kind": "output",
+      "label": "产生真实新构造词汇",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnedExecutableVocabulary",
+      "to": "ReadTypedProperties",
+      "kind": "input",
+      "label": "学习后的变量与状态实读",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnedExecutableVocabulary",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "发布新可执行词汇",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LearnedExecutableVocabulary",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "成为下一轮生成操作数",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "ValidateAndQualifyMechanism",
+      "kind": "input",
+      "label": "逐项真实证据或资格要求",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ExecutableEffectConcept",
+      "to": "ValidateAndQualifyMechanism",
+      "kind": "input",
+      "label": "逐项真实证据或资格要求",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "ValidateAndQualifyMechanism",
+      "kind": "input",
+      "label": "逐项真实证据或资格要求",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "EvidenceProvenance",
+      "to": "ValidateAndQualifyMechanism",
+      "kind": "input",
+      "label": "逐项真实证据或资格要求",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ObservationQualifications",
+      "to": "ValidateAndQualifyMechanism",
+      "kind": "constraint",
+      "label": "逐项真实证据或资格要求",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ValidateAndQualifyMechanism",
+      "to": "QualifiedControlMechanism",
+      "kind": "output",
+      "label": "按实际证据授予／撤回声明资格",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QualifiedControlMechanism",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "在明确适用域用于可靠控制",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QualifiedControlMechanism",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "更新机制资格与真实消费者",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QualifiedControlMechanism",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "具声明资格的因果与控制证据",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ObservedMinimalPattern",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "QualifiedControlMechanism",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "EvidenceProvenance",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ActionObjectClosure",
+      "to": "AuditActionObjectCoverage",
+      "kind": "constraint",
+      "label": "按声明范围核对覆盖",
+      "primary": false,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "AuditActionObjectCoverage",
+      "to": "ActionObjectCoverageEvidence",
+      "kind": "output",
+      "label": "覆盖状态、证据与缺口",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ActionObjectCoverageEvidence",
+      "to": "AdjudicateAndResume",
+      "kind": "input",
+      "label": "核对本次必要作用范围",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    },
+    {
+      "from": "ActionObjectCoverageEvidence",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "feedback",
+      "label": "未覆盖对象、条件、动作与相位形成具体问题",
+      "primary": true,
+      "source": "综合语义区分：00/03"
+    }
+  ],
+  "counts": {
+    "coreModules": 7,
+    "sharedResponsibilities": 3,
+    "subResponsibilities": 27,
+    "principles": 36,
+    "dimensions": 6,
+    "compressions": 7,
+    "surpriseDefinitions": 18,
+    "surpriseFamilies": 10,
+    "repairResponsibilities": 9,
+    "compositions": 5,
+    "transformations": 4,
+    "evolutionDirections": 4,
+    "orthogonalDimensions": 3,
+    "originalInteractionContracts": 15,
+    "operations": 52,
+    "results": 42,
+    "nodeCount": 280,
+    "edgeCount": 434,
+    "hierarchyLinks": 279
+  },
+  "tracePaths": [
+    [
+      "ActionProposal",
+      "FreezeAndIssue",
+      "RealActionCommand",
+      "ExecutePublicAction",
+      "RawOrderedReceipt",
+      "ConfirmReceipt",
+      "UniqueEvidenceEvent",
+      "ReadPixelAndPhase",
+      "ObservedMinimalPattern",
+      "AbduceEffects",
+      "CompetingEffects",
+      "LearnIntensionExtension",
+      "ApplicabilityGuard",
+      "InventAndRefine",
+      "NewExecutableDefinition",
+      "ExecutableEffectConcept",
+      "PredictOutputs",
+      "PredictionDisagreement",
+      "DesignDiscriminatingExperiment",
+      "ExperimentProposal",
+      "SelectOneAction",
+      "ActionProposal"
+    ],
+    [
+      "FrozenActionTicket",
+      "ReadAndSettle",
+      "QuerySettlement",
+      "PostActionEvaluation",
+      "RevisionWitness",
+      "AbduceEffects"
+    ],
+    [
+      "QuerySettlement",
+      "AdjudicateAndResume",
+      "ClosureVerdict",
+      "SelectOneAction"
+    ],
+    [
+      "GoalHypothesis",
+      "RegressAndPlan",
+      "GoalControlProposal",
+      "SelectOneAction"
+    ],
+    [
+      "ExecutableEffectConcept",
+      "RegressAndPlan"
+    ],
+    [
+      "CompetingEffects",
+      "ObjectInterpretation",
+      "ReadTypedProperties",
+      "CurrentStateReading",
+      "SolveCurrentBinding",
+      "CurrentJointBinding",
+      "PredictOutputs"
+    ],
+    [
+      "AbstractMechanism",
+      "CurrentJointBinding"
+    ],
+    [
+      "CommonFactorWitness",
+      "AntiUnifyAndSynthesize",
+      "LearnedStructuralCandidate",
+      "InventAndRefine",
+      "NewExecutableDefinition",
+      "OptimizeSharedComputation",
+      "OptimizedExecutionPlan",
+      "ExactFactorization",
+      "CommonFactorWitness"
+    ],
+    [
+      "NewExecutableDefinition",
+      "PublishVersion",
+      "PublishedVersion",
+      "AbduceEffects"
+    ],
+    [
+      "QuerySettlement",
+      "ValidateAndQualifyMechanism",
+      "QualifiedControlMechanism",
+      "RegressAndPlan"
+    ],
+    [
+      "QualifiedControlMechanism",
+      "AuditActionObjectCoverage",
+      "ActionObjectCoverageEvidence",
+      "DesignDiscriminatingExperiment"
+    ],
+    [
+      "ActionObjectCoverageEvidence",
+      "AdjudicateAndResume"
+    ],
+    [
+      "AfterLearningEvaluation",
+      "LearningAndReuseEvidence",
+      "AdjudicateAndResume"
+    ],
+    [
+      "PostActionEvaluation",
+      "ComputedInformationLoss",
+      "InventAndRefine"
+    ],
+    [
+      "PreActionEvaluation",
+      "ComputedExperimentValue",
+      "DesignDiscriminatingExperiment"
+    ]
+  ]
+}
