@@ -291,8 +291,8 @@ function output_prediction_parents(body,registry,defs;role_bound=false)
         push!(parents,id)
     end
     if joint
-        length(parents)==length(body["args"]) && allunique(parents) ||
-            error("Joint output requires distinct published predictions on the same binding")
+        length(parents)==length(body["args"]) && (role_bound || allunique(parents)) ||
+            error("Joint output requires a published prediction for each declared binding")
     else
         length(parents)<=1 || error("Several predicted inputs require a joint output contract")
     end

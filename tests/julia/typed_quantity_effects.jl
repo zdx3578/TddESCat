@@ -58,7 +58,7 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
                 continuing_contact=false,conditional=false,object_probes=false,open_questions=options,service)
             @test arbitration.choice.action==action
             contracts=T.freeze_question_contracts(arbitration,item,prior.event["event_id"],NamedTuple[],nothing)
-            @test any(c->c.reason=="test_joint_effect_output" && length(c.queries)==2,contracts)
+            @test any(c->c.reason=="test_joint_effect_output" && length(c.queries)==length(model.rule.effects),contracts)
             ticket=merge(arbitration,(;contracts))
         end
         filter(g->g.choice.model.id==model.rule.id,item.forecasts)
@@ -605,5 +605,131 @@ end
             T.atomic_json(ENV["TD_TEST_BOUND_JOINT"],(;composition,certificate,certificates,publication,packets,
                 traces=[first_read,second_read,crossed_read,revisited]))
         end
+    end
+end
+
+function many_port_frame(count,span,rise,marker,paint_marker;shift=(0,0),pigment=2,meter=nothing,split=false)
+    frame=bound_visual_frame(span,rise,marker,paint_marker;shift,pigment)
+    for (x,y) in ((2,16),(6,16),(10,16),(14,16))[1:count]
+        frame[y,x]=3
+    end
+    if !isnothing(meter)
+        frame[2:5,16:25].=8
+        for i in 1:8
+            frame[3:4,16+i].=i<=meter ? 11 : 6
+        end
+    end
+    split && (frame[13,4]=12)
+    return frame
+end
+
+function check_many_joint_ports(nports)
+    game="joint-$(nports)-ports"
+    include_meter=nports==4
+    displayed(value)=include_meter ? value : nothing
+    context=T.MeterContext()
+    calibration=if include_meter
+        full=quantity_snapshot(game,0,0,many_port_frame(1,4,1,4,7;meter=8))
+        calibrated=quantity_snapshot(game,1,5,many_port_frame(1,4,1,4,7;meter=6);previous=full.event["event_id"])
+        T.observed_effects(full,calibrated;meters=context)
+        (full,calibrated)
+    else
+        ()
+    end
+    sources=[quantity_pair(game,i,previous,many_port_frame(n,span,rise,marker,paint;meter=displayed(5+n)),
+        many_port_frame(n+delta,span,rise,marker,paint;shift=(span+(marker==4 ? 2 : 4),rise),
+            pigment=paint,meter=displayed(5+n-delta)))
+        for (i,(n,span,rise,marker,paint,previous,delta)) in enumerate(((1,4,1,4,7,2,1),
+            (2,5,2,6,7,3,-1),(1,4,1,4,9,3,-1),(2,5,2,6,9,2,1)))]
+    families=Set([:translation,:pigment,:count])
+    include_meter && push!(families,:measurement)
+    knowledge=T.OnlineKnowledge()
+    for (prior,result) in sources
+        output=T.observed_effects(prior,result;meters=context)
+        @test output.complete && Set(e.family for e in output.effects)==families
+        sample=T.motion_example(prior,result;history=[prior.observation.action["id"]])
+        knowledge.observations[output.event_id]=output
+        push!(knowledge.trials,T.PublicTrial(sample,output.action,output))
+    end
+    corpus=T.relation_corpus(sources;observations=knowledge.observations)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        base=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library=base)
+        @test length(knowledge.constructions.joint_problems)==1
+        T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
+        parents=Set(only(r.effects).family for r in knowledge.rules if length(r.effects)==1 &&
+            !isnothing(T.typed_output_interface(only(r.effects))))
+        @test families ⊆ parents
+        compound=first(m for m in knowledge.active if length(m.rule.effects)==nports && !isnothing(T.typed_joint_image(m.rule)))
+        composition=T.typed_joint_proof(first(compound.rule.effects))
+        @test composition.version==3 && length(composition.definitions)==nports && sum(composition.widths)==nports+1
+        before=many_port_frame(1,4,1,4,7;meter=displayed(6))
+        pair(i,n,shift,pigment,meter;split=false)=quantity_pair(game,i,2,before,
+            many_port_frame(n,4,1,4,7;shift,pigment,meter=displayed(meter),split))
+        held=pair(5,2,(6,1),7,5)
+        repeated_baseline=pair(6,2,(6,1),7,5)
+        alternative=pair(7,3,(8,2),9,4)
+        covers=[pair(8,3,(6,1),7,4),pair(9,2,(6,1),9,4)]
+        include_meter && push!(covers,pair(10,3,(6,1),9,5))
+        incomplete=pair(11,3,(6,1),9,4;split=true)
+        crossed=pair(12,3,(6,1),9,4)
+        next=pair(13,3,(6,1),9,4)
+        confirmed=quantity_trace(knowledge,compound,held,context;ranked=true)
+        confirmed_again=quantity_trace(knowledge,compound,repeated_baseline,context;ranked=true)
+        @test all(r->r.joint_status==:established,confirmed.check.effect_query_checks)
+        @test !hasproperty(confirmed_again.check,:joint_output_gains)
+        prior=first(alternative)
+        item=only(r for r in T.ranked_public_actions(knowledge,prior.observation,[2],Dict(),0;
+            meters=collect(values(context.bindings)),guard_source=prior.event["event_id"]).ranked if r.action["id"]==1)
+        eligible=only(s for s in item.effect_sources if s.model.rule.id==compound.rule.id)
+        @test length(eligible.proofs)==nports && all(q->confirmed_again.event in q.reads,values(eligible.proofs))
+
+        changed=quantity_trace(knowledge,compound,alternative,context;ranked=true)
+        @test all(r->r.joint_status==:refuted,changed.check.effect_query_checks)
+        @test length(changed.check.joint_output_gains)==1
+        coverage=[quantity_trace(knowledge,compound,pair,context;ranked=true) for pair in covers]
+        @test all(t->length(t.check.joint_output_gains)==1,coverage)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        compound=only(m for m in restored.active if m.rule.id==compound.rule.id)
+        service=T.ServiceRound()
+        missing=quantity_trace(restored,compound,incomplete,context;ranked=true,service)
+        @test all(r->r.joint_status==:unresolved && isnothing(r.joint_row),missing.check.effect_query_checks)
+        @test all(r->r.observable==!startswith(r.channel,"pigment-"),missing.check.effect_query_checks)
+        @test any(q->q.status==:pending && q.reason==:requires_further_evidence,missing.check.question_settlement.questions)
+        @test !hasproperty(missing.check,:joint_output_gains)
+        conflict=quantity_trace(restored,compound,crossed,context;ranked=true,service)
+        @test all(r->r.joint_status==:refuted && r.joint_port_status==:supported,conflict.check.effect_query_checks)
+        @test any(q->q.status==:resolved && q.reason==:joint_output_refuted,conflict.check.question_settlement.questions)
+        question=only(c for c in conflict.decision.question_contracts if c.reason=="test_joint_effect_output")
+        @test length(question.queries)==nports
+        predicted=first(conflict.decision.effect_declarations).joint_prediction
+        target=first(conflict.check.effect_query_checks).joint_row
+        ends=cumsum(composition.widths)
+        for p in eachindex(ends)
+            omitted=(ends[p]-composition.widths[p]+1):ends[p]
+            @test any(r->all(i->i in omitted || r.row[i]==target[i],eachindex(target)),predicted.alternatives)
+        end
+        reopened=quantity_trace(restored,compound,next,context;ranked=true)
+        @test all(r->r.joint_status==:established,reopened.check.effect_query_checks)
+        @test first(reopened.decision.effect_declarations).joint_prediction.revision==only(conflict.check.joint_output_gains).revision
+        @test !hasproperty(reopened.check,:joint_output_gains)
+
+        release=T.current_learning_library(dir)
+        publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+        certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
+            for ref in [e["joint_evidence"]["certificate"] for e in release.evidence if haskey(e,"joint_evidence")])
+        packets=[source_packet(p) for p in [collect(calibration);
+            [p for pair in [sources;[held,repeated_baseline,alternative];covers;[incomplete,crossed,next]] for p in pair]]]
+        return (;composition,certificates,publication,packets,qualified=[q.query_ref for q in values(eligible.proofs)],
+            traces=[confirmed,confirmed_again,changed,coverage...,missing,conflict,reopened])
+    end
+end
+
+@testset "Complete joint outcomes require every declared port" begin
+    three=check_many_joint_ports(3)
+    four=check_many_joint_ports(4)
+    if haskey(ENV,"TD_TEST_MANY_JOINT")
+        T.atomic_json(ENV["TD_TEST_MANY_JOINT"],(;three,four))
     end
 end

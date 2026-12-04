@@ -220,3 +220,24 @@ end
     @test table.domain_complete && Set(keys(table.rows))==Set([(7,9)])
     @test T.relation_support(ctx,table.rows[(7,9)]).events==Set(["distance","shade"])
 end
+
+@testset "One output definition can read several distinct before roles" begin
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"repeated-prediction",
+        "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Boolean")],"operators"=>Dict{String,Any}[])
+    atom=T.relation_atom!(signature,"role-reading",[("Integer","before")])
+    condition=T.wire_call(T.pure_scalar_operator!(signature,"true",String[]),[])
+    query=T.expected_rows_operator!(signature,[atom],[("Integer","after")],[T.wire_parameter(0)],condition)
+    parent=T.relation_definition(T.render_term(query.term),signature)
+    expression=(;signature,definition=parent,library=[],input_atoms=["role-reading"])
+    effect=(;output_relation=(;structure=expression))
+    image=T.compile_joint_output([effect,effect,effect])
+    @test image.role_slots==3 && image.widths==[1,1,1]
+    registry,definitions=T.registry_from(image.signature,image.library)
+    body=image.definition["definition"]["body"]
+    @test T.output_prediction_parents(body,registry,definitions;role_bound=true)==fill(parent["stable_id"],3)
+    @test image.definition["definition"]["dependencies"]==[parent["stable_id"]]
+    @test_throws ErrorException T.output_prediction_parents(body,registry,definitions)
+    inputs=[(;slot=i-1,name="role-reading",rows=[(value,)],complete=true) for (i,value) in enumerate((3,9,4))]
+    @test T.singleton_output_row(T.execute_joint_output(image,inputs,"before"))==(3,9,4)
+    @test isnothing(T.singleton_output_row(T.execute_joint_output(image,inputs[[1,3]],"before")))
+end

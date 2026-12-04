@@ -532,7 +532,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         end
         covered = if composed
             ports=Set(q.port for q in group.claims if q.guard=="proven" && (alternatives || q.holds===true))
-            length(ports)==length(group.choice.model.effects)
+            ports==Set(eachindex(group.choice.model.effects))
         else
             false
         end

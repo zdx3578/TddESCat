@@ -151,8 +151,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             definitions=Set(p.subject)
             queries=[q for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions &&
                 q.semantics==:sufficient && q.guard=="proven" && joint_alternatives(get(q,:joint_prediction,nothing))]
-            length(queries)==2 && Set(getproperty.(queries,:port))==Set([1,2]) &&
-                all(q->q.joint_prediction==first(queries).joint_prediction && q.before_ref==before_ref &&
+            isempty(queries) && error("Joint question lost its original declarations")
+            marker=first(queries).expression.joint_output
+            ports=eachindex(marker.widths)
+            length(queries)==length(ports) && Set(getproperty.(queries,:port))==Set(ports) &&
+                all(q->q.expression.joint_output==marker && q.joint_prediction==first(queries).joint_prediction && q.before_ref==before_ref &&
                     q.action==item.action,queries) || error("Joint question lost its common frozen output")
             getproperty.(queries,:query_ref)
         elseif p.source == :effect_discrimination

@@ -126,13 +126,14 @@ end
 
 function joint_role_slots(expressions)
     local_atoms=[n for e in expressions for n in e.input_atoms if n!="before-public-action"]
-    return allunique(local_atoms) ? 0 : length(expressions)
+    definitions=[e.definition["stable_id"] for e in expressions]
+    return allunique(local_atoms) && allunique(definitions) ? 0 : length(expressions)
 end
 
 function compile_joint_output(effects;role_slots=joint_role_slots([m.output_relation.structure for m in effects]))
     expressions=[m.output_relation.structure for m in effects]
     definitions=[e.definition["stable_id"] for e in expressions]
-    allunique(definitions) || return nothing
+    role_slots>0 || allunique(definitions) || return nothing
     slots=fill("SceneBefore",max(1,role_slots))
     signature=deepcopy(first(expressions).signature)
     for e in Iterators.drop(expressions,1)
@@ -361,14 +362,14 @@ function typed_joint_port_key(effect)
     return (string(family),role)
 end
 
-"""Remember jointly observed two-port actions until their typed predictors are available."""
+const TYPED_JOINT_IMAGE_VERSION=2
+
+"""Remember all ports of one jointly observed action until their typed predictors are available."""
 function register_typed_joint_sources!(bank,compiled,events)
     for row in compiled
         output=row.output
-        length(output.effects)==2 && output.complete && isempty(output.residual) || continue
-        families=getproperty.(output.effects,:family)
-        allunique(families) &&
-            all(f->quantity_output(f) || f in (:translation,:pigment),families) || continue
+        length(output.effects)>=2 && output.complete && isempty(output.residual) || continue
+        all(e->quantity_output(e.family) || e.family in (:translation,:pigment),output.effects) || continue
         pattern=output.pattern
         !isnothing(pattern) && pattern.boundary==:continuous &&
             all(w->w.alignment==:aligned,pattern.windows) || continue
@@ -376,14 +377,16 @@ function register_typed_joint_sources!(bank,compiled,events)
         before,after=events[output.event_id]
         model=observed_joint_model(output,last(before.observation.frames),last(after.observation.frames))
         ports=Tuple(typed_joint_port_key(e) for e in model.effects)
+        source_ports=Tuple(local_effect_key.(output.effects))
+        allunique(ports) && allunique(source_ports) || continue
         domain=trial_domain(before.observation)
         key=semantic_hash([domain,output.action,ports])
         owner=get!(bank.joint_problems,key) do
-            (;model,domain,action=output.action,ports,sources=Dict{String,NTuple{2,String}}(),
-                order=String[],tried=Set{Tuple{String,String}}(),dirty=false,image_version=2)
+            (;model,domain,action=output.action,ports,sources=Dict{String,Tuple}(),
+                order=String[],tried=Set{Tuple}(),dirty=false,image_version=TYPED_JOINT_IMAGE_VERSION)
         end
         haskey(owner.sources,output.event_id) && continue
-        owner.sources[output.event_id]=Tuple(local_effect_key.(output.effects))
+        owner.sources[output.event_id]=source_ports
         push!(owner.order,output.event_id)
         empty!(owner.tried)
         bank.joint_problems[key]=merge(owner,(;dirty=true))
@@ -393,7 +396,7 @@ end
 function typed_joint_source(rule,trial,ports,action)
     sample=trial.sample
     result=trial.effects
-    trial.action==action && !isnothing(result) && result.action==action &&
+    length(ports)==length(rule.effects) && trial.action==action && !isnothing(result) && result.action==action &&
         result.event_id==sample.event_id && result.before_id==sample.before_id || return nothing
     groups=public_components(sample.before)
     eval=evaluate_joint_rule(rule,sample.before,groups,enclosure_pairs(groups),trial.action;
@@ -438,7 +441,7 @@ end
 function advance_typed_joint_sources!(knowledge,directory,limits,work;published=false)
     problems=knowledge.constructions.joint_problems
     isempty(problems) && return
-    published || any(p->p.dirty || get(p,:image_version,0)!=1,values(problems)) || return
+    published || any(p->p.dirty || get(p,:image_version,0)!=TYPED_JOINT_IMAGE_VERSION,values(problems)) || return
     candidates=Dict{Any,Vector{NamedTuple}}()
     seen=Set()
     for rule in knowledge.rules
@@ -460,9 +463,9 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
     signature=nothing
     for key in sort!(collect(keys(problems)))
         owner=problems[key]
-        if get(owner,:image_version,0)!=2
+        if get(owner,:image_version,0)!=TYPED_JOINT_IMAGE_VERSION
             empty!(owner.tried)
-            owner=merge(owner,(;dirty=true,image_version=2))
+            owner=merge(owner,(;dirty=true,image_version=TYPED_JOINT_IMAGE_VERSION))
         end
         owner.dirty || published || continue
         if work==0

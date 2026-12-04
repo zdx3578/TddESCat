@@ -478,7 +478,8 @@ function open_effect_questions(decision,feedback)
         isempty(claims) && continue
         joint=get(first(claims),:joint_prediction,nothing)
         if joint_alternatives(joint)
-            length(unique(getproperty.(claims,:port)))==length(forecast.choice.fragments) || continue
+            ports=eachindex(forecast.choice.fragments)
+            length(claims)==length(ports) && Set(getproperty.(claims,:port))==Set(ports) || continue
             haskey(feedback,(joint.definition,joint.revision)) && continue
             definitions=sort!(unique(getproperty.(claims,:definition)))
             push!(questions,(;row.action,definition=joint.definition,identity=joint.revision,definitions,
