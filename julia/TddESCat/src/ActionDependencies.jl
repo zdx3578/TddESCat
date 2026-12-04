@@ -9,8 +9,14 @@ function effect_reader_proof(query,status)
 end
 
 function same_effect_use(a,b)
-    all(field->isequal(response_field(a,field),response_field(b,field)),
-        (:definition_version,:channel,:context,:port,:phase,:window,:operand,:value,:holds,:semantics,:before_ref,:action))
+    return all(field->isequal(response_field(a,field),response_field(b,field)),
+        (:definition_version,:channel,:context,:port,:phase,:window,:value,:holds,:semantics,:before_ref,:action)) &&
+        effect_operand_digest(a)==effect_operand_digest(b)
+end
+
+function effect_operand_digest(query)
+    digest=response_field(query,:operand_digest)
+    return isnothing(digest) ? semantic_hash(response_field(query,:operand)) : digest
 end
 
 function effect_use_versions(query)
@@ -60,7 +66,7 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event)
             cutoff=event["sequence"],action=event["action"],query=ref,version=response_field(q,:definition_version),
             scope=(;context=response_field(q,:context),channel=response_field(q,:channel),
                 window=Symbol(response_field(q,:window)),phase=response_field(q,:phase),
-                binding=semantic_hash(response_field(q,:operand))),
+                binding=effect_operand_digest(q)),
             uses=unique(uses[ref]),choice,equivalent)
         refs=String[event["before_ref"],event["event_id"],ref]
         for p in basis

@@ -83,8 +83,15 @@ function effect_qualification_withdrawal(feedback,definition,qualification)
     return !isnothing(previous) && previous.status==:refuted ? previous.event : nothing
 end
 
+function effect_control_support(evidence)
+    (isnothing(evidence) || evidence.status!=:supported) && return nothing
+    return get(evidence,:control_validation,evidence)
+end
+
+control_training_reads(claim) = view(claim.reads,1:claim.qualification_origin.read_count)
+
 function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head=false)
-    support=get(feedback,(definition,qualification),nothing)
+    support=effect_control_support(get(feedback,(definition,qualification),nothing))
     cutoff(e)=isnothing(sequences) ? get(e,:sequence,0) : get(sequences,e.event,get(e,:sequence,0))
     pending=NamedTuple[]
     events=String[]
@@ -92,7 +99,7 @@ function typed_output_revalidation(feedback,definition,qualification,reads,seque
         refutation=get(feedback,(dependency.definition,dependency.scope),nothing)
         isnothing(refutation) && continue
         push!(events,refutation.event)
-        if !isnothing(support) && support.status==:supported &&
+        if !isnothing(support) &&
                 (support.event==refutation.event || cutoff(support)>=cutoff(refutation)>0)
             push!(events,support.event)
             continue
@@ -114,6 +121,8 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
         combined = !p.scoped ? unknown_truth : disproven in (truth,outcome.applicability) ? disproven :
             unknown_truth in (truth,outcome.applicability) ? unknown_truth : proven
         guard = string(combined)
+        qualification_origin=isnothing(p.output_origin) ? nothing :
+            (;p.output_origin...,read_count=length(all_reads),read_sha256=semantic_hash(all_reads))
         for semantics in (:sufficient,:total)
             definition = complete_query_hash(expression_prefix,semantics==:total ? ",\"total\"]" : ",\"sufficient\"]")
             qualification = complete_query_hash(qualification_prefix,definition,p.qualification_tail)
@@ -132,11 +141,13 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             if !isempty(p.output_reads)
                 validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences)
                 query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
+                isnothing(qualification_origin) || (query=merge(query,(;qualification_origin)))
             end
             if hasproperty(outcome.expression,:joint_output)
                 confirmation=get(feedback,(definition,qualification),nothing)
-                if !isnothing(confirmation) && confirmation.status==:supported && get(confirmation,:joint,false)
-                    query=merge(query,(;reads=union(query.reads,[confirmation.event])))
+                support=effect_control_support(confirmation)
+                if !isnothing(support) && get(confirmation,:joint,false)
+                    query=merge(query,(;reads=union(query.reads,[support.event])))
                 end
             end
             if revoked
@@ -153,7 +164,7 @@ end
 function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
-                               output_domain=nothing,output_plans=Dict(),sequences=nothing)
+                               output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -176,7 +187,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = NamedTuple[]
     history_cell = history_read_binding(state_history)
-    scope=(;version,digest,context,before_ref,action,sequences,
+    scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
     ports=map(eachindex(parts)) do slot
@@ -203,7 +214,11 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             end
             output_reads=bound_output_reads(plan,part.output_inputs,output_domain,action,operand)
         end
-        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,
+        output_origin=if typed_control_sources && !isempty(output_reads)
+            certificate=rule.effects[slot].output_relation.certificate
+            (question=certificate.question,evidence=certificate.evidence_ref)
+        end
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
@@ -343,9 +358,11 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     isnothing(choice) && return result
     ports = selected.source == :program ? get(item,:program_ports,eachindex(choice.fragments)) : eachindex(choice.fragments)
     for q in required_effect_queries(choice,ports,item.action;before_ref)
-        push!(result,(;kind=:effect,q.query_ref,q.definition,q.qualification,q.definition_version,q.semantic_digest,q.channel,
+        proof=(;kind=:effect,q.query_ref,q.definition,q.qualification,q.definition_version,q.semantic_digest,q.channel,
             q.port,q.operand,q.before_ref,q.context,q.phase,q.window,q.action,
-            consumer=selected.source,question=selected.question))
+            consumer=selected.source,question=selected.question)
+        hasproperty(q,:control_validation) && (proof=merge(proof,(;q.control_validation)))
+        push!(result,proof)
     end
     return result
 end
@@ -573,7 +590,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
-        observe_unseen_outputs=true)
+        observe_unseen_outputs=true,confirmation_groups=nothing)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -661,7 +678,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
-                version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event)
+                version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
+                typed_control_sources=!isnothing(confirmation_groups))
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = with_history.(claims)
@@ -688,9 +706,9 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             # A refuted declaration is excluded from the frozen set above.
             # Each positive effect used for control needs a surviving declaration.
             prefix = guard_source isa GuardQueryFrame ? guard_source.event : guard_source
-            proofs = surviving_control_proofs(expected,claims,retired,prefix,sequence_by_event)
+            candidates=qualified_control_claims(model.rule,claims,knowledge.query_feedback;confirmation_groups)
+            proofs = surviving_control_proofs(expected,candidates,retired,prefix,sequence_by_event)
             issubset(keys(expected),keys(proofs)) || continue
-            open_outputs_confirmed(model.rule,selected.fragments,proofs,knowledge.query_feedback) || continue
             push!(supports,(;model,selected.fragments,expected,proofs))
         end
         filter!(choice -> isnothing(choice.model.rule.parent) || choice.model.rule.parent ∉ blocked_parents,supports)
@@ -902,21 +920,51 @@ function open_joint_bindings_agree(rule,fragments)
     return true
 end
 
-function open_outputs_confirmed(rule,fragments,proofs,feedback)
-    joint_event=nothing
-    for (m,part) in zip(rule.effects,fragments)
-        relation = m.output_relation
-        isnothing(relation) && continue
-        claim = get(proofs,scope_key(part),nothing)
-        isnothing(claim) && return false
-        isempty(get(claim,:output_revalidation,())) || return false
-        row = get(feedback,(claim.definition,claim.qualification),nothing)
-        !isnothing(row) && row.status==:supported && row.event ∉ relation.sources || return false
-        composition=typed_joint_proof(m)
-        isnothing(composition) && continue
-        get(row,:joint,false) && row.event in claim.reads && all(s->s.event!=row.event,composition.sources) || return false
-        isnothing(joint_event) || row.event==joint_event || return false
-        joint_event=row.event
+function qualified_control_claims(rule,claims,feedback;confirmation_groups=nothing)
+    any(m->!isnothing(m.output_relation),rule.effects) || return claims
+    candidates=NamedTuple[]
+    joint=Dict(i=>Set{String}() for (i,m) in enumerate(rule.effects) if !isnothing(typed_joint_proof(m)))
+    for claim in claims
+        claim.holds===true || continue
+        effect=rule.effects[claim.port]
+        relation=effect.output_relation
+        if isnothing(relation)
+            push!(candidates,claim)
+            continue
+        end
+        isempty(get(claim,:output_revalidation,())) || continue
+        row=get(feedback,(claim.definition,claim.qualification),nothing)
+        support=effect_control_support(row)
+        (isnothing(support) || support.event in relation.sources) && continue
+        if hasproperty(claim,:qualification_origin)
+            hasproperty(row,:control_validation) &&
+                outside_confirmation_sources(confirmation_groups,support.event,control_training_reads(claim)) || continue
+        end
+        if haskey(joint,claim.port)
+            composition=typed_joint_proof(effect)
+            get(row,:joint,false) && support.event in claim.reads && all(s->s.event!=support.event,composition.sources) || continue
+            push!(joint[claim.port],support.event)
+        end
+        push!(candidates,claim)
     end
-    return true
+    common=isempty(joint) ? nothing : reduce(intersect,values(joint))
+    !isnothing(common) && isempty(common) && return NamedTuple[]
+    source=isnothing(common) ? nothing : minimum(common)
+    return map(filter(c->!haskey(joint,c.port) || effect_control_support(feedback[(c.definition,c.qualification)]).event==source,
+                      candidates)) do claim
+        row=get(feedback,(claim.definition,claim.qualification),nothing)
+        validation=isnothing(row) ? nothing : get(row,:control_validation,nothing)
+        return isnothing(validation) ? claim : merge(claim,(control_validation=validation,reads=union(claim.reads,[validation.event])))
+    end
+end
+
+function open_outputs_confirmed(rule,fragments,proofs,feedback)
+    required=NamedTuple[]
+    for (effect,fragment) in zip(rule.effects,fragments)
+        isnothing(effect.output_relation) && continue
+        claim=get(proofs,scope_key(fragment),nothing)
+        isnothing(claim) && return false
+        push!(required,claim)
+    end
+    return length(qualified_control_claims(rule,required,feedback))==length(required)
 end

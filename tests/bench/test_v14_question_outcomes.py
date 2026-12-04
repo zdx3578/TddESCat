@@ -38,6 +38,40 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_typed_control_needs_an_original_earlier_outside_group_receipt(self):
+        from scripts.v14_public_validation import checked_typed_control_source
+
+        training = ["pre-training", "training"]
+        origin = dict(question="construction-question", evidence="original-evidence",
+                      read_count=len(training),read_sha256=semantic_digest(training))
+        head = dict(definition="measured-output", scope="bound-input")
+        query = dict(qualification_origin=origin, reads=training,
+                     expression=dict(kind="typed_before_rows"))
+        validation = dict(event="validation", query="original-output", sequence=2, group="validation")
+        prior = dict(status="supported", event="validation", control_validation=validation)
+        proof = dict(control_validation=validation)
+        prediction = dict(event_reads=[*training, "validation"])
+        event = dict(sequence=3)
+
+        def read_training(definition, evidence, question):
+            self.assertEqual((definition, evidence, question), (head["definition"], origin["evidence"], origin["question"]))
+            return dict(samples=[dict(before="pre-training", event="training")])
+
+        def audit(candidate, *, groups=None, adopted=None, earlier=None):
+            return checked_typed_control_source(candidate, candidate, head, prior, proof if adopted is None else adopted,
+                prediction, event, set(prediction["event_reads"]) if earlier is None else earlier,
+                groups or {}, read_training)
+
+        audit(query)
+        with self.assertRaisesRegex(ValueError, "earlier source-qualified"):
+            audit(query, groups={"training":"validation"})
+        with self.assertRaisesRegex(ValueError, "earlier source-qualified"):
+            audit(query, earlier=set(training))
+        with self.assertRaisesRegex(ValueError, "construction receipts"):
+            audit(dict(query,qualification_origin=dict(origin,read_count=1,read_sha256=semantic_digest(training[:1]))))
+        with self.assertRaisesRegex(ValueError, "earlier source-qualified"):
+            audit(query, adopted=dict(control_validation=dict(validation,query="different-port")))
+
     def test_goal_control_cannot_claim_a_first_grant_from_the_training_group(self):
         from scripts.v14_control_qualification import checked_control_use
 

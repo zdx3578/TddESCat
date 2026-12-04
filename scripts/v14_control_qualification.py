@@ -187,7 +187,7 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
 
 def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
                         registry, groups, before_typed, typed, frozen=False, required=False):
-    from scripts.v14_public_validation import checked_spatial_templates
+    from scripts.v14_public_validation import checked_spatial_templates, outside_confirmation_sources
 
     choice=(decision.get("task_arbitration") or {}).get("choice",{})
     contracts=[c for c in decision.get("question_contracts",()) if "control_use" in c]
@@ -265,7 +265,7 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     statuses=[result["status"],*[p["status"] for p in ports]]
     status="refuted" if "refuted" in statuses else "supported" if set(statuses)=={"supported"} else "unread"
     group=groups.get(ref,ref)
-    outside=ref not in training and all(groups.get(r,r)!=group for r in training)
+    outside=outside_confirmation_sources(groups,ref,training)
     outcome=dict(event=ref,scope=scope,question=c["question"],result=result,ports=ports,
                  status=status,group=group,source_outside=outside)
     verified=prior_verified and independently_read and ports_verified

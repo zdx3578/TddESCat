@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.v14_public_validation import read_open_effect_value, semantic_digest
+from scripts.v14_public_validation import checked_query_contracts, read_open_effect_value, semantic_digest
 from tests.bench.v14_numeric_process import verified_typed_source
 
 
@@ -45,7 +45,66 @@ def replay(packet):
     return {"heldout":value,"source_events":len(proof["samples"]),"corruptions_rejected":3}
 
 
+def replay_control_sources(packet):
+    receipts = {row["event"]["event_id"]: (row["event"], row["response"]) for row in packet["packets"]}
+    sources = {(proof["structure"]["definition"]["stable_id"], proof["evidence_ref"], proof["question"]): proof
+               for proof in packet["training_proofs"]}
+    training = {sample[k] for proof in sources.values() for sample in proof["samples"] for k in ("before", "event")}
+    ledger, results = {}, {}
+    corruptions = 0
+
+    def expect_rejection(audit, reason):
+        try:
+            audit()
+        except ValueError as error:
+            if reason in str(error):
+                return 1
+            raise
+        raise ValueError("Accepted a changed control source")
+
+    for trace in packet["traces"]:
+        ref = trace["event"]
+        if ref == "scope-independent-support":
+            ledger.clear()
+        event, response = receipts[ref]
+        _, prior = receipts[event["before_ref"]]
+        earlier = training | {key for key,(row, _) in receipts.items() if row["sequence"] < event["sequence"]}
+        decision, check, prediction = (trace[k] for k in ("decision", "check", "prediction"))
+        previous = deepcopy(ledger)
+
+        def audit(record, frozen, history):
+            return checked_query_contracts(
+                decision, record, frozen, event, prior, response, earlier,
+                require_image=True, typed_output_feedback=history, require_typed_output_reads=True,
+                control_groups=packet["groups"], read_training=lambda *key: sources[key],
+            )
+
+        facts, adopted = audit(check, prediction, ledger)
+        if not facts:
+            raise ValueError("No original typed output was read on " + ref)
+        gains = check["typed_control_gains"]
+        results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
+        if adopted:
+            proof, = decision["adopted_proofs"]
+            lost = deepcopy(prediction)
+            lost["event_reads"].remove(proof["control_validation"]["event"])
+            corruptions += expect_rejection(lambda: audit(check,lost,deepcopy(previous)), "source-qualified")
+        if gains:
+            omitted = dict(check,typed_control_gains=[])
+            corruptions += expect_rejection(lambda: audit(omitted,prediction,deepcopy(previous)), "held-out result")
+
+    expected = {
+        "scope-repeat-training": (False, 0), "scope-support": (True, 0), "scope-adopted": (False, 1),
+        "scope-revalidate": (True, 0), "scope-adopted-again": (False, 1),
+    }
+    if any((bool(results[ref]["qualification_changes"]),results[ref]["adopted"]) != status
+           for ref,status in expected.items()):
+        raise ValueError("Recursive control changed the admission or later use of a frozen proof")
+    return {"receipts":results,"corruptions_rejected":corruptions}
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("packet",type=Path)
-    print(json.dumps(replay(json.loads(parser.parse_args().packet.read_bytes()))))
+    packet=json.loads(parser.parse_args().packet.read_bytes())
+    print(json.dumps(replay_control_sources(packet) if "traces" in packet else replay(packet)))

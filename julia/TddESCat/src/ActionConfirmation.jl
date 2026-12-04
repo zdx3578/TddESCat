@@ -26,6 +26,14 @@ end
 
 EffectConfirmationState() = EffectConfirmationState(nothing,Dict(),Dict())
 
+confirmation_group(groups,ref) = something(get(groups,ref,nothing),ref)
+confirmation_group(::Nothing,ref) = ref
+
+function outside_confirmation_sources(groups,event,sources)
+    group=confirmation_group(groups,event)
+    return event ∉ sources && all(ref->confirmation_group(groups,ref)!=group,sources)
+end
+
 function repeat_question(observations)
     isempty(observations) && throw(ArgumentError("A confirmation needs a source event"))
     source,latest = first(observations),last(observations)

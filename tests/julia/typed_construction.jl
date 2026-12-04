@@ -157,17 +157,23 @@ function check_heterogeneous_predictions(dir,limits,translation,earlier_sources,
     end
 end
 
-function check_scoped_prediction_revalidation(parent,child)
+function check_scoped_prediction_revalidation(parent,child;training_proofs=())
+    repeated=motion_source("scope-repeat-training",7;marker=6,previous_action=2,residual=5)
     supporting=motion_source("scope-support",7;marker=6,previous_action=2,residual=5)
+    later_use=motion_source("scope-adopted",7;marker=6,previous_action=2,residual=5)
     other=motion_source("scope-other",7;marker=4,previous_action=2,residual=3)
     contrary=motion_source("scope-parent-refuted",7;marker=6,previous_action=2,residual=3)
     revisit=motion_source("scope-revalidate",7;marker=6,previous_action=2,residual=5)
+    after_revalidation=motion_source("scope-adopted-again",7;marker=6,previous_action=2,residual=5)
     both=motion_source("scope-independent-support",7;marker=6,previous_action=2,residual=5)
-    samples=[supporting,other,contrary,revisit,both]
+    samples=[repeated,supporting,later_use,other,contrary,revisit,after_revalidation,both]
     sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
+    training=first(only(child.rule.effects).output_relation.sources)
+    groups=Dict(repeated.example.event=>training)
     function decide(k,r;live=true)
         return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],Dict(),1;
-            guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing)
+            guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing,
+            confirmation_groups=live ? groups : nothing)
     end
     function claims(decision)
         return [q for f in only(decision.ranked).forecasts for q in f.claims if q.semantics==:sufficient && q.holds===true]
@@ -183,16 +189,37 @@ function check_scoped_prediction_revalidation(parent,child)
         compact=T.receipt_action_item(item)
         after=last(r.result.observation.frames)
         boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+        typed_control_gains=NamedTuple[]
         checks=T.settle_effect_queries!(k,compact.forecasts,after,r.trial.effects,T.public_components(after);
-            sequence=sequences[r.example.event],boundary)
-        return (;event=r.example.event,decision=wire,check=(;effect_query_checks=checks),
-            prediction=(;predicted_values=values))
+            sequence=sequences[r.example.event],boundary,confirmation_groups=groups,typed_control_gains)
+        refs=Set{String}(ref for q in declarations for ref in q.reads)
+        union!(refs,(q.control_validation.event for q in adopted if hasproperty(q,:control_validation)))
+        return (;event=r.example.event,decision=wire,check=(;effect_query_checks=checks,typed_control_gains),
+            prediction=(;predicted_values=values,event_reads=sort!(collect(refs))))
     end
 
     k=T.OnlineKnowledge()
     k.active=[child]
-    traces=[settle(k,supporting,decide(k,supporting)),settle(k,other,decide(k,other))]
+    shared_group=settle(k,repeated,decide(k,repeated))
+    @test any(row->row.status==:supported,shared_group.check.effect_query_checks)
+    @test isempty(shared_group.check.typed_control_gains)
+    @test isnothing(only(decide(k,supporting).ranked).chosen)
+    first_validation=settle(k,supporting,decide(k,supporting))
+    @test !isempty(first_validation.check.typed_control_gains) &&
+        all(g->g.current.event==supporting.example.event,first_validation.check.typed_control_gains)
     @test !isnothing(only(decide(k,supporting).ranked).chosen)
+    first_use=decide(k,later_use)
+    confirmation=only(values(only(first_use.ranked).chosen.proofs)).control_validation
+    @test confirmation.event==supporting.example.event
+    qualified=first(claims(first_use))
+    shadowed=merge(qualified,(;definition="unavailable-alternative",output_revalidation=[(;event="counterexample")]))
+    @test only(T.qualified_control_claims(child.rule,[shadowed,qualified],k.query_feedback;
+        confirmation_groups=groups)).definition==qualified.definition
+    actual_use=settle(k,later_use,first_use)
+    @test only(actual_use.decision.adopted_proofs).control_validation==confirmation
+    @test isempty(actual_use.check.typed_control_gains)
+    @test any(row->row.status==:supported,actual_use.check.effect_query_checks)
+    traces=[shared_group,first_validation,actual_use,settle(k,other,decide(k,other))]
     @test !isnothing(only(decide(k,other).ranked).chosen)
 
     k.active=[parent]
@@ -216,6 +243,10 @@ function check_scoped_prediction_revalidation(parent,child)
     @test !isnothing(only(decide(resumed,revisit;live=false).ranked).chosen)
     q=first(claims(restored))
     @test isempty(q.output_revalidation) && all(in(q.reads),[contrary.example.event,revisit.example.event])
+    @test only(values(only(restored.ranked).chosen.proofs)).control_validation.event==revisit.example.event
+    actual_use=settle(resumed,after_revalidation,decide(resumed,after_revalidation))
+    @test only(actual_use.decision.adopted_proofs).control_validation.event==revisit.example.event
+    push!(traces,actual_use)
 
     independent=T.OnlineKnowledge()
     independent.active=[parent,child]
@@ -234,7 +265,8 @@ function check_scoped_prediction_revalidation(parent,child)
                 frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
             (;event,response)
         end
-        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,restored=claims(restored)))
+        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,
+            restored=claims(restored),restored_proof=only(values(only(restored.ranked).chosen.proofs))))
     end
 end
 
@@ -1190,7 +1222,9 @@ end
         boundary=T.receipt_query_boundary(composed_held.origin.observation,composed_held.result.observation)
         checks=T.settle_effect_queries!(later,[group],after,composed_held.trial.effects,T.public_components(after);boundary)
         @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
-        check_scoped_prediction_revalidation(active,model)
+        check_scoped_prediction_revalidation(active,model;training_proofs=[
+            e["typed_evidence"] for e in T.current_learning_library(dir).evidence if
+            haskey(e,"typed_evidence") && e["stable_id"] in T.typed_output_interface.([only(active.rule.effects),only(model.rule.effects)])])
         check_recursive_residual_refinement(dir,limits,record,child,earlier_library,[examples;revised],forecast)
         check_heterogeneous_predictions(dir,limits,record,examples,forecast)
 

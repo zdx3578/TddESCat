@@ -187,9 +187,10 @@ function receipt_action_item(item;contracts=())
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
-            isnothing(get(q,:open_owner,nothing)) && return compact
+            isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q),))
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
             hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
+            hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
         (;group.choice,group.qualification,claims)
@@ -338,10 +339,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         Dict{String,NamedTuple}()
     end
     joint_output_gains=NamedTuple[]
+    typed_control_gains=NamedTuple[]
     effect_updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
-        dependency_updates=effect_updates,learning_changes)
+        dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains)
     effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event)
     if !isempty(effect_read_impacts)
         mark_cognitive_write!(:knowledge)
@@ -840,6 +842,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
     isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
+    isempty(typed_control_gains) || (check_record["typed_control_gains"]=typed_control_gains)
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     check_path = store_path(store,"checks",id * ".json")
@@ -1280,6 +1283,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     spatial_origin = isnothing(spatial) ? nothing : relation_context(rec.observation)
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
     relation_tasks = !frozen
+    session_path=store_path(rec.store,"learning","session.json")
+    typed_control_sources=!frozen && isfile(session_path) && get(read_json(session_path),"cognitive_closure_version",0)>=30
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -1423,6 +1428,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;sequence_by_event=rec.sequence_by_event,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
+            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
@@ -2003,6 +2009,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             isnothing(prediction) && error("Adopted control has no frozen prediction")
             for proof in decision_record["adopted_proofs"]
                 prediction.payload["predicted_values"]["control-proof-" * proof.query_ref] = proof
+                hasproperty(proof,:control_validation) &&
+                    union!(prediction.payload["event_reads"],[proof.control_validation.event])
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
         end

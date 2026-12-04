@@ -174,9 +174,8 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
     ports=control_port_results(use.ports,effects,endpoints)
     statuses=[result.status;[p.status for p in ports]]
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
-    group(ref)=something(get(confirmation_groups,ref,nothing),ref)
-    origin=group(ref)
-    source_outside=ref ∉ use.training && all(r->group(r)!=origin,use.training)
+    origin=confirmation_group(confirmation_groups,ref)
+    source_outside=outside_confirmation_sources(confirmation_groups,ref,use.training)
     admitted=rejection=withdrawal=nothing
     evidence=(;event=ref,use.scope,use.question,result,ports,status,group=origin,source_outside)
     if learn && isnothing(live) && !haskey(index.owners,use.scope) && status==:supported && source_outside

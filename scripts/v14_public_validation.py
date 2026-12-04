@@ -586,6 +586,15 @@ def typed_output_read_scopes(query, prior, cache):
             for ref, atoms in cache[key]]
 
 
+def active_effect_control(evidence):
+    return evidence.get("control_validation", evidence) if evidence and evidence["status"] == "supported" else None
+
+
+def outside_confirmation_sources(groups, event, sources):
+    group = groups.get(event, event)
+    return event not in sources and all(groups.get(ref, ref) != group for ref in sources)
+
+
 def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required):
     fields = ("output_reads", "output_revalidation")
     expression = query.get("expression")
@@ -595,14 +604,14 @@ def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, ad
         return None
     reads = typed_output_read_scopes(query, prior, cache)
     if required or any(k in query or k in frozen for k in fields):
-        support = ledger.get((query["definition"], query["qualification"]))
+        support = active_effect_control(ledger.get((query["definition"], query["qualification"])))
         pending, used = [], set()
         for dep in reads[1:]:
             rejection = ledger.get((dep["definition"], dep["scope"]))
             if rejection is None:
                 continue
             used.add(rejection["event"])
-            if support and support["status"] == "supported" and support["sequence"] >= rejection["sequence"]:
+            if support and support["sequence"] >= rejection["sequence"]:
                 used.add(support["event"])
             else:
                 pending.append(dict(dep, event=rejection["event"], query=rejection["query"]))
@@ -612,6 +621,38 @@ def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, ad
         if adopted and pending:
             raise ValueError("Control used a typed output with an outstanding ancestor revalidation")
     return reads[0]
+
+
+def checked_typed_control_source(query, frozen, head, evidence, adopted, prediction, event, earlier,
+                                 groups, read_training):
+    origin = query.get("qualification_origin")
+    validation = (adopted or {}).get("control_validation")
+    if head is None:
+        if origin is not None or "qualification_origin" in frozen or validation is not None:
+            raise ValueError("A non-typed output claims a source-qualified typed read")
+        return ()
+    if (not isinstance(origin, dict) or set(origin) != {"question", "evidence", "read_count", "read_sha256"}
+            or origin != frozen.get("qualification_origin") or type(origin["read_count"]) is not int
+            or not 0 < origin["read_count"] <= len(query["reads"])):
+        raise ValueError("Typed output changed its frozen construction evidence")
+    training = query["reads"][:origin["read_count"]]
+    if len(set(training)) != len(training) or not set(training) <= earlier or semantic_digest(training) != origin["read_sha256"]:
+        raise ValueError("Typed output changed its frozen construction evidence")
+    if read_training is not None:
+        proof = read_training(head["definition"], origin["evidence"], origin["question"])
+        if not {s[k] for s in proof["samples"] for k in ("before", "event")} <= set(training):
+            raise ValueError("Typed qualification omitted its original construction receipts")
+    joint = query["expression"].get("joint_output")
+    if joint and not {s[k] for s in joint["sources"] for k in ("before", "event")} <= set(training):
+        raise ValueError("Typed qualification omitted an original joint training receipt")
+    if adopted:
+        active = active_effect_control(evidence)
+        if (not active or not validation or validation != active or validation["event"] not in earlier
+                or validation["event"] not in prediction["event_reads"] or validation["sequence"] >= event["sequence"]
+                or validation["group"] != groups.get(validation["event"], validation["event"])
+                or not outside_confirmation_sources(groups, validation["event"], training)):
+            raise ValueError("Typed control lacks its earlier source-qualified receipt")
+    return training
 
 
 def check_joint_open_reads(queries):
@@ -1085,8 +1126,9 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
             for q in positive:
                 if q["port"] in used_ports and q["query_ref"] not in adopted:
                     continue
-                support = ledger.get((q["definition"], q["qualification"]))
-                if (support and support["status"] == "supported" and support.get("joint") is True
+                evidence = ledger.get((q["definition"], q["qualification"]))
+                support = active_effect_control(evidence)
+                if (support and evidence.get("joint") is True
                         and support["event"] in q["reads"] and support["event"] not in source_events):
                     confirmations[q["port"]].add(support["event"])
             if not set.intersection(*confirmations.values()):
@@ -1153,7 +1195,7 @@ def checked_original_program_output(q,row,decision,check,prediction,event,prior,
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
-                            joint_output_gains=None):
+                            joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -1166,6 +1208,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     trials = (decision.get("public_relation_task") or {}).get("transitions", [])
     endpoint = {q["query_ref"]: q for t in trials for q in t.get("query_refs", [])}
     adopted = set()
+    control_proofs = {}
     for proof in decision["adopted_proofs"]:
         ref = proof["query_ref"]
         q = endpoint[ref] if proof["kind"] == "endpoint" else queries[ref]
@@ -1182,6 +1225,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 any(proof[k] != q[k] for k in ("definition_version","semantic_digest","operand","phase","window","before_ref","context"))):
             raise ValueError("Control proof differs from the winning proposal or its frozen prediction")
         adopted.add(ref)
+        control_proofs[ref] = proof
     policy = decision.get("policy") or {}
     operation=policy.get("operation")
     if (choice.get("source")=="public_goal" and choice.get("control") is True and policy.get("status")=="ready" and
@@ -1223,7 +1267,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                     frozen.get(name)!=model["digest"] or forecast.get("before_ref")!=event["before_ref"] or
                     forecast.get("action")!=event["action"]):
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
-    facts = []
+    facts, control_changes = [], []
     open_reads = {"previous_action":(prior or {}).get("action_input",{}).get("id")}
     contracts=check.get("effect_query_checks", [])
     if typed_output_feedback is not None:
@@ -1284,6 +1328,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
             required=require_typed_output_reads)
+        if control_groups is not None:
+            evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
+            training = checked_typed_control_source(q,pre,head,evidence,control_proofs.get(ref),prediction,event,earlier,
+                                                    control_groups,read_training)
         original_output = False
         if row.get("observation_reason")=="original_program_output":
             observed=checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted)
@@ -1324,6 +1372,20 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             if row["event"] != event["event_id"] or row["applicability"] != "applicable":
                 raise ValueError("Typed output feedback moved to a different confirmed scope")
             update = dict(status=row["status"], event=event["event_id"], sequence=event["sequence"])
+            if control_groups is not None:
+                retained = None if evidence is None else evidence.get("control_validation")
+                validation = None if row["status"]=="refuted" else retained
+                if (row["status"]=="supported" and (row.get("independent") or expression.get("joint_output")
+                        and row["joint_status"]=="established") and outside_confirmation_sources(control_groups,event["event_id"],training)):
+                    validation = dict(event=event["event_id"],query=ref,sequence=event["sequence"],
+                                      group=control_groups.get(event["event_id"],event["event_id"]))
+                update["control_validation"]=validation
+                pending = bool(q["output_revalidation"])
+                original = None if pending else retained
+                current = None if pending and validation==retained else validation
+                if q["semantics"]=="sufficient" and (original is None)!=(current is None):
+                    control_changes.append(dict(query_ref=ref,definition=q["definition"],qualification=q["qualification"],
+                                                previous=original,current=current))
             if isinstance(expression,dict) and expression.get("joint_output") and row["status"] == "supported":
                 joint_updates[ref] = ((q["definition"], q["qualification"]), dict(update, joint=True))
             else:
@@ -1352,6 +1414,12 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     if typed_output_feedback is not None:
         typed_updates.update(joint_updates[ref] for ref in joint if ref in joint_updates)
         typed_output_feedback.update(typed_updates)
+    if control_groups is not None or "typed_control_gains" in check:
+        verified = [row for row in control_changes if row["query_ref"] not in joint_updates or row["query_ref"] in joint]
+        if check.get("typed_control_gains", []) != verified:
+            raise ValueError("Typed control qualification changed without its original held-out result")
+        if typed_control_gains is not None:
+            typed_control_gains.extend(verified)
     return facts, sorted(adopted)
 
 
@@ -6025,7 +6093,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
-                          control_use=None):
+                          control_use=None,typed_control_gains=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -6225,6 +6293,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         if r["withdrawal"]:
             record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
                                    "qualified","withdrawn",r["withdrawal"])
+    if signed_learning:
+        for gain in typed_control_gains:
+            record_learning_change(learning_changes,ref,"typed_effect_control",gain["definition"],gain["qualification"],
+                                   "unqualified" if gain["previous"] is None else "qualified",
+                                   "unqualified" if gain["current"] is None else "qualified",gain)
     if signed_learning:
         learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
     else:
@@ -6478,6 +6551,7 @@ def audit_game(public, game):
     typed_outputs_version=closure_session.get("typed_output_revalidation_version",0)
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
         raise ValueError("Unsupported typed output revalidation version")
+    typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1):
         raise ValueError("Unsupported effect read dependency version")
@@ -6668,11 +6742,26 @@ def audit_game(public, game):
             question_effects = {}
             joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             output_observation_gains=[]
+            typed_control_gains=[]
+            verify_controls=closure_session.get("cognitive_closure_version",0)>=29 or "control_qualification" in check
+            if verify_controls:
+                repeated=check.get("repeat_confirmation")
+                repeat_plan=decision.get("repeat_confirmation")
+                group=ref if repeat_plan is None else repeat_plan["group"]
+                if (repeated is not None and repeated["origin"]!=group) or (repeat_plan is not None and repeated is None):
+                    raise ValueError("Control validation changed its original confirmation group")
+                if repeat_plan is not None:
+                    if (group not in control_groups or repeat_plan.get("group")!=group or
+                            repeat_plan.get("before_ref")!=event["before_ref"] or
+                            repeat_plan.get("action")!=event["action"] or receipt(group)[0]["action"]!=event["action"]):
+                        raise ValueError("Control validation changed its original confirmation group")
+                control_groups[ref]=group
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
-                joint_output_gains=joint_output_gains)
+                joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
+                read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains)
             effect_reads=None
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,
@@ -6703,20 +6792,11 @@ def audit_game(public, game):
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
-                if closure_session.get("cognitive_closure_version",0)>=29 or "control_qualification" in check:
+                if verify_controls:
                     from scripts.v14_control_qualification import checked_control_use
                     verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
                     control_outputs=[row["typed_observation"] for row in future if row.get("typed_observation") and
                                      verified_effects.get(row["query_ref"])==row["status"]]
-                    repeated=check.get("repeat_confirmation")
-                    group=repeated["origin"] if repeated is not None else ref
-                    if group!=ref:
-                        repeat_plan=decision.get("repeat_confirmation") or {}
-                        if (group not in control_groups or repeat_plan.get("group")!=group or
-                                repeat_plan.get("before_ref")!=event["before_ref"] or
-                                repeat_plan.get("action")!=event["action"] or receipt(group)[0]["action"]!=event["action"]):
-                            raise ValueError("Control validation changed its original confirmation group")
-                    control_groups[ref]=group
                     scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
                         receipt=receipt,registry=control_grants,groups=control_groups,before_typed=before_control_outputs,
                         typed=control_outputs,frozen=closure_session.get("frozen",False),
@@ -6772,7 +6852,8 @@ def audit_game(public, game):
                         circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
-                        output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control))
+                        output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
+                        typed_control_gains=typed_control_gains))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):

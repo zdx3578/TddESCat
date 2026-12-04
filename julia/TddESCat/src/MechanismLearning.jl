@@ -505,7 +505,7 @@ end
 
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
-                                learning_changes=nothing)
+                                learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -607,11 +607,31 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             push!(checks,row)
             joint_support=joint==:established && q.guard=="proven" && q.holds===true
             if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)
+                key=(q.definition,get(q,:qualification,q.context))
+                previous=get(knowledge.query_feedback,key,nothing)
                 evidence=(;status,event=effects.event_id)
                 hasproperty(q,:output_reads) && (evidence=merge(evidence,(;sequence)))
                 composed && status==:supported && (evidence=merge(evidence,(;joint=true)))
-                key=(q.definition,get(q,:qualification,q.context))
-                effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,get(knowledge.query_feedback,key,nothing),evidence)
+                if hasproperty(q,:qualification_origin)
+                    retained=isnothing(previous) ? nothing : get(previous,:control_validation,nothing)
+                    validation=status==:supported ? retained : nothing
+                    if status==:supported && q.holds===true && (independent || composed && joint_support) &&
+                            outside_confirmation_sources(confirmation_groups,effects.event_id,control_training_reads(q))
+                        validation=(event=effects.event_id,query=q.query_ref,sequence,
+                            group=confirmation_group(confirmation_groups,effects.event_id))
+                    end
+                    evidence=merge(evidence,(control_validation=validation,))
+                    pending=!isempty(q.output_revalidation)
+                    original=pending ? nothing : retained
+                    current=pending && validation==retained ? nothing : validation
+                    if q.semantics==:sufficient && isnothing(original)!=isnothing(current)
+                        gain=(;q.query_ref,q.definition,q.qualification,previous=original,current)
+                        isnothing(typed_control_gains) || push!(typed_control_gains,gain)
+                        record_learning_change!(learning_changes,effects.event_id,"typed_effect_control",q.definition,q.qualification,
+                            isnothing(original) ? :unqualified : :qualified,isnothing(current) ? :unqualified : :qualified,gain)
+                    end
+                end
+                effect_feedback_changed!(dependency_updates,knowledge.dependencies,key,previous,evidence)
                 knowledge.query_feedback[key]=evidence
             end
         end
