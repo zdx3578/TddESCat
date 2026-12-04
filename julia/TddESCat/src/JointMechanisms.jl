@@ -590,9 +590,9 @@ function motion_role_bindings(rule,movers,groups,enclosure,index;join_pairs=exac
     return rows
 end
 
-function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing,history=nothing)
+function motion_fragment(model,bound,index,relative;groups=nothing,before_ref=nothing,history=nothing,defer=false)
     if !isnothing(model.output_relation)
-        solved = open_effect_value(model.output_relation,bound,groups,index;before_ref,history)
+        solved = open_effect_value(model.output_relation,bound,groups,index;before_ref,history,defer)
         isnothing(solved) && return nothing
         return merge(solved,(;family=:translation,basis=bound,expected=solved.value,value=anchor(bound),relative,
             reads=model.output_relation.reads))
@@ -673,11 +673,12 @@ function bound_quantity_fragment(model,operand,meters)
 end
 
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
-                      position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing)
+                      position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing,
+                      defer=false)
     if model.family == :translation
         bound = model_binding(model, groups, [role.target for role in enclosure];position,role_index)
         isnothing(bound) && return nothing
-        return motion_fragment(model,bound,role_index,!isnothing(position);groups,before_ref,history)
+        return motion_fragment(model,bound,role_index,!isnothing(position);groups,before_ref,history,defer)
     elseif model.family in (:count,:measurement)
         visibility = isnothing(shift) ? model.visibility :
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
@@ -686,7 +687,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         if !isnothing(model.output_relation)
             fragment=bound_quantity_fragment(model,operand,meters)
             previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
-            solved=evaluate_output_image(model.output_relation,[(operand.value,)],Tuple[],previous_action,before_ref)
+            solved=evaluate_output_image(model.output_relation,[(operand.value,)],Tuple[],previous_action,before_ref;defer)
             isnothing(solved) && return nothing
             scope=numeric_read_contract(model,fragment;value_only=true)
             reads=union(model.output_relation.reads,quantity_scope_reads(scope))
@@ -721,7 +722,7 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
         length(seen) == 1 || return nothing
         bound = only(seen)
         if !isnothing(model.output_relation)
-            solved = open_effect_value(model.output_relation,bound,groups,role_index;before_ref,history)
+            solved = open_effect_value(model.output_relation,bound,groups,role_index;before_ref,history,defer)
             isnothing(solved) && return nothing
             return merge(solved,(;family=:pigment,basis=bound,expected=solved.value,value=Int(before[y+1,x+1]),
                 reads=model.output_relation.reads))
@@ -804,7 +805,9 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     end
     positions = relative ? [isnothing(offset) ? nothing : anchor(support) .+ offset for offset in rule.click.offsets] :
         fill(nothing,length(rule.effects))
-    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history,before_ref)
+    joint_image=typed_joint_image(rule)
+    defer=!isnothing(joint_image)
+    fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history,before_ref,defer)
         for (effect,position) in zip(rule.effects,positions)]
     if !isnothing(role_condition)
         model = only(rule.effects)
@@ -826,7 +829,9 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
             end
         end
     end
+    closed = !defer || resolve_joint_outputs!(fragments,rule,joint_image,action,before_ref)
     any(isnothing,fragments) && return (truth=unknown_truth, fragments, reason="incomplete_effect_binding")
+    closed || return (truth=unknown_truth, fragments, reason="unresolved_joint_output")
     open_joint_bindings_agree(rule,fragments) ||
         return (truth=unknown_truth,fragments,reason="unresolved_joint_role_equality")
     relative && (fragments = [merge(part,(click_origin=anchor(support),)) for part in fragments])
@@ -912,6 +917,18 @@ function joint_query_truth(assessments)
     checks = values(assessments)
     "refuted" in checks && return disproven
     return !isempty(checks) && all(==("supported"),checks) ? proven : unknown_truth
+end
+
+function compiled_joint_observation(fragments,actual)
+    isempty(fragments) && return nothing
+    first_part=first(fragments)
+    hasproperty(first_part,:joint_prediction) || return nothing
+    prediction=first_part.joint_prediction
+    all(p->hasproperty(p,:joint_prediction) && p.joint_prediction==prediction,fragments) ||
+        error("Joint output observations changed their frozen binding")
+    values=[get(actual,scope_key(part),nothing) for part in fragments]
+    row=any(isnothing,values) ? nothing : Tuple(Iterators.flatten(v isa Tuple ? v : (v,) for v in values))
+    return (;prediction,row,status=isnothing(row) ? :unresolved : row==prediction.row ? :established : :refuted)
 end
 
 function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1)

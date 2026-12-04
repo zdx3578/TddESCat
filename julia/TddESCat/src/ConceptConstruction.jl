@@ -100,6 +100,10 @@ end
 
 function evaluate_relation_effect(image,bindings,before_ref;kwargs...)
     evaluation=relation_effect_inputs(image,bindings,before_ref;kwargs...)
+    return execute_output_relation(image,evaluation)
+end
+
+function execute_output_relation(image,evaluation)
     library=get(image,:library,[])
     direct()=evaluate_relation(image.program,evaluation,image.signature;slots=["SceneBefore"],library,purpose=:prediction)
     function streamed()
@@ -116,6 +120,94 @@ function evaluate_relation_effect(image,bindings,before_ref;kwargs...)
     reads=[semantic_hash(scope_identity(evaluation.scope)),semantic_hash(atoms),semantic_hash(image.program)]
     return compression_choice(:relation,"effect-image/"*content_hash(image.program),reads,direct,streamed,same_relation;
         consumer="typed-public-output").value
+end
+
+function compile_joint_output(effects)
+    expressions=[m.output_relation.structure for m in effects]
+    definitions=[e.definition["stable_id"] for e in expressions]
+    allunique(definitions) || return nothing
+    signature=deepcopy(first(expressions).signature)
+    for e in Iterators.drop(expressions,1)
+        merge_semantic_signature!(signature,e.signature)
+    end
+    library=unique(e->e["stable_id"],reduce(vcat,([e.library;[e.definition]] for e in expressions)))
+    registry,_=registry_from(signature,library)
+    operands=[(term=Call(id,Slot(0)),sort=registry[id]["output"]) for id in definitions]
+    ports=[query_columns(signature,operand.sort) for operand in operands]
+    columns=reduce(vcat,ports)
+    head=[wire_parameter(i-1) for i in eachindex(columns)]
+    yes=pure_scalar_operator!(signature,"true",String[])
+    output=expected_rows_operator!(signature,operands,columns,head,wire_call(yes,[]);library,joint=true)
+    definition=relation_definition(render_term(output.term),signature,library)
+    program=wire_text(wire_call(definition["stable_id"],[wire_slot(0)]))
+    return (;signature,library=[library;[definition]],program,definition,widths=length.(ports))
+end
+
+function joint_input_tables(models,fragments)
+    tables=Dict{String,NamedTuple}()
+    for (model,part) in zip(models,fragments)
+        isnothing(part) && return nothing
+        inputs=part.output_inputs
+        history=isnothing(inputs.previous_action) ? Tuple[] : [(inputs.previous_action,)]
+        available=Dict(inputs.name=>(;rows=sort!(unique(inputs.bindings)),complete=true),
+            "interface-component-count"=>(;rows=sort!(unique(inputs.counts)),complete=!isempty(inputs.counts)),
+            "before-public-action"=>(;rows=history,complete=!isempty(history)))
+        for atom in model.output_relation.structure.input_atoms
+            input=available[atom]
+            get!(tables,atom,input)==input || return nothing
+        end
+    end
+    return [(;name,tables[name].rows,tables[name].complete) for name in sort!(collect(keys(tables)))]
+end
+
+function execute_joint_output(image,inputs,before_ref)
+    scene=isnothing(before_ref) ? semantic_hash(inputs) : before_ref
+    scope=RelationScope(isnothing(before_ref) ? "hypothetical-frame" : "visible-frame",scene,
+        "components-exact","joint-output","before")
+    evaluation=RelationEvaluation(scope,isnothing(before_ref) ? Dict{String,Int}() : Dict(scene=>0),1)
+    for input in inputs
+        bind_prediction_input!(evaluation,image,input.name,input.rows;public_ref=before_ref,complete=input.complete)
+    end
+    return execute_output_relation(image,evaluation)
+end
+
+function singleton_output_row(table)
+    table.enumerated && table.domain_complete && table.witnesses_complete &&
+        !isnothing(table.completion_ref) && length(table.rows)==1 || return nothing
+    return only(keys(table.rows))
+end
+
+function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
+    inputs=joint_input_tables(rule.effects,fragments)
+    row=if !isnothing(inputs)
+        try
+            singleton_output_row(execute_joint_output(image,inputs,before_ref))
+        catch ex
+            ex isa OverflowError || rethrow()
+            nothing
+        end
+    end
+    if isnothing(row)
+        for (i,part) in pairs(fragments)
+            (isnothing(part) || !isnothing(part.expected)) && continue
+            input=part.output_inputs
+            standalone=evaluate_output_image(rule.effects[i].output_relation,input.bindings,input.counts,input.previous_action,before_ref)
+            fragments[i]=isnothing(standalone) ? nothing : merge(part,(;expected=standalone.value,
+                standalone.expected_rows,standalone.output_complete))
+        end
+        return false
+    end
+    definition=image.definition["stable_id"]
+    binding=semantic_hash([before_ref,action,program_input.(fragments)])
+    prediction=(;definition,binding,row)
+    start=1
+    for (i,(part,width)) in enumerate(zip(fragments,image.widths))
+        projected=row[start:start+width-1]
+        expected=part.family==:translation ? projected : only(projected)
+        fragments[i]=merge(part,(;expected,expected_rows=[projected],output_complete=true,joint_prediction=prediction))
+        start+=width
+    end
+    return true
 end
 
 function measure_relation_effect(part,value)
@@ -259,7 +351,7 @@ function register_typed_joint_sources!(bank,compiled,events)
         key=semantic_hash([domain,output.action,ports])
         owner=get!(bank.joint_problems,key) do
             (;model,domain,action=output.action,ports,sources=Dict{String,NTuple{2,String}}(),
-                order=String[],tried=Set{Tuple{String,String}}(),dirty=false)
+                order=String[],tried=Set{Tuple{String,String}}(),dirty=false,image_version=1)
         end
         haskey(owner.sources,output.event_id) && continue
         owner.sources[output.event_id]=Tuple(local_effect_key.(output.effects))
@@ -300,16 +392,24 @@ function typed_joint_source(rule,trial,ports,action)
         scope=quantity_output(part.family) ? numeric_read_contract(model,part;value_only=true) : nothing
         push!(output,(;port=slot,definition=typed_output_interface(model),operand,value,numeric_scope=scope))
     end
-    return (;event=sample.event_id,before=sample.before_id,output)
+    inputs=joint_input_tables(rule.effects,eval.fragments)
+    return (;event=sample.event_id,before=sample.before_id,output,inputs,row=first(eval.fragments).joint_prediction.row)
 end
 
 typed_joint_proof(model) = !hasproperty(model,:output_relation) || isnothing(model.output_relation) ? nothing :
     get(model.output_relation.structure,:joint_output,nothing)
 
+function typed_joint_image(rule)
+    isempty(rule.effects) && return nothing
+    model=first(rule.effects)
+    return !hasproperty(model,:output_relation) || isnothing(model.output_relation) ? nothing :
+        get(model.output_relation,:joint_image,nothing)
+end
+
 function advance_typed_joint_sources!(knowledge,directory,limits,work;published=false)
     problems=knowledge.constructions.joint_problems
     isempty(problems) && return
-    published || any(p->p.dirty,values(problems)) || return
+    published || any(p->p.dirty || get(p,:image_version,0)!=1,values(problems)) || return
     candidates=Dict{Any,Vector{NamedTuple}}()
     seen=Set()
     for rule in knowledge.rules
@@ -326,8 +426,15 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
     end
     by_domain=Dict()
     installed=Set(getproperty.(knowledge.rules,:id))
+    schemas=NamedTuple[]
+    pending=ActiveMechanism[]
+    signature=nothing
     for key in sort!(collect(keys(problems)))
         owner=problems[key]
+        if get(owner,:image_version,0)!=1
+            empty!(owner.tried)
+            owner=merge(owner,(;dirty=true,image_version=1))
+        end
         owner.dirty || published || continue
         if work==0
             problems[key]=merge(owner,(;dirty=true))
@@ -346,7 +453,7 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
         for parents in Iterators.product(choices...)
             ids=Tuple(p.binding for p in parents)
             ids in owner.tried && continue
-            id="constructed-joint-"*semantic_hash([key,ids])
+            id="constructed-joint-"*semantic_hash([key,ids,1])
             id in installed && continue
             if work==0
                 problems[key]=merge(owner,(;dirty=true))
@@ -355,6 +462,9 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             push!(owner.tried,ids)
             work-=1
             effects=[bind_open_output(m,p.relation) for (m,p) in zip(model.effects,parents)]
+            image=compile_joint_output(effects)
+            isnothing(image) && continue
+            effects=[bind_open_output(e,merge(e.output_relation,(;joint_image=image))) for e in effects]
             draft=replace_open_outputs(model,effects)
             sources=NamedTuple[]
             for event in events
@@ -364,26 +474,41 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             end
             length(sources)>=2 || continue
             definitions=Tuple(p.definition for p in parents)
-            proof=(;version=1,owner=id,owner.domain,owner.action,definitions,sources,
+            def=image.definition
+            symbol=def["definition"]["body"]["operator"]
+            operator=only(o for o in image.signature["operators"] if o["symbol"]==symbol)
+            sort=only(s for s in image.signature["sorts"] if s["id"]==operator["output"])
+            constant=operator["descriptor"]["layout"]["constraint"]["operator"]
+            condition=only(o for o in image.signature["operators"] if o["symbol"]==constant)
+            proof=(;version=2,owner=id,owner.domain,owner.action,definitions,sources,
+                compiled=(;definition=def,operator,sort,condition,image.widths),
                 expressions=[e.output_relation.structure for e in effects])
             certificate=semantic_hash(parse_json(JSON.json(proof)))
-            reference=(;version=1,owner=id,certificate,definitions,sources=[(;s.event,s.before) for s in sources])
+            definition=def["stable_id"]
+            reference=(;version=2,owner=id,certificate,definition,definitions,image.widths,sources=[(;s.event,s.before) for s in sources])
             effects=map(effects) do effect
                 relation=effect.output_relation
                 structure=merge(relation.structure,(;joint_output=reference))
                 reads=union(relation.reads,[ref for source in sources for ref in (source.before,source.event)])
                 bind_open_output(effect,merge(relation,(;structure,reads)))
             end
-            rule=JointMechanism(id,model.action_id,effects,collect(definitions),model.training_event,model.anchors,
+            rule=JointMechanism(id,model.action_id,effects,[definition;collect(definitions)],model.training_event,model.anchors,
                 model.spacing,model.entry_colors,model.parent,nothing,model.click)
             active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
             path=joinpath(directory,"joint-compositions",certificate*".json")
             isfile(path) || atomic_json(path,proof)
-            push!(knowledge.rules,rule)
-            push!(knowledge.active,active)
+            evidence=(;certificate,definitions,samples=[(;s.event,s.before,s.inputs,s.row) for s in sources])
+            schema=construction_source_schema(def,def["definition"]["body"],getproperty.(sources,:event),["SceneBefore"],0)
+            push!(schemas,merge(schema,(;joint_evidence=evidence)))
+            signature=isnothing(signature) ? deepcopy(image.signature) : merge_semantic_signature!(signature,image.signature)
+            push!(pending,active)
             push!(installed,id)
         end
     end
+    isempty(schemas) && return
+    publish_constructed_definitions!(directory,schemas,signature)
+    append!(knowledge.rules,getproperty.(pending,:rule))
+    append!(knowledge.active,pending)
 end
 
 function support_relation_roles(row,view,language)

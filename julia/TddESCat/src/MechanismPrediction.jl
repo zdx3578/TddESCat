@@ -86,6 +86,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
                 expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
             isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
+            isnothing(p.joint_prediction) || (query=merge(query,(;p.joint_prediction)))
             if !isempty(p.output_reads)
                 validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences)
                 query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
@@ -113,7 +114,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                output_domain=nothing,output_plans=Dict(),sequences=nothing)
     parts, rule = selected.fragments, active.rule
     active.condition.feasible && length(parts)==length(rule.effects) || return NamedTuple[]
-    partial = selected.reason=="incomplete_effect_binding"
+    partial = selected.reason in ("incomplete_effect_binding","unresolved_joint_output")
     partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
         "learned_condition_unknown","competing_measurement_successors","measurement_interaction_unproved")) || return NamedTuple[]
     default = default_effect_port(rule.effects)
@@ -160,6 +161,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             output_reads=bound_output_reads(plan,part.output_inputs,output_domain,action,operand)
         end
         return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,
+            joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
                 nothing : semantic_hash([version,slot,channel]),
@@ -661,27 +663,28 @@ function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing
         "assumptions"=>[item.reason]))
 end
 
-function evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref)
+function evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref;defer=false)
     relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
     name=primary_output_atom(relation.family)
+    inputs=(;name,bindings,counts=interfaces,previous_action)
+    defer && return (;value=nothing,expression=relation.structure,output_inputs=inputs)
     table=try
         evaluate_relation_effect(relation.image,bindings,before_ref;name,interface_rows=interfaces,previous_action)
     catch ex
         ex isa OverflowError || rethrow()
         return nothing
     end
-    complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
-    complete && length(table.rows)==1 || return nothing
-    rows=collect(keys(table.rows))
-    value=relation.family==:translation ? only(rows) : only(only(rows))
-    result=(;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
+    row=singleton_output_row(table)
+    isnothing(row) && return nothing
+    value=relation.family==:translation ? row : only(row)
+    result=(;value,expression=relation.structure,expected_rows=[row],output_complete=true)
     if hasproperty(relation.structure,:definition)
-        result=merge(result,(;output_inputs=(;name,bindings,counts=interfaces,previous_action)))
+        result=merge(result,(;output_inputs=inputs))
     end
     return result
 end
 
-function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing,history=nothing)
+function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing,history=nothing,defer=false)
     value=nothing
     bindings=NTuple{5,Int}[]
     interfaces=NTuple{3,Int}[]
@@ -701,7 +704,7 @@ function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothin
     end
     if hasproperty(relation,:image)
         previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
-        return evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref)
+        return evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref;defer)
     end
     return isnothing(value) ? nothing : (;value,expression=relation.structure)
 end

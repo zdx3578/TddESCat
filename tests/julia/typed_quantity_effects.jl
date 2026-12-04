@@ -200,15 +200,42 @@ end
         composition=T.typed_joint_proof(first(compound.rule.effects))
         certificate=T.read_json(joinpath(dir,"joint-compositions",composition.certificate*".json"))
         @test composition.definitions==Tuple(T.typed_output_interface.(compound.rule.effects))
+        @test composition.version==2
+        compiled=only(e for e in release.snapshot.entries if e["stable_id"]==composition.definition)
+        @test T.typed_joint_image(compound.rule).program==T.render_term(T.Call(composition.definition,T.Slot(0)))
+        @test compiled["definition"]["dependencies"]==sort!(collect(composition.definitions))
+        @test any(e->e["stable_id"]==composition.definition &&
+            e["joint_evidence"]["certificate"]==composition.certificate,release.evidence)
         @test length(composition.sources)==2
         @test Set(composition.definitions) <= Set(e["stable_id"] for e in release.evidence if haskey(e,"typed_evidence"))
         @test all(s->length(s["output"])==2,certificate["sources"])
+        source=first(certificate["sources"])
+        altered=deepcopy(release.evidence)
+        record=only(e for e in altered if e["stable_id"]==composition.definition && haskey(e,"joint_evidence"))
+        record["joint_evidence"]["samples"][1]["row"]=reverse(source["row"])
+        @test_throws ErrorException T.verify_constructed_sources(altered,release.signature,release.snapshot.entries)
+        # The published callable can supply a projected relation without an EffectModel.
+        signature=deepcopy(release.signature)
+        registry,_=T.registry_from(signature,release.snapshot.entries)
+        call=(term=T.Call(composition.definition,T.Slot(0)),sort=registry[composition.definition]["output"])
+        projection=T.relation_project!(signature,call,[1])
+        image=(;signature,program=T.render_term(projection.term),library=release.snapshot.entries)
+        inputs=[(;name=r["name"],rows=Tuple.(r["rows"]),complete=r["complete"]) for r in source["inputs"]]
+        projected=T.execute_joint_output(image,inputs,source["before"])
+        @test projected.role==:prediction && T.singleton_output_row(projected)==(last(source["row"]),)
 
         dirty=joint_quantity_frame(2,5)
         dirty[3,3]=13
         partial=quantity_pair(game,7,2,joint_quantity_frame(1,6),dirty)
         held=quantity_pair(game,8,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
         next=quantity_pair(game,9,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        blocked=joint_quantity_frame(1,6)
+        blocked[3,3]=13
+        groups=T.public_components(blocked)
+        unresolved=T.evaluate_joint_rule(compound.rule,blocked,groups,T.enclosure_pairs(groups),Dict("id"=>1);
+            meters=collect(values(context.bindings)),history=[2],before_ref="joint-before-unread")
+        @test unresolved.truth==T.unknown_truth
+        @test all(p->!hasproperty(p,:joint_prediction),unresolved.fragments)
         unread=quantity_trace(restored,compound,partial,context;ranked=true)
         @test all(r->r.joint_status==:unresolved,unread.check.effect_query_checks)
         @test all(q->!haskey(restored.query_feedback,(q.definition,q.qualification)),unread.decision.effect_declarations)
@@ -216,6 +243,9 @@ end
         @test all(r->r.joint_status==:established,confirmed.check.effect_query_checks)
         @test Set(r.channel for r in confirmed.check.effect_query_checks if r.status==:supported)==Set(T.scope_key.(confirmed.predicted))
         @test Dict(p.family=>p.expected for p in confirmed.predicted)==Dict(:measurement=>5,:count=>2)
+        declared=confirmed.decision.effect_declarations
+        @test all(q->q.joint_prediction.definition==composition.definition,declared)
+        @test all(r->r.joint_row==first(declared).joint_prediction.row,confirmed.check.effect_query_checks)
         prior=first(next)
         # Leave the original compound model in the normal action ranking with all its qualifications.
         item=only(r for r in T.ranked_public_actions(restored,prior.observation,[2],Dict(),0;
@@ -224,13 +254,21 @@ end
         @test Set(keys(eligible.proofs))==Set(T.scope_key.(confirmed.predicted))
         @test all(q->confirmed.event in q.reads,values(eligible.proofs))
         used=quantity_trace(restored,compound,next,context;ranked=true)
+        wrong=quantity_pair(game,10,2,joint_quantity_frame(1,6),joint_quantity_frame(2,4))
+        contradicted=quantity_trace(restored,compound,wrong,context;ranked=true)
+        @test all(r->r.joint_status==:refuted,contradicted.check.effect_query_checks)
+        @test any(r->r.status==:supported && r.raw_value==2,contradicted.check.effect_query_checks)
+        @test any(r->r.status==:refuted && r.raw_value==4,contradicted.check.effect_query_checks)
         if haskey(ENV,"TD_TEST_TYPED_JOINT")
-            records=[source_packet(x) for x in [[full,calibrated];[p for pair in [sources;[partial,held,next]] for p in pair]]]
+            records=[source_packet(x) for x in [[full,calibrated];[p for pair in [sources;[partial,held,next,wrong]] for p in pair]]]
             published=[e for e in release.evidence if get(e,"stable_id",nothing) in composition.definitions]
             qualified=[q.query_ref for q in values(eligible.proofs)]
             selected=isnothing(item.chosen) ? nothing : item.chosen.model.rule.id
-            T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,published,packets=records,
-                traces=[unread,confirmed,used],qualified,selected))
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
+                for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
+            T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,certificates,published,packets=records,
+                traces=[unread,confirmed,used,contradicted],qualified,selected,publication))
         end
     end
 end

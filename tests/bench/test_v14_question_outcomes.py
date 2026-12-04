@@ -366,7 +366,7 @@ class QuestionEvidenceTest(unittest.TestCase):
                     tracks_cognitive_closure(public)
 
     def test_frozen_release_copies_only_committed_library_ancestry(self):
-        from scripts.v14_public_prefix import checked_source_epoch, freeze_prefix, public_library_head
+        from scripts.v14_public_prefix import checked_source_epoch, freeze_prefix, joint_composition_path, public_library_head
         with TemporaryDirectory() as directory:
             public = Path(directory) / "public"
             def write(name, value):
@@ -384,7 +384,9 @@ class QuestionEvidenceTest(unittest.TestCase):
             write("learning/session.json", {"source_semantics_version": 1, "knowledge_release_version": 1})
             old = block({"index": 0}, "publication", suffix=".json")
             pub = block({"applied_jobs": {"job": old}}, "publication", suffix=".json")
-            construction = block({"entries": []}, "publication", "construction-", ".json")
+            joint = block({"version": 2}, "publication/joint-compositions", suffix=".json")
+            construction = block({"entries": [], "evidence":[{"joint_evidence":{"certificate":joint}}]},
+                                 "publication", "construction-", ".json")
             head = {"publication": pub, "construction": construction}
             orphan = block({"index": 1}, "publication", suffix=".json")
             write("publication/current.json", {"publication": orphan})
@@ -408,7 +410,9 @@ class QuestionEvidenceTest(unittest.TestCase):
             freeze_prefix(public, frozen, [event])
             self.assertEqual(public_library_head(frozen), head)
             self.assertEqual(sorted(p.name for p in (frozen/"publication").iterdir()),
-                             sorted([old+".json", pub+".json", "construction-"+construction+".json"]))
+                             sorted([old+".json", pub+".json", "construction-"+construction+".json", "joint-compositions"]))
+            self.assertEqual((frozen/joint_composition_path(joint)).read_bytes(),
+                             (public/joint_composition_path(joint)).read_bytes())
             write(journal, {"manifest":block(dict(manifest, orphan=True))})
             with self.assertRaisesRegex(ValueError, "uncommitted"):
                 freeze_prefix(public, Path(directory)/"invalid", [event])

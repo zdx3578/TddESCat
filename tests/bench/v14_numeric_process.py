@@ -621,6 +621,7 @@ def construction_sources(public,*,original=None):
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
     typed_ids = {ref for ref, _ in tables}
+    joint_reader = None
     checked=set()
     def verified(parent):
         key=id(parent)
@@ -665,6 +666,25 @@ def construction_sources(public,*,original=None):
                 grounded=verified(parent)
             else:
                 grounded=verified(e)
+        if "joint_evidence" in e and all(((original or public)/"events"/(event+".json")).is_file() for event in events):
+            from scripts.v14_public_validation import typed_joint_certificate_reader
+
+            def receipt(identity):
+                archive = original or public
+                event = load(archive / "events" / (identity + ".json"))
+                return event, public_response(archive, event)
+
+            if joint_reader is None:
+                joint_reader = typed_joint_certificate_reader(public, receipt)
+            joint = e["joint_evidence"]
+            certificate = joint_reader(joint["certificate"])
+            compiled = certificate["compiled"]["definition"]
+            samples = [{k: sample[k] for k in ("event", "before", "inputs", "row")} for sample in certificate["sources"]]
+            if (certificate["version"] != 2 or compiled["stable_id"] != ref or compiled["definition"] != defs[ref]
+                    or not set(joint["definitions"]) <= typed_ids or joint["definitions"] != certificate["definitions"]
+                    or events != [sample["event"] for sample in samples] or joint["samples"] != samples):
+                raise ValueError("Published joint effect changed its original source certificate")
+            grounded = True
         if grounded:
             sources[ref].append(events)
     return defs, sources

@@ -378,6 +378,36 @@ function verify_parent_residual_partition(image,parent,partition,samples,forecas
     return true
 end
 
+function verify_joint_effect_sources(row,evidence,signature,entries,registry,defs,published_outputs)
+    body=defs[row["stable_id"]]["body"]
+    op=registry[body["operator"]]
+    parents=output_prediction_parents(body,registry,defs)
+    length(parents)>=2 && parents==evidence["definitions"] && all(in(published_outputs),parents) &&
+        all(iszero,row["ports"]) && occursin(r"^[a-f0-9]{64}\z",evidence["certificate"]) ||
+        error("Joint effect lacks its published source predictions")
+    columns=reduce(vcat,[query_columns(signature,s) for s in op["inputs"]])
+    layout=op["descriptor"]["layout"]
+    constraint=layout["constraint"]
+    yes=get(get(registry,constraint["operator"],Dict()),"descriptor",Dict())
+    query_columns(signature,op["output"])==columns && layout["head"]==wire_parameter.(0:length(columns)-1) &&
+        isempty(constraint["args"]) && get(yes,"kind",nothing)=="PureScalar" && yes["operation"]=="true" ||
+        error("Joint effect must retain the original parent output columns")
+    samples=evidence["samples"]
+    [s["event"] for s in samples]==collect(row["events"]) || error("Joint effect changed its shared source events")
+    call=wire_call(row["stable_id"],[wire_slot(0)])
+    used=construction_vocabulary(signature,entries,[call])
+    atoms=sort!([op["descriptor"]["layout"]["name"] for op in used.signature["operators"]
+        if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
+    image=(;used...,program=wire_text(call))
+    for sample in samples
+        inputs=[(;name=r["name"],rows=Tuple.(r["rows"]),complete=r["complete"]) for r in sample["inputs"]]
+        getproperty.(inputs,:name)==atoms || error("Joint effect changed its original input providers")
+        singleton_output_row(execute_joint_output(image,inputs,sample["before"]))==Tuple(sample["row"]) ||
+            error("Joint effect does not reproduce its original output tuple")
+    end
+    return true
+end
+
 function verify_constructed_sources(rows,signature,entries)
     registry,defs=registry_from(signature,entries)
     heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
@@ -389,6 +419,9 @@ function verify_constructed_sources(rows,signature,entries)
         n=length(row["events"])
         all(length(row[k])==n for k in ("inputs","substitutions","slot_sorts","ports")) ||
             error("Incomplete construction provenance")
+        if haskey(row,"joint_evidence")
+            verify_joint_effect_sources(row,row["joint_evidence"],signature,entries,registry,defs,published_outputs)
+        end
         if haskey(row,"derived_head")
             h=row["derived_head"]
             parent=heads[(h["output"],h["evidence_ref"])]
@@ -567,6 +600,7 @@ function constructed_source_record(schema)
     isempty(get(schema,:residual_sources,())) || (row["residual_sources"]=schema.residual_sources)
     hasproperty(schema,:derived_head) && (row["derived_head"]=parse_json(JSON.json(schema.derived_head)))
     hasproperty(schema,:typed_evidence) && (row["typed_evidence"]=parse_json(JSON.json(schema.typed_evidence)))
+    hasproperty(schema,:joint_evidence) && (row["joint_evidence"]=parse_json(JSON.json(schema.joint_evidence)))
     hasproperty(schema,:guard_certificate) && (row["guard_certificate"]=schema.guard_certificate)
     return row
 end

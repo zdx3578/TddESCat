@@ -487,17 +487,28 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         # Within one jointly bound explanation, an unknown sibling cannot
         # transfer model credit. Its readable raw observations still survive.
         assessments=measured.assessments
+        receipt_actual=measured.actual
         if !isempty(original_program_outputs)
             assessments=copy(assessments)
+            receipt_actual=copy(receipt_actual)
             for q in group.claims
                 reread=get(original_program_outputs,q.query_ref,nothing)
-                isnothing(reread) && continue
+                (isnothing(reread) || get(q,:window,:final)!=:final) && continue
+                receipt_actual[q.channel]=reread.value
                 assessments[q.channel]=reread.value==q.value ? "supported" : "refuted"
             end
         end
         incomplete=any(==("unknown"),values(assessments))
         joint=any(==("refuted"),values(assessments)) ? :refuted : incomplete ? :unresolved : :established
         composed=any(e->!isnothing(typed_joint_proof(e)),group.choice.model.effects)
+        observation=compiled_joint_observation(group.choice.fragments,receipt_actual)
+        if !isnothing(observation)
+            all(q->get(q,:joint_prediction,nothing)==observation.prediction,group.claims) ||
+                error("Joint effect queries changed their frozen prediction")
+            joint=observation.status==:unresolved ? joint : observation.status
+        elseif joint==:established && !isnothing(typed_joint_image(group.choice.model))
+            joint=:unresolved
+        end
         if composed && joint==:established
             ports=Set(q.port for q in group.claims if q.guard=="proven" && q.holds===true)
             length(ports)==length(group.choice.model.effects) || (joint=:unresolved)
@@ -525,6 +536,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 definition_version=get(q,:definition_version,q.definition),semantic_digest=get(q,:semantic_digest,q.definition),
                 actual,raw_value=actual,raw_effect=effect,observable,observation_reason=reason,
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
+            isnothing(observation) || (row=merge(row,(;joint_row=observation.row)))
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)

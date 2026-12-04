@@ -246,6 +246,13 @@ def freeze_prefix(public, destination, selected):
         assert len(raw)==owner["bytes"] and hashlib.sha256(raw).hexdigest()==owner["sha256"]
         return raw
     library_files = set()
+    joint_compositions = set()
+
+    def copy_joint_composition(ref):
+        if ref not in joint_compositions:
+            transfer(joint_composition_path(ref))
+            joint_compositions.add(ref)
+
     def copy_library(kind, ref):
         if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{64}", ref):
             raise ValueError("Invalid frozen library identity")
@@ -257,6 +264,9 @@ def freeze_prefix(public, destination, selected):
             raise ValueError("Frozen library content differs from its manifest")
         library_files.add((kind, ref))
         record = json.loads(data)
+        for row in record.get("evidence", ()):
+            if "joint_evidence" in row:
+                copy_joint_composition(row["joint_evidence"]["certificate"])
         for ancestor in record.get("applied_jobs", {}).values():
             copy_library("publication", ancestor)
         walk(record)
@@ -325,7 +335,6 @@ def freeze_prefix(public, destination, selected):
         assert hashlib.sha256(tx["request_body"].encode()).hexdigest()==tx["request_sha256"]
         walk(tx.get("response_blob"))
     grouped=[]
-    joint_compositions = set()
     receipt_roots = set()
     journal_roots = set()
     for e in selected:
@@ -358,9 +367,8 @@ def freeze_prefix(public, destination, selected):
                 for query in json.loads(result.read_bytes()).get("effect_declarations", ()):
                     expression = query.get("expression")
                     joint = expression.get("joint_output") if isinstance(expression,dict) else None
-                    if joint and joint["certificate"] not in joint_compositions:
-                        transfer(joint_composition_path(joint["certificate"]))
-                        joint_compositions.add(joint["certificate"])
+                    if joint:
+                        copy_joint_composition(joint["certificate"])
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
         dispatch = json.loads(transfer(ptr).read_bytes())
         walk(dispatch)
