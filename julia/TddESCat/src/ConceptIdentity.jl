@@ -81,7 +81,8 @@ function semantic_sort!(signature, prefix, descriptor)
     if isnothing(existing)
         push!(signature["sorts"],value)
     else
-        signature["sorts"][existing] == value || error("Sort descriptor identity collision")
+        prior=signature["sorts"][existing]
+        (prior==value || canonical_bytes(prior)==canonical_bytes(value)) || error("Sort descriptor identity collision")
     end
     return id
 end
@@ -96,7 +97,8 @@ function semantic_operator!(signature, inputs, output, descriptor; version="rela
     if isnothing(existing)
         push!(signature["operators"],op)
     else
-        signature["operators"][existing] == op || error("Operator descriptor identity collision")
+        prior=signature["operators"][existing]
+        (prior==op || canonical_bytes(prior)==canonical_bytes(op)) || error("Operator descriptor identity collision")
     end
     return id
 end

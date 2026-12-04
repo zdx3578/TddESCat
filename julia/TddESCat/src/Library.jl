@@ -289,7 +289,7 @@ function output_prediction_parent(body,registry,defs)
     return isempty(parents) ? nothing : only(parents)
 end
 
-function prediction_parent_evidence(image,parent,samples)
+function prediction_parent_evidence(image,parent,samples;forecasts=nothing)
     input=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)]))))
     changed=NamedTuple[]
     for s in samples
@@ -298,9 +298,41 @@ function prediction_parent_evidence(image,parent,samples)
         table.enumerated && table.domain_complete && !isnothing(table.completion_ref) && !isempty(table.rows) ||
             error("A composed output escaped its parent's prediction domain")
         rows=sort!(collect(keys(table.rows)))
+        isnothing(forecasts) || (forecasts[s["event"]]=only(rows))
         rows==[Tuple(s["expected"])] || push!(changed,(;event=s["event"],rows))
     end
     return (;definition=parent,changed)
+end
+
+function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
+    registry,_=registry_from(image.signature,image.library)
+    output=query_columns(image.signature,registry[parent]["output"])
+    sources=[(event=s["event"],rows=Tuple.(s["rows"]),expected=Tuple(s["expected"]),
+        command=s["command"],previous_action=s["previous_action"],interface_rows=s["interface_rows"]) for s in samples]
+    attributes=residual_source_attributes(sources,output;parent,forecasts)
+    possible=[parse_json(JSON.json(a.attribute)) for a in attributes]
+    selected=[findfirst(==(a),possible) for a in partition["attributes"]]
+    !isempty(selected) && all(!isnothing,selected) && issorted(selected) && allunique(selected) ||
+        error("A parent residual partition must use distinct readable columns")
+    columns=Int[selected...]
+    fine=residual_input_rows(attributes,length(sources))
+    residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
+    (;cells,conflict)=scan_residual_cells(fine,residuals,columns)
+    isnothing(conflict) && all(i->!isnothing(scan_residual_cells(fine,residuals,
+        [j for j in columns if j!=i]).conflict),columns) ||
+        error("A parent residual partition is conflicting or redundant")
+    measured=measured_residual_partition(sources,attributes,fine,residuals,columns,cells)
+    isnothing(measured) && error("A parent residual partition has no shared measured correction")
+    probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
+    rebuilt=residual_output_image(probe,output,measured.attributes,measured.cases,measured.information)
+    evidence=parse_json(JSON.json(rebuilt.input_partition))
+    scores=partition["information"]
+    rebuilt.program==image.program && partition["cases"]==evidence["cases"] &&
+        Set(keys(scores))==Set(keys(evidence["information"])) &&
+        all(k->scores[k] isa AbstractString &&
+            isapprox(parse(Float64,scores[k]),parse(Float64,evidence["information"][k]);atol=1e-10),keys(scores)) ||
+        error("A parent residual image changed its measured classes, information or constraint")
+    return true
 end
 
 function verify_constructed_sources(rows,signature,entries)
@@ -336,14 +368,19 @@ function verify_constructed_sources(rows,signature,entries)
             expr=proof["structure"]
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
             parent=output_prediction_parent(def["body"],registry,defs)
+            partition=get(proof,"input_partition",nothing)
             if isnothing(parent)
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
+                (isnothing(partition) || partition["version"]!=3) || error("A parent residual partition has no parent")
             else
                 parent in published_outputs || error("Composed output lacks its parent's source evidence")
-                evidence=prediction_parent_evidence(image,parent,proof["samples"])
+                (isnothing(partition) || partition["version"]==3) || error("A composed residual partition changed its baseline")
+                forecasts=isnothing(partition) ? nothing : Dict{String,Tuple}()
+                evidence=prediction_parent_evidence(image,parent,proof["samples"];forecasts)
                 !isempty(evidence.changed) &&
                     get(proof,"prediction_parent",nothing)==parse_json(JSON.json(evidence)) ||
                     error("Composed output did not verify a changed parent prediction")
+                isnothing(partition) || verify_parent_residual_partition(image,parent,partition,proof["samples"],forecasts)
             end
             for r in proof["samples"]
                 t=evaluate_relation_effect(image,Tuple.(r["rows"]),r["before"];previous_action=r["previous_action"],

@@ -1289,10 +1289,10 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         candidate=advance_output_judgment!(bank,key,task,image,query_work)
         isnothing(candidate) && continue
         if !isnothing(candidate.forecasts)
-            seed=corrected_prediction_seed(task.front,image,candidate.forecasts)
-            if !isnothing(seed) && !haskey(task.front.tested,seed.program) && !any(s->s.program==seed.program,task.seeds)
-                pushfirst!(task.seeds,seed)
-            end
+            seeds=corrected_prediction_seeds(task.front,image,candidate.forecasts)
+            isempty(seeds) && continue
+            pending=Set(s.program for s in task.seeds)
+            prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
             continue
         end
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)

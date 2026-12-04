@@ -31,13 +31,15 @@ const T=TddESCat
     @test any(x->!isempty(x.observation.refuted),full)
 end
 
-function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0)
+function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0)
     before=zeros(UInt8,20,24)
-    before[5,3:4].=0x01
-    before[5:7,3+distance].=UInt8(marker)
+    x=3+offset
+    before[5,x:x+1].=0x01
+    before[5:7,x+distance].=UInt8(marker)
     after=copy(before)
-    after[5,3:4].=0
-    after[5,3+distance+residual:4+distance+residual].=0x01
+    after[5,x:x+1].=0
+    target=x+distance+residual
+    after[5,target:target+1].=0x01
     action=Dict("id"=>1)
     origin=(event=Dict{String,Any}("event_id"=>id*"-before","before_ref"=>nothing),
         observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>previous_action),[1],false))
@@ -45,7 +47,7 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
     frames=[after]
     if intermediate
         stage=copy(before)
-        stage[5,3]=7
+        stage[5,x]=7
         frames=[stage,before,after]
     end
     result=(event=Dict("event_id"=>id,"before_ref"=>origin.event["event_id"],"sequence"=>2),
@@ -227,6 +229,84 @@ end
     end
 end
 
+function check_recursive_residual_refinement(dir,limits,ancestor,parent,earlier_library,earlier_sources,forecast)
+    sources=[motion_source("refinement-$color-$action-$d",d;marker=color,previous_action=action,residual)
+        for (color,action,residual) in ((4,2,5),(4,3,3),(6,2,3)) for d in (3,4)]
+    held=motion_source("refinement-held",7;marker=6,previous_action=2,residual=3)
+    transferred=motion_source("refinement-transferred",4;marker=6,previous_action=2,residual=3,offset=2)
+    k=T.OnlineKnowledge()
+    append!(k.trials,[r.trial for r in sources])
+    pairs=[(r.origin,r.result) for r in sources]
+    corpus=T.relation_corpus(pairs;library=T.LibrarySnapshot())
+    T.activate_constructed_schemas!(k,corpus,pairs,limits;library=earlier_library)
+    selector=only(parent["typed_evidence"]["structure"]["selectors"])
+    expected=Set(r.example.event for r in sources)
+    q=first(q for q in k.constructions.queue if k.constructions.tasks[q].selector==selector &&
+        k.constructions.tasks[q].family==:translation &&
+        Set(s.event for s in k.constructions.tasks[q].front.sources)==expected)
+    ref=parent["stable_id"]
+    @test !any(e->e["stable_id"]==ref,k.constructions.tasks[q].front.library)
+    T.stage_relation_reinterpretations!(k,dir,Set([ref]))
+    key=only(key for key in k.constructions.queue if ref in k.constructions.tasks[key].inherited &&
+        k.constructions.tasks[key].base_question==q)
+    T.advance_output_constructions!(k,length(k.constructions.queue),dir,limits;query_work=1)
+    @test k.constructions.evaluations[key].image.prediction_probe==ref
+    k=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+    learned=T.advance_output_constructions!(k,30length(k.constructions.queue),dir,limits)
+    current=T.current_learning_library(dir)
+    choices=filter(current.evidence) do e
+        proof=get(e,"typed_evidence",Dict())
+        get(proof,"question",nothing)==q && get(get(proof,"prediction_parent",Dict()),"definition",nothing)==ref &&
+            get(get(proof,"input_partition",Dict()),"version",nothing)==3
+    end
+    attributes(e)=e["typed_evidence"]["input_partition"]["attributes"]
+    joint=only(e for e in choices if attributes(e)==[Dict("atom"=>"open-role-pair","column"=>4,"sort"=>"Color"),
+        Dict("atom"=>"before-public-action","column"=>0,"sort"=>"Integer")])
+    reduced=only(e for e in choices if attributes(e)==[Dict("definition"=>ref,"column"=>0,"sort"=>"Integer")])
+    for (entry,r,displacement) in ((joint,held,(10,0)),(reduced,transferred,(7,0)))
+        proof=entry["typed_evidence"]
+        @test Set(entry["events"])==expected
+        @test any(a->a==T.wire_call(ref,[T.wire_parameter(0)]),proof["structure"]["definition"]["definition"]["body"]["args"])
+        @test isempty(intersect(entry["events"],parent["events"]))
+        @test parse(Float64,proof["input_partition"]["information"]["recovered"])≈log(3)-2log(2)/3
+        candidate=only(a for a in learned if a.definition==entry["stable_id"] && a.question==q)
+        model=only(m for m in k.active if m.rule.id==candidate.model)
+        predicted=forecast(model,r)
+        @test only(predicted.fragments).expected==displacement
+        structure=only(model.rule.effects).output_relation.structure
+        @test Set(p.definition for p in T.typed_output_read_plan(structure))==
+            Set([ancestor["stable_id"],ref,entry["stable_id"]])
+        declarations=T.frozen_effect_queries(model,predicted,r.example.before,[r.example.previous_action],
+            T.relation_context(r.origin.observation),Dict();source=r.example.before_ref,transients=nothing,
+            components=T.color_components(r.example.before),action=r.example.command)
+        group=(;choice=(model=model.rule,fragments=predicted.fragments),claims=declarations)
+        after=last(r.result.observation.frames)
+        boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+        checks=T.settle_effect_queries!(k,[group],after,r.trial.effects,T.public_components(after);boundary)
+        @test any(c->c.status==:supported && c.raw_value==displacement,checks)
+        if entry==reduced
+            outside=forecast(model,held)
+            @test outside.truth!=T.proven && all(isnothing,outside.fragments)
+        end
+    end
+    altered=deepcopy(joint)
+    altered["typed_evidence"]["input_partition"]["cases"][1]["residual"][1]+=1
+    structure=joint["typed_evidence"]["structure"]
+    @test_throws ErrorException T.verify_constructed_sources([ancestor,parent,altered],structure["signature"],
+        [structure["library"];[structure["definition"]]])
+    if haskey(ENV,"TD_TEST_RECURSIVE_RESIDUAL")
+        packets=map([p for r in [earlier_sources;sources;held;transferred] for p in (r.origin,r.result)]) do p
+            o=p.observation
+            event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+            response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+            (;event,response)
+        end
+        T.atomic_json(ENV["TD_TEST_RECURSIVE_RESIDUAL"],(;ancestor,parent,joint,reduced,packets,
+            held=held.example.event,transferred=transferred.example.event))
+    end
+end
+
 @testset "Joint before attributes separate residuals without filling an unobserved combination" begin
     # Each complete input has two original receipts. Neither role color nor
     # preceding command alone determines its displacement correction.
@@ -272,6 +352,7 @@ end
         adopted=T.advance_output_constructions!(focused,4length(focused.constructions.queue),dir,limits)
         @test focused.constructions.tasks[key].residual_seeded==T.RESIDUAL_OUTPUT_SEED_VERSION
         current=T.current_learning_library(dir)
+        earlier_library=current
         record=only(e for e in current.evidence if get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
             get(get(e["typed_evidence"],"input_partition",Dict()),"version",nothing)==2)
         accepted=only(a for a in adopted if a.definition==record["stable_id"] && a.question==key)
@@ -355,6 +436,7 @@ end
         checks=T.settle_effect_queries!(later,[group],after,composed_held.trial.effects,T.public_components(after);boundary)
         @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
         check_scoped_prediction_revalidation(active,model)
+        check_recursive_residual_refinement(dir,limits,record,child,earlier_library,[examples;revised],forecast)
 
         if haskey(ENV,"TD_TEST_COMPOSED_PREDICTION")
             packets=map([p for r in [examples;revised;composed_held;absent] for p in (r.origin,r.result)]) do p
