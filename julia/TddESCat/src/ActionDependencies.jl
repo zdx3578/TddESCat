@@ -9,9 +9,8 @@ function effect_reader_proof(query,status)
 end
 
 function same_effect_use(a,b)
-    return all(field->isequal(response_field(a,field),response_field(b,field)),
-        (:definition_version,:channel,:context,:port,:phase,:window,:value,:holds,:semantics,:before_ref,:action)) &&
-        effect_operand_digest(a)==effect_operand_digest(b)
+    return same_effect_answer(a,b) &&
+        all(k->isequal(response_field(a,k),response_field(b,k)),(:definition_version,:port))
 end
 
 function effect_operand_digest(query)
@@ -83,7 +82,7 @@ function effect_use_versions(query)
 end
 
 """Index the declarations actually read by frozen control and question contracts."""
-function receipt_effect_reads(claims,checks,proofs,contracts,event)
+function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=())
     uses=Dict{String,Vector{NamedTuple}}()
     for p in proofs
         string(response_field(p,:kind))=="effect" || continue
@@ -105,30 +104,51 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event)
         k in routes && push!(get!(Vector{NamedTuple},related,k),q)
     end
     related_refs=Set(response_field(q,:query_ref) for group in values(related) for q in group)
+    selected_refs=String[]
+    declarations=direct
+    if !isempty(alternatives)
+        selected_refs=sort!([response_field(p,:query_ref) for p in proofs])
+        union!(related_refs,(ref for group in alternatives for port in group.ports for ref in port))
+        declarations=Dict(response_field(q,:query_ref)=>q for q in claims if response_field(q,:query_ref) in related_refs)
+    end
     outcomes=Dict(response_field(c,:query_ref)=>Symbol(response_field(c,:status)) for c in checks
         if response_field(c,:query_ref) in related_refs)
+    proof(q)=effect_reader_proof(q,outcomes[response_field(q,:query_ref)])
+    function companions(q)
+        ref=response_field(q,:query_ref)
+        matches=filter(p->response_field(p,:query_ref)!=ref && outcomes[response_field(p,:query_ref)]==:supported &&
+            same_effect_use(q,p),related[key(q)])
+        return sort!(matches;by=p->response_field(p,:query_ref))
+    end
+    control_bases=effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions)
+    full_basis=unique(w.query for b in control_bases for port in b.ports for w in port)
     return map(sort!(collect(keys(direct)))) do ref
         q=direct[ref]
         qualification=response_field(q,:qualification)
         qualification isa String || error("An executed effect query has no qualification scope")
         status=outcomes[ref]
-        alternatives=filter(p->response_field(p,:query_ref)!=ref && outcomes[response_field(p,:query_ref)]==:supported &&
-            same_effect_use(q,p),related[key(q)])
-        sort!(alternatives;by=p->response_field(p,:query_ref))
-        equivalent=[effect_reader_proof(p,:supported) for p in alternatives]
-        basis=[q;alternatives]
+        others=companions(q)
+        equivalent=[effect_reader_proof(p,:supported) for p in others]
+        basis=[q;others]
         choice=effect_reader_proof(q,status)
         origin=(kind=:effect_adjudication,event=event["event_id"],before=event["before_ref"],
             cutoff=event["sequence"],action=event["action"],query=ref,version=response_field(q,:definition_version),
             scope=effect_read_scope(q),
             uses=unique(uses[ref]),choice,equivalent)
+        lane=findfirst(==(ref),selected_refs)
+        witnesses=[choice;equivalent]
+        if !isnothing(lane)
+            origin=merge(origin,(;control_bases,control_lane=lane))
+            append!(basis,(declarations[r] for r in full_basis))
+            append!(witnesses,(proof(declarations[r]) for r in full_basis))
+        end
         refs=String[event["before_ref"],event["event_id"],ref]
         for p in basis
             append!(refs,effect_use_versions(p))
             append!(refs,response_field(p,:reads,()))
         end
         watches=NamedTuple[]
-        for p in (choice,equivalent...)
+        for p in witnesses
             push!(watches,effect_dependency_watch(p.definition,p.qualification))
             append!(watches,(effect_dependency_watch(r.definition,r.scope) for r in p.operands))
         end
@@ -202,9 +222,13 @@ function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
         causes=hits[source]
         survivor=nothing
         control=any(use->use.kind==:control,origin.uses)
-        for reader in (origin.choice,origin.equivalent...)
-            survivor=surviving_effect_read(feedback,reader;control)
-            isnothing(survivor) || break
+        if hasproperty(origin,:control_bases)
+            survivor=surviving_effect_basis(feedback,origin.control_bases,origin.control_lane)
+        else
+            for reader in (origin.choice,origin.equivalent...)
+                survivor=surviving_effect_read(feedback,reader;control)
+                isnothing(survivor) || break
+            end
         end
         status=if isnothing(survivor)
             push!(index.invalid,source)

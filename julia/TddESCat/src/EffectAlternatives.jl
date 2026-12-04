@@ -1,0 +1,97 @@
+same_effect_answer(a,b) =
+    all(k->isequal(response_field(a,k),response_field(b,k)),
+        (:channel,:context,:window,:phase,:value,:holds,:semantics,:before_ref,:action)) &&
+    effect_operand_digest(a)==effect_operand_digest(b)
+
+function joint_effect_proof(q)
+    response_field(q,:joint_effect_proof,false) && return true
+    expression=response_field(q,:expression)
+    return !isnothing(expression) && !isnothing(response_field(expression,:joint_output))
+end
+
+function alternate_effect_validation(q,feedback,confirmation_groups)
+    response_field(q,:guard)=="proven" && response_field(q,:holds)===true &&
+        !isnothing(response_field(q,:qualification_origin)) && isempty(response_field(q,:output_revalidation,())) ||
+        return nothing
+    row=get(feedback,(q.definition,q.qualification),nothing)
+    validation=effect_control_support(row)
+    (isnothing(validation) || !hasproperty(row,:control_validation) ||
+        joint_effect_proof(q) && !get(row,:joint,false)) && return nothing
+    return outside_confirmation_sources(confirmation_groups,validation.event,control_training_reads(q)) ?
+        validation.event : nothing
+end
+
+"""Freeze other already validated versions on all ports of this ordinary effect use."""
+function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups)
+    isempty(adopted) && return NamedTuple[]
+    all(p->p.kind==:effect && p.consumer==:base,adopted) || return NamedTuple[]
+    declarations=Dict(q.query_ref=>q for q in claims)
+    selected=[declarations[p.query_ref] for p in sort(adopted;by=p->p.query_ref)]
+    all(q->!isnothing(response_field(q,:qualification_origin)),selected) || return NamedTuple[]
+    versions_used=unique(q.definition_version for q in selected)
+    length(versions_used)==1 || return NamedTuple[]
+    original=only(versions_used)
+    channels=Set(q.channel for q in selected)
+    length(channels)==length(selected) || return NamedTuple[]
+    versions=Dict{String,Vector{NamedTuple}}()
+    for q in values(declarations)
+        q.definition_version==original && continue
+        push!(get!(Vector{NamedTuple},versions,q.definition_version),q)
+    end
+    bases=NamedTuple[]
+    for version in sort!(collect(keys(versions)))
+        rows=versions[version]
+        Set(q.channel for q in rows)==channels || continue
+        joint=any(joint_effect_proof,rows)
+        qualified=Dict(q.query_ref=>alternate_effect_validation(q,feedback,confirmation_groups) for q in rows)
+        ports=[sort!([q.query_ref for q in rows if !isnothing(qualified[q.query_ref]) && same_effect_answer(p,q)])
+            for p in selected]
+        any(isempty,ports) && continue
+        if joint
+            common=reduce(intersect,(Set(qualified[q] for q in port) for port in ports))
+            isempty(common) && continue
+            foreach(port->filter!(q->qualified[q] in common,port),ports)
+        end
+        push!(bases,(;version,joint,ports))
+    end
+    return bases
+end
+
+function effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions)
+    isempty(alternatives) && return NamedTuple[]
+    original=[declarations[ref] for ref in selected_refs]
+    primary=(version=first(original).definition_version,joint=any(joint_effect_proof,original),
+        ports=[[proof(q);proof.(companions(q))] for q in original])
+    bases=map(alternatives) do alternate
+        (;alternate.version,alternate.joint,ports=[[proof(declarations[ref]) for ref in refs] for refs in alternate.ports])
+    end
+    return [primary;bases]
+end
+
+function surviving_effect_basis(feedback,bases,lane)
+    for basis in bases
+        ready=map(basis.ports) do port
+            reads=NamedTuple[]
+            for witness in port
+                if basis.joint
+                    row=get(feedback,(witness.definition,witness.qualification),nothing)
+                    (isnothing(row) || !get(row,:joint,false)) && continue
+                end
+                live=surviving_effect_read(feedback,witness;control=true)
+                isnothing(live) || push!(reads,live)
+            end
+            return reads
+        end
+        any(isempty,ready) && continue
+        if basis.joint
+            common=reduce(intersect,(Set(r.event for r in port) for port in ready))
+            delete!(common,nothing)
+            isempty(common) && continue
+            source=minimum(common)
+            foreach(port->filter!(r->r.event==source,port),ready)
+        end
+        survivors=first.(ready)
+        return (;survivors[lane]...,basis=(;basis.version,queries=getproperty.(survivors,:query)))
+    end
+    return nothing
+end
