@@ -119,12 +119,25 @@ end
         selected=T.candidate_evaluation(active,before,groups,T.enclosure_pairs(groups),action,[0])
         declarations=T.frozen_effect_queries(active,selected,before,[0],T.relation_context(held.origin.observation),Dict();
             source=held.example.before_ref,transients=nothing,components=T.color_components(before),action)
-        checks=T.settle_effect_queries!(k,[(choice=(model=rule,fragments=selected.fragments),claims=declarations)],
+        dispatch=merge(item,(;reason="regress_public_goal",forecasts=[(choice=(model=rule,fragments=selected.fragments),
+            claims=declarations,qualification="published_joint_effects")]))
+        compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(dispatch)))))
+        @test all(q->!hasproperty(q,:expression),only(compact.forecasts).claims)
+        checks=T.settle_effect_queries!(k,compact.forecasts,
             last(held.result.observation.frames),held.trial.effects,T.public_components(last(held.result.observation.frames));
             boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation))
         observed=[r.typed_observation for r in checks if hasproperty(r,:typed_observation)]
         @test !isempty(observed) && T.confirmed_output_membership(goal_rows,observed)==T.proven
         @test T.confirmed_output_membership(goal_rows,k.access.output_events["outside"])==T.proven
+        selected=(source=:public_goal,question="prepare",action=action,control=true)
+        preparation=(;goal=o.note["goal"],operation=o.note["operation"],preimage=witness)
+        control=(;choice=selected,proofs=(),program=nothing,preparation)
+        target_definitions=[Dict("kind"=>"effect","id"=>T.scope_key(pred),"domain"=>["[i0;i0;]","[i10;i0;]"])]
+        view=only(T.control_output_views(target_definitions,compact.forecasts,held.example.before_ref,action,control))
+        @test view.owner.definition==target.definition && view.owner.producer==rule.id
+        @test T.output_partition_classes([2],view.mapping)==[0,1]
+        @test only(T.control_output_checks([view],checks,["[i10;i0;]"])).value==1
+        @test isnothing(only(T.control_output_checks([view],checks,["[i10;i0;]"];readable=false)).value)
         if haskey(ENV,"TD_TEST_PREIMAGE_EVIDENCE")
             T.atomic_json(ENV["TD_TEST_PREIMAGE_EVIDENCE"],(;witness,goal=o.note["goal"],action,declarations,checks,
                 before=collect.(eachrow(before)),after=collect.(eachrow(last(held.result.observation.frames)))))

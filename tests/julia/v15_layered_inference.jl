@@ -104,6 +104,8 @@ end
     @test only(partial.mapped.views).value==0
     unread=T.nested_circuit_mass([member],targets,["i1;",nothing];partitions=[conjunction])
     @test isnothing(only(unread.mapped.views).value)
+    unbound=T.nested_circuit_mass([member],targets,["i0;","i1;"];partitions=[conjunction],unread=(1,))
+    @test only(unbound.mapped.views)==(mapping=conjunction,value=nothing,status="unread")
 end
 
 @testset "Actual member updates preserve the frozen predictive comparison" begin

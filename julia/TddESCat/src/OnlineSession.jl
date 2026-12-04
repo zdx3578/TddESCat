@@ -181,11 +181,13 @@ function receipt_action_item(item)
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
     forecasts = map(item.forecasts) do group
         claims = map(group.claims) do q
-            (;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
+            compact=(;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
                 before_ref=get(q,:before_ref,nothing),action=get(q,:action,nothing),
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
+            return isnothing(get(q,:open_owner,nothing)) ? compact :
+                merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
         end
         (;group.choice,group.qualification,claims)
     end
@@ -396,10 +398,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if !isnothing(policy_gap) && policy_gap.truth == :disproven
         relation_policy_cursor = nothing
     end
-    circuit_feedback = relation_tasks && haskey(decision_record,"circuit_prediction") ?
+    circuit_feedback = if relation_tasks && haskey(decision_record,"circuit_prediction")
+        selected_contract=findfirst(c->c.question==arbitration.choice.question,arbitration.contracts)
+        preparation=isnothing(selected_contract) ? nothing :
+            get(arbitration.contracts[selected_contract],:preparation_probe,nothing)
+        control=(;arbitration.choice,proofs=decision_record["adopted_proofs"],program=program_note,preparation)
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
-            event,declarations=get(item,:forecasts,()),checks=query_checks,
-            worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing))) : nothing
+            event,declarations=get(item,:forecasts,()),checks=query_checks,control,
+            control_readable=query_window(boundary,:final,-1;global_extent=true).readable,
+            worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing)))
+    end
     circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),circuit_feedback)
     circuit_effect_gain=frozen ? nothing : circuit_effect_projection_learning(responses,
         get(decision_record,"circuit_prediction",nothing),circuit_feedback)
@@ -1895,13 +1903,6 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 selected_ticket=history_dispatch_ticket(arbitration))
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
         end
-        if relation_tasks && haskey(backends,"circuit_query")
-            design_key=action_key(item.action)
-            selected_designs=haskey(output_distinctions.prepared,design_key) ? output_distinctions.prepared : circuit_designs
-            circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
-                backends["circuit_query"],rec.before_ref,id,selected_designs;preference=get(selected,:output_distinction,nothing))
-            isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
-        end
         if !isempty(shared_goals)
             alternatives=NamedTuple[]
             for offered in goal_offers
@@ -1928,6 +1929,16 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 prediction.payload["predicted_values"]["control-proof-" * proof.query_ref] = proof
             end
             prediction.payload["query_scope"] = sort!(collect(keys(prediction.payload["predicted_values"])))
+        end
+        if relation_tasks && haskey(backends,"circuit_query")
+            design_key=action_key(item.action)
+            selected_designs=haskey(output_distinctions.prepared,design_key) ? output_distinctions.prepared : circuit_designs
+            control=(;choice=selected,proofs=decision_record["adopted_proofs"],program=program_note,
+                preparation=get(selected,:preparation_probe,nothing))
+            circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
+                backends["circuit_query"],rec.before_ref,id,selected_designs;
+                preference=get(selected,:output_distinction,nothing),control)
+            isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
         end
         spatial_probe=isnothing(spatial_offer) || item.action!=Dict("id"=>spatial_offer.id) ? nothing :
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)

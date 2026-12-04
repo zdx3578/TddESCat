@@ -460,7 +460,7 @@ end
                     (;definition=channel,definition_version="two-effects",semantic_digest="typed-effects",
                         context="origin",qualification="original",query_ref="query-"*channel,before_ref="before-event-"*string(i),
                         action,window=:final,phase=-1,predicate="applicable",semantics=:sufficient,channel,
-                        guard="proven",holds=true,value=1,reads=String[],port=channel=="count-first" ? 1 : 2)
+                        guard="proven",holds=true,value=1,reads=String[],port=channel=="count-first" ? 1 : 2,operand=[channel])
                 end
             end
             checks(qs,i,cells)=[(;q.definition,q.channel,actual,event="event-"*string(i)) for (q,actual) in zip(qs,cells)]
@@ -494,26 +494,42 @@ end
             report=T.circuit_blob(store,report_ref)
             @test T.activate_circuit!(memory,store,report,report_ref,agenda,worker)
             qs=claims(19)
-            item=(;action,forecasts=[group(qs)],chosen=nothing,reason="typed output query")
+            other=merge(first(qs),(;query_ref="query-other-output",value=0))
+            item=(;action,forecasts=[group([qs...;other])],chosen=nothing,reason="program output query")
             decision=(;ranked=[item],groups=[])
             before="before-event-19"
             designs=current_designs(memory,agenda,worker,before,[item])
-            prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000020",designs)
+            selected=(;source=:program,question="execute-interface",action,control=true)
+            proofs=[(;kind=:effect,consumer=:program,selected.question,q.definition,q.definition_version,q.semantic_digest,
+                q.qualification,q.channel,q.query_ref,q.port,q.operand,q.before_ref,q.action,q.phase,q.window) for q in qs]
+            domains=[(;port=q.port,role=q.operand,effect=q.channel) for q in qs]
+            program=(;purpose="execute_program",definition="learned-program",publication="release",index=1,
+                parameter_binding=(;stage=1,interface="bound-interface",domains),
+                interface_read=(;interface="bound-interface",version="confirmed-revision",qualified=true))
+            control=(;choice=selected,proofs,program,preparation=nothing)
+            prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000020",designs;control)
             @test length(prediction.query_views)==3
             conjunction=last(prediction.query_information)
-            @test conjunction.view.queries==["query-count-first","query-second"]
+            @test all(v->length(v.mapping.matches)==1,prediction.query_views)
+            @test conjunction.view.owner.version=="confirmed-revision"
+            @test getproperty.(conjunction.view.ports,:query)==["query-count-first","query-second"]
             @test 0 < conjunction.loss.parameter_retained < prediction.parameter_information
             @test conjunction.loss.parameter_retained+conjunction.loss.parameter_lost≈prediction.parameter_information
             @test !any(row->haskey(row,"partition"),only(only(values(designs)).members).forecast["projections"])
             @test any(row->haskey(row,"partition"),only(prediction.members).forecast["projections"])
 
-            retained=T.receipt_action_item(item).forecasts
-            measured=checks(qs,19,(1,1))
+            frozen=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(
+                (;forecasts=T.receipt_action_item(item).forecasts,control)))))
+            retained=frozen.forecasts
+            measured=[merge(r,(;q.query_ref,raw_value=r.actual,observable=true,applicability=:applicable,status=:supported))
+                for (r,q) in zip(checks(qs,19,(1,1)),qs)]
             record_state_sample!(agenda,memory,1,true;attempt=19,declarations=retained,checks=measured)
             event=Dict("event_id"=>"event-19","before_ref"=>before,"action"=>action,"command_ref"=>prediction.command)
-            feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,declarations=retained,checks=measured,worker)
+            feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;
+                event,declarations=retained,checks=measured,worker,control=frozen.control)
             mapped=feedback["layered_mass"]["mapped"]["views"]
             @test last(mapped)["value"]==1
+            @test only(feedback["control_output_checks"])["value"]==1
             @test feedback["parameter_predictive_update"]["status"]=="supported"
             @test any(row->row["mapping"]==last(mapped)["mapping"],
                 feedback["parameter_predictive_update"]["projections"])
@@ -523,6 +539,15 @@ end
             squared=only(feedback["surprise"]["entries"]["squared_error.old"]["value"])
             @test absolute["unit"]=="component" && absolute["value"]≈sum(forecast[1:8])
             @test squared["unit"]=="component^2" && squared["value"]≈absolute["value"]^2
+            if haskey(ENV,"TD_TEST_CONTROL_EVIDENCE")
+                public_decision=(;task_arbitration=(;choice=selected),adopted_proofs=proofs,
+                    program,effect_declarations=[qs...;other])
+                member=report["members"][identity]
+                model=(;artifact=T.circuit_blob(store,member["artifact"])["artifact"],
+                    posterior=T.circuit_blob(store,member["posterior"]),targets=job.targets)
+                T.atomic_json(ENV["TD_TEST_CONTROL_EVIDENCE"],(;prediction,decision=public_decision,feedback,
+                    check=(;effect_query_checks=measured),event,model))
+            end
         end
     finally
         close(worker)

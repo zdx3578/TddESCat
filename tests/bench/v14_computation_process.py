@@ -274,7 +274,9 @@ def checked_output_revision(public, ledger, blob, job, values):
         if "query_views" in frozen:
             insist(frozen["query_views"]==frozen_effect_query_views(frozen,decision),
                    "A scoped structural repair used an output query absent from the original decision")
-        mapped = mapped_repair_scope(frozen,actual,supported,selected)
+        unread=checked_control_output_reads(frozen,decision,check,feedback,actual,eid,
+            readable=not frozen.get("control_views") or control_output_readable(ledger,event))
+        mapped = mapped_repair_scope(frozen,actual,supported,selected,unread=unread)
         if mapped is not None:
             rejected = mapped
             positions = mapped["positions"]
@@ -1273,7 +1275,7 @@ def class_labels(groups, width):
     return labels
 
 
-def frozen_predictive_partitions(prediction, quotient):
+def frozen_predictive_partitions(prediction, quotient, *, control=True):
     targets = prediction["targets"]
     responses = [i for i, t in enumerate(targets, 1) if t["kind"] == "response"]
     effects = [i for i, t in enumerate(targets, 1) if t["kind"] == "effect"]
@@ -1299,6 +1301,8 @@ def frozen_predictive_partitions(prediction, quotient):
         if public is not None:
             views.append({"parts":[mapped, public["quotient"]]})
     views.extend(q["mapping"] for q in prediction.get("query_views",()))
+    if control:
+        views.extend(q["mapping"] for q in prediction.get("control_views",()))
     dimensions = [len(t["domain"]) for t in targets]
     distinct = {}
     for mapping in views:
@@ -1334,11 +1338,162 @@ def frozen_effect_query_views(prediction,decision):
     return views
 
 
+def frozen_control_output_views(prediction,decision):
+    from tests.bench.v14_preimage_evidence import typed_definition
+
+    if "control_views" not in prediction:
+        return []
+    choice=(decision.get("task_arbitration") or {}).get("choice",{})
+    action=prediction["action"]
+    scope=dict(before_ref=prediction["before_ref"],action=action,window="final",phase=-1,
+               guard="proven",holds=True)
+    if choice.get("action")!=action or choice.get("source") not in ("program","public_goal"):
+        return []
+    claims={q["query_ref"]:q for q in frozen_claims(decision) if isinstance(q.get("query_ref"),str)
+            and all(q.get(k)==v for k,v in scope.items()) and q.get("holds") is True}
+    columns={t["id"]:(i,t["domain"]) for i,t in enumerate(prediction["targets"],1) if t["kind"]=="effect"}
+
+    def compile_view(owner, requirements):
+        ports=[]
+        for claim, expected, port in requirements:
+            if claim["channel"] not in columns:
+                return None
+            position,domain=columns[claim["channel"]]
+            encoded=wire(expected).decode()
+            if encoded not in domain:
+                return None
+            ports.append(dict(query=claim["query_ref"],port=port,position=position,expected=encoded,value=domain.index(encoded)))
+        if len({p["position"] for p in ports})!=len(ports) or not any(
+                len(prediction["targets"][p["position"]-1]["domain"])>1 for p in ports):
+            return None
+        return dict(owner=owner,ports=ports,mapping=dict(matches=[
+            dict(position=p["position"],value=p["value"]) for p in sorted(ports,key=lambda p:p["position"])]))
+
+    question=choice["question"]
+    if choice["source"]=="program":
+        call=decision.get("program") or {}
+        if choice.get("control") is not True or call.get("purpose")!="execute_program":
+            return []
+        application=call.get("parameter_binding") or {}
+        stage=application.get("stage")
+        interface=application.get("interface")
+        revision=call.get("interface_read")
+        if interface is None or revision is not None and (
+                revision.get("interface")!=interface or revision.get("qualified") is not True):
+            return []
+        domains=application.get("domains",())
+        proofs=decision.get("adopted_proofs",())
+        if not domains or len(domains)!=len(proofs) or stage is None or stage!=call["index"]:
+            return []
+        requirements=[]
+        for d in domains:
+            matching=[p for p in proofs if p["kind"]=="effect" and p["consumer"]=="program" and
+                      p["question"]==question and p["channel"]==d["effect"] and p["operand"]==d["role"]]
+            if len(matching)!=1:
+                return []
+            proof=matching[0]
+            q=claims.get(proof["query_ref"])
+            if not q or any(q.get(k)!=proof.get(k) for k in ("port","channel","before_ref","action","window","phase",
+                    "definition","definition_version","qualification","semantic_digest")):
+                return []
+            requirements.append((q,q["value"],d["port"]))
+        if len({q["query_ref"] for q,_,_ in requirements})!=len(requirements):
+            return []
+        owner=dict(kind="program_outputs",question=question,definition=call["definition"],
+                   publication=call["publication"],interface=interface,
+                   version=interface if revision is None else revision.get("version"),stage=stage)
+        compiled=compile_view(owner,requirements)
+        return [] if compiled is None else [compiled]
+
+    preparation=choice.get("preparation_probe") or {}
+    goal=preparation.get("goal") or {}
+    target=goal.get("preparation") or {}
+    op=preparation.get("operation")
+    if target.get("kind")!="joint_effect_values" or target.get("phase")!="final" or op not in (
+            "regress_public_goal","observe_goal_preimage"):
+        return []
+    insist(any(c["source"]=="public_goal" and c["question"]==question and c["action"]==action and
+               c["before_ref"]==prediction["before_ref"] and c.get("preparation_probe")==preparation
+               for c in decision.get("question_contracts",())), "Goal output mapping lacks its original preparation question")
+    worlds=((preparation.get("preimage") or {}).get("preimage") or {}).get("contracts",())
+    views=[]
+    for world in worlds:
+        producer,version=world["rule"],world["version"]
+        if world["action"]!=action or world["gate"]!="proven":
+            continue
+        reads=[]
+        for wanted in target["rows"]:
+            source=[r for r in world["rows"] if r["interface"]==wanted["interface"] and r["operand"]==wanted["operand"]]
+            if len(source)!=1:
+                break
+            row=source[0]
+            claim=next((claims[k] for k in sorted(claims) if
+                        (q:=claims[k]).get("open_owner")==producer and q["definition_version"]==version and
+                        q["port"]==row["port"] and q.get("operand")==wanted["operand"] and
+                        typed_definition(q)==wanted["interface"] and q["value"]==row["value"]),None)
+            if claim is None:
+                break
+            reads.append((claim,wanted["value"],row["port"]))
+        if len(reads)==len(target["rows"]):
+            owner=dict(kind="goal_preparation",question=question,definition=goal["definition"],operation=op,
+                       producer=producer,version=version)
+            compiled=compile_view(owner,reads)
+            if compiled is not None and compiled not in views:
+                views.append(compiled)
+    return views
+
+
+def control_output_readable(ledger,event):
+    from scripts.v14_public_validation import receipt_boundary
+
+    prior=ledger[event["before_ref"]][1]
+    receipt=ledger[event["event_id"]][1]
+    return receipt_boundary(event,prior,receipt)=="continuous" and (
+        [len(row) for row in prior["frame"][-1]]==[len(row) for row in receipt["frame"][-1]])
+
+
+def checked_control_output_reads(prediction,decision,check,feedback,actual,event,*,readable=True):
+    views=frozen_control_output_views(prediction,decision)
+    insist(prediction.get("control_views",[])==views,"Control output view substituted the original program or goal")
+    rows={r["query_ref"]:r for r in check.get("effect_query_checks",()) if r["event"]==event}
+    answers=[]
+    for v in views:
+        reads=[]
+        for p in (v["ports"] if readable else ()):
+            r=rows.get(p["query"]) or {}
+            value=r.get("raw_value")
+            if (r.get("status") not in ("supported","refuted") or r.get("applicability")!="applicable" or
+                    r.get("observable") is not True or value is None):
+                continue
+            if v["owner"]["kind"]=="goal_preparation":
+                typed=r.get("typed_observation") or {}
+                if (typed.get("model"),typed.get("query"),typed.get("port"),typed.get("value"),r.get("definition_version"))!=(
+                        v["owner"]["producer"],p["query"],p["port"],value,v["owner"]["version"]):
+                    continue
+            encoded=wire(value).decode()
+            if encoded==actual[p["position"]-1]:
+                reads.append(dict(query=p["query"],value=encoded,matched=encoded==p["expected"]))
+        value=0 if any(not r["matched"] for r in reads) else 1 if len(reads)==len(v["ports"]) else None
+        answers.append(dict(owner=v["owner"],value=value,reads=reads))
+    insist(feedback.get("control_output_checks",[])==answers,"Control output feedback borrowed another receipt or port")
+    if not views:
+        return ()
+    response=next((i for i,t in enumerate(prediction["targets"]) if t["kind"]=="response" and
+                   t["id"]=="public-action-response" and t["domain"]==[0,1,2,3]),None)
+    quotient=dict(position=response,classes=[0,0,1,1]) if response is not None else None
+    ordinary=frozen_predictive_partitions(prediction,quotient,control=False)
+    return tuple(i for i,p in enumerate(prediction["output_partitions"],1) if i>len(ordinary) and not any(
+        v["mapping"]==p and r["value"] is not None for v,r in zip(views,answers,strict=True)))
+
+
 def checked_query_output_information(prediction,decision,member_logs,parameter_marginals):
     if "query_views" not in prediction:
         return False
     views=frozen_effect_query_views(prediction,decision)
     insist(prediction["query_views"]==views,"Forecast projected an output query absent from its frozen decision")
+    control_views=frozen_control_output_views(prediction,decision)
+    insist(prediction.get("control_views",[])==control_views,"Control query used a different bound output")
+    views.extend(control_views)
     recorded=prediction["query_information"]
     if prediction["declared_model_information"] is None or not views:
         insist(not recorded, "An uncovered model or query supplied a joint output information score")
@@ -1385,7 +1540,7 @@ def checked_query_output_information(prediction,decision,member_logs,parameter_m
     return True
 
 
-def mapped_observation_fibres(prediction, actual):
+def mapped_observation_fibres(prediction, actual, *, unread=()):
     targets = prediction["targets"]
     dimensions = [len(t["domain"]) for t in targets]
     response = next((i for i,t in enumerate(targets) if t["id"]=="public-action-response"
@@ -1397,9 +1552,9 @@ def mapped_observation_fibres(prediction, actual):
     fine = {i for i,row in enumerate(rows) if all(v is None or v == y for v,y in zip(actual,row,strict=True))}
     insist(fine,"Mapped observation is outside the frozen output carrier")
     views = []
-    for mapping in partitions:
+    for index,mapping in enumerate(partitions,1):
         groups = [set(group) for group in output_partition_fibres(mapping,dimensions)]
-        match = next(((j,group) for j,group in enumerate(groups) if fine <= group),(None,None))
+        match = next(((j,group) for j,group in enumerate(groups) if index not in unread and fine <= group),(None,None))
         views.append((dict(mapping=mapping,value=match[0]),match[1]))
     return rows,fine,views
 
@@ -1415,8 +1570,8 @@ def joint_conflict_views(fibres, support):
     return sorted(keep)
 
 
-def mapped_repair_scope(prediction, actual, supported, original):
-    rows,_,views = mapped_observation_fibres(prediction,actual)
+def mapped_repair_scope(prediction, actual, supported, original, *, unread=()):
+    rows,_,views = mapped_observation_fibres(prediction,actual,unread=unread)
     support = {i for i,row in enumerate(rows) if row in supported}
     domains = [t["domain"] for t in prediction["targets"]]
     contract = prediction.get("mapped_conflict_contract")
@@ -1469,8 +1624,8 @@ def mapped_repair_scope(prediction, actual, supported, original):
     return best
 
 
-def checked_mapped_observation(prediction, actual, record, verify, *, change=False, support=None):
-    rows,fine,views = mapped_observation_fibres(prediction,actual)
+def checked_mapped_observation(prediction, actual, record, verify, *, change=False, support=None, unread=()):
+    rows,fine,views = mapped_observation_fibres(prediction,actual,unread=unread)
     whole = set(range(len(rows)))
     covered = {}
     insist(record is not None,"Mapped observation lost the frozen relation graph")
@@ -1826,7 +1981,7 @@ def checked_structure_reference(hypothesis, active, job, random, member_logs, co
     return alternative
 
 
-def checked_change_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, record):
+def checked_change_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, record, *, unread=()):
     hypothesis = prediction.get("change_hypothesis")
     if hypothesis is None or not prediction["weight_events"]:
         insist(record is None and (hypothesis is None or hypothesis == {"status": "no_prospective_weight_evidence"}),
@@ -1899,7 +2054,7 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
         verify(coarse["exact_given_joint"], parent, joint)
     if prediction.get("projection_mass_contract") == 1:
         support={i for i,mass in enumerate(old) if math.isfinite(mass)}
-        checked_mapped_observation(prediction,actual,record.get("mapped"),verify,change=True,support=support)
+        checked_mapped_observation(prediction,actual,record.get("mapped"),verify,change=True,support=support,unread=unread)
     return True
 
 
@@ -2047,6 +2202,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     actual = [raw_class(ledger,eid) if t["kind"] == "response" else effects.get(t["id"]) for t in p["targets"]]
     insist(feedback["actual"] == actual and feedback["event"] == eid and feedback["model_ref"] == p["model_ref"],
            "Forecast feedback differs from raw result")
+    unread=checked_control_output_reads(p,decision,check,feedback,actual,eid,
+        readable=not p.get("control_views") or control_output_readable(ledger,event))
     observed=any(x is not None for x in actual)
     outside=any(y is not None and y not in t["domain"] for y,t in zip(actual,p["targets"],strict=True))
     partial, w, rows, verified, zero_denominator = False, [], [], [], []
@@ -2077,7 +2234,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
-        for view in frozen_effect_query_views(p,decision)
+        for view in [*frozen_effect_query_views(p,decision), *frozen_control_output_views(p,decision)]
     )) if "query_views" in p and p["declared_model_information"] is not None else ()
     if effect_plan is not None:
         query_fibres=tuple(dict.fromkeys((*query_fibres,effect_plan[1],*(g for _,_,g in effect_plan[4]))))
@@ -2352,7 +2509,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             support = {i for m in p["members"] if m["weight_status"]=="supported" and m["weight"]>0
                        for i,lp in enumerate(enumerated_members[m["id"]]) if math.isfinite(lp)}
         mapped = checked_mapped_observation(p,actual,mass.get("mapped"),
-                                            frozen_event_mass_verifier(p["members"],enumerated_members),support=support)
+            frozen_event_mass_verifier(p["members"],enumerated_members),support=support,unread=unread)
     else:
         insist("mapped" not in mass,"An unqualified output carrier supplied a mapped event calculation")
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
@@ -2364,7 +2521,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         parameter_predictive = False
     bayesian = parameter_update and checked_mixed_bayesian_update(p,feedback)
     change = checked_change_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,
-                                      feedback.get("change_comparison"))
+                                      feedback.get("change_comparison"),unread=unread)
     confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
     if feedback["format"] == "circuit-feedback/v6" or "surprise" in feedback:
         from tests.bench.v14_surprise_evidence import checked_surprise

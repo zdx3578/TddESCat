@@ -1174,7 +1174,7 @@ function public_response_quotient(targets)
 end
 
 """Use the concrete receipt ports and the published views of their shared domain."""
-function declared_output_partitions(targets, output, effect;query_views=())
+function declared_output_partitions(targets, output, effect;query_views=(),control_views=())
     sizes = [length(t["domain"]) for t in targets]
     quotient = public_response_quotient(targets)
     responses = findall(t -> t["kind"] == "response", targets)
@@ -1209,7 +1209,7 @@ function declared_output_partitions(targets, output, effect;query_views=())
         add(learned)
         isnothing(public_view) || add((;parts=[learned, public_view]))
     end
-    for view in query_views
+    for view in Iterators.flatten((query_views,control_views))
         add(response_field(view,:mapping))
     end
     return views
@@ -1252,6 +1252,154 @@ function effect_query_output_views(targets,declarations,before,action)
         end
     end
     return views
+end
+
+function control_output_view(targets,owner,requirements)
+    isempty(requirements) && return nothing
+    ports=NamedTuple[]
+    for (;query,expected,port) in requirements
+        channel=response_field(query,:channel)
+        position=findfirst(t->t["kind"]=="effect" && t["id"]==channel,targets)
+        isnothing(position) && return nothing
+        encoded=sprint(compute_wire,parse_json(JSON.json(expected)))
+        value=findfirst(==(encoded),targets[position]["domain"])
+        isnothing(value) && return nothing
+        push!(ports,(;query=response_field(query,:query_ref),port,position,expected=encoded,value=value-1))
+    end
+    positions=getproperty.(ports,:position)
+    allunique(positions) && any(i->length(targets[i]["domain"])>1,positions) || return nothing
+    matches=sort!([(;r.position,r.value) for r in ports];by=r->r.position)
+    return (;owner,ports,mapping=(;matches))
+end
+
+function program_output_view(targets,claims,choice,proofs,call)
+    response_field(choice,:control)===true && !isnothing(call) &&
+        response_field(call,:purpose)=="execute_program" || return nothing
+    application=response_field(call,:parameter_binding)
+    isnothing(application) && return nothing
+    interface=response_field(application,:interface)
+    revision=response_field(call,:interface_read)
+    !isnothing(interface) || return nothing
+    if !isnothing(revision)
+        response_field(revision,:interface)==interface && response_field(revision,:qualified)===true ||
+            return nothing
+    end
+    domains=response_field(application,:domains,())
+    stage=response_field(application,:stage)
+    !isempty(domains) && !isnothing(stage) && stage==response_field(call,:index) || return nothing
+    length(domains)==length(proofs) || return nothing
+    question=response_field(choice,:question)
+    requirements=NamedTuple[]
+    for domain in domains
+        matching=filter(proofs) do p
+            string(response_field(p,:kind))=="effect" && string(response_field(p,:consumer))=="program" &&
+                response_field(p,:question)==question && response_field(p,:channel)==response_field(domain,:effect) &&
+                response_field(p,:operand)==response_field(domain,:role)
+        end
+        length(matching)==1 || return nothing
+        p=only(matching)
+        q=get(claims,response_field(p,:query_ref),nothing)
+        !isnothing(q) && all(k->response_field(q,k)==response_field(p,k),
+            (:port,:channel,:before_ref,:action,:window,:phase,:definition,:definition_version,:qualification,:semantic_digest)) ||
+            return nothing
+        push!(requirements,(;query=q,expected=response_field(q,:value),port=response_field(domain,:port)))
+    end
+    allunique([response_field(r.query,:query_ref) for r in requirements]) || return nothing
+    owner=(;kind="program_outputs",question,definition=response_field(call,:definition),
+        publication=response_field(call,:publication),interface,
+        version=isnothing(revision) ? interface : response_field(revision,:version),stage)
+    return control_output_view(targets,owner,requirements)
+end
+
+function goal_output_views(targets,claims,choice,preparation,action)
+    views=NamedTuple[]
+    isnothing(preparation) && return views
+    goal=response_field(preparation,:goal)
+    isnothing(goal) && return views
+    target=response_field(goal,:preparation)
+    isnothing(target) && return views
+    string(response_field(target,:kind))=="joint_effect_values" &&
+        string(response_field(target,:phase))=="final" || return views
+    witness=response_field(preparation,:preimage)
+    isnothing(witness) && return views
+    preimage=response_field(witness,:preimage)
+    operation=response_field(preparation,:operation)
+    operation in ("regress_public_goal","observe_goal_preimage") && !isnothing(preimage) || return views
+    refs=sort!(collect(keys(claims)))
+    for world in response_field(preimage,:contracts,())
+        producer,version=response_field(world,:rule),response_field(world,:version)
+        response_field(world,:action)==action && string(response_field(world,:gate))=="proven" || continue
+        requirements=NamedTuple[]
+        wanted=response_field(target,:rows,())
+        for row in wanted
+            interface,operand=response_field(row,:interface),response_field(row,:operand)
+            source=filter(response_field(world,:rows,())) do r
+                response_field(r,:interface)==interface && response_field(r,:operand)==operand
+            end
+            length(source)==1 || break
+            port=response_field(only(source),:port)
+            predicted=response_field(only(source),:value)
+            index=findfirst(refs) do ref
+                q=claims[ref]
+                response_field(q,:open_owner)==producer && response_field(q,:definition_version)==version &&
+                    response_field(q,:port)==port && response_field(q,:operand)==operand &&
+                    effect_query_interface(q)==interface && response_field(q,:value)==predicted
+            end
+            isnothing(index) && break
+            query=claims[refs[index]]
+            push!(requirements,(;query,expected=response_field(row,:value),port))
+        end
+        length(requirements)==length(wanted) || continue
+        owner=(;kind="goal_preparation",question=response_field(choice,:question),
+            definition=response_field(goal,:definition),operation,producer,version)
+        view=control_output_view(targets,owner,requirements)
+        isnothing(view) || push!(views,view)
+    end
+    return unique(views)
+end
+
+function control_output_views(targets,declarations,before,action,control)
+    isnothing(control) && return NamedTuple[]
+    (;choice)=control
+    source=string(response_field(choice,:source))
+    source in ("program","public_goal") && response_field(choice,:action)==action || return NamedTuple[]
+    claims=Dict(response_field(q,:query_ref)=>q for q in frozen_final_effect_claims(declarations,before,action)
+        if response_field(q,:query_ref) isa String)
+    if source=="program"
+        view=program_output_view(targets,claims,choice,control.proofs,control.program)
+        return isnothing(view) ? NamedTuple[] : [view]
+    end
+    return goal_output_views(targets,claims,choice,control.preparation,action)
+end
+
+function control_output_checks(views,checks,actual;readable=true)
+    by_query=Dict(response_field(q,:query_ref)=>q for q in checks)
+    return map(views) do v
+        reads=NamedTuple[]
+        for p in (readable ? v.ports : ())
+            check=get(by_query,p.query,nothing)
+            isnothing(check) && continue
+            status=string(response_field(check,:status))
+            raw=response_field(check,:raw_value)
+            status in ("supported","refuted") && string(response_field(check,:applicability))=="applicable" &&
+                response_field(check,:observable)===true && !isnothing(raw) || continue
+            if v.owner.kind=="goal_preparation"
+                typed=response_field(check,:typed_observation)
+                !isnothing(typed) && typed.model==v.owner.producer && typed.query==p.query &&
+                    typed.port==p.port && typed.value==raw && check.definition_version==v.owner.version || continue
+            end
+            encoded=sprint(compute_wire,parse_json(JSON.json(raw)))
+            encoded==actual[p.position] || continue
+            push!(reads,(;p.query,value=encoded,matched=encoded==p.expected))
+        end
+        value=any(r->!r.matched,reads) ? 0 : length(reads)==length(v.ports) ? 1 : nothing
+        return (;v.owner,value,reads)
+    end
+end
+
+function unread_control_partitions(partitions,ordinary,views,checks)
+    return [i for i in length(ordinary)+1:length(partitions) if !any(
+        v.mapping==partitions[i] && !isnothing(c.value) for (v,c) in zip(views,checks))]
 end
 
 function frozen_numeric_effect_ports(targets,declarations,before,action)
@@ -2469,7 +2617,7 @@ function circuit_confidence_references(job,members,random)
 end
 
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
-        provenance="live_decision",preference=nothing)
+        provenance="live_decision",preference=nothing,control=nothing)
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
@@ -2484,6 +2632,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     job = memory.ensemble.job
     declarations=get(item,:forecasts,())
     query_views=effect_query_output_views(design.targets,declarations,before_ref,item.action)
+    control_views=control_output_views(design.targets,declarations,before_ref,item.action,control)
     numeric_ports=frozen_numeric_effect_ports(design.targets,declarations,before_ref,item.action)
     bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action)
     plan=effect_refinement_plan(memory,design,bindings;preference,contract=5)
@@ -2492,19 +2641,21 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
             error("The dispatched distinction changed its before-action conditions")
         design=merge(design,(;selected_output_distinction=preference))
     end
-    mappings=NamedTuple[v.mapping for v in query_views]
+    all_views=[query_views;control_views]
+    mappings=NamedTuple[v.mapping for v in all_views]
     isnothing(plan) || append!(mappings,[plan.parent.mapping;getproperty.(plan.candidates,:mapping)])
     design=read_effect_partitions(design,mappings,memory.ensemble,worker)
     isnothing(plan) || (design=merge(design,effect_refinement_record(design,plan,bindings;preference)))
     confidence_references = circuit_confidence_references(job,design.members,design.random)
     change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
         reference=confidence_references.reset)
-    query_information=effect_query_information(design,query_views)
+    query_information=effect_query_information(design,all_views)
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
-        get(design,:effect_abstraction,nothing);query_views)
+        get(design,:effect_abstraction,nothing);query_views,control_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
         query_views,query_information,numeric_ports)
+    isnothing(control) || (prediction=merge(prediction,(;control_views)))
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -2534,7 +2685,8 @@ function circuit_change_comparison(p,actual,previous)
         for m in p["members"]]
     partitions=hasproperty(previous,:mapped) ? get(p,"output_partitions",nothing) : nothing
     joint_conflicts=hasproperty(previous,:mapped) && hasproperty(previous.mapped,:joint_conflict)
-    alternative = nested_circuit_mass(reset,p["targets"],actual;partitions,joint_conflicts)
+    unread=isnothing(partitions) ? () : findall(v->v.status=="unread",previous.mapped.views)
+    alternative = nested_circuit_mass(reset,p["targets"],actual;partitions,joint_conflicts,unread)
     alternative.status=="finite_posterior_estimate" || return (;status=alternative.status)
     function compare(a,b)
         old_log,reset_log = a.known_log_mass,b.known_log_mass
@@ -2605,7 +2757,8 @@ function circuit_confidence_comparison(references,active,bayesian)
     return (;uniform=corrected(references["uniform"]),reset=corrected(references["reset"]))
 end
 
-function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing)
+function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing,
+                                    control=nothing,control_readable=true)
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
@@ -2732,10 +2885,18 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             confidence=maximum(full),correct=argmax(full)==correct)
     end
     partitions = get(p,"output_partitions",nothing)
+    control_views = if haskey(p,"control_views")
+        views=control_output_views(p["targets"],declarations,p["before_ref"],p["action"],control)
+        p["control_views"]==parse_json(JSON.json(views)) ||
+            error("Frozen program or goal outputs changed their original control binding")
+        views
+    else
+        NamedTuple[]
+    end
     query_views = if haskey(p,"query_views")
         views=effect_query_output_views(p["targets"],declarations,p["before_ref"],p["action"])
         p["query_views"]==parse_json(JSON.json(views)) &&
-            p["query_information"]==parse_json(JSON.json(effect_query_information(p,views))) ||
+            p["query_information"]==parse_json(JSON.json(effect_query_information(p,[views;control_views]))) ||
             error("Output query partition changed its original executable observations")
         views
     else
@@ -2751,17 +2912,22 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         p["effect_query_bindings"]==parse_json(JSON.json(bindings)) ||
             error("Effect refinement changed its frozen query definitions")
     end
+    control_checks=isempty(control_views) ? () : control_output_checks(control_views,checks,actual;readable=control_readable)
+    unread=()
     if !isnothing(partitions)
-        expected = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
+        ordinary = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
             get(p,"effect_abstraction",nothing);query_views)
+        expected = isempty(control_views) ? ordinary : declared_output_partitions(p["targets"],
+            get(p,"output_abstraction",nothing),get(p,"effect_abstraction",nothing);query_views,control_views)
         partitions == parse_json(JSON.json(expected)) || error("Frozen output views changed their receipt semantics")
         partitions = expected
+        unread=unread_control_partitions(partitions,ordinary,control_views,control_checks)
     end
     mapped = get(p,"projection_mass_contract",nothing)==1
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
     conflict_contract=get(p,"mapped_conflict_contract",nothing)
     layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing,
-        joint_conflicts=conflict_contract==3)
+        joint_conflicts=conflict_contract==3,unread)
     if !isnothing(layered_mass) && conflict_contract in (1,2,3)
         layered_mass=merge(layered_mass,(mapped_conflict_contract=conflict_contract,))
     end
@@ -2787,6 +2953,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         structure_growth=closed && isempty(scores),qualification=p["provenance"]=="live_decision" ?
             "frozen_forecast_on_confirmed_intervention" : "ordered_recorded_recomputation")
     parameter_conditioning && (row=merge(row,(;parameter_predictive_update)))
+    isempty(control_checks) || (row=merge(row,(;control_output_checks=control_checks)))
     metrics=surprise_catalog(p,row)
     rejected=metrics.entries["shannon.old"].reason=="structural_zero"
     row=merge(row,(;surprise=metrics,structure_growth=rejected))

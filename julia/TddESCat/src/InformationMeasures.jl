@@ -132,14 +132,15 @@ function frozen_event_layer(parent,child,log_debt;exact)
         conditional_surprise)
 end
 
-function frozen_projection_layers!(cells,sizes,partitions,fine)
+function frozen_projection_layers!(cells,sizes,partitions,fine;unread=())
     function event_index(group)
         existing=findfirst(==(group),cells)
         isnothing(existing) || return existing
         push!(cells,group)
         return length(cells)
     end
-    views=map(partitions) do mapping
+    views=map(enumerate(partitions)) do (i,mapping)
+        i in unread && return (;mapping,value=nothing,event=nothing)
         classes=output_partition_classes(sizes,mapping)
         observed=unique(classes[cells[fine]])
         length(observed)==1 || return (;mapping,value=nothing,event=nothing)
@@ -208,7 +209,7 @@ function frozen_joint_output_conflict(qualified,views,cells,log_at,whole_log,fin
 end
 
 """Compile observed coordinates and the declared output maps on the same frozen carrier."""
-function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_conflicts=false)
+function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_conflicts=false,unread=())
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     sizes = [length(t["domain"]) for t in targets]
     positions = sort!([i for i in eachindex(actual) if !isnothing(actual[i])];
@@ -239,7 +240,7 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_con
         append!(cells,[pub,effects,joint])
         (;fiber,other_positions=others,public_index=start+1,effect_index=start+2,joint_index=start+3)
     end
-    mapped=isnothing(partitions) ? nothing : frozen_projection_layers!(cells,sizes,partitions,fine)
+    mapped=isnothing(partitions) ? nothing : frozen_projection_layers!(cells,sizes,partitions,fine;unread)
     active = [m for m in members if m["weight_status"]!="excluded"]
     weights = [m["weight"] for m in active]
     identities = [m["id"] for m in active]

@@ -21,9 +21,9 @@ from tests.bench.v14_computation_process import (
     checked_circuit_weight_read, checked_controlled_history_read,
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
-    checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
+    checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
     checked_query_output_information, checked_receipt_predictive_change, digest, frozen_event_mass_verifier,
-    frozen_effect_query_views, frozen_predictive_partitions,
+    frozen_control_output_views, frozen_effect_query_views, frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -127,6 +127,84 @@ class QuestionEvidenceTest(unittest.TestCase):
         for key in ("parameter_retained","parameter_lost","joint_lost"):
             loss[key]=None
         self.assertTrue(checked_query_output_information(p,decision,logs,marginals))
+
+    def test_control_output_partition_retains_its_program_or_goal_and_exact_required_reads(self):
+        action=dict(id=2)
+        targets=[dict(kind="effect",id=k,domain=["i0;","i1;"]) for k in ("color","count","other")]
+        before, event, question = "before", "confirmed", "selected-question"
+        claims=[dict(query_ref=k,definition=k,definition_version="model-v",semantic_digest="model-meaning",
+                     channel=k,port=i,operand=[i],before_ref=before,action=action,window="final",phase=-1,
+                     guard="proven",holds=True,value=1,qualification=k,open_owner="producer",
+                     expression=dict(definition=dict(stable_id=k+"-interface")))
+                for i,k in enumerate(("color","count","other"),1)]
+        selected=dict(source="program",control=True,action=action,question=question)
+        proofs=[dict(q,kind="effect",consumer="program",question=question) for q in claims[:2]]
+        call=dict(purpose="execute_program",definition="program",publication="published",index=1,
+                  parameter_binding=dict(stage=1,interface="program-port-domain",
+                                         domains=[dict(effect=q["channel"],role=q["operand"],port=q["port"])
+                                                  for q in claims[:2]]))
+        decision=dict(task_arbitration=dict(choice=selected),adopted_proofs=proofs,program=call,effect_declarations=claims)
+        p=dict(action=action,before_ref=before,targets=targets,query_views=[],control_views=[],mapped_conflict_contract=3)
+        view,=frozen_control_output_views(p,decision)
+        self.assertEqual(view["owner"]["version"],"program-port-domain")
+        self.assertEqual(view["mapping"]["matches"],[dict(position=1,value=1),dict(position=2,value=1)])
+        p["control_views"]=[view]
+        p["output_partitions"]=frozen_predictive_partitions(p,None)
+        actual=["i1;","i1;","i0;"]
+        support={("i0;","i1;","i0;"),("i1;","i0;","i1;")}
+        repair=mapped_repair_scope(p,actual,support,[0,1,2])
+        self.assertEqual(repair["positions"],[1,2])
+        self.assertEqual(repair["projections"],[dict(mapping=view["mapping"],value=1)])
+        checks=[dict(query_ref=q["query_ref"],event=event,raw_value=1,status="supported",observable=True,
+                     applicability="applicable",definition_version=q["definition_version"]) for q in claims[:2]]
+        reads=[dict(query=q["query_ref"],value="i1;",matched=True) for q in claims[:2]]
+        feedback=dict(control_output_checks=[dict(owner=view["owner"],value=1,reads=reads)])
+        self.assertEqual(checked_control_output_reads(p,decision,dict(effect_query_checks=checks),feedback,actual,event),())
+        # The second channel can still be populated by a different declaration.
+        # It cannot confirm the adopted program port.
+        unknown=dict(owner=view["owner"],value=None,reads=reads[:1])
+        foreign=dict(checks[1],query_ref="other-count-forecast")
+        check=dict(effect_query_checks=[checks[0],foreign])
+        self.assertEqual(checked_control_output_reads(p,decision,check,dict(control_output_checks=[unknown]),
+                                                      actual,event),(1,))
+        self.assertIsNone(mapped_repair_scope(p,actual,support,[0,1,2],unread=(1,)))
+        masked=dict(views=[dict(mapping=view["mapping"],value=None,status="unread")],links=[])
+        self.assertTrue(checked_mapped_observation(p,actual,masked,
+            lambda *args: self.fail("Unqualified program output got a probability"),unread=(1,)))
+        with self.assertRaisesRegex(ValueError,"borrowed another receipt or port"):
+            checked_control_output_reads(p,decision,check,feedback,actual,event)
+        with self.assertRaisesRegex(ValueError,"borrowed another receipt or port"):
+            checked_control_output_reads(p,decision,dict(effect_query_checks=checks),feedback,actual,event,readable=False)
+        changed=deepcopy(decision)
+        changed["program"]["parameter_binding"]["domains"][0]["role"]=[3]
+        with self.assertRaisesRegex(ValueError,"substituted the original program or goal"):
+            checked_control_output_reads(p,changed,check,feedback,actual,event)
+        changed=deepcopy(decision)
+        changed["program"]["interface_read"]=dict(interface="program-port-domain",version="candidate",qualified=False)
+        self.assertEqual(frozen_control_output_views(p,changed),[])
+
+        world_rows=[dict(interface=q["channel"]+"-interface",operand=q["operand"],value=q["value"],port=q["port"])
+                    for q in (claims[0],claims[2])]
+        goal=dict(definition="goal",preparation=dict(kind="joint_effect_values",phase="final",
+                                                     rows=[dict(world_rows[0]),dict(world_rows[1],value=0)]))
+        world=dict(rule="producer",version="model-v",gate="proven",action=action,rows=world_rows)
+        probe=dict(goal=goal,operation="observe_goal_preimage",preimage=dict(preimage=dict(contracts=[world])))
+        selected.update(source="public_goal",control=False,preparation_probe=probe)
+        decision["question_contracts"]=[dict(selected,before_ref=before)]
+        goal_view,=frozen_control_output_views(p,decision)
+        self.assertEqual(goal_view["owner"]["definition"],"goal")
+        self.assertEqual(goal_view["mapping"]["matches"],[dict(position=1,value=1),dict(position=3,value=0)])
+        p["control_views"]=[goal_view]
+        p["output_partitions"]=frozen_predictive_partitions(p,None)
+        typed=[dict(r,typed_observation=dict(model="producer",port=i,query=r["query_ref"],value=r["raw_value"]))
+               for i,r in zip((1,3),(checks[0],dict(checks[1],query_ref="other",raw_value=0)),strict=True)]
+        accepted=dict(owner=goal_view["owner"],value=1,reads=[reads[0],dict(query="other",value="i0;",matched=True)])
+        self.assertEqual(checked_control_output_reads(p,decision,dict(effect_query_checks=typed),
+            dict(control_output_checks=[accepted]),actual,event),())
+        typed[1]["typed_observation"]["model"]="unrelated-producer"
+        with self.assertRaisesRegex(ValueError,"borrowed another receipt or port"):
+            checked_control_output_reads(p,decision,dict(effect_query_checks=typed),
+                dict(control_output_checks=[accepted]),actual,event)
 
     def test_numeric_effect_errors_use_original_units_and_single_port_observations(self):
         action=dict(id=6,x=2,y=3)

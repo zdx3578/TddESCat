@@ -462,6 +462,14 @@ function mechanism_key(rule; composing=false)
     return content_hash(JSON.json(meaning))
 end
 
+function effect_query_interface(q)
+    interface=response_field(q,:output_interface)
+    isnothing(interface) || return interface
+    expression=response_field(q,:expression)
+    definition=isnothing(expression) ? nothing : response_field(expression,:definition)
+    return isnothing(definition) ? nothing : response_field(definition,:stable_id)
+end
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
                                 original_program_outputs=Dict())
     checks = NamedTuple[]
@@ -508,12 +516,9 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 row=merge(row,(prior_evidence=get(knowledge.query_feedback,(row.definition,row.qualification),nothing),))
             end
-            if hasproperty(q,:open_owner) && q.holds===true && status in (:supported,:refuted)
+            if get(q,:open_owner,nothing)!==nothing && q.holds===true && status in (:supported,:refuted)
                 head=typed_output_interface(group.choice.model.effects[q.port])
-                expression=get(q,:expression,nothing)
-                actual_head=expression isa NamedTuple ? get(expression,:definition,nothing) :
-                    expression isa AbstractDict ? get(expression,"definition",nothing) : nothing
-                if !isnothing(head) && !isnothing(actual_head) && get(actual_head,"stable_id",nothing)==head
+                if !isnothing(head) && effect_query_interface(q)==head && q.open_owner==group.choice.model.id
                     reading=(;interface=head,operand=q.operand,value=actual,model=group.choice.model.id,
                         port=q.port,query=q.query_ref,status)
                     row=merge(row,(;typed_observation=reading))
