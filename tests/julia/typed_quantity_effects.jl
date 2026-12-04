@@ -38,6 +38,66 @@ function source_packet(entry)
     return (;entry.event,response)
 end
 
+function observation_closure(knowledge,prior,result,out,ar,contracts,settlement,gains,decision)
+    event=result.event
+    ref,before=event["event_id"],event["before_ref"]
+    event["response_blob"]=T.content_hash(T.JSON.json(source_packet(result).response))
+    check=(;event_ref=ref,action=event["action"],effect_query_checks=NamedTuple[],
+        question_settlement=settlement,output_observation_gains=gains)
+    fields=Dict{String,Any}(string(k)=>v for (k,v) in pairs(check))
+    decision=merge(decision,(;action=event["action"],effect_declarations=NamedTuple[],adopted_proofs=NamedTuple[]))
+    fit=T.intervention_fit(fields,(),(),ar.choice,contracts,event;frozen=false,compact=true)
+    closure=T.InterventionClosure()
+    state=(;knowledge,relations=(transitions=nothing,),intervention_closure=closure)
+    run=(;state,ticket=(kind=:action,),enforce_ordinary_closure=true)
+    source_semantics=T.consume_receipt_pattern(out.pattern,prior,result)
+    knowledge.observations[ref]=out
+    # Isolate scoped observation learning from the raw-pattern novelty path.
+    signature=T.minimum_pattern_identity(event["action"],T.parse_json(T.JSON.json(source_semantics)))
+    closure.source_index[signature]=before
+    archive=mktempdir() do directory
+        store=T.RunStore(directory)
+        T.atomic_json(T.store_path(store,"grounding",ref*".json"),(;source_semantics))
+        source=T.record_minimum_pattern!(store,state,event,(;frozen=false))
+        @test !source.learned
+        check_bytes,decision_bytes=T.JSON.json(check),T.JSON.json(decision)
+        ticket=(decision_sha256=T.content_hash(decision_bytes),)
+        work=(;event=ref,before,response=event["response_blob"],ticket,source,frozen=false,failure=nothing,
+              stage=:source_semantics,fit=merge(fit,(check=T.content_hash(check_bytes),)),fit.required_endpoints)
+        closure.unfinished[ref]=work
+        initial=(;event=before,sequence=event["sequence"]-1,build="fixture",changes=(phase="dispatch",),
+            cognitive_progress=(completed=before,counts=Dict(k=>0 for k in ("N","L","R","T","F","O")),
+                                open=Dict{String,Any}(),latest=nothing))
+        dispatch=T.JSON.json(initial)
+        initial_ref=T.content_hash(dispatch)
+        open=T.cognitive_progress(event,"source_semantics",T.parse_json(dispatch),initial_ref,run,work)
+        work=merge(work,(;stage=:event_fit))
+        closure.unfinished[ref]=work
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
+        replay_run=merge(run,(;state=restored))
+        fit_epoch=(;event=ref,sequence=event["sequence"],build="fixture",parent=initial_ref,changes=(phase="event_fit",),
+            cognitive_progress=T.cognitive_progress(event,"event_fit",
+                Dict("cognitive_progress"=>T.parse_json(T.JSON.json(open))),initial_ref,replay_run,work))
+        opening=T.JSON.json(fit_epoch)
+        proof=T.adjudicate_intervention!(store,restored,event,restored.intervention_closure.unfinished[ref])
+        @test proof.verdict==(isempty(gains) ? "F" : "L")
+        @test get(proof,:output_observation_gains,NamedTuple[])==gains
+        completed=T.cognitive_progress(event,"settled",T.parse_json(opening),T.content_hash(opening),replay_run,nothing)
+        completed_epoch=(;event=ref,sequence=event["sequence"],build="fixture",parent=T.content_hash(opening),
+            changes=(phase="settled",),cognitive_progress=completed)
+        dispatch_next()=T.cognitive_progress(event,"dispatch",T.parse_json(T.JSON.json(completed_epoch)),
+            "settled",replay_run,nothing)
+        if isempty(gains)
+            @test_throws "failed confirmed intervention" dispatch_next()
+        else
+            @test dispatch_next().counts["L"]==1
+        end
+        proof_bytes=String(T.read_blob(store,completed.latest.proof))
+        (;dispatch,opening,manifest=completed_epoch,proof=proof_bytes,source_semantics,check_bytes,decision_bytes)
+    end
+    return (;decision,check,archive)
+end
+
 function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothing,learn=true)
     prior,result=pair
     before=last(prior.observation.frames)
@@ -126,14 +186,22 @@ function check_new_quantity_class(knowledge,entry,frame,context,directory,limits
         push!(k.trials,T.PublicTrial(sample,out.action,out))
         boundary=T.receipt_query_boundary(prior.observation,result.observation)
         compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
-        answers=T.settle_output_observations!(k,compact,contracts,prior,result,out,
-            T.public_components(last(result.observation.frames)),boundary,directory)
+        groups=T.public_components(last(result.observation.frames))
+        gains=NamedTuple[]
+        frozen=T.settle_output_observations!(k,compact,contracts,prior,result,out,groups,boundary,directory;learn=false,gains)
+        @test isempty(gains)
+        answers=T.settle_output_observations!(k,compact,contracts,prior,result,out,groups,boundary,directory;gains)
+        @test frozen==answers
+        duplicate=NamedTuple[]
+        T.settle_output_observations!(k,compact,contracts,prior,result,out,groups,boundary,directory;gains=duplicate)
+        @test isempty(duplicate)
         settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=answers))
         answer=only(q for q in settlement.questions if q.question==c.question)
         decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
         prediction=(;predicted_values=Dict("question-"*r.question=>r for r in contracts),
             event_reads=unique([before;c.output_observation.reads]))
-        return (;probe=c.output_observation,answer,decision,prediction,check=(;question_settlement=settlement))
+        closure=observation_closure(k,prior,result,out,ar,contracts,settlement,gains,decision)
+        return (;probe=c.output_observation,answer,prediction,closure...)
     end
     service=T.ServiceRound()
     none=measure(knowledge,service,missing)
@@ -731,13 +799,15 @@ function check_unseen_joint_class(knowledge,compound,context,directory,limits,ga
         push!(k.trials,T.PublicTrial(sample,out.action,out))
         boundary=T.receipt_query_boundary(prior.observation,result.observation)
         compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+        gains=NamedTuple[]
         answers=T.settle_output_observations!(k,compact,contracts,prior,result,out,
-            T.public_components(last(result.observation.frames)),boundary,directory)
+            T.public_components(last(result.observation.frames)),boundary,directory;gains)
         settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=answers))
         answer=only(q for q in settlement.questions if q.question==c.question)
         decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
         prediction=(;predicted_values=Dict("question-"*r.question=>r for r in contracts),event_reads=unique([before;probe.reads]))
-        return (;probe,answer,decision,prediction,check=(;question_settlement=settlement))
+        closure=observation_closure(k,prior,result,out,ar,contracts,settlement,gains,decision)
+        return (;probe,answer,prediction,closure...)
     end
     service=T.ServiceRound()
     absent=measure(knowledge,service,partial)

@@ -63,11 +63,79 @@ function record_joint_output_observation!(knowledge,frozen,answer,readings,sourc
         values=answer.ports,expected=getproperty.(probe.ports,:expected),samples))
     if length(sources)==2
         rule=only(r for r in knowledge.rules if r.id==probe.rule)
-        extend_joint_output_construction!(knowledge,rule,probe,sources,directory)
+        return extend_joint_output_construction!(knowledge,rule,probe,sources,directory)
     end
+    return nothing
 end
 
-function settle_output_observations!(knowledge,item,contracts,prior,result,effects,groups,boundary,directory;learn=true)
+function output_observation_witness(source)
+    value=hasproperty(source,:row) ? source.row : length(source.expected)==1 ? only(source.expected) : source.expected
+    return (;source.event,source.before,value)
+end
+
+function observed_construction_sources(bank,task,sources)
+    owner=bank.tasks[task]
+    events=getproperty.(sources,:event)
+    owner.extended_sources[end-length(events)+1:end]==events || error("Output construction lost the observed receipts")
+    for source in sources
+        trained=only(s for s in owner.front.sources if s.event==source.event)
+        output_observation_witness(trained)==output_observation_witness(source) &&
+            trained.operand==source.operand && trained.rows==source.rows &&
+            trained.output_observation==source.output_observation || error("Output construction changed its measured inputs")
+    end
+    return owner.extended_sources
+end
+
+function output_observation_gain(bank,scope,event,task)
+    records=bank.output_observations[scope]
+    index=findfirst(r->r.event==event,records)
+    isnothing(index) && error("Output observation is absent from its confirmed scope")
+    sources=records[1:index]
+    current=last(sources)
+    joint=hasproperty(current,:row)
+    question=joint ? current.question : current.output_observation.question
+    observations=output_observation_witness.(sources)
+    events=getproperty.(observations,:event)
+    consumer=if index==1
+        isnothing(task) || error("A first output observation cannot close the construction input")
+        next_question=service_question_key(:effect_discrimination,output_observation_identity(scope,events))
+        (;kind="output_observation",question=next_question)
+    elseif joint
+        owner=bank.joint_problems[task]
+        owner.refinement.scope==scope && owner.refinement.events==events ||
+            error("Joint construction lost its complete observed receipts")
+        for s in sources
+            row=owner.observations[s.event]
+            output_observation_witness(row)==output_observation_witness(s) && row.question==s.question ||
+                error("Joint construction changed a complete observed receipt")
+        end
+        parents=NamedTuple[]
+        for (port,p) in enumerate(owner.refinement.parents)
+            isnothing(p.task) && continue
+            observed_construction_sources(bank,p.task,[s.samples[port] for s in sources])
+            push!(parents,(;port,task=p.task))
+        end
+        isempty(parents) && error("Joint observation did not reach a parent construction")
+        (;kind="joint_output_construction",task,sources=owner.order,parents)
+    else
+        training=observed_construction_sources(bank,task,sources)
+        (;kind="typed_output_construction",task,sources=training)
+    end
+    return (;event,question,scope,observations,consumer)
+end
+
+function verified_output_observation_gains(bank,gains)
+    allunique(g.scope for g in gains) || error("Repeated output observation gain")
+    verified=map(gains) do claim
+        measured=output_observation_gain(bank,claim.scope,claim.event,get(claim.consumer,:task,nothing))
+        measured==claim || error("Output observation gain differs from its current consumer")
+        measured
+    end
+    return verified
+end
+
+function settle_output_observations!(knowledge,item,contracts,prior,result,effects,groups,boundary,directory;
+                                     learn=true,gains=nothing)
     answers=Dict{String,NamedTuple}()
     for c in contracts
         hasproperty(c,:output_observation) || continue
@@ -94,7 +162,7 @@ function settle_output_observations!(knowledge,item,contracts,prior,result,effec
         any(s->s.event==answer.event,sources) && continue
         probe.previous==getproperty.(sources,:event) && length(sources)<2 ||
             error("Output observation changed the original evidence cutoff")
-        if joint
+        task=if joint
             record_joint_output_observation!(knowledge,frozen,answer,readings,sources,prior,result,pattern,directory)
         else
             push!(sources,output_observation_sample(frozen,only(readings),prior,result,pattern,(;c.question,probe.scope)))
@@ -103,6 +171,7 @@ function settle_output_observations!(knowledge,item,contracts,prior,result,effec
                 extend_output_construction!(knowledge,probe,only(rule.effects).output_relation,sources,current_learning_library(directory))
             end
         end
+        isnothing(gains) || push!(gains,output_observation_gain(knowledge.constructions,probe.scope,answer.event,task))
     end
     return answers
 end

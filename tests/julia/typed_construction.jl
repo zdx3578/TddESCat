@@ -512,19 +512,22 @@ function check_new_output_class(knowledge,definition,sample,directory,limits,las
         @test isempty(c.queries)
         push!(knowledge.trials,T.PublicTrial(example.trial.sample,c.action,out))
         compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+        gains=NamedTuple[]
         readings=T.settle_output_observations!(knowledge,compact,contracts,prior,result,out,
-            T.public_components(last(result.observation.frames)),boundary,directory)
+            T.public_components(last(result.observation.frames)),boundary,directory;gains)
         settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=readings))
         answer=only(q for q in settlement.questions if q.question==c.question)
         decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
         values=Dict("question-"*t.question=>t for t in contracts)
         prediction=(;predicted_values=values,event_reads=unique([before;c.output_observation.reads]))
-        return (;probe=c.output_observation,answer,decision,prediction,check=(;question_settlement=settlement))
+        return (;probe=c.output_observation,answer,decision,prediction,
+            check=(;question_settlement=settlement,output_observation_gains=gains))
     end
 
     missing=measure(knowledge,service,unread)
     @test missing.decision.task_arbitration.choice.question==missing.answer.question
     @test missing.answer.status==:pending && isnothing(missing.answer.output_answer.value)
+    @test isempty(missing.check.output_observation_gains)
     @test isempty(knowledge.constructions.output_observations)
     a=measure(knowledge,service,observed)
     @test a.decision.task_arbitration.choice.source==:base
@@ -536,11 +539,14 @@ function check_new_output_class(knowledge,definition,sample,directory,limits,las
     @test b.decision.task_arbitration.choice.question==b.answer.question
     @test b.answer.status==:resolved && b.answer.output_answer.value==(19,0)
     @test b.probe.scope==a.probe.scope && b.probe.previous==[observed.example.event]
+    @test only(a.check.output_observation_gains).consumer.question==b.answer.question
     learned=restored.knowledge
     @test length(learned.constructions.output_observations[b.probe.scope])==2
     extended=only(setdiff(Set(keys(learned.constructions.tasks)),original))
     task=learned.constructions.tasks[extended]
     @test task.extended_sources[end-1:end]==[observed.example.event,repeated.example.event]
+    gain=only(b.check.output_observation_gains)
+    @test gain.consumer.task==extended && [r.value for r in gain.observations]==[(18,0),(19,0)]
 
     added=T.advance_output_constructions!(learned,5length(learned.constructions.queue),directory,limits;query_work=256)
     candidate=first(c for c in added if c.question==extended)

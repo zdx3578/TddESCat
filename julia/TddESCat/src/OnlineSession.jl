@@ -682,8 +682,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     old_observed = frozen || new_scene ? empty(knowledge.observed_conditions) : copy(knowledge.observed_conditions)
     old=update_trial_archive!(knowledge,PublicTrial(sample,item.action,effects),obs,resulting.observation,
         limits,required_open;frozen,new_scene)
+    output_observation_gains=NamedTuple[]
     output_observations=settle_output_observations!(knowledge,item,arbitration.contracts,
-        entry,resulting,effects,after_groups,boundary,store_path(store,"publication");learn=!frozen)
+        entry,resulting,effects,after_groups,boundary,store_path(store,"publication");
+        learn=!frozen,gains=output_observation_gains)
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
     if !frozen
@@ -813,6 +815,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
     isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
+    isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)

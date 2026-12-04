@@ -549,6 +549,10 @@ function cognitive_progress(event,phase,previous,parent,run,work)
             if hasproperty(next,:required_endpoints)
                 root["required_endpoints"]=next.required_endpoints
             end
+            observations=get(get(next,:fit,(;)),:output_observation_gains,())
+            if !isempty(observations)
+                root["output_observation_gains"]=verified_output_observation_gains(run.state.knowledge.constructions,observations)
+            end
             required_open=get(get(next,:fit,(;)),:required_open,())
             if !isempty(required_open)
                 root["required_open"]=[(;d.parent,queries=getproperty.(d.queries,:query_ref)) for d in required_open]

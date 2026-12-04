@@ -617,9 +617,21 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     circuit_effect_gain=compact && !frozen ? get(check,"circuit_effect_projection_gain",nothing) : nothing
     program_interface_gain=compact && !frozen ? get(check,"program_interface_gain",nothing) : nothing
     joint_output_gains=compact && !frozen ? get(check,"joint_output_gains",()) : ()
+    output_observation_gains=get(check,"output_observation_gains",())
+    if !isempty(output_observation_gains)
+        compact && !frozen || error("Output observation learning requires an ordinary learning receipt fit")
+        questions=check["question_settlement"].questions
+        for gain in output_observation_gains
+            row=only(q for q in questions if q.question==gain.question)
+            reading=last(gain.observations)
+            row.event==reading.event==gain.event==event["event_id"] && row.status==:resolved &&
+                row.output_answer.scope==gain.scope && row.output_answer.value==reading.value &&
+                row.before_ref==reading.before || error("Output observation gain differs from its checked receipt")
+        end
+    end
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
-        joint_output_gains,learning_primary=compact)
+        joint_output_gains,output_observation_gains,learning_primary=compact)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -777,9 +789,13 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     circuit_effect_gain = get(fit,:circuit_effect_gain,nothing)
     program_interface_gain = get(fit,:program_interface_gain,nothing)
     joint_output_gains = get(fit,:joint_output_gains,())
+    observation_gains=get(fit,:output_observation_gains,())
+    if !isempty(observation_gains)
+        observation_gains=verified_output_observation_gains(state.knowledge.constructions,observation_gains)
+    end
     learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
         !isnothing(binding_gain) || !isnothing(program_condition) || !isnothing(circuit_gain) || !isnothing(circuit_effect_gain) ||
-        !isnothing(program_interface_gain) || !isempty(joint_output_gains) ||
+        !isnothing(program_interface_gain) || !isempty(joint_output_gains) || !isempty(observation_gains) ||
         any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
     verdict = learned && get(fit,:learning_primary,false) ? "L" : !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
@@ -794,6 +810,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     isnothing(circuit_effect_gain) || (proof=merge(proof,(;circuit_effect_gain)))
     isnothing(program_interface_gain) || (proof=merge(proof,(;program_interface_gain)))
     isempty(joint_output_gains) || (proof=merge(proof,(;joint_output_gains)))
+    isempty(observation_gains) || (proof=merge(proof,(output_observation_gains=observation_gains,)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

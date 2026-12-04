@@ -1461,6 +1461,7 @@ function extend_joint_output_construction!(knowledge,rule,probe,observations,dir
     refinement=(;previous=composition.certificate,probe.rule,probe.scope,events=new_events,parents)
     bank.joint_problems[key]=merge(owner,(;sources,order=[order;new_events],observations=retained,
         tried=Set{Tuple}(),dirty=true,refinement))
+    return key
 end
 
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)

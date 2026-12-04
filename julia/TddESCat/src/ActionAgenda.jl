@@ -25,6 +25,9 @@ function control_service_outputs(item,ports)
         for q in required_effect_queries(choice,indices,item.action)]
 end
 
+service_question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
+output_observation_identity(scope,events)=(scope,events)
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
@@ -33,10 +36,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing)
     proposals = NamedTuple[]
-    question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
                  measure=nothing,identity=question,available=true)
-        q = question_key(source,identity)
+        q = service_question_key(source,identity)
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
@@ -237,7 +239,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             models=[m.definition for m in obligation.models]
             domain=(task.intent,action_key(task.action),obligation.endpoint_variable,obligation.predicate,models)
             measure=(obligation.endpoint_variable,models)
-            id=question_key(source,domain)
+            id=service_question_key(source,domain)
             if !get(task,:endpoint_ready,true)
                 ready=false
                 endpoint_blocked[id]=:endpoint_binding_or_models_unavailable
@@ -503,7 +505,7 @@ function open_effect_questions(decision,feedback)
     end
     for row in decision.ranked, o in get(row,:output_observations,())
         p=o.probe
-        identity=(p.scope,p.previous)
+        identity=output_observation_identity(p.scope,p.previous)
         reason=hasproperty(p,:ports) ? "observe_unseen_joint_output_class" : "observe_unseen_output_class"
         push!(questions,(;row.action,p.definition,identity,definitions=identity,
             reason,output_observation=p))
