@@ -208,6 +208,8 @@ def checked_output_revision(public, ledger, blob, job, values):
                (eid,frozen["digest"],frozen["model_ref"],"structural_zero")
            and feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" and feedback["structure_growth"],
            "Directed construction detached its original confirmed forecast")
+    insist(revision.get("effect_withdrawal")==claimed.get("effect_withdrawal")==feedback.get("effect_withdrawal"),
+           "Directed construction changed the original effect withdrawal")
     targets = frozen["targets"]
     actual = [raw_class(ledger,eid) if t["kind"]=="response" else post.get(t["id"]) for t in targets]
     coordinates = [i for i, value in enumerate(actual) if value is not None]
@@ -722,6 +724,51 @@ def effect_view_identity(view):
     return digest({k:view.get(k) for k in ("mapping","version","definitions")})
 
 
+def effect_evidence_scope(p):
+    return digest({k:p[k] for k in ("schema_digest","context","action","role","conditions","random","targets")})
+
+
+def checked_effect_history(p,ledger,values,cache):
+    before=p["before_ref"]
+    index=cache.setdefault(("effect_evidence_index",),dict(events={},scopes=defaultdict(list),last=None))
+    if before not in index["events"]:
+        pending=[]
+        walked=set()
+        ref=before
+        while ref is not None and ref not in index["events"]:
+            insist(ref not in walked,"Effect provenance has a cyclic public prefix")
+            walked.add(ref)
+            event,_=ledger[ref]
+            pending.append(event)
+            ref=event["before_ref"]
+        insist(ref==index["last"],"Effect evidence did not follow the confirmed public prefix")
+        for event in reversed(pending):
+            ref,seq=event["event_id"],event["sequence"]
+            insist(index["last"] is None or index["events"][index["last"]]<seq,
+                   "Effect publications are not in public receipt order")
+            index["events"][ref]=seq
+            index["last"]=ref
+            if not event["action"]["id"]:
+                continue
+            decision,check,_,_=values(ref)
+            past=check.get("circuit_prediction_feedback") or {}
+            if "effect_scope" in past:
+                prediction=decision["circuit_prediction"]
+                scope=effect_evidence_scope(prediction)
+                insist(scope==prediction.get("effect_scope")==past["effect_scope"]
+                       and past["qualification"]=="frozen_forecast_on_confirmed_intervention"
+                       and ("effect_refinement" in past)!=("effect_withdrawal" in past),
+                       "Published effect evidence changed its original receipt scope")
+                index["scopes"][scope].append((seq,ref))
+    scope=effect_evidence_scope(p)
+    cutoff=index["events"][before]
+    legacy=[e for e in p["weight_events"] if "effect_scope" not in values(e)[1]["circuit_prediction_feedback"]
+            and "effect_refinement" in values(e)[1]["circuit_prediction_feedback"]]
+    expected=sorted(set(legacy)|{ref for seq,ref in index["scopes"][scope] if seq<=cutoff})
+    insist(p["effect_scope"]==scope and p["effect_history"]==expected,
+           "Forecast omitted or changed an earlier effect publication or withdrawal")
+
+
 def planned_effect_refinements(p, decision, values, *, coordinates=True):
     definitions = {}
     for claim in frozen_claims(decision):
@@ -738,16 +785,32 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True):
     insist(p["effect_query_bindings"] == bindings,"Output refinement used a definition absent from the dispatch")
     targets = p["targets"]
     effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
-    parent = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
-    published, reads = None, []
+    base = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
+    parent, stages = base, []
     available = {effect_view_identity(view):view for view in bindings}
-    for event in p["weight_events"]:
+    scoped=p.get("effect_projection_contract")==5
+    if scoped:
+        insist(p["effect_scope"]==effect_evidence_scope(p) and p["effect_history"]==sorted(set(p["effect_history"])),
+               "Effect history changed its declared semantic input")
+    for event in p["effect_history"] if scoped else p["weight_events"]:
         prior = values(event)[1]["circuit_prediction_feedback"]
-        insist((prior["scope"],prior["stratum"]) == (p["scope"],p["stratum"]),
-               "The learned output partition moved to another input")
+        if scoped and "effect_scope" in prior:
+            insist(prior["effect_scope"]==p["effect_scope"],"Effect evidence moved to another semantic input")
+            withdrawal=prior.get("effect_withdrawal")
+            if withdrawal:
+                source=withdrawal["source"]
+                at=next((i for i,(stage,_,_) in enumerate(stages) if stage==source),None)
+                if at is not None:
+                    del stages[at:]
+                    parent=stages[-1][1] if stages else base
+                continue
+        else:
+            insist((prior["scope"],prior["stratum"]) == (p["scope"],p["stratum"]),
+                   "The learned output partition moved to another input")
         proof = prior.get("effect_refinement")
         if not proof:
             continue
+        binding=None
         if "view" not in proof:
             positions = parent.get("positions")
             child = proof["refined"]["positions"]
@@ -765,12 +828,15 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True):
                 current = available.get(effect_view_identity(view))
                 if current is None:
                     continue
-                reads.append(current)
+                binding=current
             elif not view["mapping"]["positions"] or not set(view["mapping"]["positions"])<=set(effects):
                 continue
             parent = refined_effect_mapping(parent,view["mapping"])
             insist(proof["refined"]["partition"]==parent,"The prior receipt published a different effect partition")
-        published = dict(event=event,forecast=prior["prediction"])
+        stages.append((dict(event=event,forecast=prior["prediction"]),parent,binding))
+    published=stages[-1][0] if stages else None
+    reads=[binding for _,_,binding in stages if binding is not None]
+    lineage=[dict(stage,mapping=mapping) for stage,mapping,_ in stages]
     dimensions = [len(t["domain"]) for t in targets]
     parent_groups = tuple(map(tuple,output_partition_fibres(parent,dimensions)))
     coordinate_views = [dict(mapping=dict(positions=list(group))) for count in range(1,len(effects)+1)
@@ -789,11 +855,11 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True):
         if len(groups)>len(parent_groups) and canonical not in seen:
             seen.add(canonical)
             candidates.append((view,mapping,groups))
-    return parent, parent_groups, published, reads, candidates
+    return parent, parent_groups, published, reads, candidates, lineage
 
 
 def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,plan):
-    parent,parent_groups,published,reads,candidates = plan
+    parent,parent_groups,published,reads,candidates,lineage = plan
     shape = [len(t["domain"]) for t in p["targets"]]
     fitted = [m for m in p["members"] if m["weight_status"]=="supported"]
     weights = [m["weight"] for m in fitted]
@@ -837,6 +903,8 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
     else:
         expected_projection = dict(**published,mapping=parent,bindings=reads,
                                    log_probabilities=[x if math.isfinite(x) else None for x in logs])
+        if p.get("effect_projection_contract")==5:
+            expected_projection["lineage"]=lineage
     insist(same(p["effect_abstraction"],expected_projection),"Ordinary prediction did not read its qualified effect partition")
     scored = []
     parent_labels = class_labels(parent_groups,math.prod(shape))
@@ -897,6 +965,29 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         status="structural_zero" if not math.isfinite(logp) else "numeric_underflow" if math.exp(logp)==0 else "finite_posterior_estimate"
         observation=dict(source=published["event"],result=coarse,log_probability=logp if math.isfinite(logp) else None,status=status)
     insist(same(feedback.get("effect_observation"),observation),"The receipt changed the published effect partition's raw observation")
+    if p.get("effect_projection_contract")==5:
+        withdrawal=None
+        if live and feedback["mass_status"]=="structural_zero":
+            def read(mapping):
+                groups=output_partition_fibres(mapping,shape)
+                result=observed(groups)
+                if result is None:
+                    return None
+                lp=log_sum(mixture[i] for i in groups[result])
+                return dict(mapping=mapping,result=result,log_probability=lp if math.isfinite(lp) else None)
+            coarser=read(dict(positions=[i for i,t in enumerate(p["targets"],1) if t["kind"]=="response"]))
+            for i,stage in enumerate(lineage):
+                measured=read(stage["mapping"])
+                if not coarser or coarser["log_probability"] is None or not measured:
+                    break
+                if measured["log_probability"] is None:
+                    removed=[{k:s[k] for k in ("event","forecast")} for s in lineage[i:]]
+                    withdrawal=dict(source=removed[0],parent=coarser,observed=measured,removed=removed)
+                    break
+                coarser=measured
+        scope=p["effect_scope"] if selected or withdrawal else None
+        insist(same(feedback.get("effect_withdrawal"),withdrawal) and feedback.get("effect_scope")==scope,
+               "Effect withdrawal did not remove exactly the first refuted refinement and its descendants")
     if selected is None:
         return {"event":published["event"],"applied":True} if published is not None else None
     return dict(event=feedback["event"],applied=False,current=dict(parent=parent,mapping=selected["refined"]["partition"],
@@ -1202,6 +1293,7 @@ def frozen_predictive_partitions(prediction, quotient):
             views.append({"parts":[public["quotient"], {"positions":effects}]})
     effect = prediction.get("effect_abstraction")
     if effect is not None:
+        views.extend(stage["mapping"] for stage in effect.get("lineage",()))
         mapped = effect["mapping"] if "mapping" in effect else {"positions":effect["positions"]}
         views.append(mapped)
         if public is not None:
@@ -1949,7 +2041,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     fit_key=("fit_comparison",p["model_ref"])
     if fit_key not in cache:
         cache[fit_key] = checked_circuit_fit_comparison(ledger,blob,report,values)
-    sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"])
+    sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"]) | set(p.get("effect_history",()))
     insist(all(ledger[e][0]["sequence"] < event["sequence"] for e in sources), "Future leakage in model or weights")
     decision,check,_,effects = values(eid)
     actual = [raw_class(ledger,eid) if t["kind"] == "response" else effects.get(t["id"]) for t in p["targets"]]
@@ -1979,7 +2071,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     effect_contract=p.get("effect_projection_contract")
     parent,effect_children=effect_projection_columns(p["targets"],effect_contract or 1)
     coordinate_projections=(parent,*effect_children.values()) if effect_contract in (1,2,3) else ()
-    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract==4 else None
+    if effect_contract==5:
+        checked_effect_history(p,ledger,values,cache)
+    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5) else None
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
@@ -2392,7 +2486,7 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
         feedback=check["circuit_prediction_feedback"]
         result=circuit_observation(public,ledger,blob,ref,prediction,feedback,values,cache)
         insist(result["live"], "Circuit question lacks a prospective ordinary forecast")
-        for earlier in prediction["weight_events"]:
+        for earlier in dict.fromkeys((*prediction["weight_events"],*prediction.get("effect_history",()))):
             saved=public/"learning/circuit-feedback"/(earlier+".json")
             insist(not saved.is_file() or load(saved)==values(earlier)[1]["circuit_prediction_feedback"],
                    "Weight update differs from the original checked public forecast")
@@ -2408,7 +2502,8 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
             return ("pending","needs_qualified_model_observation")
         if contract["reason"]=="test_output_distinction":
             return checked_output_distinction_answer(contract,decision,event,prediction,feedback,blob,cache,values,
-                                                     lambda:replay(event["event_id"]),prior=ledger[event["before_ref"]][1])
+                                                     lambda:replay(event["event_id"]),prior=ledger[event["before_ref"]][1],
+                                                     ledger=ledger)
         trial=decision.get("circuit_experiment") or {}
         obligation=trial.get("obligation",{})
         arb=decision["task_arbitration"]
@@ -2550,7 +2645,7 @@ def output_distinction_domains(design,parent,view,target):
     return question,dict(unit="nats",target=comparison)
 
 
-def compared_output_distinction(alternative,preferred,prediction,blob,cache,values,*,prior=None):
+def compared_output_distinction(alternative,preferred,prediction,blob,cache,values,*,prior=None,ledger=None):
     design=alternative["conditions"]
     insist(all(design[k]==prediction[k] for k in
                ("before_ref","scope","model_ref","comparison_domain","question_scope","covered_members")),
@@ -2581,8 +2676,14 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
             expected=field["domain"].index(role) if role in field["domain"] else None
             insist(design["conditions"][pos]==expected,"Output experiment changed its pre-action object binding")
     p=dict(design,targets=[job["schema"][i] for i in targets],effect_query_bindings=alternative["bindings"])
+    if "effect_history" in alternative:
+        p.update(effect_projection_contract=5,effect_scope=alternative["effect_scope"],
+                 effect_history=alternative["effect_history"],schema_digest=job["schema_digest"],
+                 context=prediction["context"],role=alternative["role"])
+        if ledger is not None:
+            checked_effect_history(p,ledger,values,cache)
     parent,coarse,_,_,candidates=planned_effect_refinements(p,dict(effect_declarations=alternative["claims"]),values,
-                                                         coordinates=False)
+                                                         coordinates=False)[:5]
     identity=effect_view_identity(preferred["view"])
     selected=next(((view,mapping,groups) for view,mapping,groups in candidates if effect_view_identity(view)==identity),None)
     insist(parent==alternative["parent"]==preferred["parent"],"Output comparison changed its coarse abstraction")
@@ -2627,7 +2728,7 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
     return view,mapping,max(0.,structural),None if param is None else max(0.,param)
 
 
-def verified_output_distinction_order(decision,event,prediction,blob,cache,values,*,prior=None):
+def verified_output_distinction_order(decision,event,prediction,blob,cache,values,*,prior=None,ledger=None):
     from tests.bench.v14_program_process import frozen_history_priority, select_frozen_offer
 
     proof=decision.get("output_distinction_comparison")
@@ -2649,7 +2750,7 @@ def verified_output_distinction_order(decision,event,prediction,blob,cache,value
     for row in proof["alternatives"]:
         key=tuple(action_key(row["conditions"]["action"]))
         insist(key not in alternatives,"Output experiment counted one action twice")
-        alternatives[key]=compared_output_distinction(row,preferred,prediction,blob,cache,values,prior=prior)
+        alternatives[key]=compared_output_distinction(row,preferred,prediction,blob,cache,values,prior=prior,ledger=ledger)
     qualified={a:r for a,r in alternatives.items() if r is not None}
     joint=all(r[3] is not None for r in qualified.values())
     target="structure_and_finite_posterior_draws" if joint else "structure"
@@ -2675,7 +2776,8 @@ def verified_output_distinction_order(decision,event,prediction,blob,cache,value
             "numerical_alternatives":len({r["information"] for r in offered}),"output_distinction":True}
 
 
-def checked_output_distinction_answer(contract,decision,event,prediction,feedback,blob,cache,values,replay,*,prior=None):
+def checked_output_distinction_answer(contract,decision,event,prediction,feedback,blob,cache,values,replay,
+                                     *,prior=None,ledger=None):
     task=decision["task_arbitration"]
     scored=contract["output_distinction"]
     choices=[p for p in task["candidates"] if p["question"]==contract["question"] and p["action"]==event["action"] and p["ready"]]
@@ -2691,7 +2793,7 @@ def checked_output_distinction_answer(contract,decision,event,prediction,feedbac
            "Output question changed its original certified receipt queries")
     replay()
     if task["choice"]["question"]==contract["question"]:
-        verified_output_distinction_order(decision,event,prediction,blob,cache,values,prior=prior)
+        verified_output_distinction_order(decision,event,prediction,blob,cache,values,prior=prior,ledger=ledger)
     learned=feedback.get("effect_refinement")
     if learned and (learned["parent"],learned["view"],learned["refined"]["partition"])==(
             scored["parent"],scored["view"],scored["mapping"]):
@@ -4290,7 +4392,7 @@ def observe(public):
         if row["live"]:
             order,secondary=verified_information_order(d,e,p,blob,cache)
             if p.get("selected_output_distinction") or d.get("output_distinction_comparison"):
-                order=verified_output_distinction_order(d,e,p,blob,cache,values,prior=ledger[e["before_ref"]][1])
+                order=verified_output_distinction_order(d,e,p,blob,cache,values,prior=ledger[e["before_ref"]][1],ledger=ledger)
             if order:
                 information_orders.append(order)
                 if order["numerical_alternatives"]>1:

@@ -1910,6 +1910,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 haskey(decision_record,key) || continue
                 prediction.payload["predicted_values"][key] = decision_record[key].digest
             end
+            frozen_circuit=get(decision_record,"circuit_prediction",nothing)
+            if !isnothing(frozen_circuit)
+                union!(prediction.payload["event_reads"],get(frozen_circuit,:effect_history,()))
+            end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:repair_probe)

@@ -330,6 +330,22 @@ end
     @test isnothing(T.observed_effect_partition(extra,[0,1,nothing],conjunction))
 end
 
+@testset "A partial receipt can refute a parent of an unread output refinement" begin
+    T=V15Progress
+    targets=[Dict("kind"=>(i==1 ? "response" : "effect"),"id"=>string(i),"domain"=>(i==1 ? [0] : [0,1]))
+        for i in 1:4]
+    lineage=[(;event="event-$i",forecast="forecast-$i",mapping=(;positions=collect(1:i+1))) for i in 1:3]
+    logs=[fill(log(1/6),6);nothing;nothing]
+    forecast=Dict("log_probabilities"=>logs,"structural_support"=>map(!isnothing,logs))
+    p=Dict("targets"=>targets,"members"=>[Dict("weight_status"=>"supported","log_weight"=>0.0,"forecast"=>forecast)])
+    plan=(;parent=(;lineage))
+    result=T.effect_projection_withdrawal(p,[0,1,1,nothing],plan)
+    @test result.source.event=="event-2"
+    @test getproperty.(result.removed,:event)==["event-2","event-3"]
+    @test result.parent.mapping==first(lineage).mapping
+    @test isnothing(T.effect_projection_withdrawal(p,[0,1,nothing,nothing],plan))
+end
+
 @testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
     T=V15Progress
     memory,agenda=T.ResponseLearning(),T.RelationAgenda()

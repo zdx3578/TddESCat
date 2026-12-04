@@ -888,7 +888,7 @@ end
                 before,"command-16",output.prepared;preference=merge(preference,(condition="different-input",)))
             contract=only(T.freeze_question_contracts(arbitration,first_item,before,(),nothing;circuit=first))
             @test contract.model.digest==first.digest && contract.queries==["count-query-16"]
-            @test first.effect_projection_contract==4 && isnothing(first.effect_abstraction)
+            @test first.effect_projection_contract==5 && isnothing(first.effect_abstraction)
             chosen=Base.first(first.effect_refinement_tests)
             @test chosen.view.queries==["count-query-16"] && chosen.parameter_gain>0 && chosen.classes==8
             @test chosen.classes<prod(length.(getindex.(first.targets,"domain")))
@@ -919,6 +919,130 @@ end
             replacement=freeze(19,item(19,1;meaning="replaced-count"))
             @test isnothing(replacement.effect_abstraction)
             @test only(replacement.effect_query_bindings).definitions==[("count-effect","replaced-count")]
+        end
+    finally
+        close(worker)
+    end
+end
+
+@testset "A learned output view survives refitting and withdraws the first refuted refinement" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            action=Dict("id"=>1)
+            function declarations(i,ports)
+                claims=[(;definition=port,channel=port,definition_version="observed-"*port,semantic_digest="meaning-"*port,
+                    query_ref="query-$port-$i",before_ref="before-event-$i",action,window=:final,phase=-1,predicate="applicable",
+                    guard="proven",holds=true,value=1,reads=String[]) for port in ports]
+                return [(;claims)]
+            end
+            checks(i,a,b)=[(;definition=port,channel=port,event="event-$i",actual) for (port,actual) in (("a",a),("b",b))
+                if !isnothing(actual)]
+            cases=((0,0),(0,1),(1,0))
+            for i in 1:15
+                record_state_sample!(agenda,memory,1,true;attempt=i,action,declarations=declarations(i,("a","b")),
+                    checks=checks(i,cases[mod1(i,3)]...))
+            end
+            training=copy(memory.observations)
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            res,control,a,b=[only(findall(t->t["id"]==id,schema)) for id in
+                ("public-action-response","public-action","a","b")]
+            indicator(i,v)=(;kind="indicator",variable=i-1,value=v)
+            pairs=T.circuit_mixture([T.circuit_product([indicator(a,x),indicator(b,y)]) for (x,y) in cases])
+            shared=[T.circuit_leaf(i) for i in setdiff(eachindex(schema),[res,control,a,b])]
+            tree=T.circuit_product([shared;indicator(res,0);indicator(control,0);pairs])
+            columns=[a,b,res]
+            model=fit_fixture_response_model!(memory,store,agenda,worker,schema,tree,columns)
+            @test memory.circuit_ref==model && only(memory.ensemble.models).parameter_status=="qualified"
+            function freeze(m,i,ports=("a","b"))
+                item=(;action,forecasts=declarations(i,ports))
+                decision=(;ranked=[item],groups=[])
+                before="before-event-$i"
+                return T.freeze_circuit_prediction(m,agenda,"origin",decision,item,worker,before,"command-$i",
+                    current_designs(m,agenda,worker,before,[item]))
+            end
+            function receive(i,p,a,b;ports=("a","b"))
+                declarations_now=declarations(i,ports)
+                measured=checks(i,a,b)
+                event=Dict("event_id"=>"event-$i","command_ref"=>p.command,"before_ref"=>p.before_ref,"action"=>action)
+                T.atomic_json(T.store_path(store,"events","event-$i.json"),event)
+                T.atomic_json(T.store_path(store,"decisions",p.command*".json"),
+                    (;circuit_prediction=p,effect_declarations=only(declarations_now).claims))
+                T.atomic_json(T.store_path(store,"checks",p.command*".json"),
+                    (;event_ref="event-$i",effect_query_checks=measured))
+                record_state_sample!(agenda,memory,1,true;attempt=i,action,declarations=declarations_now,checks=measured)
+                return T.settle_circuit_prediction!(memory,store,p,agenda;event,declarations=declarations_now,checks=measured,worker)
+            end
+            function recover(refs)
+                recovered=T.ResponseLearning()
+                recovered.observations=copy(training)
+                recovered.schema=copy(memory.schema)
+                recovered.level=memory.level
+                T.restore_response_artifacts!(recovered,store,agenda,worker;refs).circuit==:restored ||
+                    error("The test's current circuit was not restored")
+                return recovered
+            end
+
+            first=freeze(memory,16,("a",))
+            base=receive(16,first,0,nothing;ports=("a",))
+            @test base["effect_refinement"]["view"]["version"]=="observed-a"
+            refreshed=fit_fixture_response_model!(memory,store,agenda,worker,schema,tree,columns)
+            @test refreshed!=model && only(memory.ensemble.models).parameter_status=="qualified"
+            second=freeze(memory,17)
+            @test second.scope!=first.scope && second.effect_scope==first.effect_scope
+            @test isempty(second.weight_events) && second.effect_history==["event-16"]
+            @test second.effect_abstraction.forecast==first.digest && second.effect_abstraction.event=="event-16"
+            joined=receive(17,second,0,1)
+            @test joined["effect_refinement"]["view"]["version"]=="observed-b"
+
+            partial=freeze(memory,18)
+            @test getproperty.(partial.effect_abstraction.lineage,:event)==["event-16","event-17"]
+            @test !haskey(receive(18,partial,1,nothing),"effect_withdrawal")
+            counter=freeze(memory,19)
+            refuted=receive(19,counter,1,1)
+            withdrawn=refuted["effect_withdrawal"]
+            @test refuted["mass_status"]=="structural_zero" && refuted["effect_scope"]==first.effect_scope
+            @test withdrawn["source"]==Dict("event"=>"event-17","forecast"=>second.digest)
+            @test withdrawn["parent"]["log_probability"] isa Real && isnothing(withdrawn["observed"]["log_probability"])
+            @test withdrawn["removed"]==[withdrawn["source"]]
+            @test withdrawn["parent"]["mapping"]==base["effect_refinement"]["refined"]["partition"]
+
+            refs=T.response_artifact_refs(memory)
+            recovered=recover(refs)
+            @test recovered.effect_evidence[first.effect_scope]==["event-16","event-17","event-19"]
+            state=T.effect_refinement_parent(recovered,recovered.effect_evidence[first.effect_scope],counter.targets,
+                counter.effect_query_bindings;scope=counter.scope,stratum=counter.stratum,evidence_scope=counter.effect_scope)
+            @test state.mapping==second.effect_abstraction.mapping && state.source.event=="event-16"
+            altered=copy(refuted)
+            delete!(altered,"effect_withdrawal")
+            bad_refs=copy(refs.evaluation_refs)
+            bad_refs["event-19"]=T.save_circuit_blob(store,altered)
+            @test_throws ErrorException recover(merge(refs,(;evaluation_refs=bad_refs)))
+
+            T.request_response_model!(memory,worker,agenda,"event-19",4;store,policy=(;steps=4,structure_work=2))
+            fit_id=memory.pending.id
+            request=T.read_circuit_job(store,fit_id)["job"]["output_revision"]
+            @test request["event"]=="event-19" && request["effect_withdrawal"]==withdrawn
+            @test request["positions"]==[1,2]
+            wait(memory.job)
+            T.collect_response_model!(memory,store,agenda)
+            while fit_id in memory.unfinished
+                T.request_response_model!(memory,worker,agenda,"event-19",4;store)
+                wait(memory.job)
+                T.collect_response_model!(memory,store,agenda)
+            end
+            repaired=freeze(memory,20)
+            isnothing(repaired.declared_model_information) && error("Directed fit prediction is still unresolved: $(repaired.unresolved)")
+            @test repaired.scope!=second.scope && repaired.effect_scope==first.effect_scope
+            @test repaired.effect_abstraction.event=="event-16"
+            result=receive(20,repaired,1,1)
+            @test result["mass_status"]=="supported" && !haskey(result,"effect_withdrawal")
+            @test get(result,"effect_refinement",nothing)!==nothing
+            @test freeze(memory,21).effect_abstraction.event=="event-20"
+            @test freeze(recover(T.response_artifact_refs(memory)),21).effect_abstraction.event=="event-20"
         end
     finally
         close(worker)
