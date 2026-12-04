@@ -1130,12 +1130,12 @@
       "source": "00核心架构底板"
     },
     {
-      "id": "PhysicalRepresentation",
-      "en": "Physical Computational Views",
-      "cn": "物理计算视图",
+      "id": "AlgebraicComputationalViews",
+      "en": "Algebraic and Computational Representation Views",
+      "cn": "代数与计算表示视图",
       "type": "concept",
       "parent": "ExecutableKnowledgeSemantics",
-      "detail": "位集、稀疏关系、精确/概率电路、因子、程序与执行计划；不改变语义身份。",
+      "detail": "同一知识语义的合法表示与实现视图：位集、稀疏关系、精确/概率电路、因子、程序及执行计划。代数表示或计算实现的变化不必然改变知识语义、证据资格或真实控制；跨表示复用须保持声明的类型、域、运算、精度及来源。",
       "overview": false,
       "source": "00核心架构底板"
     },
@@ -2875,7 +2875,7 @@
       "cn": "保真的压缩关系表示",
       "type": "result",
       "parent": "RelationalCompression",
-      "detail": "保留合法元组、类型域、正反未知、相位及来源证明；同一逻辑关系可用更紧凑物理视图。",
+      "detail": "保留合法元组、类型域、正反未知、相位及来源证明；同一逻辑关系可用更紧凑的代数与计算表示视图。",
       "overview": false,
       "source": "00 §5.3、03 §7 七类压缩；本轮拆出显式产物，不新增模块或知识权威"
     },
@@ -2928,6 +2928,206 @@
       "detail": "保留合法未决域、可撤回失败证明、原续位及未处理责任；不得把未算完、未知或未覆盖从搜索中删掉。",
       "overview": false,
       "source": "00 §5.3、03 §7 七类压缩；本轮拆出显式产物，不新增模块或知识权威"
+    },
+    {
+      "id": "PublicSessionEntry",
+      "en": "Public Session Entry and Boundary",
+      "cn": "公开会话入口与边界",
+      "type": "concept",
+      "parent": "PublicGameEnvironment",
+      "detail": "原版公开会话初始化、独立冷启动与同一会话跨关、已确认重置后的边界身份；不是游戏内部元数据，也不预置关卡目标。已确认RESET回执沿原动作事务处理，不再次调用或伪造新的干预。",
+      "overview": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "AcquireInitialPublicObservation",
+      "en": "Acquire Initial Public Observation",
+      "cn": "取得初始公开观测",
+      "type": "operation",
+      "parent": "PublicGameEnvironment",
+      "detail": "通过合法公开接口读取会话启动时的原始网格、公开状态、进度及合法动作域；已确认跨关或重置后的公开边界帧复用原事件，不重复执行命令。初始观察不是普通动作回执，不增加干预样本或普通动作分母。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "InitialPublicObservation",
+      "en": "Initial Public Observation",
+      "cn": "初始公开观测事实",
+      "type": "result",
+      "parent": "AcquireInitialPublicObservation",
+      "detail": "首次公开帧、公开状态/进度、合法动作参数域、真实会话和关卡边界及来源。可作为首个真实动作事前状态；无动作差分，不授予因果作用资格。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "CandidateObservationContracts",
+      "en": "Candidate Observation Contracts",
+      "cn": "候选行动的具体观察合同",
+      "type": "result",
+      "parent": "RoleParameterBinding",
+      "detail": "各合法候选行动及用途对应的具体观察查询：事前状态、对象角色、完整动作参数、相位、可读输出端口、声明域、证据截止和必要输出；查询身份独立于答案。首次无模型也必须有合法可测问题及显式未知预测；候选未被选择前不是正式冻结票据。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "BindingPreparationGaps",
+      "en": "Binding Ambiguity and Preparation Gaps",
+      "cn": "联合绑定歧义与准备缺口",
+      "type": "result",
+      "parent": "RoleParameterBinding",
+      "detail": "当前绑定的多解、缺少条件、尚未找到合法对象/参数、无法读取或计算未完成；分别表达已知无解、未知和未算完。缺口不能冒充合法控制绑定，不以单一赢家消除竞争。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "FormGoalHypotheses",
+      "en": "Form and Refine Public Goal Hypotheses",
+      "cn": "形成并修订公开目标假设",
+      "type": "operation",
+      "parent": "GoalRegressionAndControl",
+      "detail": "从公开进度、当前可读状态、已学作用及实际目标失败提出可检验目标/准备假设；空目标知识时不预置正确规则。公开进度事实与达成目标的科学成因分开。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "UpdateProgramExecutionState",
+      "en": "Update Program Execution State from Confirmed Outputs",
+      "cn": "依据真实输出更新程序执行状态",
+      "type": "operation",
+      "parent": "GoalRegressionAndControl",
+      "detail": "仅按真实连续的已确认程序步骤和必要联合输出更新参数、游标、分支、重复与退出；失败或未知不视为成功，不用事前预测代替真实后继；跨关边界重新验证绑定及前提。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "ProgramExecutionState",
+      "en": "Confirmed Program Execution State",
+      "cn": "经真实确认的程序执行状态",
+      "type": "result",
+      "parent": "GoalRegressionAndControl",
+      "detail": "当前执行的参数化程序及真实实例身份、步骤游标、共享中间变量实测值、前提、分支、重复退出、实际失败/未知及需要重规划的范围；不是计划本身，也不是从预测伪造的执行。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "ActualReadAndUseRecords",
+      "en": "Actual Read, Query Range and Use Records",
+      "cn": "实际读取、查询范围与用途记录",
+      "type": "result",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "真实操作实际读取的语义版本、证据事件、绑定及查询范围、空/否定结果、替代证明、未读或未完成范围、实际采用用途和读取者；新词汇的类型/角色/结构兴趣也登记。不是日志数量，不是新的独立因果事件。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "LocateAffectedResponsibilities",
+      "en": "Locate Affected Consumers and Required Repairs",
+      "cn": "定位实际受影响消费者及必要修订",
+      "type": "operation",
+      "parent": "ProvenanceDependencyVersion",
+      "detail": "以原冻结问题、真实结算、共同评价、新定义/资格变化和实际依赖为依据，定位受影响读者、空/负查询范围、新语义可能解释的旧材料、替代证明及确切未完根。区分当前可算责任、真正缺环境证据、无关更新和真实未完计算；交给原所有者而非新增修订学习器。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "AffectedConsumerScope",
+      "en": "Affected Consumer Scope and Retraction Witness",
+      "cn": "实际影响范围与局部撤回见证",
+      "type": "result",
+      "parent": "LocateAffectedResponsibilities",
+      "detail": "包含实际影响的定义/实例、资格/查询/绑定、旧问题、消费者、证明替代关系、空范围和新词汇兴趣；局部失效、保留独立证明及安全隔离所需证据，不全局撤销。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "FrozenEvaluationContext",
+      "en": "Frozen Evaluation Context",
+      "cn": "事前冻结的共同评价上下文",
+      "type": "result",
+      "parent": "FreezeAndDispatch",
+      "detail": "原完整动作、事前状态、查询与版本、证据截止、合法输出域、共同测度、事前权重、旧信念、传播/变化先验（若合格）、原预测分布及合法数值期望。缺概率/奖励/变化先验则保留不适用或未知。后态不能补造事前量。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "RecomputeOriginalQueryAfterLearning",
+      "en": "Recompute the Original Query after Learning",
+      "cn": "学习后重算原冻结查询",
+      "type": "operation",
+      "parent": "SharedModelPrediction",
+      "detail": "用学习后已发布定义或合格后验在原事前状态、完整动作、相同角色绑定语义、查询、输出域与共同测度上重新求值；若无法建立共同域则保留未知或不适用。该计算不是新环境干预，不更新原冻结预测。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "RecomputedOriginalPrediction",
+      "en": "Recomputed Prediction of the Original Frozen Query",
+      "cn": "原冻结查询的学习后预测",
+      "type": "result",
+      "parent": "RecomputeOriginalQueryAfterLearning",
+      "detail": "学习后对原事前查询重新计算的预测、合法域、资格、证据截止及不可比较原因；仅用于原查询下的变化、后验预测惊奇及学习效果，不能冒充新独立真实验证。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "MechanismQualificationAssessment",
+      "en": "Mechanism Qualification Assessment",
+      "cn": "机制各项资格核验结果",
+      "type": "result",
+      "parent": "ValidateAndQualifyMechanism",
+      "detail": "逐机制、对象角色、完整动作参数、条件、历史、相位、作用域的可计算、源内相容、统计稳定与置信、因果区分、来源外泛化、实际控制等独立资格；支持/反驳/未知/不适用、缺证据及受影响用途分别保存，不强行形成合格机制。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "CheckContinuationEligibility",
+      "en": "Check Safe Continuation Eligibility",
+      "cn": "核验下一动作的安全续行资格",
+      "type": "operation",
+      "parent": "ClosureAndRecovery",
+      "detail": "在统一仲裁前核验当前必要责任是否已正常结清，或真实计算超时后是否能证明候选动作及用途与所有未完实际影响根隔离。首次动作仅在合法初始公开边界及无未完根时进入。失败、已确认未裁决、未完成隔离证明不得借动作编号不同绕过。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "ContinuationEligibility",
+      "en": "Continuation and Independent Dispatch Eligibility",
+      "cn": "正常续行及独立派发资格结果",
+      "type": "result",
+      "parent": "CheckContinuationEligibility",
+      "detail": "各候选合法动作及实际用途的允许继续、真实超时后的已证隔离例外或阻塞原因；绑定具体原票据、未完根、依赖范围及当前合法域。仅为统一仲裁和唯一事务入口的准入见证，不是另一控制器。",
+      "overview": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "ComputeCompleteActionAccounting",
+      "en": "Compute Complete Confirmed Action Accounting",
+      "cn": "核算全部已确认普通动作及闭合分类",
+      "type": "operation",
+      "parent": "ClosureAndRecovery",
+      "detail": "按唯一真实确认普通动作身份核对五类互斥裁决及确认/认知完成水位，保留真正超时、失败和未裁决；兼有有效学习与可靠复用按原规范以学习精化为主并保留事实。不把初始单帧、离线回放或多用途计作新普通动作。",
+      "overview": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "CompleteActionAccounting",
+      "en": "Complete Confirmed Action Accounting",
+      "cn": "全部确认普通动作的完整闭合账目",
+      "type": "result",
+      "parent": "ComputeCompleteActionAccounting",
+      "detail": "确认普通动作总数及有效学习、可靠复用、真实计算超时、失败、确认未裁决五类计数与逐事件身份核对；分母完整，明确会话/重置边界及水位，不删未完动作。不等于因果覆盖或通关结果。",
+      "overview": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "id": "BooleanMatrixFactorization",
+      "en": "Boolean Matrix Factorization",
+      "cn": "布尔矩阵分解",
+      "type": "concept",
+      "parent": "ExactCircuitAndFactor",
+      "detail": "在声明对象—属性/关系域上的布尔共同结构及分解候选；未知不可填零，须分开正、负、未知及实际支持范围。不同于有理因子秩，不能直接证明真实因果。",
+      "overview": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     }
   ],
   "edges": [
@@ -2976,14 +3176,6 @@
       "to": "FreezeAndIssue",
       "kind": "input",
       "label": "读取唯一合法动作、当前绑定、各用途及观察合同，用于冻结并唯一派发；保持来源、声明域及未知。",
-      "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
-    },
-    {
-      "from": "ObservationQuery",
-      "to": "FreezeAndIssue",
-      "kind": "input",
-      "label": "读取冻结前定义的观察对象、相位、关系、输出端口及读域，用于冻结并唯一派发；保持来源、声明域及未知。",
       "primary": true,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -3063,17 +3255,17 @@
       "from": "ReadPixelAndPhase",
       "to": "PixelRegions",
       "kind": "output",
-      "label": "由精确读像素与计算相位差分产生或更新精确像素成员、同色四连通区域和八连通候选；仅在对应语义及证据合同成立时使用。",
+      "label": "从初始公开帧或已确认有序帧读取精确成员、同色四连通及八连通候选；每项保留真实来源和相位。",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "ReadPixelAndPhase",
       "to": "ObservedMinimalPattern",
       "kind": "output",
-      "label": "由精确读像素与计算相位差分产生或更新各相位变化、已读保持、未知及不可对齐范围；仅在对应语义及证据合同成立时使用。",
+      "label": "仅在存在确认普通动作、合法事前帧和有序真实后继时形成该动作的变化、保持、未知与相位模式；首次单帧只形成原始成员及读取结果，不伪造动作差分。",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "PixelRegions",
@@ -3287,9 +3479,9 @@
       "from": "LearnedStructuralCandidate",
       "to": "InventAndRefine",
       "kind": "input",
-      "label": "读取反统一结构、程序、谓词候选及合法证明，用于发明并精化模型结构；保持来源、声明域及未知。",
+      "label": "读取反统一结构、程序、谓词候选及合法证明，用于发明并精化模型结构；保持来源、声明域及未知。；产生新语义候选",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用；综合连接：00/03"
     },
     {
       "from": "PosteriorHistoryResults",
@@ -3612,14 +3804,6 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "ObservationQuery",
-      "to": "ReadAndSettle",
-      "kind": "input",
-      "label": "读取冻结前定义的观察对象、相位、关系、输出端口及读域，用于读取并结算冻结查询；保持来源、声明域及未知。",
-      "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
-    },
-    {
       "from": "ObservedMinimalPattern",
       "to": "ReadAndSettle",
       "kind": "input",
@@ -3639,9 +3823,9 @@
       "from": "ReadAndSettle",
       "to": "RepairObligations",
       "kind": "output",
-      "label": "由读取并结算冻结查询产生或更新真实反例导致的原责任修订、可算必要任务和缺证据问题；仅在对应语义及证据合同成立时使用。",
+      "label": "原查询结算先产生本次直接未结问题及必要处理入口；最终受影响范围、实际撤回与跨模块修订由共同评价及依赖定位补齐，不能仅凭单个反例全局撤回。",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "QuerySettlement",
@@ -3908,10 +4092,10 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "RelationalSetOperations",
       "kind": "input",
-      "label": "读取合法位集、稀疏关系、电路、因子、程序与物理执行视图，用于连接、投影、聚合、消元及集合运算；保持来源、声明域及未知。",
+      "label": "读取合法位集、稀疏关系、电路、因子、程序与代数与计算表示视图，用于连接、投影、聚合、消元及集合运算；保持来源、声明域及未知。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -4004,10 +4188,10 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "ExactFactorization",
       "kind": "input",
-      "label": "读取合法位集、稀疏关系、电路、因子、程序与物理执行视图，用于精确电路求值与因子分解；保持来源、声明域及未知。",
+      "label": "读取合法位集、稀疏关系、电路、因子、程序与代数与计算表示视图，用于精确电路求值与因子分解；保持来源、声明域及未知。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -4124,10 +4308,10 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "OptimizeSharedComputation",
       "kind": "input",
-      "label": "读取合法位集、稀疏关系、电路、因子、程序与物理执行视图，用于共享计算、增量重算与续算；保持来源、声明域及未知。",
+      "label": "读取合法位集、稀疏关系、电路、因子、程序与代数与计算表示视图，用于共享计算、增量重算与续算；保持来源、声明域及未知。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -4183,9 +4367,9 @@
       "from": "PosteriorHistoryResults",
       "to": "PreActionEvaluation",
       "kind": "input",
-      "label": "读取合法结构参数后验、历史响应及动态状态候选，用于事前评价；保持来源、声明域及未知。",
+      "label": "只读取本次动作以前已经取得且证据截止合法的信念、历史响应与资格；严禁将本次未来回执或其更新后后验用于事前评价。",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "ObservationQualifications",
@@ -4231,9 +4415,9 @@
       "from": "PosteriorHistoryResults",
       "to": "PostActionEvaluation",
       "kind": "input",
-      "label": "读取合法结构参数后验、历史响应及动态状态候选，用于行动后更新前评价；保持来源、声明域及未知。",
+      "label": "读取本次真实结果对应的合法统计更新及原同域信念；关系残差使用原冻结预测；需学习后重算预测的后验预测惊奇保留到对应阶段，不回填原票据。",
       "primary": true,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "PostActionEvaluation",
@@ -4591,9 +4775,9 @@
       "from": "ClosureVerdict",
       "to": "SelectOneAction",
       "kind": "feedback",
-      "label": "正常闭合或已证隔离后下次选择",
+      "label": "正常闭合或真实计算超时后已证隔离的候选，通过续行资格核验进入下一轮统一选择；失败、已确认尚未裁决及未证隔离不得直接继续。",
       "primary": true,
-      "source": "综合连接：00/03"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "UnfinishedWork",
@@ -4704,14 +4888,6 @@
       "to": "AntiUnifyAndSynthesize",
       "kind": "support",
       "label": "共享计算提供抽象线索",
-      "primary": true,
-      "source": "综合连接：00/03"
-    },
-    {
-      "from": "LearnedStructuralCandidate",
-      "to": "InventAndRefine",
-      "kind": "input",
-      "label": "产生新语义候选",
       "primary": true,
       "source": "综合连接：00/03"
     },
@@ -5655,7 +5831,7 @@
       "from": "CognitiveTransaction",
       "to": "SemanticGrounding",
       "kind": "contract",
-      "label": "原有序回执/冻结查询（边界：原预测不回填）",
+      "label": "原有序回执/冻结查询（边界：原预测不回填）；原冻结问题、当前必要处理",
       "primary": false,
       "source": "03 §9"
     },
@@ -5663,7 +5839,7 @@
       "from": "SemanticGrounding",
       "to": "CognitiveTransaction",
       "kind": "contract",
-      "label": "实际读取、对齐范围及绑定（边界：原预测不回填）",
+      "label": "实际读取、对齐范围及绑定（边界：原预测不回填）；实际语义更新、证明/续位、具体缺证据问题",
       "primary": false,
       "source": "03 §9"
     },
@@ -5869,22 +6045,6 @@
     },
     {
       "from": "WorldModelLearning",
-      "to": "CognitiveTransaction",
-      "kind": "contract",
-      "label": "实际语义更新、证明/续位、具体缺证据问题",
-      "primary": false,
-      "source": "03 §9"
-    },
-    {
-      "from": "CognitiveTransaction",
-      "to": "SemanticGrounding",
-      "kind": "contract",
-      "label": "原冻结问题、当前必要处理",
-      "primary": false,
-      "source": "03 §9"
-    },
-    {
-      "from": "SemanticGrounding",
       "to": "CognitiveTransaction",
       "kind": "contract",
       "label": "实际语义更新、证明/续位、具体缺证据问题",
@@ -6279,9 +6439,9 @@
       "from": "ValidateAndQualifyMechanism",
       "to": "QualifiedControlMechanism",
       "kind": "output",
-      "label": "按实际证据授予／撤回声明资格",
+      "label": "只有实际声明控制用途的全部必要输出、因果/稳定及来源外等所需独立资格取得证据时，才产生具该声明域控制资格的作用；未获或被反驳者保留在机制各项资格核验结果，不输出虚假合格机制。",
       "primary": true,
-      "source": "综合语义区分：00/03"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "QualifiedControlMechanism",
@@ -7092,7 +7252,7 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "SharedMathematicalComputation",
       "kind": "contract",
       "label": "职责接口输入：合法计算表示。",
@@ -8108,10 +8268,10 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "ExactCircuitAndFactor",
       "kind": "contract",
-      "label": "职责接口输入：有限函数及物理计算表示。",
+      "label": "职责接口输入：有限函数及合法代数计算表示。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -8236,7 +8396,7 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "SharedIncrementalCompression",
       "kind": "contract",
       "label": "职责接口输入：待优化物理结构。",
@@ -8645,9 +8805,9 @@
     },
     {
       "from": "ExecutableKnowledgeSemantics",
-      "to": "PhysicalRepresentation",
+      "to": "AlgebraicComputationalViews",
       "kind": "defines",
-      "label": "物理位集、稀疏关系、电路、因子和程序视图须保持同一语义身份。",
+      "label": "位集、稀疏关系、电路、因子、程序及执行计划等代数与计算表示视图须保持同一语义身份。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -9279,7 +9439,7 @@
       "from": "RelationalCompression",
       "to": "CompressedRelationRepresentation",
       "kind": "output",
-      "label": "保留合法元组、类型域、正反未知、相位及来源证明；同一逻辑关系可用更紧凑物理视图。",
+      "label": "保留合法元组、类型域、正反未知、相位及来源证明；同一逻辑关系可用更紧凑的代数与计算表示视图。",
       "primary": false,
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
@@ -9324,7 +9484,7 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "AlgebraicComputationCompression",
       "kind": "input",
       "label": "待重构的精确函数和物理变量结构。",
@@ -10132,7 +10292,7 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "TreeDecisionDiagram",
       "kind": "constraint",
       "label": "精确有限函数可使用树决策图的结构化决策表示。",
@@ -10204,7 +10364,7 @@
       "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
     },
     {
-      "from": "PhysicalRepresentation",
+      "from": "AlgebraicComputationalViews",
       "to": "VariableTree",
       "kind": "constraint",
       "label": "变量树属于物理计算分解；不是知识语义偏序。",
@@ -11311,9 +11471,9 @@
       "from": "PostdictiveSurprise",
       "to": "PostActionEvaluation",
       "kind": "defines",
-      "label": "在真实结算后按该定义计算：分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。；未具适用资格则保留不适用或未知。",
+      "label": "事后冻结评价保留原预测、原事件和共同域；该后验预测惊奇若需学习后原查询重算，应交学习后评价计算，不能在更新前凭空赋值。",
       "primary": false,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "PostdictiveSurprise",
@@ -11335,9 +11495,9 @@
       "from": "PostdictiveSurpriseMixedPrediction",
       "to": "PostActionEvaluation",
       "kind": "defines",
-      "label": "逐项计算本口径，保持原冻结事件域及规定方向。分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。；本项使用混合预测口径。",
+      "label": "事后冻结评价保留原预测、原事件和共同域；该后验预测惊奇若需学习后原查询重算，应交学习后评价计算，不能在更新前凭空赋值。",
       "primary": false,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "PostdictiveSurpriseMixedPrediction",
@@ -11359,9 +11519,9 @@
       "from": "PostdictiveSurpriseOldModelPrediction",
       "to": "PostActionEvaluation",
       "kind": "defines",
-      "label": "逐项计算本口径，保持原冻结事件域及规定方向。分别计算混合预测相对于更新后预测、旧模型预测相对于更新后预测的库尔贝克—莱布勒散度，使用同一原事前查询。；本项使用旧模型预测口径。",
+      "label": "事后冻结评价保留原预测、原事件和共同域；该后验预测惊奇若需学习后原查询重算，应交学习后评价计算，不能在更新前凭空赋值。",
       "primary": false,
-      "source": "2026-12-04 关系完整性复核；依据核心底板第2—7节、文字版第2—9节；设计关系，非已实测调用"
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     },
     {
       "from": "PostdictiveSurpriseOldModelPrediction",
@@ -11898,6 +12058,1654 @@
       "label": "仅在下列条件成立时产生该裁决结果：原动作已真实确认但尚未完成认知裁决；保留确认事实和未完工作，不重发。 五类裁决不同时计数；兼有学习和可靠应用时按原规范以有效学习与精化为主并保留事实。",
       "primary": false,
       "source": "2026-12-04 关系类型复核；依据核心底板第3、6、7节及同步文字版；非已实测调用"
+    },
+    {
+      "from": "PublicGameEnvironment",
+      "to": "AcquireInitialPublicObservation",
+      "kind": "responsibility",
+      "label": "原版环境承担合法会话初始化的公开观察；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicGameEnvironment",
+      "to": "PublicSessionEntry",
+      "kind": "defines",
+      "label": "仅声明真实公开会话入口和边界；严格公开接口，不读取隐藏游戏数据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleTaskKnowledgeColdStart",
+      "to": "PublicSessionEntry",
+      "kind": "constraint",
+      "label": "区分独立空任务知识启动、同局跨关累积和明确迁移；不注入游戏正确机制。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicSessionEntry",
+      "to": "AcquireInitialPublicObservation",
+      "kind": "input",
+      "label": "读取当前真实公开会话入口及合法边界请求；初始观测不需要先存在已学机制或动作预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AcquireInitialPublicObservation",
+      "to": "InitialPublicObservation",
+      "kind": "output",
+      "label": "取得初始公开网格、状态、合法动作域与边界来源；不是普通动作事件。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AcquireInitialPublicObservation",
+      "to": "PublicGrid",
+      "kind": "output",
+      "label": "取得当前会话第一张真实公开网格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AcquireInitialPublicObservation",
+      "to": "PublicGameProgress",
+      "kind": "output",
+      "label": "取得原版环境初始公开状态及关卡进度。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AcquireInitialPublicObservation",
+      "to": "LegalActionDomain",
+      "kind": "output",
+      "label": "取得当前真实合法动作与完整参数域；坐标及映射按公开合同。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ExecutePublicAction",
+      "to": "LegalActionDomain",
+      "kind": "output",
+      "label": "真实确认的后继公开状态更新当前合法动作与完整参数域；不沿用失效坐标或跨关绑定。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "OriginalFacts",
+      "kind": "support",
+      "label": "初始公开事实具独立来源和边界身份；不作为新的独立干预或普通动作证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "EvidenceProvenance",
+      "kind": "support",
+      "label": "记录初始公开观测的会话、边界和真实来源；与确认动作事件分开。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "ReadPixelAndPhase",
+      "kind": "input",
+      "label": "从首次公开帧取得精确成员和可读范围；只有初始帧时不生成动作效果。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "ReadTypedProperties",
+      "kind": "input",
+      "label": "在首个真实动作前读取已有公开属性及关系；历史尚无动作证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "允许尚无模型、无历史重复及无概率时，从公开网格和合法动作域提出具体首次实验问题；不预置正确动作。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicGameProgress",
+      "to": "PublicSessionEntry",
+      "kind": "support",
+      "label": "真实公开关卡/重置边界用于区分后续会话状态与独立冷启动；已经确认的边界帧复用原回执，不自动派发RESET。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicSessionEntry",
+      "to": "PublicGameEnvironment",
+      "kind": "contract",
+      "label": "职责接口输入：原版公开会话启动与边界请求",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicGameEnvironment",
+      "to": "InitialPublicObservation",
+      "kind": "contract",
+      "label": "职责接口交付：初始公开事实及合法动作域",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SolveCurrentBinding",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "为当前合法候选角色与完整参数确定可实际读取的对象、相位、端口和必要查询；无可测合同不派发。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SolveCurrentBinding",
+      "to": "BindingPreparationGaps",
+      "kind": "output",
+      "label": "保留多个竞争绑定、待准备条件、不可读、真实无解及未完成搜索的具体缺口。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "SolveCurrentBinding",
+      "kind": "defines",
+      "label": "按不含答案的查询身份组织具体角色、相位与输出端口；绑定操作产生具体候选合同。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "DesignDiscriminatingExperiment",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "科学区别、重复和首次探索提案产生实际可测查询；缺模型时明确未知预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "defines",
+      "label": "按统一查询语义声明实际用途所需的观察对象、相位和必要端口，查询身份不含预测答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MinimalIntervention",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "冻结前为最小改变实验声明可比较条件和待区别的可读输出。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "MinimalIntervention",
+      "kind": "defines",
+      "label": "按统一查询语义声明实际用途所需的观察对象、相位和必要端口，查询身份不含预测答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ComparableRepetition",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "为可比重复声明独立事件身份、条件、相位和必要端口。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "ComparableRepetition",
+      "kind": "defines",
+      "label": "按统一查询语义声明实际用途所需的观察对象、相位和必要端口，查询身份不含预测答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MaximalDiscrimination",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "为最大真实区别或合格信息增益的可达实验声明可测端口。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "MaximalDiscrimination",
+      "kind": "defines",
+      "label": "按统一查询语义声明实际用途所需的观察对象、相位和必要端口，查询身份不含预测答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RegressAndPlan",
+      "to": "CandidateObservationContracts",
+      "kind": "output",
+      "label": "对每个合法准备或程序步骤声明必要输出、实际控制用途和读法。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "RegressAndPlan",
+      "kind": "defines",
+      "label": "按统一查询语义声明实际用途所需的观察对象、相位和必要端口，查询身份不含预测答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "FreezeAndIssue",
+      "kind": "defines",
+      "label": "统一查询身份与端口语义约束事前冻结；实际选中的查询来自具体候选合同及唯一行动提案。",
+      "primary": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ObservationQuery",
+      "to": "ReadAndSettle",
+      "kind": "defines",
+      "label": "按原冻结查询身份逐项结算；不能从最新候选或后验答案重新生成原观察合同。",
+      "primary": true,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CandidateObservationContracts",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "按具体候选查询、完整动作、角色绑定及事前证据截止计算预测；缺概率或无模型时分别输出关系可能性、未知或未算完，不制造预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CandidateObservationContracts",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "核对每个提案自带可测观察合同，合并同一真实动作的用途但保留独立必要查询。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenPrediction",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "读取该候选动作、绑定及观察合同的事前预测；若新增查询则须在派发前重算，不能使用后态答案。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "最终核对真实公开合法命令及全部参数，不能绕过当前合法域。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "QualifiedControlMechanism",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "仅对实际采用的控制用途核对该作用在当前域的已授资格；科学未知实验不要求预先具可靠控制资格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CandidateObservationContracts",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "仅冻结唯一行动提案实际选中的全部具体用途合同及必要端口；合同集合与实际用途对应，原事前预测、读域、证据截止不可回填。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CandidateObservationContracts",
+      "to": "ExperimentProposal",
+      "kind": "support",
+      "label": "科学实验提案的实际观察合同应能测量预测分歧、首次作用或稳定性。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CandidateObservationContracts",
+      "to": "GoalControlProposal",
+      "kind": "support",
+      "label": "准备及控制提案必须明确所需输出、失败出口和实际采用资格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenActionTicket",
+      "to": "ObservationQuery",
+      "kind": "support",
+      "label": "真实原票据保留具体查询身份、读范围和原预测；查询定义不随学习后解释改写。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BindingPreparationGaps",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "绑定缺少事前条件时求可达准备；无合法绑定或未知条件保留未决，不能假定成功。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BindingPreparationGaps",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "竞争角色、缺少条件及新参数形成具体可达区别或准备问题。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CurrentJointBinding",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "仅使用当前真实合法绑定或完整公开参数域；不发非法命令。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "从当前真实状态和公开条件构造可达实验，包括熟悉对象的新角色、参数、历史与相位。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "保留所有仍相容的解释及未覆盖域；没有既有模型也可基于公开动作和未知提出首个实验。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActionObjectCoverageEvidence",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "仅针对当前已核对的实际未覆盖域和待区别问题；初始尚无覆盖记录时按空任务知识处理。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BindingPreparationGaps",
+      "to": "InferObjectCorrespondence",
+      "kind": "feedback",
+      "label": "真实作用反例或绑定歧义涉及对象成员、部件与跨帧身份时，回到原对象解释责任区分竞争。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BindingPreparationGaps",
+      "to": "InventAndRefine",
+      "kind": "feedback",
+      "label": "已有角色/变量/条件语言不足时，保留实际未决域并产生可执行新语义候选。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RoleParameterBinding",
+      "to": "CandidateObservationContracts",
+      "kind": "contract",
+      "label": "职责接口交付：候选当前角色和参数的具体可测输出合同",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RoleParameterBinding",
+      "to": "BindingPreparationGaps",
+      "kind": "contract",
+      "label": "职责接口交付：歧义、缺少前提、未知及未完绑定的区别问题",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "GoalRegressionAndControl",
+      "to": "FormGoalHypotheses",
+      "kind": "responsibility",
+      "label": "目标回归承担公开目标和准备假设的提出及修订；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicGameProgress",
+      "to": "FormGoalHypotheses",
+      "kind": "input",
+      "label": "读取真实公开关卡进度和状态，不从隐藏目标元数据取得正确规则。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "FormGoalHypotheses",
+      "kind": "input",
+      "label": "当前可读关系、资源、对象及状态提供目标假设候选。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompetingEffects",
+      "to": "FormGoalHypotheses",
+      "kind": "input",
+      "label": "读取仍相容的局部作用解释；首次无作用知识时保持成因未知。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "FormGoalHypotheses",
+      "kind": "input",
+      "label": "真实目标相关结果、反例和无进度事件用于后续假设修订；初始可无历史。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FormGoalHypotheses",
+      "to": "GoalHypothesis",
+      "kind": "output",
+      "label": "形成或修订可检验公开目标与必要准备假设，保存作用机制尚未验证的区别。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "GoalRegressionAndControl",
+      "to": "UpdateProgramExecutionState",
+      "kind": "responsibility",
+      "label": "原组合控制责任按确认结果推进或重规划；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ControlProgram",
+      "to": "UpdateProgramExecutionState",
+      "kind": "input",
+      "label": "读取实际被选中的程序定义及角色、参数、接口和失败/退出条件；无实际程序采用时不伪造运行状态。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenActionTicket",
+      "to": "UpdateProgramExecutionState",
+      "kind": "input",
+      "label": "原票据中的实际程序用途、步骤身份与全部必要端口；非程序实验不推进程序。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "UpdateProgramExecutionState",
+      "kind": "input",
+      "label": "真实确认该步骤必要端口、联合结果和中间变量；反例、未知或不适用不能代签成功。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublicGameProgress",
+      "to": "UpdateProgramExecutionState",
+      "kind": "input",
+      "label": "真实公开进度及关卡/重置边界用于判定程序继续、终止或重绑。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "UpdateProgramExecutionState",
+      "kind": "input",
+      "label": "读取上一个实际确认的程序执行状态；首次执行从合法初始接口开始。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UpdateProgramExecutionState",
+      "to": "ProgramExecutionState",
+      "kind": "output",
+      "label": "推进已验证步骤与共享值，按真实条件决定分支、重复、退出或失败；保留原状态与真实待重规划问题。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "根据真实已完成步骤及跨步实测参数继续或重规划，不把未确认的计划当执行。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "SolveCurrentBinding",
+      "kind": "input",
+      "label": "将真实跨步值、程序角色及后继必要参数重新绑定到当前合法状态。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "核对真实程序采用、参数传递、连续步骤及必要输出；没有真实采用不得计可靠复用。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "RevisionWitness",
+      "kind": "support",
+      "label": "实际程序接口失败、退出条件反例、未确认输出及跨步值冲突是可检验修订见证。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BindingPreparationGaps",
+      "to": "GoalRegressionAndControl",
+      "kind": "contract",
+      "label": "职责接口输入：当前真实准备缺口",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProgramExecutionState",
+      "to": "GoalRegressionAndControl",
+      "kind": "contract",
+      "label": "职责接口输入：实际确认的程序进度与共享值",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "GoalRegressionAndControl",
+      "to": "GoalHypothesis",
+      "kind": "contract",
+      "label": "职责接口交付：可检验公开目标及准备假设",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "GoalRegressionAndControl",
+      "to": "ProgramExecutionState",
+      "kind": "contract",
+      "label": "职责接口交付：按真实输出更新的执行状态、失败及重规划范围",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ReadPixelAndPhase",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际读取的原帧身份、相位、像素域、已读保持及未知范围；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ReadTypedProperties",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际属性、历史查询、可读状态及空/未知范围；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SolveCurrentBinding",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际使用的定义版本、角色/条件查询、合法域及未绑定原因；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PredictOutputs",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际事前模型版本、输出端口、同域预测及实际求值范围；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "DesignDiscriminatingExperiment",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际召回的可比历史、竞争模型、合法候选与待测查询；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RegressAndPlan",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际目标、生产者查询（包括未发现生产者）、前像、程序接口和作用版本；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SelectOneAction",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际比较候选、被采用的用途与作用/程序资格；未采用提案不冒充控制；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ReadAndSettle",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录原票据逐用途实际读结果、原相位、范围及真实结算身份；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompareKnowledge",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录真实比较的两个知识身份、域、偏序/映射证据及未决关系；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "JointQueryAndLookup",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际联合查询、读取范围、匹配/空/负结果、未决候选及新词汇召回兴趣；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RelationalSetOperations",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际关系查询、变量域、量词、读取范围与计算证明；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ConstraintSearch",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际合法域、约束、证明、失败范围、未知和搜索续位；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ExactFactorization",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际函数、代数与变量结构、因子证明、未完成范围；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProbabilisticHistoricalInference",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际模型、历史截止、事件域、概率资格及适用量；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AntiUnifyAndSynthesize",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际语料、已学操作数版本、构造语法、证明及未完范围；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "OptimizeSharedComputation",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际物理计划、读取/复用工件、真实成本、依赖与续位；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InventAndRefine",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录本次构造实际消费的旧定义、结构候选、真实证据及未完语法前沿；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UpdateProgramExecutionState",
+      "to": "ActualReadAndUseRecords",
+      "kind": "output",
+      "label": "记录实际程序采用、原步骤、真实跨步值、失败及读取的定义版本；只记录真实执行的读取与用途，不用声明或日志代替实际证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "将真实读取者、正/负/空查询范围、替代证明、类型/角色兴趣及版本依赖纳入同一发布/维护事务；无新定义时仍可更新实际依赖。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "核对新定义是否实际进入普通消费者和下一代构造操作数，原程序是否真正采用；仅声明或日志数不是增益。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "以实际访问模式、复用证明、工件版本及维护/桥接/求值成本调整执行计划，而非删历史或缩覆盖。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProvenanceDependencyVersion",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "responsibility",
+      "label": "证据溯源、依赖与版本维护负责实际影响定位；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SettleQueriesAndRepair",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "contract",
+      "label": "逐查询结算与必要修订交接向实际影响定位提供原冻结问题、真实结算及共同评价；权威依赖定位归证据溯源、依赖与版本维护，不重复设置科学模型或修订权威。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "QuerySettlement",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "原冻结查询的支持、反驳、未知、不适用和真实联合输出；保持原截止。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "原事前预测与真实结果的残差、信息损失、控制反例及竞争修订方向。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "真实读者、作用范围、空/负查询、实际用途及新定义兴趣。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ReverseDependencies",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "已登记的实际依赖与可撤回范围，不因无关更新全局失效。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "EvidenceProvenance",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "原来源、事件身份、替代证明及真实证据资格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "已发布的真实新定义、域及资格变更；新词汇可能唤醒无旧读者的相关模式。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "input",
+      "label": "原未完成根、确认/认知完成水位及精确续位；初始无未完根时为空。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "LocateAffectedResponsibilities",
+      "to": "AffectedConsumerScope",
+      "kind": "output",
+      "label": "确定局部实际影响范围、替代证明、待撤回资格与旧问题，不把候选影响范围当已证因果。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "LocateAffectedResponsibilities",
+      "to": "RepairObligations",
+      "kind": "output",
+      "label": "形成原责任所有者的当前必要修订、可计算任务、真实缺证据问题及准确恢复位置。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "按真实影响域局部撤回或更新资格、证据及消费者；保留独立支持和替代证明，同一发布事务重验必要读者。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "只对实际受影响的关系、绑定、因子、计划与查询范围增量重算。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "已发布新定义、词汇、类型、角色和结构触发相关旧材料召回，包括原来没有读者的范围。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "JointQueryAndLookup",
+      "kind": "input",
+      "label": "重新召回受影响候选、反例及原空结果范围；无关查询保持原结果。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProducerAndEvidenceCandidates",
+      "to": "AbduceEffects",
+      "kind": "input",
+      "label": "按共同语义联合召回可比真实实例、旧模式、作用候选及反例，不凭索引命中断言因果。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "ReadTypedProperties",
+      "kind": "input",
+      "label": "读取当前有效的新谓词和动态状态定义，重解释当前公开实例且保留原证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "InferObjectCorrespondence",
+      "kind": "feedback",
+      "label": "涉及成员、身份、拆合和跨帧对应的实际修订；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "ReadTypedProperties",
+      "kind": "feedback",
+      "label": "涉及属性、历史状态和可执行新定义的原读取工作；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "SolveCurrentBinding",
+      "kind": "feedback",
+      "label": "涉及角色、完整参数、当前合法域或错误绑定的实际重算；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "AbduceEffects",
+      "kind": "feedback",
+      "label": "涉及新残差、竞争解释或旧模式重开的科学构造；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "LearnIntensionExtension",
+      "kind": "feedback",
+      "label": "涉及条件、正反未知外延、守卫及适用域的实际精化；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "InventAndRefine",
+      "kind": "feedback",
+      "label": "涉及新变量、动态状态、结构、参数及真实续位的必要修订；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "ComposeAndAbstract",
+      "kind": "feedback",
+      "label": "涉及抽象保持、组合接口与真实程序反例的必要修订；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "PredictOutputs",
+      "kind": "feedback",
+      "label": "涉及已撤回资格、更新定义及真实依赖的后续预测重验；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RepairObligations",
+      "to": "RegressAndPlan",
+      "kind": "feedback",
+      "label": "涉及实际控制失败、准备条件或程序接口的重规划；只交付确有此原责任的工作，不能按诊断标签强制互斥分派。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "ReadAndSettle",
+      "kind": "input",
+      "label": "若原冻结查询尚未完整读取，续原查询和原确认回执，不重发或重入账；仅恢复实际仍未完成的原阶段。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "InventAndRefine",
+      "kind": "input",
+      "label": "从未完候选构造的原精确前沿续算；仅恢复实际仍未完成的原阶段。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "OptimizeSharedComputation",
+      "kind": "input",
+      "label": "恢复原未完的共享计算、约束或物理计划，不把普通轮转当超时；仅恢复实际仍未完成的原阶段。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "ProvenanceDependencyVersion",
+      "kind": "contract",
+      "label": "职责接口输入：实际读取、查询范围、用途及新词汇兴趣",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "ProvenanceDependencyVersion",
+      "kind": "contract",
+      "label": "职责接口输入：共同评价提供的真实修订见证",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProvenanceDependencyVersion",
+      "to": "AffectedConsumerScope",
+      "kind": "contract",
+      "label": "职责接口交付：实际影响域、局部撤回、独立证明与重开范围",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ProvenanceDependencyVersion",
+      "to": "RepairObligations",
+      "kind": "contract",
+      "label": "职责接口交付：按原责任定位的当前必要处理",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "SettleQueriesAndRepair",
+      "kind": "contract",
+      "label": "职责接口输入：原查询结算后已定位的真实依赖影响",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RevisionWitness",
+      "to": "SettleQueriesAndRepair",
+      "kind": "contract",
+      "label": "职责接口输入：共同评价对原冻结结果的真实冲突见证",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActualReadAndUseRecords",
+      "to": "EvidenceProvenance",
+      "kind": "support",
+      "label": "实际来源和替代证明登记依据，不能将重复读取当作新独立干预。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "ReverseDependencies",
+      "kind": "support",
+      "label": "反馈实际影响及局部维护范围，新的定义仍需唤醒真实相关的空查询和旧材料。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FreezeAndIssue",
+      "to": "FrozenEvaluationContext",
+      "kind": "output",
+      "label": "与原行动票据一起冻结合法共同评价域、权重、预测、先验及证据截止；原字段不可回填。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "FrozenActionTicket",
+      "kind": "support",
+      "label": "原票据引用相同冻结评价上下文，保留原查询和版本身份。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenPrediction",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取同一候选完整动作及查询上事前可得预测，计算结构区别及合格信息价值。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CurrentStateReading",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "读取事前状态、实际可读条件和合法绑定范围。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "PreActionEvaluation",
+      "kind": "input",
+      "label": "真实公开合法动作及参数域决定哪些实验可达；不能用期望信息量绕过合法域。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "PostActionEvaluation",
+      "kind": "input",
+      "label": "按原事前固定事件、预测、旧信念、测度与合法权重求差异；当前证据只用于更新/实际读出，不替换事前量。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "ProbabilisticHistoricalInference",
+      "kind": "input",
+      "label": "以原冻结旧信念、变化先验及同一事件域为更新基准，缺数学资格保留未知；只处理相应证据截止。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SharedModelPrediction",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "responsibility",
+      "label": "共同模型预测承担原查询的学习后可比较重算；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenActionTicket",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "input",
+      "label": "读取原票据的事前状态、实际动作、查询身份与完整参数，不重新定义原问题。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "input",
+      "label": "固定原输出细域、共同测度、事前权重与原预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PublishedVersion",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "input",
+      "label": "读取学习后的可见新定义及证据资格；必须核对与原查询的合法映射。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PosteriorHistoryResults",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "input",
+      "label": "使用已完成的合格统计更新或明确未知的结果；不能编造概率。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RecomputeOriginalQueryAfterLearning",
+      "to": "RecomputedOriginalPrediction",
+      "kind": "output",
+      "label": "同一原查询的更新后预测及可比较性；原预测与真实回执保持不变。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取原冻结比较域、信念、预测及权重，保证学习前后比较同一问题。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RecomputedOriginalPrediction",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "比较学习后重算与原事前预测，按共同测度求后验预测惊奇或未知；这不是来源外验证。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PosteriorHistoryResults",
+      "to": "AfterLearningEvaluation",
+      "kind": "input",
+      "label": "读取实际统计学习后的信念/参数变化；对照同一原域和截止。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AfterLearningEvaluation",
+      "to": "ComputedSurpriseValues",
+      "kind": "output",
+      "label": "仅补充必须依赖学习后重算的合法后验预测惊奇项；沿用同一事件和定义身份，不重复计算已结算的其他惊奇项。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PostdictiveSurprise",
+      "to": "RecomputeOriginalQueryAfterLearning",
+      "kind": "defines",
+      "label": "原查询在更新后模型上重算，固定旧查询身份、输出域及合法比较测度。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PostdictiveSurprise",
+      "to": "AfterLearningEvaluation",
+      "kind": "defines",
+      "label": "按原规范对原混合/旧模型冻结预测和更新后原查询预测计算有向散度；条件不足时不适用。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PostdictiveSurpriseMixedPrediction",
+      "to": "AfterLearningEvaluation",
+      "kind": "defines",
+      "label": "该独立口径仅在更新后原查询预测及相同共同域可得时计算，不把事后结果回填原冻结预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PostdictiveSurpriseOldModelPrediction",
+      "to": "AfterLearningEvaluation",
+      "kind": "defines",
+      "label": "该独立口径仅在更新后原查询预测及相同共同域可得时计算，不把事后结果回填原冻结预测。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "FrozenEvaluationContext",
+      "to": "SharedModelPrediction",
+      "kind": "contract",
+      "label": "职责接口输入：用于学习后原查询比较的事前冻结域",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "SharedModelPrediction",
+      "to": "RecomputedOriginalPrediction",
+      "kind": "contract",
+      "label": "职责接口交付：同一原查询的更新后预测及可比性",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ValidateAndQualifyMechanism",
+      "to": "MechanismQualificationAssessment",
+      "kind": "output",
+      "label": "在相应声明域逐项核验实际证据、独立性、联合必要输出、来源外使用及缺证据，保留正反未知与撤回见证。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "PublishVersion",
+      "kind": "input",
+      "label": "根据实际资格变化更新或局部撤回受影响资格；保留独立端口及替代证明。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "AuditActionObjectCoverage",
+      "kind": "input",
+      "label": "逐动作对象角色条件检查所有资格状态及未覆盖范围，不能只检查已经合格的机制。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "DesignDiscriminatingExperiment",
+      "kind": "input",
+      "label": "把尚未区分、稳定性不足、源外未验证或实际控制缺证据转为具体可达实验。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "核对实际控制所需资格；未知作用仍可作为合法主动实验，不伪造控制资格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "结合声明目标及作用域区分合格生产者、待验证候选和真实准备缺口。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "MechanismQualificationAssessment",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "完整因果单元覆盖须检查正反未知及各项独立资格，不以合格机制数量代替覆盖。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ActiveCausalExperiment",
+      "to": "MechanismQualificationAssessment",
+      "kind": "contract",
+      "label": "职责接口交付：作用范围内逐项独立资格结果及未解决问题",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureAndRecovery",
+      "to": "CheckContinuationEligibility",
+      "kind": "responsibility",
+      "label": "逐动作闭合及恢复责任核查唯一后续派发的独立性与合法性；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "读取当前实际裁决及正常完成或真实计算超时事实；首次动作无此前普通动作裁决。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "核对全部真实未完根、原票据、两种水位及已证恢复范围，不能丢弃较早未完根。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "核验实际受影响语义、资格、角色、查询及消费者，证明候选是否真正隔离。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ReverseDependencies",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "实际读取、空范围、新词汇兴趣与替代证明决定依赖范围。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ExperimentProposal",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "候选真实科学问题、可测合同及完整合法动作，供隔离判断。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "GoalControlProposal",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "候选真实准备或控制用途及其全部必要输出，供隔离判断。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "LegalActionDomain",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "当前真实完整合法域，含ACTION6参数及ACTION7/RESET边界。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "CheckContinuationEligibility",
+      "kind": "input",
+      "label": "仅首次合法会话入口且没有未完根时允许初始化后的第一轮选择，不造上一动作成功裁决。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CheckContinuationEligibility",
+      "to": "ContinuationEligibility",
+      "kind": "output",
+      "label": "为候选动作及用途给出正常续行、真正隔离例外或明确阻塞原因；仍须统一仲裁和唯一派发。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ContinuationEligibility",
+      "to": "SelectOneAction",
+      "kind": "input",
+      "label": "仅比较已经满足当前正常闭合或真实超时已证隔离要求的候选；首次合法入口按初始公开事实处理。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ContinuationEligibility",
+      "to": "FreezeAndIssue",
+      "kind": "input",
+      "label": "最终核验被选中命令及实际用途对应本次准入见证；已过期、阻塞或未证隔离时不得派发。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureAndRecovery",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "responsibility",
+      "label": "事务闭合责任维护原规范五类互斥全分母；这是原有职责的具体操作，不新增学习器、派发入口或知识库。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UniqueEvidenceEvent",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "input",
+      "label": "实际已确认普通动作的唯一事件身份；初始帧和特殊边界单列，离线复算不计。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureVerdict",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "input",
+      "label": "每个普通动作最新真实裁决及原超时历史保留。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "UnfinishedWork",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "input",
+      "label": "已确认未裁决及较早未完根的真实水位和身份。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "InitialPublicObservation",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "input",
+      "label": "区分初始公开事实与已确认普通动作，不能把单帧当作动作事件。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ComputeCompleteActionAccounting",
+      "to": "CompleteActionAccounting",
+      "kind": "output",
+      "label": "生成完整唯一普通动作分母、五类互斥计数和原事件核对；任何未完成仍计入分母。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompleteActionAccounting",
+      "to": "AdjudicateAndResume",
+      "kind": "support",
+      "label": "前一时点完整账目与当前事件身份核对，恢复时不重复记账；账目不代替当前必要责任裁决。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompleteActionAccounting",
+      "to": "ActionObjectClosure",
+      "kind": "support",
+      "label": "确认普通动作覆盖核验必须保留全部真实事件；分母统计不能代替对象、角色、参数、条件及实际控制证据。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleRecoveryAndCompleteAccountingDenominator",
+      "to": "ComputeCompleteActionAccounting",
+      "kind": "constraint",
+      "label": "按原确认普通动作总数与五类裁决严格对账，保留真实超时及未完事件。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleRecoveryAndCompleteAccountingDenominator",
+      "to": "CheckContinuationEligibility",
+      "kind": "constraint",
+      "label": "真实计算超时后独立派发必须证明实际影响范围隔离；保留原超时与未完根。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "AffectedConsumerScope",
+      "to": "ClosureAndRecovery",
+      "kind": "contract",
+      "label": "职责接口输入：实际依赖影响与未完根隔离依据",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureAndRecovery",
+      "to": "ContinuationEligibility",
+      "kind": "contract",
+      "label": "职责接口交付：具体合法候选的允许/阻塞与隔离见证",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ClosureAndRecovery",
+      "to": "CompleteActionAccounting",
+      "kind": "contract",
+      "label": "职责接口交付：全部确认普通动作及五类互斥裁决账目",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "BooleanMatrixFactorization",
+      "kind": "constraint",
+      "label": "同一合法布尔关系域、成员含义及正反未知规则；不能把未读未知当布尔假。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BooleanMatrixFactorization",
+      "to": "ExactFactorization",
+      "kind": "method",
+      "label": "在合格布尔关系与共同结构上产生分解/残差线索；有理精确因子秩另行计算。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BooleanMatrixFactorization",
+      "to": "LearnIntensionExtension",
+      "kind": "method",
+      "label": "利用共同布尔关系结构提出内涵、可能外延和可检验区分条件；依据真实证据验证。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "BooleanMatrixFactorization",
+      "to": "LearnedIntensionExtension",
+      "kind": "support",
+      "label": "共同布尔结构及残差只是内涵外延的候选线索；实际条件必须事前可执行，未知保留。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompressedRelationRepresentation",
+      "to": "AlgebraicComputationalViews",
+      "kind": "support",
+      "label": "同一逻辑关系的紧凑计算表示，保持类型域、元组、正反未知及证据；同一语义身份须独立核验。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "CompressedAlgebraicRepresentation",
+      "to": "AlgebraicComputationalViews",
+      "kind": "support",
+      "label": "同域、同代数的精确等价电路和因子表示；同一语义身份须独立核验。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "OptimizedExecutionPlan",
+      "to": "AlgebraicComputationalViews",
+      "kind": "support",
+      "label": "合法查询的执行计划及复用工件属于计算实现视图，不改变事实或因果定义；同一语义身份须独立核验。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "TypesAndDomains",
+      "to": "AlgebraicComputationalViews",
+      "kind": "constraint",
+      "label": "不同位集、关系、电路、因子、程序与执行计划必须保持声明类型、域、代数、量词、精度和必要查询；表示等价不自动授予语义或因果资格。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "从同一作用定义、关系和共享变量求可能/保证及合格概率前像，保留失败和未知。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "RegressAndPlan",
+      "kind": "input",
+      "label": "读取合法共享赋值、守卫蕴含及反例证明；模型内可行不代签真实控制。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "同一作用关系、共享变量与联合后继的实际精确计算结果。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "PredictOutputs",
+      "kind": "input",
+      "label": "读取当前绑定与联合输出约束的可满足见证、反例和未完成范围；不把模型内证明当真实控制。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "LearnIntensionExtension",
+      "kind": "input",
+      "label": "类型化正反未知关系、合法共同变量、实际外延及因子/闭包所需输入。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "RelationalResults",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "同一作用类型的联合后继、关系前像和共享接口的精确计算。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "ConstraintWitness",
+      "to": "ComposeAndAbstract",
+      "kind": "input",
+      "label": "声明域上的接口相容、共享参数、抽象保持及反例证明；真实验证另证。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleCompleteLegalActionDomain",
+      "to": "AcquireInitialPublicObservation",
+      "kind": "constraint",
+      "label": "初始及后继都必须读取实际合法公开动作和完整参数域，不能以代表点冒充全部ACTION6坐标；ACTION7/RESET与普通动作边界区分。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleUniqueActionDispatch",
+      "to": "CheckContinuationEligibility",
+      "kind": "constraint",
+      "label": "下一步仅由统一仲裁和唯一事务入口派发；实际准入核验不新增派发路径。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleRecursiveKnowledgeGrowth",
+      "to": "ActualReadAndUseRecords",
+      "kind": "constraint",
+      "label": "需实际下一代构造读取第一代定义并产生新语义，不用名称、日志、库深度或恒等包装代签。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleMultilevelSurpriseEvaluation",
+      "to": "FrozenEvaluationContext",
+      "kind": "constraint",
+      "label": "固定事前同源预测、域、权重及合法适用条件；结构零、未知、下溢与未完成分开。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
+    },
+    {
+      "from": "PrincipleFeedbackDrivenRetraction",
+      "to": "LocateAffectedResponsibilities",
+      "kind": "constraint",
+      "label": "逐用途原冻结结算后按真实依赖局部撤回，保留替代证明及独立支持。",
+      "primary": false,
+      "source": "2026-12-04 18:04 语义关系复审；核心底板 §1–7、同步文字版 §2–9；规范展开，非生产实现证据"
     }
   ],
   "counts": {
@@ -11915,11 +13723,11 @@
     "evolutionDirections": 4,
     "orthogonalDimensions": 3,
     "originalInteractionContracts": 15,
-    "operations": 52,
-    "results": 49,
-    "nodeCount": 287,
-    "edgeCount": 1121,
-    "hierarchyLinks": 286
+    "operations": 59,
+    "results": 60,
+    "nodeCount": 307,
+    "edgeCount": 1322,
+    "hierarchyLinks": 306
   },
   "tracePaths": [
     [
@@ -12030,6 +13838,44 @@
       "PreActionEvaluation",
       "ComputedExperimentValue",
       "DesignDiscriminatingExperiment"
+    ],
+    [
+      "PublicSessionEntry",
+      "AcquireInitialPublicObservation",
+      "InitialPublicObservation",
+      "ReadPixelAndPhase",
+      "PixelRegions",
+      "InferObjectCorrespondence",
+      "ObjectInterpretation",
+      "ReadTypedProperties",
+      "CurrentStateReading",
+      "DesignDiscriminatingExperiment",
+      "ExperimentProposal",
+      "SelectOneAction",
+      "ActionProposal"
+    ],
+    [
+      "SolveCurrentBinding",
+      "BindingPreparationGaps",
+      "RegressAndPlan",
+      "GoalControlProposal",
+      "CheckContinuationEligibility",
+      "ContinuationEligibility",
+      "SelectOneAction",
+      "ActionProposal",
+      "FreezeAndIssue"
+    ],
+    [
+      "QuerySettlement",
+      "PostActionEvaluation",
+      "RevisionWitness",
+      "LocateAffectedResponsibilities",
+      "RepairObligations",
+      "AdjudicateAndResume",
+      "ClosureVerdict",
+      "CheckContinuationEligibility",
+      "ContinuationEligibility",
+      "FreezeAndIssue"
     ]
   ],
   "relationKinds": {
@@ -12194,5 +14040,236 @@
         "actualBrowserInteraction": false
       }
     }
+  },
+  "nodeTextColors": {
+    "responsibility": "#475569",
+    "concept": "#1d4ed8",
+    "operation": "#92400e",
+    "result": "#166534",
+    "organization": "#6d28d9",
+    "feedback": "#b91c1c",
+    "constraint": "#115e59"
+  },
+  "auditPaths": [
+    {
+      "en": "Cold Start and Legal Action Domain",
+      "cn": "首次公开观测与完整合法动作域",
+      "nodes": [
+        "PublicSessionEntry",
+        "AcquireInitialPublicObservation",
+        "LegalActionDomain",
+        "DesignDiscriminatingExperiment",
+        "ExperimentProposal",
+        "SelectOneAction",
+        "ActionProposal",
+        "FreezeAndIssue",
+        "RealActionCommand",
+        "ExecutePublicAction",
+        "LegalActionDomain"
+      ]
+    },
+    {
+      "en": "Concrete Observation Contract and Frozen Settlement",
+      "cn": "具体观察合同与原票据逐项结算",
+      "nodes": [
+        "SolveCurrentBinding",
+        "CandidateObservationContracts",
+        "PredictOutputs",
+        "FrozenPrediction",
+        "FreezeAndIssue",
+        "FrozenActionTicket",
+        "ReadAndSettle",
+        "QuerySettlement"
+      ]
+    },
+    {
+      "en": "Missing Binding and Goal Preparation",
+      "cn": "绑定歧义与目标反向准备",
+      "nodes": [
+        "SolveCurrentBinding",
+        "BindingPreparationGaps",
+        "RegressAndPlan",
+        "GoalPreimage",
+        "SolveCurrentBinding"
+      ]
+    },
+    {
+      "en": "Public Goal Formation and Program Progress",
+      "cn": "公开目标形成及真实程序推进",
+      "nodes": [
+        "PublicGameProgress",
+        "FormGoalHypotheses",
+        "GoalHypothesis",
+        "RegressAndPlan",
+        "GoalControlProposal",
+        "SelectOneAction",
+        "ActionProposal",
+        "FreezeAndIssue",
+        "FrozenActionTicket",
+        "UpdateProgramExecutionState",
+        "ProgramExecutionState",
+        "RegressAndPlan"
+      ]
+    },
+    {
+      "en": "Actual Read Dependency and Local Retraction",
+      "cn": "实际读取依赖及局部撤回",
+      "nodes": [
+        "PredictOutputs",
+        "ActualReadAndUseRecords",
+        "LocateAffectedResponsibilities",
+        "AffectedConsumerScope",
+        "PublishVersion",
+        "PublishedVersion",
+        "JointQueryAndLookup",
+        "ProducerAndEvidenceCandidates",
+        "AbduceEffects"
+      ]
+    },
+    {
+      "en": "Post-Action Evaluation and Required Repair",
+      "cn": "事后评价到原责任修订",
+      "nodes": [
+        "QuerySettlement",
+        "PostActionEvaluation",
+        "RevisionWitness",
+        "LocateAffectedResponsibilities",
+        "RepairObligations",
+        "InventAndRefine",
+        "NewExecutableDefinition",
+        "PublishVersion",
+        "PublishedVersion",
+        "AfterLearningEvaluation",
+        "LearningAndReuseEvidence",
+        "AdjudicateAndResume"
+      ]
+    },
+    {
+      "en": "Frozen Prior and Recomputed Prediction",
+      "cn": "事前冻结与学习后原查询重算",
+      "nodes": [
+        "FreezeAndIssue",
+        "FrozenEvaluationContext",
+        "RecomputeOriginalQueryAfterLearning",
+        "RecomputedOriginalPrediction",
+        "AfterLearningEvaluation",
+        "ComputedSurpriseValues",
+        "RevisionWitness"
+      ]
+    },
+    {
+      "en": "Incomplete Qualifications and New Experiment",
+      "cn": "未获资格及覆盖缺口重新取证",
+      "nodes": [
+        "QuerySettlement",
+        "ValidateAndQualifyMechanism",
+        "MechanismQualificationAssessment",
+        "AuditActionObjectCoverage",
+        "ActionObjectCoverageEvidence",
+        "DesignDiscriminatingExperiment",
+        "ExperimentProposal"
+      ]
+    },
+    {
+      "en": "Safe Continuation with Pending Roots",
+      "cn": "未完根及真正独立派发",
+      "nodes": [
+        "ActualComputationTimeout",
+        "UnfinishedWork",
+        "CheckContinuationEligibility",
+        "ContinuationEligibility",
+        "SelectOneAction",
+        "ActionProposal",
+        "FreezeAndIssue"
+      ]
+    },
+    {
+      "en": "Full Confirmed-Action Accounting",
+      "cn": "全部确认普通动作分母及闭合分类",
+      "nodes": [
+        "UniqueEvidenceEvent",
+        "ComputeCompleteActionAccounting",
+        "CompleteActionAccounting",
+        "AdjudicateAndResume",
+        "ClosureVerdict",
+        "ComputeCompleteActionAccounting"
+      ]
+    },
+    {
+      "en": "Algebraic Representation and Cognition",
+      "cn": "代数计算表示与认知共同演化",
+      "nodes": [
+        "AlgebraicComputationalViews",
+        "ExactFactorization",
+        "CommonFactorWitness",
+        "AntiUnifyAndSynthesize",
+        "LearnedStructuralCandidate",
+        "InventAndRefine",
+        "NewExecutableDefinition",
+        "OptimizeSharedComputation",
+        "OptimizedExecutionPlan",
+        "AlgebraicComputationalViews"
+      ]
+    }
+  ],
+  "latestRelationshipAudit": {
+    "date": "2026-12-04 18:04 Asia/Taipei",
+    "baselineCommit": "506aa529f4e91dc0a3cdf38f28cbba1fe32622e0",
+    "designBasis": "0a81b3f7ce7c06be8829c1dec1fb30db180c1212",
+    "oldNodeCount": 287,
+    "oldEdgeCount": 1121,
+    "newNodeCount": 307,
+    "newEdgeCount": 1322,
+    "addedNodeCount": 20,
+    "netEdgeIncrease": 201,
+    "mergedSameTypedPairs": 3,
+    "renamedNode": {
+      "oldIdentifier": "PhysicalRepresentation",
+      "newIdentifier": "AlgebraicComputationalViews",
+      "oldName": "物理计算视图",
+      "newName": "代数与计算表示视图"
+    },
+    "kindCounts": {
+      "input": 305,
+      "output": 117,
+      "feedback": 37,
+      "support": 83,
+      "defines": 220,
+      "constraint": 158,
+      "contract": 258,
+      "responsibility": 74,
+      "method": 58,
+      "verification": 12
+    },
+    "allNodesBidirectional": 307,
+    "allOperationsInputOutput": 59,
+    "allResultAndFeedbackProducerConsumer": 66,
+    "corePathsBefore": 15,
+    "corePathsAfter": 18,
+    "auditPaths": 11,
+    "scope": "全边结构/类型/端点及结果生产消费检查，按核心底板与同步文字版实际职责复查关键语义闭环。并非证明全部未来可能的语义关系穷尽，也不表示生产源码实现或真实游戏因果覆盖。",
+    "renderChecks": {
+      "fullNodes": 307,
+      "fullRelations": 1322,
+      "width": 2182,
+      "height": 7117,
+      "overviewNodes": 149,
+      "overviewRelations": 82,
+      "focusCount": 307,
+      "filterCount": 3684,
+      "maxFocusNodes": 42,
+      "completeColoredLines": 629,
+      "textContrast": {
+        "responsibility": 6.5,
+        "concept": 5.68,
+        "operation": 6.02,
+        "result": 6.06,
+        "organization": 5.98,
+        "feedback": 5.42,
+        "constraint": 6.43
+      },
+      "actualBrowserInteraction": false
+    },
+    "uniqueOperationOwnership": 59
   }
 }
