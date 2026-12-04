@@ -23,10 +23,11 @@ from tests.bench.v14_computation_process import (
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
     checked_query_output_information, checked_receipt_predictive_change, checked_refined_effect_partitions,
-    digest, effect_evidence_scope, effect_view_identity, planned_effect_refinements,
+    checked_output_selection, digest, effect_evidence_scope, effect_view_identity, planned_effect_refinements,
     frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
     frozen_predictive_partitions,
-    historical_output, history_test_definition, information, mapped_repair_scope, response_context,
+    historical_output, history_test_definition, information, mapped_repair_scope, public_phase_contract,
+    response_context, training,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, literal_numeric_ports
@@ -198,6 +199,67 @@ class QuestionEvidenceTest(unittest.TestCase):
             planned_effect_refinements(p, wrong_scope, None, coordinates=False)
         old = dict(p, effect_projection_contract=5, effect_query_bindings=singles)
         self.assertEqual(len(planned_effect_refinements(old, decision, None, coordinates=False)[4]), 2)
+
+    def test_ordinary_joint_fit_reconstructs_higher_order_dependence_and_open_support(self):
+        channels = ("a", "b", "c", "unrelated")
+        schema = [dict(kind="action", id="public-action", domain=list(range(1, 8)), phase="before"),
+                  dict(kind="predicate", id="present", domain=[0, 1], phase="before"),
+                  *(dict(kind="effect", id=f, domain=["i0;", "i1;"], phase="receipt") for f in channels),
+                  dict(kind="response", id="public-action-response", domain=[0, 1, 2, 3], phase="receipt")]
+        raw = dict(frame=[[[0, 0], [0, 0]]], levels_completed=0, available_actions=[1, 2], state="NOT_FINISHED")
+        ledger, reads, samples = {}, {}, []
+        data = [(a, b, a^b, u) for a in range(2) for b in range(2) for u in range(2) for _ in range(2)]
+        for i, measured in enumerate([*data, (0, 0, None, 0), (1, 1, None, 1)], 1):
+            before, event = f"before-{i}", f"event-{i}"
+            ledger[before] = (dict(action=dict(id=0)), raw)
+            ledger[event] = (dict(before_ref=before, action=dict(id=1), sequence=i), raw)
+            post = {f: f"i{v};" for f, v in zip(channels, measured, strict=True) if v is not None}
+            reads[event] = ({}, {}, {"present": 1}, post)
+            samples.append(dict(event=event, values=[0, 1, *measured, 0]))
+
+        fields = [3, 4, 5]
+        outcomes = [dict(values=[a, b, a^b], count=4) for a in range(2) for b in range(2)]
+        leaf = lambda index: dict(kind="category", variable=index)
+        indicator = lambda index, value: dict(kind="indicator", variable=index, value=value)
+        product = lambda factors: dict(kind="product", children=factors)
+        joint = dict(kind="sum", children=[product([indicator(i-1, v) for i, v in
+                      zip(fields, cell["values"], strict=True)]) for cell in outcomes])
+        focused = product([indicator(0, 0), indicator(1, 1), leaf(5), leaf(6), joint])
+        tree = dict(kind="sum", children=[product([leaf(i) for i in range(len(schema))]), focused])
+        member = digest(tree)
+        dependence = dict(context=response_context(raw), action=[1, -1, -1], conditions=[0, 1], columns=fields,
+                          events=[s["event"] for s in samples[:16]], outcomes=outcomes, log_gain=16*math.log(2),
+                          penalty=2*math.log(16), member=member)
+        job = dict(format="frozen-response-fit/v4", schema=schema, schema_digest=digest(schema),
+                   output_selection_contract=1, output_dependence=dependence, posterior_contract=public_phase_contract(schema),
+                   targets=[*fields, len(schema)], cursor="0", fitting={"work": 1}, level=0,
+                   snapshot=samples[-1]["event"], samples=samples, construction_events=[s["event"] for s in samples],
+                   structures=[dict(source="observed-output-dependence", identity=member, tree=tree)])
+        replay = lambda record: training(None, ledger, None, dict(job=record, id=digest(record)), reads.__getitem__)
+        self.assertEqual(replay(job)["output_dependence"], dependence)
+        with self.assertRaisesRegex(ValueError, "measured source population"):
+            replay(dict(job, output_dependence=dict(dependence, events=dependence["events"][1:])))
+        with self.assertRaisesRegex(ValueError, "changed its active training population"):
+            replay(dict(job, samples=samples[:-1]))
+        with self.assertRaisesRegex(ValueError, "measured joint output relation"):
+            replay(dict(job, targets=[3, len(schema)]))
+        with self.assertRaisesRegex(ValueError, "measured joint output relation"):
+            replay(dict(job, structures=[dict(job["structures"][0], tree=focused)]))
+        with self.assertRaisesRegex(ValueError, "Frozen effect cell"):
+            reads["event-1"][3].pop("c")
+            replay(job)
+        reads["event-1"][3]["c"] = "i0;"
+        stratified = deepcopy(ledger)
+        for row in samples:
+            event = row["event"]
+            a, b, c = row["values"][2:5]
+            before = stratified[event][0]["before_ref"]
+            stratified[before] = (ledger[before][0], dict(raw, frame=[[[a, b], [c or 0, 0]]]))
+        fallback = dict(job, targets=[3, len(schema)])
+        fallback.pop("output_dependence")
+        self.assertIsNone(checked_output_selection(fallback, stratified))
+        with self.assertRaisesRegex(ValueError, "without measured dependence"):
+            checked_output_selection(job, stratified)
 
     def test_control_output_partition_retains_its_program_or_goal_and_exact_required_reads(self):
         action=dict(id=2)

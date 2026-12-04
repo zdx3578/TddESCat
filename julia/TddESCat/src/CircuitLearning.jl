@@ -527,6 +527,84 @@ function outcome_category(row,targets,dimensions)
     return n+1
 end
 
+function measured_output_dependence(rows,columns,dimensions)
+    counts=Dict{Tuple,Int}()
+    margins=[Dict{Int,Int}() for _ in columns]
+    events=String[]
+    for row in rows
+        values=Tuple(row.values[i] for i in columns)
+        any(isnothing,values) && continue
+        push!(events,row.event)
+        counts[values]=get(counts,values,0)+1
+        for (margin,value) in zip(margins,values)
+            margin[value]=get(margin,value,0)+1
+        end
+    end
+    all(m->length(m)>1,margins) || return nothing
+    outcomes=[(;values=collect(values),count=counts[values]) for values in sort!(collect(keys(counts)))]
+    n=length(events)
+    log_gain=sum(o.count*(log(o.count)+(length(columns)-1)*log(n)-
+        sum(log(m[v]) for (m,v) in zip(margins,o.values))) for o in outcomes)
+    cells=prod(big(dimensions[i]) for i in columns)
+    extra_parameters=cells-1-sum(dimensions[i]-1 for i in columns)
+    penalty=Float64(extra_parameters)*log(n)/2
+    return (;columns=collect(columns),events,outcomes,log_gain=max(0.0,log_gain),penalty)
+end
+
+function select_output_dependence(schema,rows)
+    effects=findall(v->v.kind=="effect" && length(v.domain)>1,schema)
+    length(effects)>=2 || return nothing
+    dimensions=length.(getproperty.(schema,:domain))
+    strata=Dict{Tuple,Vector{NamedTuple}}()
+    for row in rows
+        key=(row.context,row.action,Tuple(row.conditions))
+        push!(get!(Vector{NamedTuple},strata,key),row)
+    end
+    best,best_key=nothing,nothing
+    for ((context,action,conditions),population) in strata
+        varied=filter(i->length(Set(r.values[i] for r in population if !isnothing(r.values[i])))>1,effects)
+        length(varied)>=2 || continue
+        masks=Set(Tuple(i for i in varied if !isnothing(r.values[i])) for r in population)
+        measured=Dict{Tuple,Union{Nothing,NamedTuple}}()
+        reduced=Set{Tuple}()
+        score(columns)=get!(() -> measured_output_dependence(population,columns,dimensions),measured,columns)
+        rank(columns,fit)=(
+            isnothing(fit) ? Inf : -round(fit.log_gain-fit.penalty;digits=9),
+            prod(big(dimensions[i]) for i in columns),columns)
+        # Each smaller candidate uses every row that reads its ports in this stratum.
+        for mask in masks
+            columns=mask
+            while length(columns)>=2 && columns ∉ reduced
+                push!(reduced,columns)
+                score(columns)
+                length(columns)==2 && break
+                smaller=[Tuple(i for i in columns if i!=removed) for removed in columns]
+                columns=argmin(c->rank(c,score(c)),smaller)
+            end
+        end
+        for (columns,fit) in measured
+            isnothing(fit) && continue
+            fit.log_gain-fit.penalty>sqrt(eps()) || continue
+            key=(rank(columns,fit)...,response_digest((context,action,conditions)))
+            if isnothing(best_key) || key<best_key
+                best=(;context,action,conditions,fit...)
+                best_key=key
+            end
+        end
+    end
+    return best
+end
+
+function observed_output_dependence_structure(schema,fit)
+    indicator(i,v)=(;kind="indicator",variable=i-1,value=v)
+    full=circuit_product(circuit_leaf.(eachindex(schema)))
+    inputs=Dict(i=>v for (i,v) in enumerate(fit.conditions) if !isnothing(v))
+    shared=[haskey(inputs,i) ? indicator(i,inputs[i]) : circuit_leaf(i) for i in eachindex(schema) if i ∉ fit.columns]
+    grouped=circuit_mixture([circuit_product([indicator(i,v) for (i,v) in zip(fit.columns,o.values)])
+        for o in fit.outcomes])
+    return circuit_mixture([full,circuit_product([shared;grouped])])
+end
+
 function response_posterior_contract(schema)
     phases = [response_field(v,:phase) for v in schema]
     before,receipt = findall(==("before"),phases),findall(==("receipt"),phases)
@@ -989,9 +1067,14 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     allunique(r.event for r in rows) || error("Circuit fitting requires distinct interventions")
     targets = [length(schema)]
     primary=last(targets)
+    joint=isnothing(repair) ? select_output_dependence(schema,rows) : nothing
     if isnothing(repair)
-        effects = filter(i->schema[i].kind=="effect" && length(schema[i].domain)>1,eachindex(schema))
-        isempty(effects) || pushfirst!(targets,effects[1+Int(mod(memory.frontier÷fitting.work,length(effects)))])
+        if isnothing(joint)
+            effects = filter(i->schema[i].kind=="effect" && length(schema[i].domain)>1,eachindex(schema))
+            isempty(effects) || pushfirst!(targets,effects[1+Int(mod(memory.frontier÷fitting.work,length(effects)))])
+        else
+            targets=[joint.columns;targets]
+        end
         primary=first(targets)
     else
         targets=sort!(unique!([getproperty.(repair.cells,:index);targets]))
@@ -1002,6 +1085,11 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         tree=response_conflict_structure(schema,repair)
         pushfirst!(proposed,(;tree,source="directed-output-conflict",prior=1/64))
         merge(repair,(;member=response_digest(tree)))
+    end
+    if !isnothing(joint)
+        tree=observed_output_dependence_structure(schema,joint)
+        pushfirst!(proposed,(;tree,source="observed-output-dependence",prior=1/64))
+        joint=merge(joint,(;member=response_digest(tree)))
     end
     identities = Set(s.identity for s in memory.catalogue)
     for s in proposed
@@ -1022,11 +1110,13 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     schema_digest = response_digest(schema)
     posterior_contract = response_posterior_contract(schema)
     job = (;format="frozen-response-fit/v4",snapshot,batch,submitted=n,schema,schema_digest,dimensions,targets,baseline,posterior_contract,
+        output_selection_contract=1,
         structures=copy(memory.catalogue),samples=[(;r.event,r.values) for r in rows],events_digest=response_digest(rows),
         construction_events,role_domain=copy(memory.roles),history_feature=memory.history_feature,
         history_definitions=[(;context,scope.width,scope.receipts) for (context,scope) in sort!(collect(agenda.history_scopes);by=first)],
         level,cursor=string(memory.frontier),next=string(next),fitting,worker_pin=worker.pin,worker.config_digest)
     isnothing(directed) || (job=merge(job,(;output_revision=directed)))
+    isnothing(joint) || (job=merge(job,(;output_dependence=joint)))
     compared_event=isnothing(repair) ? latest : repair.event
     if any(r->r.event==compared_event,rows)
         before=get(memory.evaluations,compared_event,nothing)

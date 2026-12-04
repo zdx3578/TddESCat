@@ -338,6 +338,107 @@ def checked_output_revision(public, ledger, blob, job, values):
     return dict(event=eid,member=revision["member"],positions=positions,layer=rejected["layer"] if rejected else None)
 
 
+def measured_output_dependence(rows, columns, dimensions):
+    complete = [(r["event"], tuple(r["values"][i-1] for i in columns)) for r in rows]
+    complete = [(event, row) for event, row in complete if None not in row]
+    counts = Counter(row for _, row in complete)
+    margins = [Counter(row[i] for _, row in complete) for i in range(len(columns))]
+    if any(len(m) <= 1 for m in margins):
+        return None
+    n = len(complete)
+    log_gain = math.fsum(count * (math.log(count/n) -
+                        math.fsum(math.log(m[v]/n) for m, v in zip(margins, values, strict=True)))
+                        for values, count in counts.items())
+    sizes = [dimensions[i-1] for i in columns]
+    extra_parameters = math.prod(sizes) - 1 - sum(size-1 for size in sizes)
+    try:
+        penalty = float(extra_parameters) * math.log(n)/2
+    except OverflowError:
+        penalty = math.inf
+    outcomes = [dict(values=list(values), count=counts[values]) for values in sorted(counts)]
+    return dict(columns=list(columns), events=[e for e, _ in complete], outcomes=outcomes,
+                log_gain=max(0., log_gain), penalty=penalty)
+
+
+def selected_output_dependence(job, ledger):
+    schema = job["schema"]
+    effects = [i for i, v in enumerate(schema, 1) if v["kind"] == "effect" and len(v["domain"]) > 1]
+    if len(effects) < 2:
+        return None
+    dimensions = [len(v["domain"]) for v in schema]
+    before = public_phase_contract(schema)["before"]
+    strata = defaultdict(list)
+    for row in job["samples"]:
+        event = ledger[row["event"]][0]
+        prior = ledger[event["before_ref"]][1]
+        key = (response_context(prior), tuple(action_key(event["action"])), tuple(row["values"][i] for i in before))
+        strata[key].append(row)
+    best_key, best = None, None
+    for (context, action, conditions), rows in strata.items():
+        varied = [i for i in effects if len({r["values"][i-1] for r in rows if r["values"][i-1] is not None}) > 1]
+        if len(varied) < 2:
+            continue
+        masks = {tuple(i for i in varied if r["values"][i-1] is not None) for r in rows}
+        measured, reduced = {}, set()
+
+        def rank(columns):
+            if columns not in measured:
+                measured[columns] = measured_output_dependence(rows, columns, dimensions)
+            fit = measured[columns]
+            return (math.inf if fit is None else -round(fit["log_gain"]-fit["penalty"], 9),
+                    math.prod(dimensions[i-1] for i in columns), columns)
+
+        for columns in masks:
+            while len(columns) >= 2 and columns not in reduced:
+                reduced.add(columns)
+                rank(columns)
+                if len(columns) == 2:
+                    break
+                columns = min((columns[:j]+columns[j+1:] for j in range(len(columns))), key=rank)
+        for columns, fit in measured.items():
+            if fit is None or fit["log_gain"]-fit["penalty"] <= math.sqrt(math.ulp(1.)):
+                continue
+            key = (*rank(columns), digest([context, list(action), list(conditions)]))
+            if best_key is None or key < best_key:
+                best_key, best = key, dict(fit, context=context, action=list(action), conditions=list(conditions))
+    return best
+
+
+def checked_output_selection(job, ledger):
+    contract = job.get("output_selection_contract")
+    if contract is None:
+        return None
+    insist(contract == 1, "Unknown observed output selection contract")
+    evidence = job.get("output_dependence")
+    if job.get("output_revision") is not None:
+        insist(evidence is None, "Ordinary target selection replaced a required output revision")
+        return None
+    expected = selected_output_dependence(job, ledger)
+    schema = job["schema"]
+    if expected is None:
+        effects = [i for i, v in enumerate(schema, 1) if v["kind"] == "effect" and len(v["domain"]) > 1]
+        targets = [effects[(int(job["cursor"])//job["fitting"]["work"]) % len(effects)]] if effects else []
+        insist(evidence is None and job["targets"] == [*targets, len(schema)],
+               "Ordinary fitting selected an output without measured dependence")
+        return None
+    insist(evidence is not None and evidence.keys() == expected.keys() | {"member"} and all(
+        (close(evidence[k], v) if k in ("log_gain", "penalty") else evidence[k] == v)
+        for k, v in expected.items()), "Frozen joint output changed its measured source population or evidence")
+    columns, conditions = expected["columns"], expected["conditions"]
+    full = [dict(kind="category", variable=i) for i in range(len(schema))]
+    indicator = lambda i, v: dict(kind="indicator", variable=i, value=v)
+    shared = [indicator(i, conditions[i]) if i < len(conditions) and conditions[i] is not None else leaf
+              for i, leaf in enumerate(full) if i+1 not in columns]
+    tuples = [dict(kind="product", children=[indicator(i-1, v) for i, v in zip(columns, o["values"], strict=True)])
+              for o in expected["outcomes"]]
+    tree = dict(kind="sum", children=[dict(kind="product", children=full),
+                dict(kind="product", children=[*shared, dict(kind="sum", children=tuples)])])
+    insist(job["targets"] == [*columns, len(schema)] and evidence["member"] == digest(tree)
+           and any(s["identity"] == evidence["member"] and s["tree"] == tree for s in job["structures"]),
+           "Ordinary fit did not use its measured joint output relation")
+    return evidence
+
+
 def training(public, ledger, blob, report, values):
     job = report["job"]
     ids = [r["event"] for r in job["samples"]]
@@ -351,6 +452,10 @@ def training(public, ledger, blob, report, values):
                "Frozen posterior target is outside the published receipt phase")
     cutoff = ledger[job["snapshot"]][0]["sequence"]
     insist(all(ledger[e][0]["sequence"] <= cutoff for e in job["construction_events"]), "Training saw a future event")
+    if job.get("output_selection_contract") == 1:
+        active_events = [e for e in job["construction_events"]
+                         if ledger[ledger[e][0]["before_ref"]][1]["levels_completed"] == job["level"]]
+        insist(ids == active_events, "Output selection changed its active training population")
     for row in job["samples"]:
         eid = row["event"]
         e, raw = ledger[eid]
@@ -378,6 +483,7 @@ def training(public, ledger, blob, report, values):
             idx = v["domain"].index(observed) if observed in v["domain"] else None
             insist(idx == stored, f"Frozen {k} cell differs at {eid}")
     revision=checked_output_revision(public,ledger,blob,job,values)
+    dependence=checked_output_selection(job,ledger)
     synergy=[]
     for s in job["structures"]:
         if s["source"] not in ("observed-cell-specialization","joint-conditional-residual","shared-response-factors"):
@@ -411,7 +517,7 @@ def training(public, ledger, blob, report, values):
             "unknown_encoders": sorted(unknowns), "multiframe_or_declarations": multiple,
             "families": sorted({s["source"] for s in job["structures"]}), "level": job["level"],
             "member_families":{s["identity"]:s["source"] for s in job["structures"]},
-            "variables":[v["kind"] for v in job["schema"]], "output_revision":revision}
+            "variables":[v["kind"] for v in job["schema"]], "output_revision":revision, "output_dependence":dependence}
 
 
 def log_sum(values):

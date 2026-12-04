@@ -76,6 +76,78 @@ function current_designs(memory,agenda,worker,before,items)
     return StateLearn.evaluate_circuit_designs(memory,agenda,"origin",decision,worker;before_ref=before)
 end
 
+@testset "Ordinary response fitting finds a higher-order output dependence" begin
+    T=StateLearn
+    agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+    action=Dict("id"=>1)
+    initial=T.PublicObservation("joint-fixture","guid",[zeros(UInt8,2,2)],"NOT_FINISHED",0,1,Dict("id"=>0),[1,2],false)
+    context=T.relation_context(initial)
+    channels=("a","b","c","unrelated")
+    function source(i,values)
+        before="before-"*string(i)
+        event="event-"*string(i)
+        claims=[(;definition=channel,channel,predicate="present",definition_version=channel*"-v",
+            query_ref=before*"-"*channel,action,before_ref=before,window=:final,phase=-1,guard="proven",
+            holds=true,value=1,reads=[before]) for channel in channels]
+        checks=[(;q.definition,q.channel,event,actual) for (q,actual) in zip(claims,values)]
+        return [(;claims)],checks
+    end
+    full=[(a,b,xor(a,b),u) for a in 0:1 for b in 0:1 for u in 0:1 for _ in 1:2]
+    for (i,values) in enumerate([full;[(0,0,nothing,0),(1,1,nothing,1)]])
+        declarations,checks=source(i,values)
+        record_state_sample!(agenda,memory,1,true;attempt=i,context,action,declarations,checks,
+            before_ref="before-"*string(i))
+    end
+    rows=[T.response_encoding(memory,agenda,r) for r in agenda.samples]
+    fit=T.select_output_dependence(memory.schema,rows)
+    @test getproperty.(memory.schema[fit.columns],:id)==["a","b","c"]
+    @test fit.events==getproperty.(rows[1:16],:event) && getproperty.(fit.outcomes,:count)==fill(4,4)
+    @test fit.log_gain≈16log(2) && fit.penalty≈2log(16)
+    dims=length.(getproperty.(memory.schema,:domain))
+    @test all(isapprox(T.measured_output_dependence(rows[1:16],pair,dims).log_gain,0;atol=1e-12)
+        for pair in ((fit.columns[1],fit.columns[2]),(fit.columns[1],fit.columns[3]),(fit.columns[2],fit.columns[3])))
+    @test isnothing(T.select_output_dependence(memory.schema,
+        [merge(r,(;context=string(r.values[fit.columns]))) for r in rows]))
+
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            T.request_response_model!(memory,worker,agenda,last(rows).event,4;store,policy=(;steps=4,structure_work=1))
+            report=T.read_circuit_job(store,memory.pending.id)
+            job=report["job"]
+            selected=job["output_dependence"]
+            @test job["output_selection_contract"]==1 && !haskey(job,"output_revision")
+            @test job["targets"]==[fit.columns;length(memory.schema)] && selected["events"]==fit.events
+            @test length(job["samples"])==18 && all(isnothing(r["values"][fit.columns[3]]) for r in job["samples"][17:18])
+            model=only(s for s in job["structures"] if s["identity"]==selected["member"])
+            @test model["source"]=="observed-output-dependence"
+            @test T.response_digest(T.observed_output_dependence_structure(memory.schema,fit))==model["identity"]
+            ready=T.circuit_blob(store,fetch(memory.job))
+            T.collect_response_model!(memory,store,agenda)
+            posterior_status()=ready["members"][selected["member"]]["parameter_status"]
+            while posterior_status() in ("continuation_required","readaptation_required")
+                T.request_response_model!(memory,worker,agenda,last(rows).event,4;store,policy=(;steps=4,structure_work=1))
+                @test memory.pending.id==ready["id"]
+                ready=T.circuit_blob(store,fetch(memory.job))
+                T.collect_response_model!(memory,store,agenda)
+            end
+            @test posterior_status()=="qualified"
+            @test memory.targets==job["targets"]
+            declarations,_=source(19,(1,0,1,0))
+            item=(;action,forecasts=declarations)
+            design=only(values(current_designs(memory,agenda,worker,"before-19",[item])))
+            @test getindex.(design.targets,"id")==["a","b","c","public-action-response"]
+            forecast=only(m.forecast for m in design.members if m.id==selected["member"])
+            @test forecast["status"]=="supported" && all(forecast["structural_support"])
+            consistent=[xor(a,b)==c for a in 0:1 for b in 0:1 for c in 0:1 for _ in 0:3]
+            @test 0.5<sum(forecast["probabilities"][consistent])<1.0
+        end
+    finally
+        close(worker)
+    end
+end
+
 @testset "One continuous history conflict can nominate a later prospective experiment" begin
     T=StateLearn
     agenda,search,memory=T.RelationAgenda(),T.PublicFrontier(),T.ResponseLearning()
