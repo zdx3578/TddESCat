@@ -892,9 +892,107 @@ def effect_evidence_scope(p):
     return digest({k:p[k] for k in ("schema_digest","context","action","role","conditions","random","targets")})
 
 
-def checked_effect_history(p,ledger,values,cache):
+def effect_variable(variable):
+    return variable["phase"], variable["kind"], variable["id"]
+
+
+def effect_input_scope(p, job):
+    phase = job.get("posterior_contract")
+    if phase is None:
+        return None
+    variables = []
+    for j, cell in zip(phase["before"], p["conditions"], strict=True):
+        v = job["schema"][j]
+        variables.append(dict(variable=list(effect_variable(v)), domain=sorted(v["domain"], key=wire),
+                              value=None if cell is None else v["domain"][cell], random=j in p["random"]))
+    variables.sort(key=lambda v: v["variable"])
+    return digest(dict(format="effect-input/v1", context=p["context"], action=p["action"], role=p["role"], variables=variables))
+
+
+def align_effect_targets(original, targets):
+    indices = {effect_variable(v): i for i, v in enumerate(targets, 1)}
+    columns = []
+    for old in original:
+        index = indices.get(effect_variable(old))
+        if index is None:
+            columns.append(None)
+            continue
+        codes = {wire(v): i for i, v in enumerate(targets[index-1]["domain"])}
+        order = [codes.get(wire(v)) for v in old["domain"]]
+        columns.append((index, order) if len(order) == len(codes) and None not in order else None)
+    return columns, [len(v["domain"]) for v in original], [len(v["domain"]) for v in targets]
+
+
+def lift_effect_mapping(mapping, alignment):
+    columns, old_sizes, sizes = alignment
+    if "positions" in mapping:
+        bound = [columns[i-1] for i in mapping["positions"]]
+        return None if None in bound else dict(positions=sorted(c[0] for c in bound))
+    if "matches" in mapping:
+        lifted = []
+        for match in mapping["matches"]:
+            col = columns[match["position"]-1]
+            if col is None:
+                return None
+            lifted.append(dict(position=col[0], value=col[1][match["value"]]))
+        return dict(matches=sorted(lifted, key=lambda m: m["position"]))
+    if "parts" in mapping:
+        parts = [lift_effect_mapping(part, alignment) for part in mapping["parts"]]
+        return None if None in parts else dict(parts=parts)
+    if "classes" not in mapping:
+        return None
+    classes = mapping["classes"]
+    if "position" in mapping:
+        col = columns[mapping["position"]]
+        if col is None:
+            return None
+        position, order = col
+        return dict(position=position-1, classes=[classes[i] for i in sorted(range(len(order)), key=order.__getitem__)])
+    if None in columns:
+        return None
+    inverse = [(pos-1, {new: old for old, new in enumerate(order)}) for pos, order in columns]
+    mapped = []
+    for cells in itertools.product(*(range(n) for n in sizes)):
+        index = 0
+        for (j, original), n in zip(inverse, old_sizes, strict=True):
+            index = index*n + original[cells[j]]
+        mapped.append(classes[index])
+    return dict(classes=mapped)
+
+
+def same_effect_partition(sizes, left, right):
+    return left is not None and (left == right or
+        sorted(output_partition_fibres(left,sizes)) == sorted(output_partition_fibres(right,sizes)))
+
+
+def lift_effect_view(available, view, original_bindings, alignment):
+    mapping = lift_effect_mapping(view["mapping"], alignment)
+    if mapping is None:
+        return None
+    current = rebind_effect_view(available, dict(view, mapping=mapping, sources=None))
+    if current is not None or view.get("control"):
+        return current
+    old = {effect_view_identity(b): b for b in original_bindings}
+    sources = view.get("sources")
+    if sources is None:
+        parts = view["mapping"].get("parts", ())
+        if len(parts) != 2:
+            return None
+        atoms = [b for b in original_bindings if not b.get("control") and len(b["mapping"].get("matches", ())) == 1
+                 and set(b["queries"]) <= set(view["queries"])]
+        sources = next(([effect_view_identity(a),effect_view_identity(b)] for a in atoms for b in atoms
+                        if [a["mapping"],b["mapping"]] == parts and
+                        effect_view_identity(joint_effect_query_binding([a,b]))==effect_view_identity(view)),None)
+    if sources is None:
+        return None
+    rebound = [lift_effect_view(available, old[source], original_bindings, alignment) for source in sources]
+    return None if None in rebound else joint_effect_query_binding(rebound, record_sources=True)
+
+
+def checked_effect_history(p,ledger,values,cache,blob=None):
     before=p["before_ref"]
-    index=cache.setdefault(("effect_evidence_index",),dict(events={},scopes=defaultdict(list),last=None))
+    index=cache.setdefault(("effect_evidence_index",),dict(events={},scopes=defaultdict(list),last=None,
+                                                       semantic=defaultdict(list),pending=[]))
     if before not in index["events"]:
         pending=[]
         walked=set()
@@ -924,11 +1022,30 @@ def checked_effect_history(p,ledger,values,cache):
                        and ("effect_refinement" in past)!=("effect_withdrawal" in past),
                        "Published effect evidence changed its original receipt scope")
                 index["scopes"][scope].append((seq,ref))
+                fields=("model_ref","schema_digest","targets","conditions","context","action","role","random")
+                index["pending"].append((seq,ref,{key:prediction[key] for key in fields}))
     scope=effect_evidence_scope(p)
     cutoff=index["events"][before]
     legacy=[e for e in p["weight_events"] if "effect_scope" not in values(e)[1]["circuit_prediction_feedback"]
             and "effect_refinement" in values(e)[1]["circuit_prediction_feedback"]]
-    expected=sorted(set(legacy)|{ref for seq,ref in index["scopes"][scope] if seq<=cutoff})
+    events={ref for seq,ref in index["scopes"][scope] if seq<=cutoff}
+    input_scope=None
+    if p.get("effect_projection_contract")==8:
+        job=blob(p["model_ref"])["job"]
+        input_scope=effect_input_scope(p,job)
+        insist(p["effect_input"]==input_scope,"Effect evidence changed its frozen input")
+        for seq,ref,previous in index["pending"]:
+            model=blob(previous["model_ref"])["job"]
+            insist(model["schema_digest"]==previous["schema_digest"] and
+                   [model["schema"][i-1] for i in model["targets"]]==previous["targets"],
+                   "Published effect evidence changed its original carrier")
+            key=effect_input_scope(previous,model)
+            if key is not None:
+                index["semantic"][key].append((seq,ref))
+        index["pending"].clear()
+        events.update(ref for seq,ref in index["semantic"][input_scope] if seq<=cutoff)
+    expected=sorted(set(legacy)|events,key=(lambda e:(-1 if e in legacy else index["events"][e],e))
+                    if input_scope is not None else None)
     insist(p["effect_scope"]==scope and p["effect_history"]==expected,
            "Forecast omitted or changed an earlier effect publication or withdrawal")
 
@@ -955,29 +1072,39 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True, experim
             if binding not in bindings:
                 bindings.append(binding)
     contract = p.get("effect_projection_contract")
-    if contract in (6,7):
+    if contract in (6,7,8):
         bindings += joint_effect_query_bindings(bindings)
-    if contract == 7:
+    if contract in (7,8):
         bindings += higher_order_effect_bindings(bindings, p["targets"])
     insist(p["effect_query_bindings"] == bindings,"Output refinement used a definition absent from the dispatch")
     targets = p["targets"]
+    dimensions = [len(t["domain"]) for t in targets]
     effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
     base = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
     parent, stages = base, []
     available = {effect_view_identity(view):view for view in bindings}
-    scoped=contract in (5,6,7)
+    scoped=contract in (5,6,7,8)
+    input_scope=p.get("effect_input") if contract == 8 else None
     if scoped:
-        insist(p["effect_scope"]==effect_evidence_scope(p) and p["effect_history"]==sorted(set(p["effect_history"])),
+        history=p["effect_history"]
+        insist(p["effect_scope"]==effect_evidence_scope(p) and len(history)==len(set(history)) and
+               (input_scope is not None or history==sorted(history)),
                "Effect history changed its declared semantic input")
     for event in p["effect_history"] if scoped else p["weight_events"]:
-        prior = values(event)[1]["circuit_prediction_feedback"]
+        previous, check = values(event)[:2]
+        prior = check["circuit_prediction_feedback"]
+        original, alignment = None, None
         if scoped and "effect_scope" in prior:
-            insist(prior["effect_scope"]==p["effect_scope"],"Effect evidence moved to another semantic input")
+            if prior["effect_scope"]!=p["effect_scope"]:
+                insist(input_scope is not None,"Effect evidence moved to another semantic input")
+                original=previous["circuit_prediction"]
+                alignment=align_effect_targets(original["targets"],targets)
             withdrawal=prior.get("effect_withdrawal")
             if withdrawal:
                 source=withdrawal["source"]
                 at=next((i for i,(stage,_,_) in enumerate(stages) if stage==source),None)
-                if at is not None:
+                if at is not None and (alignment is None or same_effect_partition(dimensions,
+                        lift_effect_mapping(withdrawal["observed"]["mapping"],alignment),stages[at][1])):
                     del stages[at:]
                     parent=stages[-1][1] if stages else base
                 continue
@@ -998,23 +1125,31 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True, experim
                 continue
             parent = dict(positions=child)
         else:
-            if proof["parent"]!=parent:
+            observed_parent=proof["parent"] if alignment is None else lift_effect_mapping(proof["parent"],alignment)
+            if not (observed_parent==parent if input_scope is None else same_effect_partition(dimensions,observed_parent,parent)):
                 continue
             view = proof["view"]
             if "version" in view:
-                current = rebind_effect_view(available,view)
+                current = (rebind_effect_view(available,view) if alignment is None else
+                           lift_effect_view(available,view,original.get("effect_query_bindings",()),alignment))
                 if current is None:
                     continue
                 binding=current
-            elif not view["mapping"]["positions"] or not set(view["mapping"]["positions"])<=set(effects):
+                added=binding["mapping"]
+            else:
+                added=view["mapping"] if alignment is None else lift_effect_mapping(view["mapping"],alignment)
+                if not added or not added.get("positions") or not set(added["positions"])<=set(effects):
+                    continue
+            refined=refined_effect_mapping(parent,added)
+            if alignment is None:
+                insist(proof["refined"]["partition"]==refined,"The prior receipt published a different effect partition")
+            elif not same_effect_partition(dimensions,lift_effect_mapping(proof["refined"]["partition"],alignment),refined):
                 continue
-            parent = refined_effect_mapping(parent,view["mapping"])
-            insist(proof["refined"]["partition"]==parent,"The prior receipt published a different effect partition")
+            parent=refined
         stages.append((dict(event=event,forecast=prior["prediction"]),parent,binding))
     published=stages[-1][0] if stages else None
     reads=[binding for _,_,binding in stages if binding is not None]
     lineage=[dict(stage,mapping=mapping) for stage,mapping,_ in stages]
-    dimensions = [len(t["domain"]) for t in targets]
     parent_groups = tuple(map(tuple,output_partition_fibres(parent,dimensions)))
     coordinate_views = [dict(mapping=dict(positions=list(group))) for count in range(1,len(effects)+1)
                         for group in itertools.combinations(effects,count)] if coordinates else []
@@ -1080,7 +1215,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
     else:
         expected_projection = dict(**published,mapping=parent,bindings=reads,
                                    log_probabilities=[x if math.isfinite(x) else None for x in logs])
-        if p.get("effect_projection_contract") in (5,6,7):
+        if p.get("effect_projection_contract") in (5,6,7,8):
             expected_projection["lineage"]=lineage
     insist(same(p["effect_abstraction"],expected_projection),"Ordinary prediction did not read its qualified effect partition")
     scored = []
@@ -1148,7 +1283,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         status="structural_zero" if not math.isfinite(logp) else "numeric_underflow" if math.exp(logp)==0 else "finite_posterior_estimate"
         observation=dict(source=published["event"],result=coarse,log_probability=logp if math.isfinite(logp) else None,status=status)
     insist(same(feedback.get("effect_observation"),observation),"The receipt changed the published effect partition's raw observation")
-    if p.get("effect_projection_contract") in (5,6,7):
+    if p.get("effect_projection_contract") in (5,6,7,8):
         withdrawal=None
         if live and feedback["mass_status"]=="structural_zero":
             def read(mapping):
@@ -2515,9 +2650,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     effect_contract=p.get("effect_projection_contract")
     parent,effect_children=effect_projection_columns(p["targets"],effect_contract or 1)
     coordinate_projections=(parent,*effect_children.values()) if effect_contract in (1,2,3) else ()
-    if effect_contract in (5,6,7):
-        checked_effect_history(p,ledger,values,cache)
-    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5,6,7) else None
+    if effect_contract in (5,6,7,8):
+        checked_effect_history(p,ledger,values,cache,blob)
+    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5,6,7,8) else None
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
@@ -3121,19 +3256,21 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
             expected=field["domain"].index(role) if role in field["domain"] else None
             insist(design["conditions"][pos]==expected,"Output experiment changed its pre-action object binding")
     p=dict(design,targets=[job["schema"][i] for i in targets],effect_query_bindings=alternative["bindings"])
-    if prediction.get("effect_projection_contract") in (6,7):
+    if prediction.get("effect_projection_contract") in (6,7,8):
         insist(alternative.get("effect_projection_contract") == prediction["effect_projection_contract"] and
                "effect_history" in alternative,
                "Output comparison omitted its joint projection contract")
     if "effect_history" in alternative:
         contract=alternative.get("effect_projection_contract",5)
-        insist(contract in (5,6,7) and contract==prediction.get("effect_projection_contract",5),
+        insist(contract in (5,6,7,8) and contract==prediction.get("effect_projection_contract",5),
                "Output comparisons changed the dispatch's projection contract")
         p.update(effect_projection_contract=contract,effect_scope=alternative["effect_scope"],
                  effect_history=alternative["effect_history"],schema_digest=job["schema_digest"],
                  context=prediction["context"],role=alternative["role"])
+        if contract==8:
+            p["effect_input"]=alternative["effect_input"]
         if ledger is not None:
-            checked_effect_history(p,ledger,values,cache)
+            checked_effect_history(p,ledger,values,cache,blob)
     declarations=dict(effect_declarations=alternative["claims"],task_arbitration=task,
                       control_experiment_sources=alternative.get("experiment_sources",()))
     parent,coarse,_,_,candidates=planned_effect_refinements(p,declarations,values,coordinates=False)[:5]

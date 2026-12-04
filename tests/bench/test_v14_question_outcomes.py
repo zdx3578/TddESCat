@@ -24,7 +24,9 @@ from tests.bench.v14_computation_process import (
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
     checked_query_output_information, checked_receipt_predictive_change, checked_refined_effect_partitions,
-    checked_output_selection, digest, effect_evidence_scope, effect_view_identity, planned_effect_refinements,
+    checked_effect_history, checked_output_selection, digest, effect_evidence_scope, effect_input_scope,
+    effect_view_identity, align_effect_targets, lift_effect_mapping, lift_effect_view, planned_effect_refinements,
+    same_effect_partition,
     frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
     frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, public_phase_contract,
@@ -273,6 +275,74 @@ class QuestionEvidenceTest(unittest.TestCase):
             altered = dict(joint, sources=joint["sources"][:2])
             planned_effect_refinements(dict(p,effect_query_bindings=[*p["effect_query_bindings"][:-1],altered]),
                                        decision, None, coordinates=False)
+
+    def test_output_evidence_keeps_original_inputs_and_lifts_only_compatible_output_axes(self):
+        def variable(kind, id, domain, phase="receipt"):
+            return dict(kind=kind, id=id, domain=domain, phase=phase)
+
+        old_inputs = [variable("action", "public-action", [1, 2], "before")]
+        new_inputs = [variable("action", "public-action", [2, 1], "before")]
+        a = variable("effect", "a", ["i0;", "i1;"])
+        b = variable("effect", "b", ["i0;", "i1;"])
+        response = variable("response", "response", [0])
+        extra = variable("effect", "extra", ["i0;", "i1;"])
+        original = [a, b, response]
+        current = [response, dict(b, domain=["i1;", "i0;"]), extra, a]
+
+        def model(inputs, targets):
+            schema = [*inputs,*targets]
+            return dict(schema=schema, schema_digest=digest(schema), targets=list(range(2,len(schema)+1)),
+                        posterior_contract=public_phase_contract(schema))
+
+        jobs = {"old-model": model(old_inputs, original), "new-model": model(new_inputs, current)}
+
+        def design(model, targets, conditions, contract, before, history):
+            p = dict(model_ref=model, schema_digest=jobs[model]["schema_digest"], before_ref=before,
+                     action=dict(id=1), context="scene", role=None, conditions=conditions, random=[], targets=targets,
+                     effect_projection_contract=contract, effect_history=history, weight_events=[])
+            p["effect_scope"] = effect_evidence_scope(p)
+            if contract==8:
+                p["effect_input"] = effect_input_scope(p,jobs[model])
+            return p
+
+        prior=design("old-model",original,[0],7,"reset",[])
+        fresh=design("new-model",current,[1],8,"seen",["seen"])
+        self.assertNotEqual(prior["effect_scope"],fresh["effect_scope"])
+        self.assertEqual(fresh["effect_input"],effect_input_scope(prior,jobs["old-model"]))
+        ledger={"reset":(dict(event_id="reset",before_ref=None,sequence=1,action=dict(id=0)), {}),
+                "seen":(dict(event_id="seen",before_ref="reset",sequence=2,action=dict(id=1)), {})}
+        recorded=dict(effect_scope=prior["effect_scope"],qualification="frozen_forecast_on_confirmed_intervention",
+                      effect_refinement={})
+        values=lambda e:(dict(circuit_prediction=prior),dict(circuit_prediction_feedback=recorded),None,None)
+        blob=lambda ref:dict(job=jobs[ref])
+        checked_effect_history(fresh,ledger,values,{},blob)
+        with self.assertRaisesRegex(ValueError,"omitted or changed an earlier effect"):
+            checked_effect_history(dict(fresh,effect_history=[]),ledger,values,{},blob)
+        foreign=design("new-model",current,[0],8,"seen",["seen"])
+        with self.assertRaisesRegex(ValueError,"omitted or changed an earlier effect"):
+            checked_effect_history(foreign,ledger,values,{},blob)
+
+        alignment=align_effect_targets(original,current)
+        old_map=dict(parts=[dict(positions=[3]),dict(matches=[dict(position=2,value=1)])])
+        lifted=dict(parts=[dict(positions=[1]),dict(matches=[dict(position=2,value=0)])])
+        self.assertEqual(lift_effect_mapping(old_map,alignment),lifted)
+        self.assertTrue(same_effect_partition([1,2,2,2],lifted,dict(positions=[2])))
+        incompatible=[current[0],dict(current[1],domain=["i1;","i0;","i2;"]),*current[2:]]
+        self.assertIsNone(lift_effect_mapping(old_map,align_effect_targets(original,incompatible)))
+        self.assertIsNone(lift_effect_mapping(old_map,align_effect_targets(original,[response,extra,a])))
+
+        def original_atom(k,position):
+            return dict(mapping=dict(matches=[dict(position=position,value=1)]),version=k,
+                        definitions=[[k,"meaning-"+k]],queries=["old-"+k])
+
+        sources=[original_atom("a",1),original_atom("b",2)]
+        joint=dict(mapping=dict(parts=[s["mapping"] for s in sources]),
+                   version=digest(dict(parts=[effect_view_identity(s) for s in sources])),
+                   definitions=[s["definitions"][0] for s in sources],queries=["old-a","old-b"])
+        rebound=[dict(s,mapping=lift_effect_mapping(s["mapping"],alignment),queries=["new-"+s["version"]]) for s in sources]
+        view=lift_effect_view({effect_view_identity(s):s for s in rebound},joint,sources,alignment)
+        self.assertEqual(view["queries"],["new-a","new-b"])
+        self.assertEqual(view["mapping"],lift_effect_mapping(joint["mapping"],alignment))
 
     def test_ordinary_joint_fit_reconstructs_higher_order_dependence_and_open_support(self):
         channels = ("a", "b", "c", "unrelated")

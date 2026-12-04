@@ -1067,7 +1067,7 @@ end
                 before,"command-16",output.prepared;preference=merge(preference,(condition="different-input",)))
             contract=only(T.freeze_question_contracts(arbitration,first_item,before,(),nothing;circuit=first))
             @test contract.model.digest==first.digest && contract.queries==["count-query-16"]
-            @test first.effect_projection_contract==7 && isnothing(first.effect_abstraction)
+            @test first.effect_projection_contract==8 && isnothing(first.effect_abstraction)
             chosen=Base.first(first.effect_refinement_tests)
             @test chosen.view.queries==["count-query-16"] && chosen.parameter_gain>0 && chosen.classes==8
             @test chosen.classes<prod(length.(getindex.(first.targets,"domain")))

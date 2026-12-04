@@ -296,9 +296,9 @@ end
     arbitration=select(T.ServiceRound(1,Set([question]),Dict{String,NamedTuple}(),Set{String}()))
     @test arbitration.choice.reason=="test_output_distinction" && !arbitration.choice.control
     compared=only(T.output_distinction_comparison(arbitration,output.compared).alternatives)
-    @test compared.effect_projection_contract==7
+    @test compared.effect_projection_contract==8
     design=only(values(output.prepared))
-    plan=T.effect_refinement_plan(memory,design,compared.bindings;preference,contract=7)
+    plan=T.effect_refinement_plan(memory,design,compared.bindings;preference,contract=8)
     ticket=(;design...,digest="prediction",provenance="live_decision",
         selected_output_distinction=preference,T.effect_refinement_record(design,plan,compared.bindings;preference)...)
     contract=only(T.freeze_question_contracts(arbitration,item,"before",(),nothing;circuit=ticket))
@@ -407,10 +407,10 @@ end
     ticket=T.freeze_circuit_prediction(memory,agenda,"context",decision,item,nothing,before,event["command_ref"],
         output.prepared;preference)
     contract=only(T.freeze_question_contracts(arbitration,item,before,(),nothing;circuit=ticket))
-    @test ticket.effect_projection_contract==7 && contract.queries==preference.view.queries
+    @test ticket.effect_projection_contract==8 && contract.queries==preference.view.queries
     p=T.parse_json(T.JSON.json(ticket))
     actual=[0,"i0;","i1;","i1;",nothing]
-    read(q,value)=(;q.query_ref,q.definition,q.definition_version,q.semantic_digest,q.channel,q.window,q.phase,event=id,
+    read(q,value;ref=id)=(;q.query_ref,q.definition,q.definition_version,q.semantic_digest,q.channel,q.window,q.phase,event=ref,
         actual=value,raw_value=value,applicability=:applicable,observable=true,status=value==q.value ? :supported : :refuted)
     checks=read.(only(item.forecasts).claims[1:3],[0,1,1])
     confirmed(rows)=T.confirm_joint_effect_bindings!(Set{String}(),p["effect_query_bindings"],(),rows,actual;
@@ -445,14 +445,83 @@ end
     later=only(declarations("later")).claims
     aliased=claim("later","c";alias=true)
     function later_plan(claims)
-        declarations=[(;claims)]
-        views=T.effect_query_output_views(targets,declarations,"later",action)
-        bindings=T.effect_refinement_bindings(views,declarations,"later",action;contract=7,targets)
+        later_declarations=[(;claims)]
+        views=T.effect_query_output_views(targets,later_declarations,"later",action)
+        bindings=T.effect_refinement_bindings(views,later_declarations,"later",action;contract=7,targets)
         return T.effect_refinement_plan(memory,merge(design,(;before_ref="later")),bindings;contract=7)
     end
     next=later_plan([later;aliased])
     @test next.parent.source.event==id && only(next.parent.reads).queries==["later-1-a","later-1-b","later-1-c"]
     @test isnothing(later_plan([filter(q->q.channel!="c",later);aliased]).parent.source)
+
+    T.atomic_json(check_path,(;event_ref=id,effect_query_checks=checks))
+    extra=Dict("kind"=>"effect","id"=>"extra","domain"=>["i0;","i1;"],"phase"=>"receipt")
+    reversed=merge(targets[4],Dict("domain"=>reverse(targets[4]["domain"])))
+    extended=[targets[1],targets[3],extra,reversed,targets[2],targets[5]]
+    extended_sizes=length.(getindex.(extended,"domain"))
+    strides=[prod(extended_sizes[i+1:end];init=1) for i in eachindex(extended)]
+    digit(k,i)=mod(div(k,strides[i]),extended_sizes[i])
+    new_probability=[iseven(digit(k,2)+1-digit(k,4)+digit(k,5)) ? 1/16 : 0.0 for k in 0:31]
+    positions=[[1],(c.positions for c in T.effect_projection_positions(extended,[1];contract=3))...]
+    new_claims=[only(declarations(id)).claims;claim(id,"extra")]
+    new_item=merge(item,(;forecasts=[(;claims=new_claims)]))
+    views=T.effect_query_output_views(extended,new_item.forecasts,id,action)
+    maps=[[(;positions=pos) for pos in positions];getproperty.(views,:mapping)]
+    classes=unique([T.output_partition_classes(extended_sizes,m) for m in maps])
+    projections=[Dict("partition"=>Dict("classes"=>col),"status"=>"supported","parameter_information"=>0.0)
+        for col in classes]
+    forecast=Dict("status"=>"supported","probabilities"=>new_probability,"structural_support"=>new_probability.>0,
+        "log_probabilities"=>[v>0 ? log(v) : nothing for v in new_probability],"projections"=>projections)
+    next_member=merge(members[1],(;weight=1.0,log_weight=0.0,forecast))
+    expanded_job=merge(job,Dict("schema"=>extended,"schema_digest"=>T.response_digest(extended),
+        "targets"=>collect(eachindex(extended)),"baseline"=>fill(1/32,32),
+        "posterior_contract"=>T.response_posterior_contract(extended),"construction_events"=>[id],
+        "structures"=>[Dict("identity"=>next_member.id,"prior"=>1.0)]))
+    expanded_publication=Dict("id"=>T.response_digest(expanded_job),"job"=>expanded_job,
+        "members"=>Dict(next_member.id=>publication["members"][next_member.id]))
+    expanded_ref=T.save_circuit_blob(store,expanded_publication)
+    expanded=merge(design,(;before_ref=id,reads=[id],scope="expanded",model_ref=expanded_ref,
+        targets=extended,schema_digest=expanded_job["schema_digest"],baseline=expanded_job["baseline"],
+        posterior_contract=expanded_job["posterior_contract"],members=[next_member],declared_model_information=0.0,
+        structure_information=0.0))
+    memory.ensemble=(;job=expanded_job)
+    memory.scope=expanded.scope
+    new_event=receipt(3,id,1)
+    new_id=new_event["event_id"]
+    new_decision=(;ranked=[new_item],groups=[])
+    next_ticket=T.freeze_circuit_prediction(memory,agenda,"context",new_decision,new_item,nothing,id,new_event["command_ref"],
+        Dict(T.action_key(action)=>expanded))
+    @test next_ticket.effect_scope!=p["effect_scope"] && next_ticket.effect_input==p["effect_input"]
+    @test next_ticket.effect_history==[id] && next_ticket.effect_abstraction.event==id
+    @test exp.(filter(!isnothing,next_ticket.effect_abstraction.log_probabilities))≈fill(0.25,4)
+    @test count(isnothing,next_ticket.effect_abstraction.log_probabilities)==4
+    incompatible=copy(extended)
+    incompatible[4]=merge(reversed,Dict("domain"=>["i1;","i0;","i2;"]))
+    @test isnothing(T.lift_effect_mapping(p["effect_refinement_tests"][1]["refined"]["partition"],
+        T.align_effect_targets(targets,incompatible)))
+
+    effect=T.PublicEffects(new_id,id,action,0,1,T.LocalEffect[],T.Pixel[],String[],Dict{String,Any}(),
+        true,0,T.MeterBinding[],String[])
+    push!(agenda.samples,T.RelationSample(effect,0,1,"context","context","response",1,2,
+        "NOT_FINISHED",false,true,[1],nothing,nothing,nothing,NamedTuple[]))
+    reads=[read(q,v;ref=new_id) for (q,v) in zip(new_claims[1:3],(0,1,0))]
+    rejected=T.settle_circuit_prediction!(memory,store,next_ticket,agenda;
+        event=new_event,declarations=new_item.forecasts,checks=reads)
+    @test rejected["effect_withdrawal"]["source"]["event"]==id
+    after=T.effect_refinement_plan(memory,merge(design,(;effect_input=p["effect_input"])),
+        ticket.effect_query_bindings;contract=8)
+    @test after.history==[id,new_id] && isnothing(after.parent.source)
+
+    new_command=new_event["command_ref"]
+    T.atomic_json(T.store_path(store,"decisions",new_command*".json"),
+        (;circuit_prediction=next_ticket,effect_declarations=new_item.forecasts))
+    T.atomic_json(T.store_path(store,"checks",new_command*".json"),(;event_ref=new_id,effect_query_checks=reads))
+    restored.observations[new_id]=T.frozen_response_features(new_id,new_item.forecasts,reads)
+    T.restore_circuit_evaluations!(restored,store,agenda,(;memory.evaluation_refs))
+    @test restored.evaluations[new_id]==rejected
+    recovered=T.effect_refinement_plan(restored,merge(design,(;effect_input=p["effect_input"])),
+        ticket.effect_query_bindings;contract=8)
+    @test recovered.history==after.history && isnothing(recovered.parent.source)
 end
 
 @testset "A later action can refine an already learned output view" begin
