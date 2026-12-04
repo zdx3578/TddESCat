@@ -1324,7 +1324,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         if relation_tasks
             sync_support_language!(relations.transitions,knowledge.role_language)
-            collect_response_model!(responses,rec.store,relations;service_open=true)
+            worker=get(backends,"circuit_python",nothing)
+            if !isnothing(worker)
+                service_response_fitting!(responses,rec.store,relations,worker,config.learning["batch_confirmed_events"];
+                    policy=get(config.learning,"circuit_policy",nothing))
+            end
             collect_history_model!(responses,rec.store,relations)
         end
         decision_started = time_ns()

@@ -409,6 +409,144 @@ end
     end
 end
 
+@testset "A busy response fit preserves an intervening change on its original design" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            memory,agenda=T.ResponseLearning(),T.RelationAgenda()
+            for i in 1:24
+                record_state_sample!(agenda,memory,2,i<=22;attempt=i)
+            end
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            indicator(variable,value)=(;kind="indicator",variable,value)
+            response()=T.circuit_mixture([indicator(1,0),indicator(1,1)])
+            shared=T.circuit_product([T.circuit_leaf(1),response()])
+            separate=T.circuit_mixture([T.circuit_product([indicator(0,id),response()]) for id in 0:1])
+            policy=(;steps=6,structure_work=1)
+            fitting=T.response_training_policy(policy)
+            fitting=merge(fitting,(posterior=merge(fitting.posterior,
+                Dict("min_ess"=>8,"max_rhat"=>1.5,"max_probability_mcse"=>0.15)),))
+            origins=T.relation_ref.(agenda.samples)
+            structures=[(;tree,identity=T.response_digest(tree),source="shared-or-separate",
+                prior=0.5,generated_at=last(origins),source_events=origins) for tree in (shared,separate)]
+            append!(memory.catalogue,structures)
+            function start_fit(cursor)
+                rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
+                snapshot=last(rows).event
+                events=getproperty.(rows,:event)
+                job=(;format="frozen-response-fit/v4",batch=24,schema,schema_digest=T.response_digest(schema),
+                    dimensions=length.(getindex.(schema,"domain")),targets=[2],baseline=fill(0.25,4),
+                    posterior_contract=T.response_posterior_contract(schema),structures,construction_events=events,
+                    worker_pin=worker.pin,worker.config_digest,samples=[(;r.event,r.values) for r in rows],
+                    events_digest=T.response_digest(rows),snapshot,memory.level,fitting,
+                    submitted=length(rows),cursor=string(cursor),next=string(cursor+1))
+                id=T.response_digest(job)
+                T.checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
+                T.run_circuit_job!(memory,store,worker,id)
+                memory.submitted=length(rows)
+                memory.worker=worker
+                return id
+            end
+            start_fit(0)
+            wait(memory.job)
+            T.collect_response_model!(memory,store,agenda)
+            original=memory.circuit_ref
+            @test all(m->m.parameter_status=="qualified",memory.ensemble.models)
+
+            function confirm_response(number,id,unchanged)
+                item=(;action=Dict("id"=>id))
+                before="event-"*string(number-1)
+                command="c"*lpad(number,9,'0')
+                designs=current_designs(memory,agenda,worker,before,[item])
+                decision=(;groups=[],ranked=[item])
+                ticket=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,command,designs)
+                sample=record_state_sample!(agenda,memory,id,unchanged;attempt=number,before_ref=before)
+                event=Dict("event_id"=>T.relation_ref(sample),"before_ref"=>before,"command_ref"=>command,
+                    "action"=>item.action,"sequence"=>number)
+                decision=(;circuit_prediction=ticket)
+                T.atomic_json(T.store_path(store,"events",event["event_id"]*".json"),event)
+                T.atomic_json(T.store_path(store,"decisions",command*".json"),decision)
+                feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;event,worker)
+                T.request_response_model!(memory,worker,agenda,event["event_id"],24;store,policy)
+                return (;event,decision,feedback)
+            end
+            learned=confirm_response(25,1,true)
+            older=start_fit(1)
+            changed=confirm_response(26,1,false)
+            neutral=confirm_response(27,2,true)
+            @test only(changed.decision.circuit_prediction.weight_events)==learned.event["event_id"]
+            pressure=T.same_design_refit(changed.feedback)
+            @test pressure.event=="event-26" && pressure.model==original && pressure.log_ratio>0
+            @test isnothing(T.same_design_refit(neutral.feedback)) && memory.pending.id==older
+            @test memory.submitted==25 && length(agenda.samples)==27
+            saved=T.response_artifact_refs(memory)
+            wait(memory.job)
+            T.service_response_fitting!(memory,store,agenda,worker,24;policy)
+            fit_id=memory.pending.id
+            @test fit_id!=older && memory.ensemble.job["snapshot"]=="event-25" && memory.circuit_ref!=original
+            job=T.read_circuit_job(store,fit_id)["job"]
+            source=job["comparison_source"]
+            @test source==Dict("event"=>"event-26","feedback"=>memory.evaluation_refs["event-26"],
+                "change_log_ratio"=>pressure.log_ratio)
+            @test job["snapshot"]=="event-27" && length(job["samples"])==27
+            @test memory.submitted==27 && isnothing(T.unfitted_circuit_evidence(memory,agenda).change)
+            wait(memory.job)
+            fit_ref=fetch(memory.job)
+            fit=T.circuit_blob(store,fit_ref)
+            proof=fit["predictive_comparison"]
+            @test proof["event"]=="event-26" && proof["old_model"]==original
+            @test proof["before"]==changed.event["before_ref"] && proof["command"]==changed.event["command_ref"]
+            @test_throws ErrorException T.circuit_fit_predictive_comparison(store,worker,
+                merge(job,Dict("comparison_source"=>merge(source,Dict("change_log_ratio"=>2*pressure.log_ratio)))),
+                fit["members"],fit_id)
+
+            restored=T.ResponseLearning()
+            restored.observations=copy(memory.observations)
+            restored.schema=memory.schema
+            restored.level=memory.level
+            recovered=T.restore_response_artifacts!(restored,store,agenda,worker;refs=saved)
+            @test recovered.circuit==:restored && "circuit_same_input" in recovered.resumed
+            @test restored.submitted==25 && restored.evaluations["event-26"]==changed.feedback
+            T.service_response_fitting!(restored,store,agenda,worker,24;policy)
+            @test restored.pending.id==fit_id && restored.submitted==27
+            wait(restored.job)
+            final_ref=fetch(restored.job)
+            final=T.circuit_blob(store,final_ref)
+            for _ in 1:10
+                final["state"]=="continuation_required" || break
+                T.service_response_fitting!(restored,store,agenda,worker,24;policy)
+                @test restored.pending.id==fit_id
+                wait(restored.job)
+                final_ref=fetch(restored.job)
+                final=T.circuit_blob(store,final_ref)
+            end
+            compared=final["predictive_comparison"]
+            @test compared["status"]=="compared" && compared["forecast"]==proof["forecast"]
+            T.service_response_fitting!(restored,store,agenda,worker,24;policy)
+            @test isnothing(restored.job) && restored.circuit_ref==final_ref
+            design=only(values(current_designs(restored,agenda,worker,"event-27",[(action=changed.event["action"],)])))
+            predicted=T.circuit_predictive_logs(getproperty.(design.members,:log_weight),
+                getproperty.(design.members,:forecast),length(only(design.targets)["domain"]))
+            @test exp.(something.(compared["after_prediction"],-Inf)) ≈ exp.(predicted)
+            if haskey(ENV,"TD_TEST_RESPONSE_PRESSURE_EVIDENCE")
+                publications=Dict(original=>T.circuit_blob(store,original),fit_ref=>fit,
+                    final_ref=>final,source["feedback"]=>changed.feedback)
+                for publication in (publications[original],fit,final), member in values(publication["members"])
+                    for field in ("artifact","posterior")
+                        ref=get(member,field,nothing)
+                        isnothing(ref) || (publications[ref]=T.circuit_blob(store,ref))
+                    end
+                end
+                T.atomic_json(ENV["TD_TEST_RESPONSE_PRESSURE_EVIDENCE"],(;changed,neutral,fit,final,publications))
+            end
+        end
+    finally
+        close(worker)
+    end
+end
+
 @testset "An unresolved parameter member keeps its scope and surviving sibling" begin
     worker=response_worker()
     try

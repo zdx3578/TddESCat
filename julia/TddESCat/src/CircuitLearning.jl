@@ -1027,7 +1027,7 @@ end
 
 # A qualified comparison can request the next ordinary fit on its own source.
 # The result of that fit still needs independent evidence before it can control.
-function same_design_refit(feedback,model)
+function same_design_refit(feedback,model=get(feedback,"model_ref",nothing))
     !isnothing(model) && get(feedback,"model_ref",nothing)==model &&
         get(feedback,"qualification",nothing)=="frozen_forecast_on_confirmed_intervention" || return nothing
     metrics=get(feedback,"surprise",nothing)
@@ -1035,8 +1035,26 @@ function same_design_refit(feedback,model)
     metrics["prediction"]==feedback["prediction"] && metrics["command"]==feedback["command"] ||
         error("Surprise comparison moved to a different frozen prediction")
     score=metrics["entries"]["bayes_factor"]
-    score["status"]=="qualified" && score["unit"]=="log_ratio" && score["value"]>0 || return nothing
+    value=score["value"]
+    score["status"]=="qualified" && score["unit"]=="log_ratio" &&
+        value isa Real && !(value isa Bool) && isfinite(value) && value>0 || return nothing
     return (;event=feedback["event"],prediction=feedback["prediction"],model,targets=metrics["targets"],log_ratio=score["value"])
+end
+
+function unfitted_circuit_evidence(memory,agenda)
+    change = nothing
+    growth = false
+    # A running fit freezes a prefix. Read the confirmed suffix in order even
+    # if collecting that fit has since replaced the model which issued a ticket.
+    for index in memory.submitted+1:length(agenda.samples)
+        row = agenda.samples[index]
+        row.level==memory.level || continue
+        feedback=get(memory.evaluations,relation_ref(row),nothing)
+        isnothing(feedback) && continue
+        growth |= get(feedback,"structure_growth",false)
+        isnothing(change) && (change=same_design_refit(feedback))
+    end
+    return (;change,growth)
 end
 
 function request_response_model!(memory,worker,agenda,snapshot,batch;policy=nothing,store,resume=false)
@@ -1049,9 +1067,8 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
     last(agenda.samples).advanced && return
     repair=response_conflict_revision(memory,store,agenda,memory.schema)
     latest=relation_ref(last(agenda.samples))
-    last_feedback=get(memory.evaluations,latest,Dict())
-    comparison=same_design_refit(last_feedback,memory.circuit_ref)
-    urgent=n>memory.submitted && (get(last_feedback,"structure_growth",false) || !isnothing(comparison))
+    (;change,growth)=unfitted_circuit_evidence(memory,agenda)
+    urgent=growth || !isnothing(change)
     if n-memory.submitted<batch && !resume && !urgent && isnothing(repair)
         if !isempty(memory.unfinished) && worker.available
             id=first(memory.unfinished)
@@ -1118,11 +1135,14 @@ function request_response_model!(memory,worker,agenda,snapshot,batch;policy=noth
         level,cursor=string(memory.frontier),next=string(next),fitting,worker_pin=worker.pin,worker.config_digest)
     isnothing(directed) || (job=merge(job,(;output_revision=directed)))
     isnothing(joint) || (job=merge(job,(;output_dependence=joint)))
-    compared_event=isnothing(repair) ? latest : repair.event
+    change_source=isnothing(repair) ? change : nothing
+    compared_event=!isnothing(repair) ? repair.event : isnothing(change_source) ? latest : change_source.event
     if any(r->r.event==compared_event,rows)
         before=get(memory.evaluations,compared_event,nothing)
         if !isnothing(before) && before["qualification"]=="frozen_forecast_on_confirmed_intervention"
-            job=merge(job,(;comparison_source=(;event=compared_event,feedback=memory.evaluation_refs[compared_event])))
+            source=(;event=compared_event,feedback=memory.evaluation_refs[compared_event])
+            isnothing(change_source) || (source=merge(source,(change_log_ratio=change_source.log_ratio,)))
+            job=merge(job,(comparison_source=source,))
         end
     end
     id = response_digest(job)
@@ -1203,29 +1223,14 @@ function activate_circuit!(memory,store,report,ref,agenda,worker)
     return true
 end
 
-function service_response_continuation!(memory,store,agenda)
-    (isempty(agenda.samples) || isnothing(memory.worker)) && return
-    report = if !isempty(memory.unfinished)
-        read_circuit_job(store,first(memory.unfinished))
-    elseif !isnothing(memory.checkpoint_ref) && length(agenda.samples)>memory.submitted &&
-            any(r->r["structure_growth"],values(memory.evaluations))
-        circuit_blob(store,memory.checkpoint_ref)
-    else
-        return
-    end
-    job=report["job"]
-    fit=job["fitting"]
-    policy=(;steps=fit["steps"],structure_work=fit["work"],seed=fit["seed"],rate=fit["backend"]["rate"],
-        threads=fit["backend"]["threads"],checkpoint_steps=get(fit,"checkpoint_steps",fit["steps"]))
-    request_response_model!(memory,memory.worker,agenda,relation_ref(last(agenda.samples)),job["batch"];store,policy)
+function service_response_fitting!(memory,store,agenda,worker,batch;policy)
+    collect_response_model!(memory,store,agenda)
+    isempty(agenda.samples) && return
+    request_response_model!(memory,worker,agenda,relation_ref(last(agenda.samples)),batch;store,policy)
 end
 
-function collect_response_model!(memory,store,agenda;service_open=false)
-    if isnothing(memory.job)
-        service_open && service_response_continuation!(memory,store,agenda)
-        return
-    end
-    istaskdone(memory.job) || return
+function collect_response_model!(memory,store,agenda)
+    (isnothing(memory.job) || !istaskdone(memory.job)) && return
     ref = try
         fetch(memory.job)
     finally
@@ -1236,7 +1241,6 @@ function collect_response_model!(memory,store,agenda;service_open=false)
     response_digest(job)==report["id"] || error("Circuit settlement lost its frozen owner")
     if !activate_circuit!(memory,store,report,ref,agenda,memory.worker) && !circuit_inputs_match(memory,agenda,job)
         defer_circuit_job!(memory,store,report,"changed_response_dependencies")
-        service_open && service_response_continuation!(memory,store,agenda)
         return
     end
     prior = isnothing(memory.checkpoint_ref) ? nothing : circuit_blob(store,memory.checkpoint_ref)["job"]
@@ -1253,7 +1257,6 @@ function collect_response_model!(memory,store,agenda;service_open=false)
         atomic_json(store_path(store,"learning","circuit-obligations",report["id"]*".json"),
             (;job=report["id"],reason="extend_unsupported_structure_space",next=job["next"],source=ref))
     end
-    service_open && service_response_continuation!(memory,store,agenda)
     return
 end
 
@@ -2782,6 +2785,12 @@ function circuit_fit_predictive_comparison(store,worker,job,results,id)
         any(r->r["event"]==source["event"],job["samples"]) &&
         source["event"] ∉ original_job["construction_events"] ||
         error("Predictive comparison lost its observed fit source")
+    if haskey(source,"change_log_ratio")
+        change=same_design_refit(feedback,ticket["model_ref"])
+        isnothing(get(job,"output_revision",nothing)) && !isnothing(change) &&
+            source["change_log_ratio"]==change.log_ratio ||
+            error("Response refit changed its qualified change evidence")
+    end
     proof=(;event=source["event"],feedback=source["feedback"],forecast,fit=id,fit_cutoff=job["snapshot"],
         old_model=ticket["model_ref"],before=ticket["before_ref"],command=ticket["command"],unit="nats")
     aligned=align_circuit_fit_design(ticket,original_job,job)

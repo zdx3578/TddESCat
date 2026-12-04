@@ -2209,6 +2209,15 @@ def checked_circuit_fit_comparison(ledger, blob, report, values):
            and (ticket["digest"],ticket["before_ref"],ticket["command"],ticket["action"]) ==
                (feedback["prediction"],event["before_ref"],event["command_ref"],event["action"]),
            "A refit comparison moved away from its original confirmed design")
+    if "change_log_ratio" in source:
+        from tests.bench.v14_surprise_evidence import checked_surprise
+
+        checked_surprise(ticket, feedback, decision)
+        score = feedback["surprise"]["entries"]["bayes_factor"]
+        value = source["change_log_ratio"]
+        insist(job.get("output_revision") is None and score["status"] == "qualified" and score["unit"] == "log_ratio"
+               and type(value) in (int, float) and math.isfinite(value) and value > 0 and value == score["value"],
+               "Response refit changed its qualified change evidence")
     proof = dict(event=eid,feedback=source["feedback"],forecast=ticket["digest"],fit=report["id"],
                  fit_cutoff=job["snapshot"],old_model=ticket["model_ref"],before=ticket["before_ref"],
                  command=ticket["command"],unit="nats")
