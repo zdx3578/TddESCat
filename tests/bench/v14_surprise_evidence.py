@@ -1,8 +1,70 @@
 """Compare reported surprise measures with the independently verified frozen forecast and feedback."""
 import math
+import re
 
 
-def checked_surprise(p, feedback):
+def numeric_value(cell, kind):
+    if not isinstance(cell, str):
+        return None
+    pattern = r"\[i(-?[0-9]+);i(-?[0-9]+);\]" if kind == "pixel_displacement" else r"i([0-9]+);"
+    matched = re.fullmatch(pattern, cell)
+    return list(map(int, matched.groups())) if matched else None
+
+
+def literal_numeric_ports(prediction, decision):
+    from tests.bench.v14_computation_process import frozen_claims
+
+    bindings = {}
+    for claim in frozen_claims(decision):
+        if (claim.get("guard") == "proven" and claim.get("holds") is True and claim.get("window") == "final"
+                and claim.get("phase") == -1 and claim.get("before_ref") == prediction["before_ref"]
+                and claim.get("action") == prediction["action"] and isinstance(claim.get("channel"), str)
+                and isinstance(claim.get("query_ref"), str)):
+            bindings.setdefault(claim["channel"], set()).add(claim["query_ref"])
+    quantities = {"translation": ("pixel_displacement","pixel"),"count": ("component_count","component"),
+                  "measurement": ("meter_occupancy","complete-cross-section")}
+    ports = []
+    for position,target in enumerate(prediction["targets"],1):
+        channel = target["id"]
+        family, separator, _ = channel.partition("-")
+        if target["kind"] != "effect" or not separator or family not in quantities or channel not in bindings:
+            continue
+        kind, unit = quantities[family]
+        values = [numeric_value(cell, kind) for cell in target["domain"]]
+        if values and None not in values:
+            ports.append(dict(position=position, channel=channel, kind=kind, unit=unit,
+                              values=values, queries=sorted(bindings[channel])))
+    return ports
+
+
+def checked_numeric_effect_errors(p, actual, ports, weights):
+    from tests.bench.v14_computation_process import coordinate_fibres
+
+    def normalized(probabilities):
+        return all(type(v) in (int,float) and 0 <= v <= 1 for v in probabilities) and math.isclose(
+            math.fsum(probabilities), 1, rel_tol=0, abs_tol=1e-6)
+
+    if not normalized(weights):
+        return []
+    models = [(w,m["forecast"]) for w,m in zip(weights,p["members"],strict=True) if w]
+    if any(f["status"] != "supported" or not normalized(f["probabilities"]) for _,f in models):
+        return []
+    sizes = [len(t["domain"]) for t in p["targets"]]
+    result = []
+    for port in ports:
+        column = port["position"]-1
+        measured = numeric_value(actual[column],port["kind"])
+        if measured is None:
+            continue
+        fibres = coordinate_fibres(sizes, [column])
+        masses = [math.fsum(w*f["probabilities"][i] for w,f in models for i in group) for group in fibres]
+        errors = [abs(value-math.fsum(x[axis]*mass for x,mass in zip(port["values"],masses,strict=True)))
+                  for axis,value in enumerate(measured)]
+        result.append((port,math.fsum(errors),math.fsum(error**2 for error in errors)))
+    return result
+
+
+def checked_surprise(p, feedback, decision=None):
     catalog = feedback["surprise"]
     if (catalog["version"] != "surprise-definitions/v1" or catalog["comparison"] != "original_action_conditional_prediction"
             or [catalog[k] for k in ("before","prediction","model","command","targets","weight_version")] !=
@@ -60,6 +122,9 @@ def checked_surprise(p, feedback):
                     posterior = [math.exp(v-mixture) for v in logs]
 
     numeric = p.get("numeric_encoding")
+    ports = p.get("numeric_ports", [])
+    if "numeric_ports" in p and ports != literal_numeric_ports(p, decision or {}):
+        raise ValueError("Numeric effect ports differ from the original executable queries")
     incomplete = "failed" if any(m["status"] in ("failed","execution_error","worker_error") for m in feedback["members"]) else "incomplete"
     for suffix, weights in (("old",old),("mixed",mixed)):
         def at(name, value, unit=None, unavailable=None):
@@ -80,7 +145,24 @@ def checked_surprise(p, feedback):
             for name in ("shannon","state_prediction_error"):
                 at(name,None,unavailable="unsupported" if missing_rate else incomplete)
         unavailable = None
-        if numeric is None:
+        if ports:
+            numeric_errors = [] if missing_rate else checked_numeric_effect_errors(p, feedback["actual"], ports, weights)
+            if missing_rate or not numeric_errors:
+                unavailable = "unsupported" if missing_rate else incomplete
+            else:
+                for i, name in enumerate(("absolute_error","squared_error"),1):
+                    row = entries[f"{name}.{suffix}"]
+                    values = row["value"]
+                    if (row["scope"] != "per_typed_effect_port" or not isinstance(values,list)
+                            or len(values) != len(numeric_errors)):
+                        raise ValueError(f"{name} lost its individual effect scopes")
+                    for reported, result in zip(values,numeric_errors,strict=True):
+                        port = result[0]
+                        unit = port["unit"] + ("^2" if name == "squared_error" else "")
+                        if (reported["channel"] != port["channel"] or reported["unit"] != unit
+                                or not math.isclose(reported["value"],result[i],rel_tol=2e-5,abs_tol=2e-6)):
+                            raise ValueError(f"{name} differs from the frozen typed effect comparison")
+        elif numeric is None:
             unavailable = "inapplicable"
         elif missing_rate:
             unavailable = "unsupported"

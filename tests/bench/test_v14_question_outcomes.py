@@ -25,6 +25,7 @@ from tests.bench.v14_computation_process import (
     historical_output, history_test_definition, information, mapped_repair_scope, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
+from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, literal_numeric_ports
 
 
 class QuestionEvidenceTest(unittest.TestCase):
@@ -93,6 +94,24 @@ class QuestionEvidenceTest(unittest.TestCase):
         for key in ("parameter_retained","parameter_lost","joint_lost"):
             loss[key]=None
         self.assertTrue(checked_query_output_information(p,decision,logs,marginals))
+
+    def test_numeric_effect_errors_use_original_units_and_single_port_observations(self):
+        action=dict(id=6,x=2,y=3)
+        targets=[dict(kind="effect",id=channel,domain=domain) for channel,domain in (
+            ("translation-2-3",["[i0;i0;]","[i2;i-1;]"]),("measurement-meter",["i1;","i3;"]),("pigment-2-3",["i2;","i7;"]))]
+        claim=dict(guard="proven",holds=True,before_ref="before",action=action,window="final",phase=-1)
+        decision=dict(effect_declarations=[dict(claim,channel=t["id"],query_ref=t["id"]+"-query") for t in targets])
+        probabilities=[0.1,0,0.4,0,0.1,0,0.4,0]
+        forecast=dict(status="supported",probabilities=probabilities)
+        p=dict(before_ref="before",action=action,targets=targets,members=[dict(forecast=forecast)])
+        ports=literal_numeric_ports(p,decision)
+        self.assertEqual([q["unit"] for q in ports],["pixel","complete-cross-section"])
+        values=checked_numeric_effect_errors(p,["[i4;i-1;]","i1;","i9;"],ports,[1.0])
+        self.assertAlmostEqual(values[0][1],3.5)
+        self.assertAlmostEqual(values[0][2],9.25)
+        self.assertAlmostEqual(values[1][1],1.6)
+        self.assertEqual(len(checked_numeric_effect_errors(p,[None,"i1;","i9;"],ports,[1.0])),1)
+        self.assertEqual(checked_numeric_effect_errors(p,["[i4;i-1;]","i1;","i9;"],ports,[0.8]),[])
 
     def test_mapped_observation_keeps_an_unread_crossing_view_unresolved(self):
         targets = [dict(kind="response",id="public-action-response",domain=[0,1,2,3]),

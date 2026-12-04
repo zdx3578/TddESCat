@@ -72,3 +72,34 @@ end
     @test T.same_design_refit(feedback,"generation").event=="response"
     @test isnothing(T.same_design_refit(feedback,"new-generation"))
 end
+
+@testset "Numeric surprise reads the scoped units and marginal of a joint prediction" begin
+    T=GPre
+    action=Dict("id"=>6,"x"=>2,"y"=>3)
+    targets=[Dict("kind"=>"effect","id"=>channel,"domain"=>domain) for (channel,domain) in
+        (("translation-2-3",["[i0;i0;]","[i2;i-1;]"]),("count-role",["i1;","i3;"]),("pigment-2-3",["i2;","i7;"]))]
+    declarations=[(;claims=[(;channel=t["id"],before_ref="input",action,window=:final,phase=-1,
+        guard="proven",holds=true,query_ref=t["id"]*"-query") for t in targets])]
+    ports=T.frozen_numeric_effect_ports(targets,declarations,"input",action)
+    @test getproperty.(ports,:kind)==["pixel_displacement","component_count"]
+    @test isnothing(T.numeric_effect_value("[i2;i-1;]","component_count"))
+    probabilities=[0.1,0,0.4,0,0.1,0,0.4,0]
+    forecast=Dict("status"=>"supported","probabilities"=>probabilities)
+    ticket=Dict{String,Any}("before_ref"=>"input","command"=>"c4","model_ref"=>"generation","weight_version"=>"prior",
+        "targets"=>targets,"members"=>[Dict("id"=>"a","weight"=>1.0,"forecast"=>forecast)],
+        "numeric_ports"=>T.parse_json(T.JSON.json(ports)))
+    response=(;actual=["[i4;i-1;]","i1;","i9;"],prediction="frozen",log_probability=nothing,
+        mass_status="outside_frozen_output_domain",members=[(;id="a",status="outside_frozen_output_domain")],
+        postdictive_update=nothing,bayesian_update=nothing,confidence_comparison=nothing,change_comparison=nothing)
+    result=T.surprise_catalog(ticket,response).entries
+    @test getproperty.(result["absolute_error.old"].value,:value)≈[3.5,1.6]
+    @test getproperty.(result["squared_error.old"].value,:value)≈[9.25,2.56]
+    @test getproperty.(result["squared_error.old"].value,:unit)==["pixel^2","component^2"]
+    @test result["absolute_error.mixed"].status=="unsupported"
+    partial=T.surprise_catalog(ticket,merge(response,(;actual=[nothing,"i1;","i9;"]))).entries
+    @test only(partial["absolute_error.old"].value).channel=="count-role"
+    forecast["status"]="unknown"
+    unknown=T.surprise_catalog(ticket,response).entries
+    @test unknown["absolute_error.old"].status=="incomplete"
+    @test isnothing(unknown["absolute_error.old"].value)
+end

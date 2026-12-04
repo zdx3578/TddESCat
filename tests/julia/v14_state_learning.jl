@@ -456,11 +456,11 @@ end
             agenda,memory=T.RelationAgenda(),T.ResponseLearning()
             action=Dict("id"=>1)
             function claims(i)
-                map(("first","second")) do channel
+                map(("count-first","second")) do channel
                     (;definition=channel,definition_version="two-effects",semantic_digest="typed-effects",
                         context="origin",qualification="original",query_ref="query-"*channel,before_ref="before-event-"*string(i),
                         action,window=:final,phase=-1,predicate="applicable",semantics=:sufficient,channel,
-                        guard="proven",holds=true,value=1,reads=String[],port=channel=="first" ? 1 : 2)
+                        guard="proven",holds=true,value=1,reads=String[],port=channel=="count-first" ? 1 : 2)
                 end
             end
             checks(qs,i,cells)=[(;q.definition,q.channel,actual,event="event-"*string(i)) for (q,actual) in zip(qs,cells)]
@@ -473,7 +473,7 @@ end
             end
             rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
             schema=T.parse_json(T.JSON.json(memory.schema))
-            @test getindex.(schema,"id")==["public-action","applicable","first","second","public-action-response"]
+            @test getindex.(schema,"id")==["public-action","applicable","count-first","second","public-action-response"]
             dimensions=length.(getindex.(schema,"domain"))
             indicator(variable,value)=(;kind="indicator",variable,value)
             effect_tree=T.circuit_mixture([T.circuit_product([indicator(2,a),indicator(3,b)]) for (a,b) in pairs])
@@ -501,7 +501,7 @@ end
             prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000020",designs)
             @test length(prediction.query_views)==3
             conjunction=last(prediction.query_information)
-            @test conjunction.view.queries==["query-first","query-second"]
+            @test conjunction.view.queries==["query-count-first","query-second"]
             @test 0 < conjunction.loss.parameter_retained < prediction.parameter_information
             @test conjunction.loss.parameter_retained+conjunction.loss.parameter_lost≈prediction.parameter_information
             @test !any(row->haskey(row,"partition"),only(only(values(designs)).members).forecast["projections"])
@@ -517,6 +517,12 @@ end
             @test feedback["parameter_predictive_update"]["status"]=="supported"
             @test any(row->row["mapping"]==last(mapped)["mapping"],
                 feedback["parameter_predictive_update"]["projections"])
+            @test only(prediction.numeric_ports).channel=="count-first"
+            forecast=only(prediction.members).forecast["probabilities"]
+            absolute=only(feedback["surprise"]["entries"]["absolute_error.old"]["value"])
+            squared=only(feedback["surprise"]["entries"]["squared_error.old"]["value"])
+            @test absolute["unit"]=="component" && absolute["value"]≈sum(forecast[1:8])
+            @test squared["unit"]=="component^2" && squared["value"]≈absolute["value"]^2
         end
     finally
         close(worker)

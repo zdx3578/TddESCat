@@ -437,6 +437,44 @@ function propagated_surprise(ticket,feedback)
     return (;logp=event,weights=mix,posterior=(old=compare(old),mixed=compare(mix)),prediction_scope)
 end
 
+function numeric_effect_quantity(channel)
+    startswith(channel,"translation-") && return (;kind="pixel_displacement",unit="pixel")
+    startswith(channel,"count-") && return (;kind="component_count",unit="component")
+    startswith(channel,"measurement-") && return (;kind="meter_occupancy",unit=METER_UNIT)
+    return nothing
+end
+
+function numeric_effect_value(cell,kind)
+    cell isa AbstractString || return nothing
+    # The response schema uses the type-preserving encoding of raw effect measurements.
+    pattern=kind=="pixel_displacement" ? r"^\[i(-?[0-9]+);i(-?[0-9]+);\]$" : r"^i([0-9]+);$"
+    matched=match(pattern,cell)
+    isnothing(matched) && return nothing
+    values=tryparse.(Int,matched.captures)
+    return any(isnothing,values) ? nothing : Int[values...]
+end
+
+function typed_numeric_surprise(ticket,actual,weights)
+    isnothing(normalized_probability_total(weights)) && return NamedTuple[]
+    forecasts=[m["forecast"] for m in ticket["members"]]
+    sizes=[length(t["domain"]) for t in ticket["targets"]]
+    active=findall(>(0),weights)
+    all(i->forecasts[i]["status"]=="supported" &&
+        !isnothing(normalized_probability_total(forecasts[i]["probabilities"])),active) || return NamedTuple[]
+    errors=NamedTuple[]
+    for port in ticket["numeric_ports"]
+        position=port["position"]
+        measured=numeric_effect_value(actual[position],port["kind"])
+        isnothing(measured) && continue
+        probabilities=sum(weights[i].*project_output(forecasts[i]["probabilities"],sizes,[position]) for i in active)
+        prediction=sum(p.*x for (p,x) in zip(probabilities,port["values"]))
+        residual=measured.-prediction
+        push!(errors,(;channel=port["channel"],unit=port["unit"],absolute_error=sum(abs,residual),
+            squared_error=sum(abs2,residual)))
+    end
+    return errors
+end
+
 function surprise_catalog(ticket,feedback)
     field(r,k,d=nothing)=isnothing(r) ? d : response_field(r,k,d)
     entries=Dict{String,NamedTuple}()
@@ -448,6 +486,7 @@ function surprise_catalog(ticket,feedback)
     propagated=propagated_surprise(ticket,feedback)
     change=feedback.change_comparison
     numeric=field(ticket,:numeric_encoding)
+    ports=get(ticket,"numeric_ports",())
     # Categorical response IDs have no metric. A numeric encoding must name a
     # physical unit and one value per member of the frozen output carrier.
     full=length(feedback.actual)==1 ? only(feedback.actual) : nothing
@@ -462,9 +501,25 @@ function surprise_catalog(ticket,feedback)
         rate_missing=mixed && isnothing(propagated)
         logp=mixed && !rate_missing ? propagated.logp : old
         mass_status=mixed && !rate_missing ? (isnothing(logp) ? "structural_zero" : "supported") : status
+        numeric_errors = if !isempty(ports) && !rate_missing
+            weights=mixed ? propagated.weights : [m["weight"] for m in ticket["members"]]
+            typed_numeric_surprise(ticket,feedback.actual,weights)
+        else
+            ()
+        end
         for key in ("absolute_error","squared_error")
             id=key*"."*variant
-            if isnothing(numeric)
+            if !isempty(ports)
+                if rate_missing
+                    save(id,"unsupported","no_qualified_change_rate")
+                elseif isempty(numeric_errors)
+                    save(id,missing_status,"unresolved_numeric_event_or_model")
+                else
+                    values=[(;r.channel,value=getproperty(r,Symbol(key)),unit=key=="absolute_error" ? r.unit : r.unit*"^2")
+                        for r in numeric_errors]
+                    save(id,"qualified","frozen_typed_effect_expectation",values;scope="per_typed_effect_port")
+                end
+            elseif isnothing(numeric)
                 save(id,"inapplicable","categorical_carrier_has_no_numeric_encoding")
             elseif rate_missing
                 save(id,"unsupported","no_qualified_change_rate")

@@ -1981,7 +1981,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
     if feedback["format"] == "circuit-feedback/v6" or "surprise" in feedback:
         from tests.bench.v14_surprise_evidence import checked_surprise
-        checked_surprise(p, feedback)
+        checked_surprise(p, feedback, decision)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,
             "live":live,"accuracy":a,"partial":partial,"unit":p["unit"],"response_refinement":refined,

@@ -1149,12 +1149,19 @@ function declared_output_partitions(targets, output, effect;query_views=())
     return views
 end
 
+function frozen_final_effect_claims(declarations,before,action)
+    function in_scope(claim)
+        q(k)=response_field(claim,k)
+        return q(:guard)=="proven" && q(:holds)===true && q(:before_ref)==before && q(:action)==action &&
+            string(q(:window))=="final" && q(:phase)==-1
+    end
+    return (claim for group in declarations for claim in response_field(group,:claims,()) if in_scope(claim))
+end
+
 function effect_query_output_views(targets,declarations,before,action)
     groups=Dict{String,Vector{NamedTuple}}()
-    for group in declarations, claim in response_field(group,:claims,())
+    for claim in frozen_final_effect_claims(declarations,before,action)
         q(k)=response_field(claim,k)
-        q(:guard)=="proven" && q(:holds)===true && q(:before_ref)==before && q(:action)==action &&
-            string(q(:window))=="final" && q(:phase)==-1 || continue
         version,ref=q(:definition_version),q(:query_ref)
         version isa AbstractString && ref isa AbstractString || continue
         position=findfirst(t->t["kind"]=="effect" && length(t["domain"])>1 && t["id"]==q(:channel),targets)
@@ -1179,6 +1186,27 @@ function effect_query_output_views(targets,declarations,before,action)
         end
     end
     return views
+end
+
+function frozen_numeric_effect_ports(targets,declarations,before,action)
+    claims=frozen_final_effect_claims(declarations,before,action)
+    queries=Dict{String,Vector{String}}()
+    for claim in claims
+        channel,ref=response_field(claim,:channel),response_field(claim,:query_ref)
+        channel isa AbstractString && ref isa AbstractString || continue
+        push!(get!(Vector{String},queries,channel),ref)
+    end
+    ports=NamedTuple[]
+    for (position,target) in enumerate(targets)
+        channel=target["id"]
+        target["kind"]=="effect" && haskey(queries,channel) || continue
+        quantity=numeric_effect_quantity(channel)
+        isnothing(quantity) && continue
+        values=[numeric_effect_value(cell,quantity.kind) for cell in target["domain"]]
+        (isempty(values) || any(isnothing,values)) && continue
+        push!(ports,(;position,channel,quantity.kind,quantity.unit,values,queries=sort!(unique(queries[channel]))))
+    end
+    return ports
 end
 
 function effect_query_information(prediction,views)
@@ -2085,6 +2113,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown forecast provenance")
     job = memory.ensemble.job
     query_views=effect_query_output_views(design.targets,get(item,:forecasts,()),before_ref,item.action)
+    numeric_ports=frozen_numeric_effect_ports(design.targets,get(item,:forecasts,()),before_ref,item.action)
     design=read_effect_query_projections(design,query_views,memory.ensemble,worker)
     confidence_references = circuit_confidence_references(job,design.members,design.random)
     change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
@@ -2094,7 +2123,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         get(design,:effect_abstraction,nothing);query_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=1,
-        query_views,query_information)
+        query_views,query_information,numeric_ports)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -2316,6 +2345,11 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         views
     else
         ()
+    end
+    if haskey(p,"numeric_ports")
+        ports=frozen_numeric_effect_ports(p["targets"],declarations,p["before_ref"],p["action"])
+        p["numeric_ports"]==parse_json(JSON.json(ports)) ||
+            error("Numeric outputs changed the declared effects of the original action")
     end
     if !isnothing(partitions)
         expected = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
