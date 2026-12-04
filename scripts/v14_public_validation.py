@@ -203,6 +203,42 @@ def independently_read_port(q, row, before, after):
     return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
 
 
+def check_scoped_joint_visual(q, row, event, prior, response, groups):
+    from tests.bench.v14_numeric_process import shape
+
+    before, after = prior["frame"][-1], response["frame"][-1]
+    old = {tuple(cell) for cell in q["operand"]}
+    if not has_public_component(before, old):
+        raise ValueError("Scoped visual output lost its original before support")
+    x0, y0 = min(x for x, _, _ in old), min(y for _, y, _ in old)
+    template = tuple(sorted((x-x0, y-y0, c) for x, y, c in old))
+    translation = q["expression"]["family"] == "translation"
+    if translation and sum(len(cells) == len(old) and shape(color, cells) == template
+                           for color, cells in groups(-1)) != 1:
+        raise ValueError("Scoped displacement did not bind a unique before support")
+    raw = row.get("raw_value")
+    if raw is not None and any(type(v) is not int for v in (raw if isinstance(raw, list) else [raw])):
+        raise ValueError("Scoped visual output has a non-integral public coordinate or color")
+    if row.get("observation_reason") == "original_program_output":
+        # The original program reread also has to pass its own public-frame witness check.
+        return
+    value = None
+    if (q["window"] == "final" and q["phase"] == -1 and receipt_boundary(event, prior, response) == "continuous"
+            and len(before) == len(after) and all(len(a) == len(b) for a, b in zip(before, after))):
+        last = groups(len(response["frame"])-1)
+        if translation:
+            matches = [cells for color, cells in last if len(cells) == len(old) and shape(color, cells) == template]
+            if len(matches) == 1:
+                value = [min(x for x, _ in matches[0])-x0, min(y for _, y in matches[0])-y0]
+        else:
+            footprint = {(x, y) for x, y, _ in old}
+            matches = [color for color, cells in last if cells == footprint]
+            if len(matches) == 1:
+                value = matches[0]
+    if row.get("observable") is not (value is not None) or raw != value:
+        raise ValueError("Scoped visual output disagrees with the independently read original component")
+
+
 def directly_read_recolor(operand,before,after):
     old={tuple(c) for c in operand}
     if not has_public_component(before,old) or len(before)!=len(after) or any(
@@ -624,6 +660,13 @@ def joint_result_rows(program, tables):
     return guard_operand_rows(body, [None], ops, defs, tables)
 
 
+def joint_port_row(value, width):
+    row = value if isinstance(value, list) else [value]
+    if len(row) != width:
+        raise ValueError("Joint port did not read its published number of columns")
+    return row
+
+
 def typed_joint_certificate_reader(public, receipt):
     from tests.bench.v14_numeric_process import checked_quantity_calibration, components, scoped_read
 
@@ -664,7 +707,7 @@ def typed_joint_certificate_reader(public, receipt):
                     raise ValueError("Typed joint expression fails on its original before binding")
                 if program is not None:
                     add_joint_input_tables(inputs, expression, cache["selected_relation_tables"])
-                    observed.extend(value if family == "translation" else [value])
+                    observed.extend(joint_port_row(value, proof["compiled"]["widths"][row["port"]-1]))
                 if family in QUANTITY_OUTPUT_ATOMS:
                     checked_quantity_calibration(public, scope, event, prior, calibration)
                     raw, _ = scoped_read(scope, after, post)
@@ -700,7 +743,7 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
     for q in claims:
         port = q["port"]
         start, stop = sum(widths[:port-1]), sum(widths[:port])
-        values = q["value"] if q["expression"]["family"] == "translation" else [q["value"]]
+        values = joint_port_row(q["value"], stop-start)
         if (q["before_ref"] != before or q["action"] != action or
                 bound.setdefault(port, q["operand"]) != q["operand"] or prediction["row"][start:stop] != values):
             raise ValueError("Frozen joint output changed a port binding or projection")
@@ -709,8 +752,7 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
             add_joint_input_tables(tables, q["expression"], before_inputs[ref])
         observed = checks[ref]
         if observed.get("observable"):
-            raw = observed["raw_value"]
-            raw = raw if q["expression"]["family"] == "translation" else [raw]
+            raw = joint_port_row(observed["raw_value"], stop-start)
             source = int(observed.get("observation_reason") == "original_program_output")
             previous = actual.get(port)
             if previous is None or source > previous[0]:
@@ -786,7 +828,7 @@ def checked_joint_alternatives(claims, checks, prediction, observed, tables, led
             start, stop = sum(widths[:q["port"]-1]), sum(widths[:q["port"]])
             raw = result["raw_value"]
             projected = [row[start:stop] for row in allowed]
-            member = "unknown" if raw is None else "supported" if [raw] in projected else "refuted"
+            member = "unknown" if raw is None else "supported" if joint_port_row(raw, stop-start) in projected else "refuted"
             if result["joint_port_status"] != member or result["joint_status"] != status:
                 raise ValueError("Joint settlement disagrees with its original correlated rows")
             abstention = "inapplicable" if q["guard"] == "disproven" and q["semantics"] == "sufficient" else "unknown"
@@ -1076,11 +1118,16 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if q.get("joint_prediction") is not None:
             joint_inputs[ref] = open_reads["selected_relation_tables"]
             if "scope" in q["joint_prediction"]:
-                from tests.bench.v14_numeric_process import compare_numeric
-                if not typed_quantity or not row.get("observable") and row.get("raw_value") is not None:
-                    raise ValueError("Scoped joint output lacks its original quantity observation")
-                compare_numeric(q,row,prediction,earlier,prior,response,event["action"],
-                                open_reads["previous_action"],numeric_groups,numeric_scopes)
+                if not row.get("observable") and row.get("raw_value") is not None:
+                    raise ValueError("Scoped joint output declared a raw value for a missing observation")
+                if typed_quantity:
+                    from tests.bench.v14_numeric_process import compare_numeric
+                    compare_numeric(q,row,prediction,earlier,prior,response,event["action"],
+                                    open_reads["previous_action"],numeric_groups,numeric_scopes)
+                elif expression.get("kind") == "typed_before_rows" and expression.get("family") in ("translation", "pigment"):
+                    check_scoped_joint_visual(q,row,event,prior,response,numeric_groups)
+                else:
+                    raise ValueError("Scoped joint output lacks an independent port reader")
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
             required=require_typed_output_reads)

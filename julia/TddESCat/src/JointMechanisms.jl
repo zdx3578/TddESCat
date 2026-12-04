@@ -921,6 +921,27 @@ end
 
 joint_alternatives(prediction) = hasproperty(prediction,:alternatives)
 
+function unique_joint_motion_source(basis,groups)
+    template=shape_template(basis)
+    return count(s->length(s)==length(basis) && shape_template(s)==template,groups)==1
+end
+
+scoped_joint_visual(part) = part.family in (:translation,:pigment) &&
+    hasproperty(get(part,:joint_prediction,nothing),:scope)
+
+function read_scoped_joint_visual(part,groups)
+    basis=part.basis
+    if part.family==:translation
+        template=shape_template(basis)
+        candidates=filter(s->length(s)==length(basis) && shape_template(s)==template,groups)
+        return length(candidates)==1 ? anchor(only(candidates)).-anchor(basis) : nothing
+    end
+    origin=anchor(basis)
+    offsets=position_offsets(basis)
+    candidates=filter(s->anchor(s)==origin && position_offsets(s)==offsets,groups)
+    return length(candidates)==1 ? Int(first(only(candidates))[3]) : nothing
+end
+
 function compiled_joint_observation(fragments,actual)
     isempty(fragments) && return nothing
     first_part=first(fragments)
@@ -953,22 +974,25 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
             continue
         end
         name = scope_key(part)
+        visual=scoped_joint_visual(part)
         covered = if !isnothing(boundary)
-            query_window(boundary,window,phase;global_extent=part.family in (:count,:selection,:translation))
+            query_window(boundary,window,phase;global_extent=visual || part.family in (:count,:selection,:translation))
         elseif !isnothing(effects) && (haskey(effects.public_delta,"object_boundary") || haskey(effects.public_delta,"levels_completed"))
             (;readable=false,reason=:scene_boundary)
         else
             (;readable=true,reason=:observed)
         end
         local_check = partial || !isnothing(effects) && (!effects.complete || !isempty(effects.residual))
-        if !covered.readable || local_check && !partial_receipt_observes(model,part,effects,groups)
+        if !covered.readable || !visual && local_check && !partial_receipt_observes(model,part,effects,groups)
             reasons[name] = covered.readable ? :local_receipt_incomplete : covered.reason
             actual[name]=nothing
             assessments[name]="unknown"
             push!(unresolved,slot)
             continue
         end
-        value = if part.family == :translation
+        value = if visual
+            read_scoped_joint_visual(part,groups)
+        elseif part.family == :translation
             targets = [role.target for role in enclosure]
             corresponding = if get(part,:relative,false)
                 destination = part.value .+ part.expected
@@ -1014,7 +1038,7 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
     end
     if !isnothing(effects)
         for (slot,part) in enumerate(choice.fragments)
-            (slot in unresolved || part.family != :translation) && continue
+            (slot in unresolved || part.family != :translation || scoped_joint_visual(part)) && continue
             changes = filter(effect->effect.family == :translation && effect.before == part.basis,effects.effects)
             length(changes) == 1 || continue
             name = scope_key(part)

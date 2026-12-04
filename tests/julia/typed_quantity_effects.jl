@@ -44,14 +44,8 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
     after=last(result.observation.frames)
     meters=collect(values(context.bindings))
     output=T.observed_effects(prior,result;meters=context)
-    groups=T.public_components(before)
     action=result.observation.action
     history=[prior.observation.action["id"]]
-    predicted=T.candidate_evaluation(model,before,groups,T.enclosure_pairs(groups),action,history;
-        meters,source=prior.event["event_id"],components=T.color_components(before))
-    queries=T.frozen_effect_queries(model,predicted,before,history,T.relation_context(prior.observation),
-        knowledge.query_feedback;source=prior.event["event_id"],transients=nothing,
-        components=T.color_components(before),action,output_domain=T.trial_domain(prior.observation))
     ticket=nothing
     forecasts=if ranked
         ranking=T.ranked_public_actions(knowledge,prior.observation,history,Dict(),0;
@@ -69,6 +63,13 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
         end
         filter(g->g.choice.model.id==model.rule.id,item.forecasts)
     else
+        groups=T.public_components(before)
+        components=T.color_components(before)
+        predicted=T.candidate_evaluation(model,before,groups,T.enclosure_pairs(groups),action,history;
+            meters,source=prior.event["event_id"],components)
+        queries=T.frozen_effect_queries(model,predicted,before,history,T.relation_context(prior.observation),
+            knowledge.query_feedback;source=prior.event["event_id"],transients=nothing,
+            components,action,output_domain=T.trial_domain(prior.observation))
         [(;choice=(;model=model.rule,fragments=predicted.fragments),claims=queries)]
     end
     queries=only(forecasts).claims
@@ -399,5 +400,119 @@ end
                 frozen_joint,closures=[learned,repeated],
                 seed_grounding=T.read_json(T.store_path(store,"grounding",last(seen_pixels).event["event_id"]*".json"))["source_semantics"]))
         end
+    end
+end
+
+function mixed_joint_frame(count,span,rise,marker;shift=(0,0),pigment=1,unread=false)
+    frame=zeros(UInt8,16,24)
+    x,y=3,5
+    dx,dy=shift
+    frame[y+dy,x+dx:x+dx+1].=pigment
+    frame[y+rise:y+rise+2,x+span].=marker
+    for (xx,yy) in ((2,12),(6,12),(10,12),(2,15))[1:count]
+        frame[yy,xx]=3
+    end
+    if unread
+        if shift==(0,0)
+            frame[y,x+1]=12
+        else
+            frame[9,17:18].=pigment
+        end
+    end
+    return frame
+end
+
+function check_mixed_joint_output(family)
+    game="joint-"*String(family)
+    action_before=2
+    model_output(span,rise,marker)=family==:translation ? (span+(marker==4 ? 2 : 4),rise) : marker
+    render(n,span,rise,marker,value;unread=false)=family==:translation ?
+        mixed_joint_frame(n,span,rise,marker;shift=value,unread) : mixed_joint_frame(n,span,rise,marker;pigment=value,unread)
+    sources=[quantity_pair(game,i,previous,mixed_joint_frame(n,span,rise,marker),
+        render(n+delta,span,rise,marker,model_output(span,rise,marker)))
+        for (i,(n,span,rise,marker,previous,delta)) in enumerate(((1,4,1,4,2,1),(2,5,2,6,2,1),
+            (1,5,2,6,3,-1),(2,4,1,4,3,-1)))]
+    knowledge=T.OnlineKnowledge()
+    context=T.MeterContext()
+    for (prior,result) in sources
+        output=T.observed_effects(prior,result;meters=context)
+        @test output.complete && Set(e.family for e in output.effects)==Set([family,:count])
+        sample=T.motion_example(prior,result;history=[prior.observation.action["id"]])
+        knowledge.observations[output.event_id]=output
+        push!(knowledge.trials,T.PublicTrial(sample,output.action,output))
+    end
+    corpus=T.relation_corpus(sources;observations=knowledge.observations)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library)
+        @test length(knowledge.constructions.joint_problems)==1
+        T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
+        parents=Set(only(r.effects).family for r in knowledge.rules if length(r.effects)==1 &&
+            !isnothing(T.typed_output_interface(only(r.effects))))
+        @test Set([family,:count]) ⊆ parents
+        compound=first(m for m in knowledge.active if !isnothing(T.typed_joint_image(m.rule)))
+        composition=T.typed_joint_proof(first(compound.rule.effects))
+        widths=[m.family==:translation ? 2 : 1 for m in compound.rule.effects]
+        @test composition.widths==widths
+        span,rise,marker=4,1,4
+        expected=model_output(span,rise,marker)
+        alternative=family==:translation ? (8,2) : 9
+        before=mixed_joint_frame(1,span,rise,marker)
+        pair(i,n,value;unread=false)=quantity_pair(game,i,action_before,before,
+            render(n,span,rise,marker,value;unread))
+        first_pair=pair(5,2,expected)
+        second_pair=pair(6,3,alternative)
+        incomplete_pair=pair(7,3,alternative;unread=true)
+        crossed_pair=pair(8,3,expected)
+        repeated_pair=pair(9,3,expected)
+        control=quantity_trace(knowledge,compound,first_pair,context;ranked=true)
+        @test all(r->r.joint_status==:established,control.check.effect_query_checks)
+        first_forecast=first(control.decision.effect_declarations).joint_prediction
+        @test length(first_forecast.row)==sum(widths) && hasproperty(first_forecast,:scope)
+        observed=quantity_trace(knowledge,compound,second_pair,context;ranked=true)
+        @test all(r->r.joint_status==:refuted,observed.check.effect_query_checks)
+        @test hasproperty(observed.check,:joint_output_gains)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        compound=only(m for m in restored.active if m.rule.id==compound.rule.id)
+        missing=quantity_trace(restored,compound,incomplete_pair,context;ranked=true)
+        @test all(r->r.joint_status==:unresolved && isnothing(r.joint_row),missing.check.effect_query_checks)
+        @test any(r->startswith(r.channel,string(family,"-")) && !r.observable,missing.check.effect_query_checks)
+        @test !hasproperty(missing.check,:joint_output_gains)
+        crossed=quantity_trace(restored,compound,crossed_pair,context;ranked=true,service=T.ServiceRound())
+        @test all(r->r.joint_status==:refuted && r.joint_port_status==:supported,crossed.check.effect_query_checks)
+        @test any(q->q.status==:resolved && q.reason==:joint_output_refuted,crossed.check.question_settlement.questions)
+        crossed_prediction=first(crossed.decision.effect_declarations).joint_prediction
+        @test length(crossed_prediction.alternatives)==2 && crossed_prediction.scope==first_forecast.scope
+        gain=only(crossed.check.joint_output_gains)
+        @test gain.previous==crossed_prediction.revision
+        repeated=quantity_trace(restored,compound,repeated_pair,context;ranked=true)
+        @test all(r->r.joint_status==:established,repeated.check.effect_query_checks)
+        @test !hasproperty(repeated.check,:joint_output_gains)
+        @test first(repeated.decision.effect_declarations).joint_prediction.revision==gain.revision
+        pairs=[first_pair,second_pair,incomplete_pair,crossed_pair,repeated_pair]
+        traces=[control,observed,missing,crossed,repeated]
+        if family==:translation
+            third=pair(10,2,(first(expected),last(alternative)))
+            crossed_coordinates=quantity_trace(restored,compound,third,context;ranked=true)
+            @test all(r->r.joint_status==:refuted,crossed_coordinates.check.effect_query_checks)
+            @test all(r->r.joint_port_status==:refuted && r.raw_value==(first(expected),last(alternative)),
+                filter(r->startswith(r.channel,"translation-"),crossed_coordinates.check.effect_query_checks))
+            push!(pairs,third)
+            push!(traces,crossed_coordinates)
+        end
+        release=T.current_learning_library(dir)
+        publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+        certificate=T.read_json(joinpath(dir,"joint-compositions",composition.certificate*".json"))
+        packets=[source_packet(p) for pair in [sources;pairs] for p in pair]
+        return (;family,composition,certificate,publication,packets,traces)
+    end
+end
+
+@testset "Mixed joint outcomes retain whole typed port projections" begin
+    motion=check_mixed_joint_output(:translation)
+    pigment=check_mixed_joint_output(:pigment)
+    if haskey(ENV,"TD_TEST_MIXED_JOINT")
+        T.atomic_json(ENV["TD_TEST_MIXED_JOINT"],(;motion,pigment))
     end
 end

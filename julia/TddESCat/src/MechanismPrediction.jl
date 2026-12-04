@@ -24,20 +24,26 @@ function joint_prediction_with_observations(prediction,observed)
     return merge(prediction,(;alternatives,revision))
 end
 
-function observed_joint_alternatives(selected,rule,access,domain,frame_ref,action)
+function observed_joint_alternatives(selected,rule,access,domain,frame_ref,action,groups)
     parts=selected.fragments
     isempty(parts) && return selected
     first_part=first(parts)
-    hasproperty(first_part,:joint_prediction) && all(p->quantity_output(p.family),parts) || return selected
+    hasproperty(first_part,:joint_prediction) || return selected
+    # The visual read must distinguish the bound support without assuming the predicted endpoint.
+    all(p->p.family==:translation ? unique_joint_motion_source(p.basis,groups) :
+        p.family==:pigment || quantity_output(p.family),parts) || return selected
     input=joint_input_tables(rule.effects,parts)
     operators=[(;r.name,r.rows,r.complete) for r in input]
     scope=semantic_hash([rule.id,domain,frame_ref,action,program_input.(parts),operators])
     prediction=joint_prediction_with_observations(merge(first_part.joint_prediction,(;scope)),
         get(access.joint_output_events,scope,()))
     if joint_alternatives(prediction)
-        fragments=map(enumerate(parts)) do (i,part)
-            projection=unique([(r.row[i],) for r in prediction.alternatives])
-            merge(part,(;joint_prediction=prediction,expected_rows=projection))
+        widths=typed_joint_image(rule).widths
+        ends=cumsum(widths)
+        fragments=map(eachindex(parts)) do i
+            columns=ends[i]-widths[i]+1:ends[i]
+            projection=unique([r.row[columns] for r in prediction.alternatives])
+            merge(parts[i],(;joint_prediction=prediction,expected_rows=projection))
         end
         return (;truth=unknown_truth,fragments,reason="competing_joint_outputs")
     end
@@ -535,7 +541,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source=guard_source,components=guard_components)
             if !isnothing(output_domain) && !isnothing(guard_source) && !isnothing(typed_joint_image(model.rule))
                 isnothing(joint_frame_ref[]) && (joint_frame_ref[]=content_hash(vec(values.frame)))
-                selected=observed_joint_alternatives(selected,model.rule,knowledge.access,output_domain,joint_frame_ref[],action)
+                selected=observed_joint_alternatives(selected,model.rule,knowledge.access,output_domain,
+                    joint_frame_ref[],action,values.groups)
             end
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
             retired = NamedTuple[]
