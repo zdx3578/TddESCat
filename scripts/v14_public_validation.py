@@ -24,7 +24,7 @@ if __name__ == "__main__":
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
 from scripts.v14_public_prefix import (
-    checked_source_epoch, joint_composition_path, public_blob, read_public_file, tracks_cognitive_closure,
+    checked_source_epoch, joint_composition_path, live_cognitive_progress, public_blob, read_public_file, tracks_cognitive_closure,
     tracks_source_semantics,
 )
 from tests.bench.check_public25 import source_manifest
@@ -5958,7 +5958,7 @@ def audit_game(public, game):
         event = json.loads(raw)
         response = public_response(public,event)
         ref = event["event_id"]
-        check_command_binding(public, event, game)
+        check_command_binding(public,event,game,previous=previous)
         published = (public / "events" / (ref + ".json")).stat().st_mtime_ns
         published_interval = (published - prior_published) / 1e9 if prior_published is not None and published > prior_published else None
         prior_published = published
@@ -5970,6 +5970,8 @@ def audit_game(public, game):
         command = event["command_ref"]
         sent = json.loads((public / "commands" / (command + ".json")).read_bytes())
         action = event["action"]
+        if action["id"] and closure_session.get("raw_action_dispatch_version")==1 and "dispatch" not in event:
+            raise ValueError("Ordinary confirmation lost its formal dispatch evidence")
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
         assert sent["completion"] == "confirmed" and sent["event_id"] == ref and sent["sequence"] == event["sequence"]
@@ -6231,6 +6233,12 @@ def audit_game(public, game):
         if (final_progress["confirmed"]!=transitions[-1] or final_progress["completed"]!=watermark or
                 final_progress["counts"]!=dict(closure_counts) or set(remaining)!={r["event"] for r in closure_verdicts if "remaining" in r}):
             raise ValueError("Final required-work ledger omitted or repeated a confirmed intervention")
+        if closure_session.get("raw_action_dispatch_version")==1:
+            raw=live_cognitive_progress(public)
+            if (raw is None or not raw["committed_counts_match"] or raw["counts"]!=dict(closure_counts)
+                    or [(r["event"],r["verdict"]) for r in raw["confirmed_actions"]] !=
+                    [(r["event"],r["verdict"]) for r in closure_verdicts]):
+                raise ValueError("Current action verdicts differ from the original confirmation ledger")
         p46 = p46 and closure_counts["N"]==len(obligations) and all(r["independent"] for r in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
@@ -6404,6 +6412,8 @@ def main():
     full.add_argument("--bundle", type=Path)
     full.add_argument("--agent", type=Path)
     full.add_argument("--output", required=True, type=Path)
+    ledger = sub.add_parser("ledger",help="Read confirmed ordinary actions and effective verdicts from the original records")
+    ledger.add_argument("--public",required=True,type=Path)
     pair = sub.add_parser("compare")
     pair.add_argument("--baseline", type=Path, required=True)
     pair.add_argument("--candidate", type=Path, required=True)
@@ -6412,6 +6422,12 @@ def main():
     args = parser.parse_args()
     if args.operation == "compare":
         return compare(args)
+    if args.operation == "ledger":
+        result=live_cognitive_progress(args.public)
+        if result is None:
+            raise ValueError("No stable cognitive snapshot with a confirmed public event")
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 0
     root = Path.cwd()
     return diagnostic(root, args) if args.operation == "diagnostic" else audit(root, args)
 

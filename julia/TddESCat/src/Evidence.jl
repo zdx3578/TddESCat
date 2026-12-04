@@ -146,7 +146,8 @@ function exploration_prediction(store, id, seq, action)
     return id
 end
 
-function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, action=nothing, prediction=nothing)
+function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, action=nothing, prediction=nothing,
+        decision_sha256=nothing)
     seq = rec.next_sequence
     id = command_id(seq)
     raw = JSON.json(body)
@@ -156,6 +157,8 @@ function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, a
         "expected_game_id" => game_id, "expected_guid" => guid, "before_ref" => rec.before_ref,
         "prediction_ref" => nothing, "completion" => "prepared")
     if !isnothing(action)
+        prediction_path=store_path(rec.store,"predictions",id * ".json")
+        prediction_sha256=nothing
         if isnothing(prediction)
             command["prediction_ref"] = exploration_prediction(rec.store, id, seq, action)
         else
@@ -165,8 +168,15 @@ function prepare_command(rec, kind, path, body; game_id=nothing, guid=nothing, a
                 rec.before_ref, rec.sequence_by_event, seq)
             record = merge(prediction.payload,
                 Dict("schema_version"=>1, "created_before_command"=>Dict("command_id"=>id, "sequence"=>seq)))
-            atomic_json(store_path(rec.store, "predictions", id * ".json"), record)
+            prediction_sha256=atomic_json(prediction_path,record;digest=!isnothing(decision_sha256))
             command["prediction_ref"] = id
+        end
+        if !isnothing(decision_sha256)
+            before=read_json(store_path(rec.store,"events",rec.before_ref * ".json"))
+            seal=Dict("format"=>"public-action-dispatch/v1","decision_sha256"=>decision_sha256,
+                "prediction_sha256"=>isnothing(prediction_sha256) ? content_hash_file(prediction_path) : prediction_sha256,
+                "before_response"=>before["response_blob"],"before_frame_sha256"=>frame_key(last(rec.observation.frames)))
+            command["dispatch"]=seal
         end
     end
     save_command(rec.store, command)
@@ -176,7 +186,7 @@ end
 
 function event_record(command, obs)
     event_id = "e-" * first(content_hash(codeunits(obs.guid)), 16) * "-" * command["command_id"]
-    return Dict(
+    event=Dict(
         "schema_version" => 1, "event_id" => event_id, "sequence" => command["sequence"],
         "before_ref" => command["before_ref"], "command_ref" => command["command_id"],
         "action" => obs.action, "request_sha256" => command["request_sha256"],
@@ -186,6 +196,8 @@ function event_record(command, obs)
         "version_refs" => Dict("game" => obs.game_id, "response_parser" => "arc-public-v1",
             "interpretation" => nothing, "signature" => nothing, "library" => nothing,
             "mechanism" => nothing, "context" => nothing))
+    haskey(command,"dispatch") && (event["dispatch"]=command["dispatch"])
+    return event
 end
 
 function decode_receipt(command, bytes)
@@ -314,7 +326,7 @@ function reset!(rec::Recorder, game_id; hook=(_...) -> nothing)
     end
 end
 
-function submit_action!(rec::Recorder, id; x=nothing, y=nothing, prediction=nothing, hook=(_...) -> nothing)
+function submit_action!(rec::Recorder, id; x=nothing, y=nothing, prediction=nothing, decision_sha256=nothing, hook=(_...) -> nothing)
     lock(rec.mutex) do
         obs = rec.observation
         known_id = strict_integer(id) && 1 <= id <= 7
@@ -348,7 +360,7 @@ function submit_action!(rec::Recorder, id; x=nothing, y=nothing, prediction=noth
         else
             Dict("id" => Int(id))
         end
-        cmd = prepare_command(rec, "action", path, body; game_id, guid, action, prediction)
+        cmd = prepare_command(rec, "action", path, body; game_id, guid, action, prediction, decision_sha256)
         return transact!(rec, cmd; rejection=reason, hook)
     end
 end
@@ -362,10 +374,13 @@ function close_scorecard!(rec::Recorder)
     end
 end
 
-function check_frozen_prediction(store, command, action, sequence_by_event)
+function check_frozen_prediction(store, command, action, sequence_by_event; predecessor=nothing)
     id = command["command_id"]
     command["prediction_ref"] == id || error("Missing frozen prediction")
-    prediction = read_json(store_path(store, "predictions", id * ".json"))
+    seal=get(command,"dispatch",nothing)
+    raw=read(store_path(store,"predictions",id * ".json"))
+    digest=isnothing(seal) ? nothing : content_hash(raw)
+    prediction=parse_json(String(raw))
     prediction["action"] == action && prediction["created_before_command"] ==
         Dict("command_id" => id, "sequence" => command["sequence"]) ||
         error("Frozen prediction does not match command")
@@ -373,6 +388,17 @@ function check_frozen_prediction(store, command, action, sequence_by_event)
         available_prediction_reads(prediction["event_reads"], command["before_ref"],
             sequence_by_event, command["sequence"])
     end
+    isnothing(seal) && return
+    if isnothing(predecessor)
+        before=read_json(store_path(store,"events",command["before_ref"] * ".json"))
+        request=read_json(store_path(store,"commands",before["command_ref"] * ".json"))
+        predecessor=(;event=before,observation=checked_receipt(store,request))
+    end
+    predecessor.event["event_id"]==command["before_ref"] && seal==Dict("format"=>"public-action-dispatch/v1",
+        "decision_sha256"=>content_hash_file(store_path(store,"decisions",id * ".json")),
+        "prediction_sha256"=>digest,"before_response"=>predecessor.event["response_blob"],
+        "before_frame_sha256"=>frame_key(last(predecessor.observation.frames))) ||
+        error("Frozen public dispatch changed its decision, prediction or preceding frame")
 end
 
 function checked_receipt(store, command)
@@ -391,6 +417,8 @@ function recover_run(store; read_only=false)
     length(by_command) == length(existing) || error("Duplicate event for a command")
     replayable = NamedTuple[]
     previous = nothing
+    session=store_path(store,"learning","session.json")
+    require_dispatch=isfile(session) && get(read_json(session),"raw_action_dispatch_version",nothing)==1
     commands = sort!(records(store, "commands"); by=command -> command["sequence"])
     for (seq, command) in enumerate(commands)
         command["sequence"] == seq && command["command_id"] == command_id(seq) ||
@@ -405,7 +433,10 @@ function recover_run(store; read_only=false)
             result in ("sent", "confirmed") || error("Event links to unsuccessful command")
             value = checked_receipt(store, command)
             if value isa PublicObservation
-                check_frozen_prediction(store, command, value.action, sequence_by_event)
+                require_dispatch && value.action["id"]!=0 && !haskey(command,"dispatch") &&
+                    error("Ordinary confirmation lost its formal dispatch evidence")
+                check_frozen_prediction(store,command,value.action,sequence_by_event;
+                    predecessor=isempty(replayable) ? nothing : last(replayable))
                 expected = event_record(command, value)
                 event == expected || error("Stored event does not match its request and response")
                 event["before_ref"] == previous || error("Event chain mismatch")
@@ -434,7 +465,10 @@ function recover_run(store; read_only=false)
                 save_command(store, command)
             else
                 if value isa PublicObservation
-                    check_frozen_prediction(store, command, value.action, sequence_by_event)
+                    require_dispatch && value.action["id"]!=0 && !haskey(command,"dispatch") &&
+                        error("Ordinary confirmation lost its formal dispatch evidence")
+                    check_frozen_prediction(store,command,value.action,sequence_by_event;
+                        predecessor=isempty(replayable) ? nothing : last(replayable))
                     command["before_ref"] == previous || error("Recovered event chain mismatch")
                 end
                 event = finalize_receipt(store, command, value)

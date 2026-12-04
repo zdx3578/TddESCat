@@ -97,8 +97,27 @@ def tracks_cognitive_closure(public):
     return True
 
 
+def committed_action_verdicts(public, head):
+    verdicts = {}
+    cursor = head
+    while cursor is not None:
+        epoch = json.loads(public_blob(public,cursor))
+        for row in (epoch.get("cognitive_progress") or {}).get("closed", ()):
+            event = row["event"]
+            if event in verdicts or row["verdict"] not in ("L","R","F"):
+                raise ValueError("An action has more than one effective final verdict")
+            proof = json.loads(public_blob(public,row["proof"]))
+            if (proof["event"],proof["verdict"]) != (event,row["verdict"]):
+                raise ValueError("Final verdict does not belong to its original intervention")
+            verdicts[event] = row
+        cursor = epoch["parent"]
+    return verdicts
+
+
 def live_cognitive_progress(public):
-    """Read complete epochs and the at-most-one still unregistered public receipt."""
+    """Join raw confirmations to the effective current cognitive verdicts."""
+    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command, parameter_key
+
     marker=Path("learning/cognitive-current.json")
     if not (public/marker).is_file() or not tracks_cognitive_closure(public):
         return None
@@ -106,49 +125,123 @@ def live_cognitive_progress(public):
     manifest=json.loads(public_blob(public,pointer["manifest"]))
     progress=manifest["cognitive_progress"]
     sequence=manifest["sequence"]
+    commands={}
+    for path in sorted((public/"commands").glob("*.json")):
+        command=json.loads(read_public_file(public,path.relative_to(public))[0])
+        if command["command_id"]!=path.stem or command["sequence"]!=len(commands)+1:
+            raise ValueError("Nonsequential original public command log")
+        commands[path.stem]=command
     paths=sorted((public/"events").glob("*.json"),key=lambda p:int(p.stem.rsplit("-c",1)[-1]))
-    tail=[]
-    for path in reversed(paths):
+    confirmations=[]
+    used=set()
+    previous=None
+    for path in paths:
         event=json.loads(read_public_file(public,path.relative_to(public))[0])
-        if event["sequence"]<=sequence:
-            break
-        command=Path("commands")/(event["command_ref"]+".json")
-        if (public/command).is_file():
-            sent=json.loads(read_public_file(public,command)[0])
-            if sent["completion"]=="confirmed":
-                if any(sent[k]!=event[k] for k in ("event_id","response_blob","sequence","before_ref")):
-                    raise ValueError("Unregistered receipt differs from its original confirmation")
-                tail.append(event)
-    # Read the pointer again before reporting a cross-file view. A newer
-    # epoch means the tail can already have moved into the committed owner.
-    if pointer!=json.loads(read_public_file(public,marker)[0]):
+        check_event_names(event)
+        ref,cmd=event["event_id"],event["command_ref"]
+        if (ref!=path.stem or cmd in used or event["before_ref"]!=(None if previous is None else previous["event_id"])
+                or previous is not None and event["sequence"]<=previous["sequence"]):
+            raise ValueError("Original public receipt chain repeated or changed an event")
+        command=commands.get(cmd)
+        if command is None:
+            # A command may have been appended after the snapshot of its directory.
+            return None
+        if command["completion"]=="sent" and command.get("response_blob")!=event["response_blob"]:
+            command=json.loads(read_public_file(public,Path("commands")/(cmd+".json"))[0])
+            commands[cmd]=command
+        check_receipt_command(command,event,event["version_refs"]["game"],allow_sent=True)
+        confirmations.append(event)
+        used.add(cmd)
+        previous=event
+    if (pointer!=json.loads(read_public_file(public,marker)[0]) or
+            set(paths)!=set((public/"events").glob("*.json"))):
         return None
-    if len(tail)>1 or (tail and tail[0]["before_ref"]!=progress["confirmed"]):
+    cutoff=[e for e in confirmations if e["sequence"]<=sequence]
+    tail=confirmations[len(cutoff):]
+    if (not cutoff or cutoff[-1]["event_id"]!=progress["confirmed"] or len(tail)>1
+            or tail and tail[0]["before_ref"]!=progress["confirmed"]):
         raise ValueError("Confirmed transport tail escaped its original cognitive predecessor")
-    if not tail:
-        return progress
-    event,=tail
-    ref=event["event_id"]
-    counts=dict(progress["counts"])
-    marker=Path("learning/cognitive-journal")/(ref+"-ingestion-failure.json")
+    for cmd,command in commands.items():
+        if command["kind"] in ("action","reset") and command["completion"]=="confirmed" and cmd not in used:
+            raise ValueError("A confirmed command has no original public event")
+    unconfirmed=[dict(command=cmd,kind=c["kind"],completion=c["completion"],before=c["before_ref"])
+                 for cmd,c in commands.items() if c["kind"] in ("action","reset") and cmd not in used
+                 and c["completion"] in ("prepared","sent","outcome_unknown")]
     failure=None
-    if event["action"]["id"]:
+    if tail:
+        event,=tail
+        ref=event["event_id"]
+        response=json.loads(public_blob(public,event["response_blob"]))
+        guid=response["guid"]
+        if (event["intervention_group"]!=guid or ref.split("-")[1]!=hashlib.sha256(guid.encode()).hexdigest()[:16]
+                or response["game_id"]!=event["version_refs"]["game"]
+                or parameter_key(response["action_input"])!=parameter_key(event["action"])
+                or event["action"]["id"] and guid!=commands[event["command_ref"]]["expected_guid"]
+                or len(response["frame"])!=event["frame_count"]
+                or [[len(f),len(f[0])] for f in response["frame"]]!=event["frame_shapes"]):
+            raise ValueError("Unregistered confirmation changed its raw response or action")
+        if event["action"]["id"]:
+            check_dispatch_seal(public,event,commands[event["command_ref"]])
+            failure_path=Path("learning/cognitive-journal")/(ref+"-ingestion-failure.json")
+            if (public/failure_path).is_file():
+                failure=json.loads(read_public_file(public,failure_path)[0])
+                decision=Path("decisions")/(event["command_ref"]+".json")
+                if (failure["event"]!=ref or failure["before"]!=event["before_ref"]
+                        or failure["response"]!=event["response_blob"] or failure["dispatch"]!=pointer["manifest"]
+                        or manifest["changes"]["phase"]!="dispatch"
+                        or failure["decision"]!=read_public_file(public,decision,digest=True)[0] or failure["owner"]!="ingestion"
+                        or not failure["error"]):
+                    raise ValueError("Ingestion failure does not identify the original frozen intervention")
+    verdicts=committed_action_verdicts(public,pointer["manifest"])
+    opened=progress["open"]
+    ordinary={e["event_id"] for e in cutoff if e["action"]["id"]}
+    if set(verdicts) & set(opened) or not (set(verdicts) | set(opened)) <= ordinary:
+        raise ValueError("Orphan or duplicate current verdict in the confirmed ordinary log")
+    counts=dict.fromkeys(("N","L","R","T","F","O"),0)
+    ledger=[]
+    resets=[]
+    previous=None
+    for event in confirmations:
+        ref=event["event_id"]
+        if not event["action"]["id"]:
+            kind="initial_reset" if previous is None else (
+                "session_reset" if previous["intervention_group"]!=event["intervention_group"] else "reset")
+            resets.append(dict(event=ref,command=event["command_ref"],sequence=event["sequence"],kind=kind))
+            previous=event
+            continue
+        previous=event
+        root=opened.get(ref)
+        if ref in verdicts:
+            status,source=verdicts[ref]["verdict"],"committed_verdict"
+        elif root is not None:
+            if (root["before"],root["response"],root["sequence"])!=(event["before_ref"],event["response_blob"],event["sequence"]):
+                raise ValueError("Unfinished work belongs to a different confirmed intervention")
+            seal=event.get("dispatch")
+            if seal is not None and root["decision"]!=seal["decision_sha256"]:
+                raise ValueError("Unfinished work changed the frozen confirmation decision")
+            fault=root.get("failure")
+            status="O" if fault is None else "T" if fault.get("reason")=="required_cognition_deadline" else "F"
+            if root["status"]!=status or status=="T" and not (
+                    fault.get("owner")=="event_fit" and 0<fault.get("limit_seconds",0)<=fault.get("elapsed_seconds",0)):
+                raise ValueError("Unfinished action does not have its reported outcome or deadline")
+            source="committed_open_work"
+        else:
+            status="F" if event["sequence"]>sequence and failure else "O"
+            source="unabsorbed_confirmation" if event["sequence"]>sequence else "missing_verdict"
         counts["N"]+=1
-        if (public/marker).is_file():
-            failure=json.loads(read_public_file(public,marker)[0])
-            decision=Path("decisions")/(event["command_ref"]+".json")
-            raw=read_public_file(public,decision)[0]
-            if (failure["event"]!=ref or failure["before"]!=event["before_ref"]
-                    or failure["response"]!=event["response_blob"] or failure["dispatch"]!=pointer["manifest"]
-                    or manifest["changes"]["phase"]!="dispatch"
-                    or failure["decision"]!=hashlib.sha256(raw).hexdigest() or failure["owner"]!="ingestion"
-                    or not failure["error"]):
-                raise ValueError("Ingestion failure does not identify the original frozen intervention")
-        counts["F" if failure else "O"]+=1
-    if pointer!=json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0]):
+        counts[status]+=1
+        ledger.append(dict(event=ref,command=event["command_ref"],sequence=event["sequence"],
+                           before=event["before_ref"],response=event["response_blob"],verdict=status,source=source))
+    prefix_counts=counts.copy()
+    for row in ledger[len(ordinary):]:
+        prefix_counts["N"]-=1
+        prefix_counts[row["verdict"]]-=1
+    if (pointer!=json.loads(read_public_file(public,marker)[0]) or
+            set(paths)!=set((public/"events").glob("*.json"))):
         return None
-    return {**progress,"confirmed":ref,"counts":counts,
-            "unregistered_receipt":ref,"ingestion_failure":failure}
+    return {**progress,"confirmed":confirmations[-1]["event_id"],"counts":counts,"confirmed_actions":ledger,
+            "confirmed_resets":resets,"unconfirmed_commands":unconfirmed,"committed_counts_match":prefix_counts==progress["counts"],
+            "unregistered_receipt":tail[0]["event_id"] if tail else None,"ingestion_failure":failure}
 
 
 def checked_source_epoch(public,event,raw,*,allow_open=False):

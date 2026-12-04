@@ -1146,16 +1146,18 @@ end
 """Dispatch the already recorded public decision and return its original confirmed receipt."""
 function dispatch_recorded_action!(rec,before_ref,action;prediction=nothing,decision_sha256=nothing)
     rec.before_ref==before_ref || error("Dispatch predecessor differs from the selected action")
-    path=store_path(rec.store,"decisions",command_id(rec.next_sequence)*".json")
+    id=command_id(rec.next_sequence)
+    path=store_path(rec.store,"decisions",id*".json")
     bytes=read(path)
-    isnothing(decision_sha256) || content_hash(bytes)==decision_sha256 ||
+    recorded_digest=content_hash(bytes)
+    isnothing(decision_sha256) || recorded_digest==decision_sha256 ||
         error("Frozen decision changed before dispatch")
     decision=parse_json(String(bytes))
-    decision["before_ref"]==before_ref && decision["action"]==action ||
+    decision["command_id"]==id && decision["before_ref"]==before_ref && decision["action"]==action ||
         error("Recorded and selected public commands differ")
     args=action["id"]==6 ? (x=action["x"],y=action["y"]) : (;)
     start=time_ns()
-    command=submit_action!(rec,action["id"];args...,prediction)
+    command=submit_action!(rec,action["id"];args...,prediction,decision_sha256=recorded_digest)
     elapsed=(time_ns()-start)/1e9
     resulting=if command["completion"]=="confirmed"
         event=read_json(store_path(rec.store,"events",rec.before_ref * ".json"))

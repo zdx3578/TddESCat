@@ -31,26 +31,62 @@ def public_response(public, event):
     return json.loads(raw)
 
 
-def check_command_binding(public, event, game):
+def check_receipt_command(command, event, game, *, allow_sent=False):
     ref = event["command_ref"]
-    command = load(public / "commands" / (ref + ".json"))
     action = parameter_key(event["action"])
     digest = sha256(command["request_body"].encode()).hexdigest()
     body = json.loads(command["request_body"])
     action_name = "RESET" if action == (0,) else f"ACTION{action[0]}"
+    completion = command["completion"]
+    originally_sealed = completion == "confirmed" and command.get("event_id") == event["event_id"]
+    event_committed_first = (allow_sent and completion == "sent" and command.get("event_id") in (None,event["event_id"])
+                             and 200 <= command.get("http_status",0) < 300)
     require(
-        command["completion"] == event["completion"] == "confirmed"
-        and command["command_id"] == ref and command["event_id"] == event["event_id"]
+        (originally_sealed or event_committed_first) and event["completion"] == "confirmed"
+        and command["command_id"] == ref
         and command["before_ref"] == event["before_ref"] and command["sequence"] == event["sequence"]
         and command["response_blob"] == event["response_blob"]
         and command["request_sha256"] == digest == event["request_sha256"]
         and command["expected_game_id"] == body["game_id"] == game
         and command["path"] == f"/api/cmd/{action_name}"
-        and command["kind"] == ("reset" if action == (0,) else "action"),
+        and command["kind"] == ("reset" if action == (0,) else "action")
+        and command.get("dispatch") == event.get("dispatch"),
         f"Command binding differs at {ref}",
     )
     if action[0] == 6:
         require(parameter_key({"id": 6, "data": body}) == action, f"Request coordinates differ at {ref}")
+
+
+def check_dispatch_seal(public, event, command, previous=None):
+    seal = command.get("dispatch")
+    if seal is None:
+        return
+    from scripts.v14_public_prefix import read_public_file
+    if previous is None:
+        before = json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+        previous = before, public_response(public,before)
+    before,response = previous
+    frame = response["frame"][-1]
+    pixels = bytes(row[x] for x in range(len(frame[0])) for row in frame)
+    ref = command["command_id"]
+    pred = read_public_file(public,Path("predictions")/(ref+".json"))[0]
+    decision = read_public_file(public,Path("decisions")/(ref+".json"))[0]
+    prediction, chosen = json.loads(pred),json.loads(decision)
+    require(event["action"]["id"] != 0 and before["event_id"] == event["before_ref"]
+            and chosen["command_id"] == ref and chosen["before_ref"] == event["before_ref"]
+            and chosen["action"] == prediction["action"] == event["action"]
+            and prediction["created_before_command"] == {"command_id":ref,"sequence":event["sequence"]}
+            and seal == {"format":"public-action-dispatch/v1","decision_sha256":sha256(decision).hexdigest(),
+                         "prediction_sha256":sha256(pred).hexdigest(),"before_response":before["response_blob"],
+                         "before_frame_sha256":sha256(pixels).hexdigest()},
+            f"Frozen public dispatch changed its decision, prediction or preceding frame at {ref}")
+
+
+def check_command_binding(public, event, game, *, previous=None):
+    ref = event["command_ref"]
+    command = load(public / "commands" / (ref + ".json"))
+    check_receipt_command(command,event,game)
+    check_dispatch_seal(public,event,command,previous)
 
 
 def replay_matches(public, receipts):
