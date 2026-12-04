@@ -167,7 +167,8 @@ end
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
-                 "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives")
+                 "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
+                 "effect_control_primary")
     compact = content isa AbstractString
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
@@ -187,9 +188,9 @@ function receipt_action_item(item;contracts=())
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
+            joint_effect_proof(q) && (compact=merge(compact,(joint_effect_proof=true,)))
             isnothing(get(q,:open_owner,nothing)) && return merge(compact,(operand_digest=effect_operand_digest(q),))
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
-            joint_effect_proof(q) && (open=merge(open,(joint_effect_proof=true,)))
             hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
             hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
@@ -355,7 +356,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     claims = Iterators.flatten(f.claims for f in item.forecasts)
     effect_reads=compact_fit && !frozen ?
         receipt_effect_reads(claims,query_checks,decision_record["adopted_proofs"],arbitration.contracts,event;
-            alternatives=get(decision_record,"effect_control_alternatives",())) : ()
+            alternatives=get(decision_record,"effect_control_alternatives",()),
+            primary=get(decision_record,"effect_control_primary",nothing)) : ()
     effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event;receipt_reads=effect_reads)
     if !isempty(effect_read_impacts) || !isempty(effect_reads)
         mark_cognitive_write!(:knowledge)
@@ -1319,7 +1321,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
-    alternate_effect_controls=relation_tasks && get(session_contract,"effect_read_dependencies_version",0)>=4
+    effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
+    alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
@@ -2063,6 +2066,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["state_definition"] = live_history
         end
         decision_record["adopted_proofs"] = adopted_control_proofs(selected,item,rec.before_ref,policy_note,relation_task)
+        if relation_tasks && effect_dependency_version>=5
+            primary=frozen_effect_primary(decision_record["adopted_proofs"],claims)
+            isnothing(primary) || (decision_record["effect_control_primary"]=primary)
+        end
         if alternate_effect_controls
             alternatives=frozen_effect_alternatives(decision_record["adopted_proofs"],claims,knowledge.query_feedback,confirmations.seen)
             isempty(alternatives) || (decision_record["effect_control_alternatives"]=alternatives)

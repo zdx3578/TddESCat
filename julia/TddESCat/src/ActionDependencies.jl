@@ -82,7 +82,9 @@ function effect_use_versions(query)
 end
 
 """Index the declarations actually read by frozen control and question contracts."""
-function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=())
+function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=(),primary=nothing)
+    isnothing(primary) || response_digest(primary)==response_digest(frozen_effect_primary(proofs,claims)) ||
+        error("The frozen control use changed its required effect queries")
     uses=Dict{String,Vector{NamedTuple}}()
     for p in proofs
         string(response_field(p,:kind))=="effect" || continue
@@ -106,8 +108,9 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
     related_refs=Set(response_field(q,:query_ref) for group in values(related) for q in group)
     selected_refs=String[]
     declarations=direct
-    if !isempty(alternatives)
-        selected_refs=sort!([response_field(p,:query_ref) for p in proofs])
+    if !isnothing(primary) || !isempty(alternatives)
+        selected_refs=isnothing(primary) ? sort!([response_field(p,:query_ref) for p in proofs]) :
+            response_field(primary,:queries)
         union!(related_refs,(ref for group in alternatives for port in group.ports for ref in port))
         declarations=Dict(response_field(q,:query_ref)=>q for q in claims if response_field(q,:query_ref) in related_refs)
     end
@@ -120,7 +123,7 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event;alternatives=
             same_effect_use(q,p),related[key(q)])
         return sort!(matches;by=p->response_field(p,:query_ref))
     end
-    control_bases=effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions)
+    control_bases=effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions;primary)
     full_basis=unique(w.query for b in control_bases for port in b.ports for w in port)
     return map(sort!(collect(keys(direct)))) do ref
         q=direct[ref]

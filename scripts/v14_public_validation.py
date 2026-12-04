@@ -31,7 +31,7 @@ from scripts.v14_public_prefix import (
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
 from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_effect_alternatives import (
-    effect_basis_witnesses, frozen_effect_alternatives, outside_confirmation_sources, surviving_effect_basis,
+    effect_basis_witnesses, frozen_effect_alternatives, frozen_effect_primary, outside_confirmation_sources, surviving_effect_basis,
 )
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
@@ -4694,7 +4694,8 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
     sources=("base","frontier","experiment")
     reads=("effect_declarations","definition_refs","adopted_proofs","circuit_prediction","history_prediction",
            "state_definition","mechanism_version","public_relation_task","program","policy","learned_policy",
-           "relation_policy","projection","intervention","spatial_experiment","factor_role_proof","resource_constraint_proof")
+           "relation_policy","projection","intervention","spatial_experiment","factor_role_proof","resource_constraint_proof",
+           "effect_control_primary")
     if (not independent or independent["before"]!=before
             or independent["decision"]!=decision_digest
             or independent["unfinished"]!=sorted(p["open"])
@@ -6177,9 +6178,13 @@ def receipt_effect_reads(event, decision, check):
                       key=lambda p: p["query_ref"])
 
     alternatives = decision.get("effect_control_alternatives", ())
-    selected_refs = sorted(p["query_ref"] for p in decision["adopted_proofs"]) if alternatives else []
-    by_ref = {q["query_ref"]: q for q in declarations} if alternatives else direct
-    bases = effect_basis_witnesses(alternatives, by_ref, selected_refs, proof, companions)
+    primary = decision.get("effect_control_primary")
+    by_ref = {q["query_ref"]: q for q in declarations} if alternatives or primary is not None else direct
+    if primary is not None and primary != frozen_effect_primary(decision, by_ref):
+        raise ValueError("The frozen control use changed its required effect queries")
+    selected_refs = primary["queries"] if primary is not None else (
+        sorted(p["query_ref"] for p in decision["adopted_proofs"]) if alternatives else [])
+    bases = effect_basis_witnesses(alternatives, by_ref, selected_refs, proof, companions, primary=primary)
     full_basis = list(dict.fromkeys(w["query"] for b in bases for port in b["ports"] for w in port))
     reads = []
     for ref, q in sorted(direct.items()):
@@ -6283,7 +6288,7 @@ def checked_effect_read_impacts(event, decision, check, earlier_reads, read_chec
 class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
-    def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False):
+    def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -6300,6 +6305,7 @@ class EffectDependencyAudit:
         self.same_receipt = same_receipt
         self.same_receipt_impacts = []
         self.alternative_controls = alternative_controls
+        self.primary_controls = primary_controls
 
     @staticmethod
     def query_key(query):
@@ -6408,16 +6414,26 @@ class EffectDependencyAudit:
             if state is not None and state["status"] == "refuted":
                 raise ValueError("Later control adopted a refuted effect scope")
             key = self.use_key(event["action"], effect_read_scope(q))
+            pending = []
+            use = [queries[p["query_ref"]] for p in adopted
+                   if (p["question"], p["consumer"]) == (proof["question"], proof["consumer"])]
             for impact in self.awaiting_adoption.pop(key, ()):
+                origin, _ = self.readers[impact["source"]]
+                primary = (origin.get("control_bases") or [None])[0]
+                if primary and "joint_ports" in primary:
+                    refs = [port[0]["query"] for port in primary["ports"]]
+                    expected_scopes = {semantic_digest(self.readers[semantic_digest(
+                        ["effect-adjudication", origin["event"], ref])][0]["scope"]) for ref in refs}
+                    if {semantic_digest(effect_read_scope(declared)) for declared in use} != expected_scopes:
+                        pending.append(impact)
+                        continue
                 survivor = impact["survivor"]
                 used_survivor = None
                 if survivor is not None:
-                    origin, _ = self.readers[impact["source"]]
                     if basis := survivor.get("basis"):
                         witnesses = {w["query"]: w for group in origin["control_bases"] for port in group["ports"] for w in port}
                         expected = {self.query_key(witnesses[ref]) for ref in basis["queries"]}
-                        used = {self.query_key(queries[p["query_ref"]]) for p in adopted
-                                if p["question"] == proof["question"] and p["consumer"] == proof["consumer"]}
+                        used = {self.query_key(declared) for declared in use}
                         used_survivor = self.query_key(q) == self.query_key(witnesses[survivor["query"]]) and used == expected
                     else:
                         reader = next(w for w in (origin["choice"], *origin["equivalent"]) if w["query"] == survivor["query"])
@@ -6427,6 +6443,8 @@ class EffectDependencyAudit:
                     event=event["event_id"], action=event["action"], query=q["query_ref"],
                     definition=q["definition"], qualification=q["qualification"], version=q["definition_version"],
                     outcome=verified.get(q["query_ref"]), validation=proof.get("control_validation")))
+            if pending:
+                self.awaiting_adoption[key].extend(pending)
 
     def checked_choice_query(self, q, origin, event, prior):
         ref = semantic_digest(dict(definition_version=q["definition_version"],
@@ -6549,6 +6567,9 @@ class EffectDependencyAudit:
                         if self.alternative_controls else [])
         if decision.get("effect_control_alternatives", []) != alternatives:
             raise ValueError("Frozen alternative control proofs differ from the available complete proofs")
+        primary = frozen_effect_primary(decision, queries) if self.primary_controls else None
+        if decision.get("effect_control_primary") != primary:
+            raise ValueError("The frozen control use changed its required effect queries")
         if self.track_choices and (self.awaiting_choices or "effect_choice_context" in decision or
                                    "effect_choice_rechecks" in decision):
             self.recheck_choices(event, decision, check, queries, prior, history)
@@ -6709,7 +6730,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     effect_dependencies = session.get("effect_read_dependencies_version", 0)
-    if effect_dependencies in (1,2,3,4) or "effect_reads" in proof:
+    if effect_dependencies in (1,2,3,4,5) or "effect_reads" in proof:
         checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
@@ -7136,15 +7157,15 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
-    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4):
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
-    if type(effect_choices) is not int or effect_choices not in (0,1) or effect_choices and effect_dependencies not in (2,3,4):
+    if type(effect_choices) is not int or effect_choices not in (0,1) or effect_choices and effect_dependencies not in (2,3,4,5):
         raise ValueError("Unsupported effect choice recheck version")
     effect_impact_audit=(EffectDependencyAudit(track_choices=effect_choices==1,same_receipt=effect_dependencies>=3,
-                                             alternative_controls=effect_dependencies==4)
-                         if effect_dependencies in (2,3,4) and not closure_session["frozen"] else None)
+                                             alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5)
+                         if effect_dependencies in (2,3,4,5) and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     frontier_preparation_version=closure_session.get("frontier_preparation_version",0)

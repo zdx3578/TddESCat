@@ -4,7 +4,28 @@ from collections import defaultdict
 
 
 def joint_effect_proof(query):
-    return bool((query.get("expression") or {}).get("joint_output"))
+    return (query.get("joint_effect_proof") is True
+            or (query.get("expression") or {}).get("joint_output") is not None)
+
+
+def frozen_effect_primary(decision, declarations):
+    adopted = decision.get("adopted_proofs", ())
+    if (len(adopted) <= 1 or any(p["kind"] != "effect" for p in adopted)
+            or len({(p["question"], p["consumer"]) for p in adopted}) != 1):
+        return None
+    ordered = sorted(adopted, key=lambda proof: proof["query_ref"])
+    refs = [proof["query_ref"] for proof in ordered]
+    if len(set(refs)) != len(refs):
+        raise ValueError("A control use repeats a required effect query")
+    selected = [declarations[ref] for ref in refs]
+    versions = {q["definition_version"] for q in selected}
+    if len(versions) != 1 or len({q["channel"] for q in selected}) != len(selected):
+        return None
+    joint_ports = [i for i, q in enumerate(selected, 1) if joint_effect_proof(q)]
+    events = [(ordered[i - 1].get("control_validation") or {}).get("event") for i in joint_ports]
+    if any(not isinstance(event, str) for event in events) or len(set(events)) > 1:
+        raise ValueError("The adopted effect ports lack one frozen joint confirmation")
+    return dict(version=versions.pop(), queries=refs, joint_ports=joint_ports)
 
 
 def same_effect_answer(a, b):
@@ -65,12 +86,14 @@ def frozen_effect_alternatives(decision, queries, ledger, groups):
     return bases
 
 
-def effect_basis_witnesses(alternatives, declarations, selected, proof, companions):
-    if not alternatives:
+def effect_basis_witnesses(alternatives, declarations, selected, proof, companions, *, primary=None):
+    if not selected:
         return []
     original = [declarations[ref] for ref in selected]
     bases = [dict(version=original[0]["definition_version"], joint=any(map(joint_effect_proof, original)),
                   ports=[[proof(q), *map(proof, companions(q))] for q in original])]
+    if primary is not None:
+        bases[0]["joint_ports"] = primary["joint_ports"]
     for basis in alternatives:
         if len(basis["ports"]) != len(selected) or any(not port for port in basis["ports"]):
             raise ValueError("An alternative control proof lost a required port")
@@ -86,23 +109,26 @@ def surviving_effect_basis(origin, ledger, read):
     verified = True
     for basis in origin["control_bases"]:
         ready = []
-        for port in basis["ports"]:
+        joint_ports = {i - 1 for i in basis.get(
+            "joint_ports", range(1, len(basis["ports"]) + 1) if basis["joint"] else ())}
+        for i, port in enumerate(basis["ports"]):
             options = []
             for witness in port:
                 row = ledger.get((witness["definition"], witness["qualification"]))
                 result, checked = read(witness)
                 verified &= checked
-                if result is not None and (not basis["joint"] or row and row.get("joint")):
+                if result is not None and (i not in joint_ports or row and row.get("joint")):
                     options.append(result)
             ready.append(options)
         if not all(ready):
             continue
-        if basis["joint"]:
-            common = set.intersection(*({r["event"] for r in port} for port in ready)) - {None}
+        if joint_ports:
+            common = set.intersection(*({r["event"] for r in ready[i]} for i in joint_ports)) - {None}
             if not common:
                 continue
             source = min(common)
-            ready = [[r for r in port if r["event"] == source] for port in ready]
+            for i in joint_ports:
+                ready[i] = [r for r in ready[i] if r["event"] == source]
         survivors = [port[0] for port in ready]
         return dict(survivors[origin["control_lane"] - 1],
                     basis=dict(version=basis["version"], queries=[r["query"] for r in survivors])), verified

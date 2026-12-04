@@ -9,6 +9,26 @@ function joint_effect_proof(q)
     return !isnothing(expression) && !isnothing(response_field(expression,:joint_output))
 end
 
+"""Freeze the required queries of the actual control use, including a sole available basis."""
+function frozen_effect_primary(adopted,claims)
+    length(adopted)>1 && all(p->string(response_field(p,:kind))=="effect",adopted) || return nothing
+    origin(p)=(response_field(p,:question),response_field(p,:consumer))
+    allequal(origin(p) for p in adopted) || return nothing
+    ordered=sort(collect(adopted);by=p->response_field(p,:query_ref))
+    refs=[response_field(p,:query_ref) for p in ordered]
+    allunique(refs) || error("A control use repeats a required effect query")
+    declared=Dict(response_field(q,:query_ref)=>q for q in claims)
+    selected=[declared[ref] for ref in refs]
+    versions=unique(response_field(q,:definition_version) for q in selected)
+    length(versions)==1 && allunique(response_field(q,:channel) for q in selected) || return nothing
+    joint_ports=findall(joint_effect_proof,selected)
+    confirmations=[response_field(ordered[i],:control_validation) for i in joint_ports]
+    all(v->!isnothing(v) && response_field(v,:event) isa String,confirmations) &&
+        allequal(response_field(v,:event) for v in confirmations) ||
+        error("The adopted effect ports lack one frozen joint confirmation")
+    return (version=only(versions),queries=refs,joint_ports)
+end
+
 function alternate_effect_validation(q,feedback,confirmation_groups)
     response_field(q,:guard)=="proven" && response_field(q,:holds)===true &&
         !isnothing(response_field(q,:qualification_origin)) && isempty(response_field(q,:output_revalidation,())) ||
@@ -57,23 +77,25 @@ function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups)
     return bases
 end
 
-function effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions)
-    isempty(alternatives) && return NamedTuple[]
+function effect_basis_witnesses(alternatives,declarations,selected_refs,proof,companions;primary=nothing)
+    isempty(selected_refs) && return NamedTuple[]
     original=[declarations[ref] for ref in selected_refs]
-    primary=(version=first(original).definition_version,joint=any(joint_effect_proof,original),
+    basis=(version=first(original).definition_version,joint=any(joint_effect_proof,original),
         ports=[[proof(q);proof.(companions(q))] for q in original])
+    isnothing(primary) || (basis=merge(basis,(joint_ports=response_field(primary,:joint_ports),)))
     bases=map(alternatives) do alternate
         (;alternate.version,alternate.joint,ports=[[proof(declarations[ref]) for ref in refs] for refs in alternate.ports])
     end
-    return [primary;bases]
+    return [basis;bases]
 end
 
 function surviving_effect_basis(feedback,bases,lane)
     for basis in bases
-        ready=map(basis.ports) do port
+        joint_ports=get(basis,:joint_ports,basis.joint ? eachindex(basis.ports) : ())
+        ready=map(eachindex(basis.ports)) do i
             reads=NamedTuple[]
-            for witness in port
-                if basis.joint
+            for witness in basis.ports[i]
+                if i in joint_ports
                     row=get(feedback,(witness.definition,witness.qualification),nothing)
                     (isnothing(row) || !get(row,:joint,false)) && continue
                 end
@@ -83,12 +105,14 @@ function surviving_effect_basis(feedback,bases,lane)
             return reads
         end
         any(isempty,ready) && continue
-        if basis.joint
-            common=reduce(intersect,(Set(r.event for r in port) for port in ready))
+        if !isempty(joint_ports)
+            common=reduce(intersect,(Set(r.event for r in ready[i]) for i in joint_ports))
             delete!(common,nothing)
             isempty(common) && continue
             source=minimum(common)
-            foreach(port->filter!(r->r.event==source,port),ready)
+            for i in joint_ports
+                filter!(r->r.event==source,ready[i])
+            end
         end
         survivors=first.(ready)
         return (;survivors[lane]...,basis=(;basis.version,queries=getproperty.(survivors,:query)))
