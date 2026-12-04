@@ -296,6 +296,52 @@ end
     @test isnothing(T.response_conflict_projection(targets,merge(bounded,(mapped_conflict_contract=2,))).rejected)
 end
 
+@testset "Every view in a higher-order output conflict is individually necessary" begin
+    T=Layered
+    targets=[Dict("kind"=>"effect","id"=>name,"domain"=>[0,1]) for name in ("a","b","c","unrelated")]
+    push!(targets,Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]))
+    queries=[(;mapping=(;matches=[(;position=i,value=1)])) for i in 1:3]
+    partitions=T.declared_output_partitions(targets,nothing,nothing;query_views=queries)
+    function member(id,weight,patterns)
+        support=[i÷8 in patterns && i%4==0 for i in 0:63]
+        logs=[yes ? -log(count(support)) : nothing for yes in support]
+        return Dict("id"=>id,"weight"=>weight,"weight_status"=>"supported","log_weight"=>log(weight),
+            "forecast"=>Dict("status"=>"supported","structural_support"=>support,"log_probabilities"=>logs))
+    end
+    members=[member("left",0.75,(3,)),member("right",0.25,(5,6))]
+    actual=[1,1,1,0,0]
+    old=T.nested_circuit_mass(members,targets,actual;partitions)
+    newer=T.nested_circuit_mass(members,targets,actual;partitions,joint_conflicts=true)
+    conflict=newer.mapped.joint_conflict
+    @test newer.mapped.views[conflict.views] == [only(v for v in newer.mapped.views if v.mapping==q.mapping) for q in queries]
+    @test conflict.event.status=="structural_zero" && conflict.cardinality==8
+    @test conflict.observed_given_joint.status=="zero_parent"
+    @test exp.(getproperty.(getproperty.(conflict.parents,:event),:known_log_mass))≈[0.75,0.125,0.125]
+    @test all(w->w.joint_given_parent.status=="structural_zero",conflict.parents)
+    prior=T.response_conflict_projection(targets,merge(old,(mapped_conflict_contract=2,)))
+    choice=T.response_conflict_projection(targets,merge(newer,(mapped_conflict_contract=3,)))
+    @test prior.positions==[1,2,3,4]
+    @test choice.positions==[1,2,3] && choice.rejected.allowed_values==[[1],[1],[1]]
+    hypothesis=Dict("status"=>"declared","members"=>[Dict("id"=>"left","log_weight"=>log(0.25)),
+        Dict("id"=>"right","log_weight"=>log(0.75))])
+    p=Dict("members"=>members,"targets"=>targets,"change_hypothesis"=>hypothesis,"output_partitions"=>partitions)
+    changed=T.circuit_change_comparison(p,actual,newer).mapped.joint_conflict
+    @test changed.event.status=="both_structural_zero"
+    @test getproperty.(getproperty.(changed.parents,:event),:log_bayes_factor)≈[-log(3),log(3),log(3)]
+    hidden=T.nested_circuit_mass(members,targets,[1,1,nothing,0,0];partitions,joint_conflicts=true)
+    @test !hasproperty(hidden.mapped,:joint_conflict)
+    unknown=Dict("id"=>"right","weight"=>0.25,"weight_status"=>"supported","forecast"=>Dict("status"=>"unknown"))
+    bounded=T.nested_circuit_mass([first(members),unknown],targets,actual;partitions,joint_conflicts=true)
+    @test bounded.status=="bounds_on_frozen_member_estimates" && !hasproperty(bounded.mapped,:joint_conflict)
+    tiny=member("left",0.75,(3,5))
+    forecast=tiny["forecast"]
+    forecast["log_probabilities"]=[ok ? i÷8==3 ? -1000.0 : -log(2) : nothing
+        for (i,ok) in zip(0:63,forecast["structural_support"])]
+    tail=T.nested_circuit_mass([tiny,member("right",0.25,(6,))],targets,actual;partitions,joint_conflicts=true)
+    @test tail.mapped.joint_conflict.views==conflict.views
+    @test first(tail.mapped.joint_conflict.parents).event.status=="numeric_underflow"
+end
+
 @testset "The reset hypothesis compares the same frozen nested receipt" begin
     targets = [Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]),
                Dict("kind"=>"effect","domain"=>[0,1])]

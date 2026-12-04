@@ -81,6 +81,19 @@ class QuestionEvidenceTest(unittest.TestCase):
                          allowed_tuples=[["i0;","i0;"],["i0;","i1;"],["i1;","i0;"]]))
         self.assertIsNone(mapped_repair_scope(p,[None,"i0;","i0;",0],support,[1,2,3]))
 
+    def test_repair_can_require_more_than_two_observed_views(self):
+        targets = [dict(kind="effect",id=k,domain=[0,1]) for k in ("a","b","c","d","unrelated")]
+        targets.append(dict(kind="response",id="public-action-response",domain=[0,1,2,3]))
+        maps = [dict(matches=[dict(position=i,value=1)]) for i in range(1,5)]
+        p = dict(targets=targets,query_views=[dict(mapping=m) for m in maps],mapped_conflict_contract=3)
+        p["output_partitions"] = frozen_predictive_partitions(p,{"position":5,"classes":[0,0,1,1]})
+        support = {tuple(int(i!=omitted) for i in range(4))+(free,0) for omitted in range(4) for free in range(2)}
+        rejected = mapped_repair_scope(p,[1,1,1,1,0,0],support,[0,1,2,3,4])
+        self.assertEqual(rejected,dict(layer="mapped_output",positions=[1,2,3,4],
+                         projections=[dict(mapping=m,value=1) for m in maps],allowed_values=[[1]]*4))
+        p["mapped_conflict_contract"] = 2
+        self.assertEqual(mapped_repair_scope(p,[1,1,1,1,0,0],support,[0,1,2,3,4])["positions"],[1,2,3,4,5])
+
     def test_query_projection_recomputes_parameter_loss_on_the_original_draw_fibres(self):
         action=dict(id=6,x=2,y=3)
         mapping=dict(matches=[dict(position=1,value=1)])

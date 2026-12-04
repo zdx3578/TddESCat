@@ -158,8 +158,57 @@ function frozen_projection_layers!(cells,sizes,partitions,fine)
     return (;views,links)
 end
 
+function joint_conflict_views(views,cells,support)
+    isempty(support) && return Int[]
+    read=findall(v->!isnothing(v.event),views)
+    fibres=Dict(i=>BitSet(cells[views[i].event]) for i in read)
+    excluded=zeros(Int,length(first(cells)))
+    for fibre in values(fibres), cell in support
+        cell ∉ fibre && (excluded[cell]+=1)
+    end
+    any(i->iszero(excluded[i]),support) && return Int[]
+    # Try to remove finer views first. A view that uniquely excludes some
+    # supported assignment remains necessary after any further removals.
+    sort!(read;by=i->(length(fibres[i]),-i))
+    keep=Int[]
+    for i in read
+        fibre=fibres[i]
+        if any(cell->cell ∉ fibre && excluded[cell]==1,support)
+            push!(keep,i)
+        else
+            for cell in support
+                cell ∉ fibre && (excluded[cell]-=1)
+            end
+        end
+    end
+    return sort!(keep)
+end
+
+function frozen_joint_output_conflict(qualified,views,cells,log_at,whole_log,fine_log)
+    support=BitSet()
+    for m in qualified
+        union!(support,findall(identity,m.forecast["structural_support"]))
+    end
+    indices=joint_conflict_views(views,cells,support)
+    length(indices)>=3 || return nothing  # Smaller witnesses already have their own scores.
+    group(i)=cells[views[i].event]
+    joint=intersect(group.(indices)...)
+    joint_log=log_at(joint)
+    event=frozen_event_layer(whole_log,joint_log,-Inf;exact=true)
+    event.status=="structural_zero" || error("Joint refutation did not exclude the frozen support")
+    parents=map(indices) do omitted
+        parent=intersect(group.(filter(!=(omitted),indices))...)
+        parent_log=log_at(parent)
+        isfinite(parent_log) || error("A retained output view was not necessary for the joint conflict")
+        (;omitted,cardinality=length(parent),event=frozen_event_layer(whole_log,parent_log,-Inf;exact=true),
+            joint_given_parent=frozen_event_layer(parent_log,joint_log,-Inf;exact=true))
+    end
+    return (;views=indices,cardinality=length(joint),event,parents,
+        observed_given_joint=frozen_event_layer(joint_log,fine_log,-Inf;exact=true))
+end
+
 """Compile observed coordinates and the declared output maps on the same frozen carrier."""
-function nested_circuit_mass(members,targets,actual;partitions=nothing)
+function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_conflicts=false)
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     sizes = [length(t["domain"]) for t in targets]
     positions = sort!([i for i in eachindex(actual) if !isnothing(actual[i])];
@@ -197,7 +246,7 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing)
     if any(isnothing,weights) || isempty(weights) || isnothing(normalized_probability_total(weights))
         return (;status="unresolved_design_weights",positions,unresolved_members=identities,layers=[])
     end
-    known = Vector{Vector{Float64}}()
+    qualified = NamedTuple[]
     unresolved = NamedTuple[]
     for (m,w) in zip(active,weights)
         w>0 || continue
@@ -207,11 +256,11 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing)
             push!(unresolved,(;id=m["id"],weight=w))
             continue
         end
-        weight = get(m,"log_weight",log(w))
-        push!(known,[weight+logsum([Float64(f["log_probabilities"][i]) for i in group
-            if f["structural_support"][i]]) for group in cells])
+        push!(qualified,(;forecast=f,log_weight=get(m,"log_weight",log(w))))
     end
-    logs = [logsum([row[i] for row in known]) for i in eachindex(cells)]
+    log_at(group)=logsum([m.log_weight+logsum([Float64(m.forecast["log_probabilities"][i]) for i in group
+        if m.forecast["structural_support"][i]]) for m in qualified])
+    logs=log_at.(cells)
     log_debt = logsum([log(m.weight) for m in unresolved])
     score(from,to)=frozen_event_layer(logs[from],logs[to],log_debt;exact=isempty(unresolved))
     layers = NamedTuple[]
@@ -244,7 +293,10 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing)
             joint_given_left=score(mapped.views[left].event,joint),joint_given_right=score(mapped.views[right].event,joint),
             observed_given_joint=score(joint,fine))
     end
-    return merge(result,(mapped=(;views,links),))
+    joint = joint_conflicts && isempty(unresolved) && !isfinite(logs[fine]) && isfinite(first(logs)) ?
+        frozen_joint_output_conflict(qualified,mapped.views,cells,log_at,first(logs),logs[fine]) : nothing
+    graph=isnothing(joint) ? (;views,links) : (;views,links,joint_conflict=joint)
+    return merge(result,(;mapped=graph))
 end
 
 function circuit_logsumexp(xs)

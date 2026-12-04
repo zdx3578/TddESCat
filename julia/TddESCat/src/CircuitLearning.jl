@@ -767,42 +767,51 @@ function mapped_output_restriction(targets,sizes,strides,assignments,projections
     return (;layer="mapped_output_relation",positions,projections,allowed_tuples)
 end
 
-function mapped_output_conflict(targets,mass,original;allow_relation=false)
+function mapped_output_conflict(targets,mass,original;contract)
     mapped=response_field(mass,:mapped)
     (isnothing(mapped) || length(original.positions)<=1) && return original
     sizes=[length(t["domain"]) for t in targets]
     strides=[prod(sizes[i+1:end];init=1) for i in eachindex(sizes)]
     views=response_field(mapped,:views)
-    selected=original
-    selected_cardinality=0
+    candidates=Vector{Int}[]
     for (from,witness) in enumerate(views)
         response_field(witness,:status)=="read" || continue
-        others=[link for link in response_field(mapped,:links) if response_field(link,:left)==from &&
-                response_field(link,:relation)=="crossing" &&
-                response_field(response_field(link,:joint_given_left),:status)=="structural_zero"]
-        candidates=Vector{Int}[]
         response_field(response_field(witness,:event),:status)=="structural_zero" && push!(candidates,[from])
-        append!(candidates,[[from,response_field(link,:right)] for link in others])
-        for indices in candidates
-            mappings=[(;mapping=response_field(views[i],:mapping),value=response_field(views[i],:value)) for i in indices]
-            assignments=collect(1:prod(sizes))
-            for view in mappings
-                classes=output_partition_classes(sizes,view.mapping)
-                filter!(i->classes[i]==view.value,assignments)
-            end
-            rejected=mapped_output_restriction(targets,sizes,strides,assignments,mappings;allow_relation)
-            isnothing(rejected) && continue
-            positions=rejected.positions
-            isempty(positions) && continue
-            if allow_relation
-                length(positions)<=length(original.positions) || continue
-            else
-                length(positions)<length(original.positions) && issubset(positions,original.positions) || continue
-            end
-            (length(positions),-length(assignments)) < (length(selected.positions),-selected_cardinality) || continue
-            selected=(;positions,rejected)
-            selected_cardinality=length(assignments)
+        append!(candidates,[[from,response_field(link,:right)] for link in response_field(mapped,:links)
+            if response_field(link,:left)==from && response_field(link,:relation)=="crossing" &&
+                response_field(response_field(link,:joint_given_left),:status)=="structural_zero"])
+    end
+    joint=contract>=3 ? response_field(mapped,:joint_conflict) : nothing
+    if !isnothing(joint)
+        ids=response_field(joint,:views)
+        length(ids)>=3 && response_field(response_field(joint,:event),:status)=="structural_zero" ||
+            error("Directed fit received an unqualified joint output conflict")
+        push!(candidates,Int[ids...])
+    end
+    fibres=Dict{Int,Vector{Int}}()
+    function assignments_for(i)
+        return get!(fibres,i) do
+            classes=output_partition_classes(sizes,response_field(views[i],:mapping))
+            findall(==(response_field(views[i],:value)),classes)
         end
+    end
+    selected=original
+    selected_cardinality=0
+    for indices in candidates
+        mappings=[(;mapping=response_field(views[i],:mapping),value=response_field(views[i],:value)) for i in indices]
+        assignments=intersect(assignments_for.(indices)...)
+        rejected=mapped_output_restriction(targets,sizes,strides,assignments,mappings;allow_relation=contract>=2)
+        isnothing(rejected) && continue
+        positions=rejected.positions
+        isempty(positions) && continue
+        if contract>=2
+            length(positions)<=length(original.positions) || continue
+        else
+            length(positions)<length(original.positions) && issubset(positions,original.positions) || continue
+        end
+        (length(positions),-length(assignments)) < (length(selected.positions),-selected_cardinality) || continue
+        selected=(;positions,rejected)
+        selected_cardinality=length(assignments)
     end
     return selected
 end
@@ -811,7 +820,7 @@ function response_conflict_projection(targets,mass)
     original=observed_coordinate_conflict(targets,mass)
     isnothing(mass) && return original
     contract=response_field(mass,:mapped_conflict_contract)
-    return contract in (1,2) ? mapped_output_conflict(targets,mass,original;allow_relation=contract==2) : original
+    return contract in (1,2,3) ? mapped_output_conflict(targets,mass,original;contract) : original
 end
 
 function confirmed_circuit_ticket(store,source)
@@ -2169,7 +2178,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing);query_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=2,
+        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
         query_views,query_information,numeric_ports)
     return (;prediction...,digest=response_digest(prediction))
 end
@@ -2199,7 +2208,8 @@ function circuit_change_comparison(p,actual,previous)
     reset = [merge(m,Dict(string(k)=>v for (k,v) in pairs(circuit_weight(get(weights,m["id"],nothing)))))
         for m in p["members"]]
     partitions=hasproperty(previous,:mapped) ? get(p,"output_partitions",nothing) : nothing
-    alternative = nested_circuit_mass(reset,p["targets"],actual;partitions)
+    joint_conflicts=hasproperty(previous,:mapped) && hasproperty(previous.mapped,:joint_conflict)
+    alternative = nested_circuit_mass(reset,p["targets"],actual;partitions,joint_conflicts)
     alternative.status=="finite_posterior_estimate" || return (;status=alternative.status)
     function compare(a,b)
         old_log,reset_log = a.known_log_mass,b.known_log_mass
@@ -2234,7 +2244,20 @@ function circuit_change_comparison(p,actual,previous)
             joint_given_right=compare(old.joint_given_right,changed.joint_given_right),
             observed_given_joint=compare(old.observed_given_joint,changed.observed_given_joint))
     end
-    return merge(result,(mapped=(;views,links),))
+    graph=(;views,links)
+    if joint_conflicts
+        old=previous.mapped.joint_conflict
+        changed=alternative.mapped.joint_conflict
+        old.views==changed.views || error("Changing weights altered the joint output conflict")
+        parents=map(old.parents,changed.parents) do a,b
+            a.omitted==b.omitted || error("Changing weights altered a joint conflict parent")
+            (;a.omitted,event=compare(a.event,b.event),joint_given_parent=compare(a.joint_given_parent,b.joint_given_parent))
+        end
+        joint_conflict=(;old.views,event=compare(old.event,changed.event),parents,
+            observed_given_joint=compare(old.observed_given_joint,changed.observed_given_joint))
+        graph=merge(graph,(;joint_conflict))
+    end
+    return merge(result,(;mapped=graph))
 end
 
 function circuit_confidence_comparison(references,active,bayesian)
@@ -2406,9 +2429,10 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     end
     mapped = get(p,"projection_mass_contract",nothing)==1
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
-    layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing)
     conflict_contract=get(p,"mapped_conflict_contract",nothing)
-    if !isnothing(layered_mass) && conflict_contract in (1,2)
+    layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing,
+        joint_conflicts=conflict_contract==3)
+    if !isnothing(layered_mass) && conflict_contract in (1,2,3)
         layered_mass=merge(layered_mass,(mapped_conflict_contract=conflict_contract,))
     end
     if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"

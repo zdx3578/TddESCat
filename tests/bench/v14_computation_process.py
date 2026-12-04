@@ -266,7 +266,7 @@ def checked_output_revision(public, ledger, blob, job, values):
     positions = [i+1 for i in selected]
     rejected = dict(layer=layer,positions=positions) if layer else None
     contract = frozen.get("mapped_conflict_contract")
-    if contract in (1,2):
+    if contract in (1,2,3):
         insist(feedback["layered_mass"].get("mapped_conflict_contract")==contract,
                "A structural repair changed its frozen projection contract")
         if "query_views" in frozen:
@@ -1102,54 +1102,72 @@ def mapped_observation_fibres(prediction, actual):
     return rows,fine,views
 
 
+def joint_conflict_views(fibres, support):
+    if not fibres or not support or support.intersection(*fibres.values()):
+        return []
+    keep = set(fibres)
+    for i in sorted(fibres,key=lambda i:(len(fibres[i]),-i)):
+        others = keep - {i}
+        if not support.intersection(*(fibres[j] for j in others)):
+            keep = others
+    return sorted(keep)
+
+
 def mapped_repair_scope(prediction, actual, supported, original):
     rows,_,views = mapped_observation_fibres(prediction,actual)
     support = {i for i,row in enumerate(rows) if row in supported}
     domains = [t["domain"] for t in prediction["targets"]]
-    relations = prediction.get("mapped_conflict_contract")==2
+    contract = prediction.get("mapped_conflict_contract")
+    relations = contract in (2,3)
     best, rank = None, (len(original),0)
-    for i,(first_view,left) in enumerate(views):
-        if left is None:
-            continue
-        def candidates():
+    def candidates():
+        for i,(first_view,left) in enumerate(views):
+            if left is None:
+                continue
             if not left & support:
                 yield [first_view],left
-                return
+                continue
             for second_view,right in views[i+1:]:
                 if right is None:
                     continue
                 joint = left & right
                 if joint != left and joint != right and not joint & support:
                     yield [first_view,second_view],joint
-        for mappings,group in candidates():
-            data = [rows[j] for j in sorted(group)]
-            if not data:
-                continue
-            present = [set(values) for values in zip(*data)]
-            allowed = [[v for v in domain if v in seen] for domain,seen in zip(domains,present,strict=True)]
-            if len(data) == math.prod(map(len,allowed)):
-                required = [c for c,(values,domain) in enumerate(zip(allowed,domains,strict=True)) if len(values)<len(domain)]
-                relation = dict(layer="mapped_output",allowed_values=[allowed[c] for c in required])
-            elif relations:
-                required = []
-                for c,domain in enumerate(domains):
-                    fibres = defaultdict(set)
-                    for row in data:
-                        fibres[row[:c]+row[c+1:]].add(row[c])
-                    if any(len(values)<len(domain) for values in fibres.values()):
-                        required.append(c)
-                tuples = dict.fromkeys(tuple(row[c] for c in required) for row in data)
-                relation = dict(layer="mapped_output_relation",allowed_tuples=[list(row) for row in tuples])
-            else:
-                continue
-            focused = len(required)<=len(original) if relations else len(required)<len(original) and set(required)<=set(original)
-            if required and focused and (len(required),-len(group))<rank:
-                best = dict(positions=[c+1 for c in required],projections=mappings,**relation)
-                rank = (len(required),-len(group))
+        if contract == 3:
+            fibres = {i:group for i,(_,group) in enumerate(views) if group is not None}
+            indices = joint_conflict_views(fibres,support)
+            if len(indices)>=3:
+                yield [views[i][0] for i in indices],set.intersection(*(fibres[i] for i in indices))
+
+    for mappings,group in candidates():
+        data = [rows[j] for j in sorted(group)]
+        if not data:
+            continue
+        present = [set(values) for values in zip(*data)]
+        allowed = [[v for v in domain if v in seen] for domain,seen in zip(domains,present,strict=True)]
+        if len(data) == math.prod(map(len,allowed)):
+            required = [c for c,(values,domain) in enumerate(zip(allowed,domains,strict=True)) if len(values)<len(domain)]
+            relation = dict(layer="mapped_output",allowed_values=[allowed[c] for c in required])
+        elif relations:
+            required = []
+            for c,domain in enumerate(domains):
+                fibres = defaultdict(set)
+                for row in data:
+                    fibres[row[:c]+row[c+1:]].add(row[c])
+                if any(len(values)<len(domain) for values in fibres.values()):
+                    required.append(c)
+            tuples = dict.fromkeys(tuple(row[c] for c in required) for row in data)
+            relation = dict(layer="mapped_output_relation",allowed_tuples=[list(row) for row in tuples])
+        else:
+            continue
+        focused = len(required)<=len(original) if relations else len(required)<len(original) and set(required)<=set(original)
+        if required and focused and (len(required),-len(group))<rank:
+            best = dict(positions=[c+1 for c in required],projections=mappings,**relation)
+            rank = (len(required),-len(group))
     return best
 
 
-def checked_mapped_observation(prediction, actual, record, verify, *, change=False):
+def checked_mapped_observation(prediction, actual, record, verify, *, change=False, support=None):
     rows,fine,views = mapped_observation_fibres(prediction,actual)
     whole = set(range(len(rows)))
     covered = {}
@@ -1177,6 +1195,22 @@ def checked_mapped_observation(prediction, actual, record, verify, *, change=Fal
         verify(link["joint_given_left"],joint,left)
         verify(link["joint_given_right"],joint,right)
         verify(link["observed_given_joint"],fine,joint)
+    indices = joint_conflict_views(covered,support) if prediction.get("mapped_conflict_contract")==3 and support is not None else []
+    higher = record.get("joint_conflict")
+    if len(indices)<3:
+        insist(higher is None,"A higher-order output conflict lacked an irreducible support witness")
+        return True
+    joint = set.intersection(*(covered[i] for i in indices))
+    insist(higher is not None and higher["views"]==indices and (change or higher["cardinality"]==len(joint)),
+           "A verified joint output conflict lost its original views")
+    verify(higher["event"],joint,whole)
+    verify(higher["observed_given_joint"],fine,joint)
+    for i,parent in zip(indices,higher["parents"],strict=True):
+        surviving = set.intersection(*(covered[j] for j in indices if j!=i))
+        insist(surviving & support and i==parent["omitted"] and (change or parent["cardinality"]==len(surviving)),
+               "A joint conflict view was not necessary on the original support")
+        verify(parent["event"],surviving,whole)
+        verify(parent["joint_given_parent"],joint,surviving)
     return True
 
 
@@ -1562,7 +1596,8 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
         verify(coarse["joint_given_public"], joint, public)
         verify(coarse["exact_given_joint"], parent, joint)
     if prediction.get("projection_mass_contract") == 1:
-        checked_mapped_observation(prediction,actual,record.get("mapped"),verify,change=True)
+        support={i for i,mass in enumerate(old) if math.isfinite(mass)}
+        checked_mapped_observation(prediction,actual,record.get("mapped"),verify,change=True,support=support)
     return True
 
 
@@ -2000,8 +2035,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     mapped = False
     if p.get("projection_mass_contract") == 1 and mass.get("status") in (
             "finite_posterior_estimate","bounds_on_frozen_member_estimates"):
+        support = None
+        if p.get("mapped_conflict_contract")==3 and mass["status"]=="finite_posterior_estimate":
+            support = {i for m in p["members"] if m["weight_status"]=="supported" and m["weight"]>0
+                       for i,lp in enumerate(enumerated_members[m["id"]]) if math.isfinite(lp)}
         mapped = checked_mapped_observation(p,actual,mass.get("mapped"),
-                                            frozen_event_mass_verifier(p["members"],enumerated_members))
+                                            frozen_event_mass_verifier(p["members"],enumerated_members),support=support)
     else:
         insist("mapped" not in mass,"An unqualified output carrier supplied a mapped event calculation")
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
