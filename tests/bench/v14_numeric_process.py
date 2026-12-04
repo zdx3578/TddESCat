@@ -367,11 +367,26 @@ def verified_residual_partition(expression, samples, proof):
 def verified_typed_source(public, proof, events, ref):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import has_public_component, read_open_effect_value, receipt_boundary, semantic_digest
+    from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
+
     samples=proof["samples"]
     expression=proof["structure"]
     if (proof["version"]!=1 or semantic_digest(samples)!=proof["evidence_ref"] or
             expression["definition"]["stable_id"]!=ref or [s["event"] for s in samples]!=events):
         raise ValueError("Typed construction changed its measured comparison domain")
+    entry = expression["definition"]
+    body = entry["definition"]["body"]
+    parents = {item["stable_id"] for item in expression["library"]
+               if item["definition"]["result_sort"] == entry["definition"]["result_sort"]
+               and item["definition"]["parameter_sorts"] == ["SceneBefore"]}
+    calls = [arg for arg in body.get("args", ()) if arg.get("operator") in parents]
+    if len(calls) > 1 or any(arg["args"] != [{"kind": "Param", "index": 0}] for arg in calls):
+        raise ValueError("Composition changed its original before binding")
+    parent = calls[0]["operator"] if calls else None
+    changed = []
+    if parent is not None:
+        ops, defs = guard_registry(
+            {"signature": expression["signature"], "definition_library": expression["library"]}, entry)
     for sample in samples:
         event=load(public/"events"/(sample["event"]+".json"))
         before=load(public/"events"/(event["before_ref"]+".json"))
@@ -394,6 +409,15 @@ def verified_typed_source(public, proof, events, ref):
                 sorted(map(tuple,sample["rows"]))!=sorted(cache["selected_role_rows"]) or
                 sorted(map(tuple,sample["interface_rows"]))!=sorted(cache["selected_count_rows"])):
             raise ValueError("Typed construction changed an original role or output")
+        if parent is not None:
+            tables = {"open-role-pair": set(cache["selected_role_rows"]),
+                      "interface-component-count": set(cache["selected_count_rows"]),
+                      "before-public-action": {(history,)}}
+            rows = sorted(map(list, guard_operand_rows(defs[parent]["body"], [None], ops, defs, tables)))
+            if not rows:
+                raise ValueError("Composition escaped its parent's prediction domain")
+            if rows != [expected]:
+                changed.append({"event": sample["event"], "rows": rows})
         points={(x,y) for x,y,_ in operand}
         if expression["family"]=="translation":
             dx,dy=expected
@@ -432,6 +456,11 @@ def verified_typed_source(public, proof, events, ref):
             old=new
     if "input_partition" in proof:
         verified_residual_partition(expression, samples, proof["input_partition"])
+    if parent is None:
+        if "prediction_parent" in proof:
+            raise ValueError("Output claimed a prediction it did not call")
+    elif not changed or proof.get("prediction_parent") != {"definition": parent, "changed": changed}:
+        raise ValueError("Composition lacks the measured change to its parent prediction")
     return True
 
 
@@ -458,6 +487,7 @@ def construction_sources(public,*,original=None):
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
+    typed_ids = {ref for ref, _ in tables}
     checked=set()
     def verified(parent):
         key=parent["stable_id"],parent["typed_evidence"]["evidence_ref"]
@@ -467,6 +497,9 @@ def construction_sources(public,*,original=None):
         return True
     for e in record["evidence"]:
         events, ref = e["events"], e["stable_id"]
+        parent = e.get("typed_evidence", {}).get("prediction_parent")
+        if parent is not None and parent["definition"] not in typed_ids:
+            raise ValueError("Composition lacks its parent's published source evidence")
         if len(events) < 2 or len(set(events)) != len(events):
             raise ValueError("Definition lacks distinct confirmed source interventions")
         grounded=True
@@ -480,7 +513,7 @@ def construction_sources(public,*,original=None):
             if "derived_head" in e:
                 h=e["derived_head"]
                 parent=tables[h["output"],h["evidence_ref"]]
-                if "input_partition" in parent["typed_evidence"]:
+                if {"input_partition", "prediction_parent"} & parent["typed_evidence"].keys():
                     raise ValueError("Conditioned output published a scalar without its input constraint")
                 ops={o["symbol"]:o for o in record["signature"]["operators"]}
                 layout=ops[defs[h["output"]]["body"]["operator"]]["descriptor"]["layout"]

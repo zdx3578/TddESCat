@@ -1111,7 +1111,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     # Constant answers and duplicate readings do not establish this open relation.
     rows=[s for s in task.front.sources if s.event in good]
     length(unique(s.expected for s in rows))>=2 || return nothing
-    registry,_=registry_from(image.signature,image.library)
+    registry,defs=registry_from(image.signature,image.library)
     body=decode_program(image.program,registry)
     vocabulary=construction_vocabulary(image.signature,image.library,[body])
     compact=(;vocabulary...,image.program)
@@ -1128,7 +1128,13 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     sources=[r.event for r in rows]
     samples=[(;s.event,s.before,s.role,s.operand,s.rows,s.expected,s.observed_windows,s.residual_sources,s.command,
         s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
-    evidence_ref=semantic_hash(parse_json(JSON.json(samples)))
+    frozen_samples=parse_json(JSON.json(samples))
+    evidence_ref=semantic_hash(frozen_samples)
+    parent=output_prediction_parent(compiled["definition"]["body"],registry,defs)
+    # A source question does not relearn its own accepted output through a descendant.
+    !isnothing(parent) && any(in(task.accepted),parents) && return nothing
+    composition=isnothing(parent) ? nothing : prediction_parent_evidence(compact,parent,frozen_samples)
+    !isnothing(composition) && isempty(composition.changed) && return nothing
     reads=unique([sources;[r.before for r in rows];isnothing(task.role_layout) ? String[] : task.role_layout.reads])
     for row in rows
         for proof in row.residual_sources
@@ -1149,7 +1155,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     partition=get(image,:input_partition,nothing)
     # The branch head has a default only within the proved constraint.
     # Sharing it as a scalar would give that default to unseen input classes.
-    heads=isnothing(partition) ? layout["head"] : ()
+    heads=isnothing(partition) && isnothing(composition) ? layout["head"] : ()
     for (i,head) in enumerate(heads)
         head["kind"]=="Call" || continue
         used=Int[]
@@ -1168,6 +1174,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     proof=(;version=1,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
     isnothing(partition) || (proof=merge(proof,(;input_partition=partition)))
+    isnothing(composition) || (proof=merge(proof,(;prediction_parent=composition)))
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
     publish_constructed_definitions!(directory,schemas,compact.signature)
@@ -1183,8 +1190,9 @@ end
 """Evaluate one candidate on the frozen comparison domain, retaining the exact unfinished query."""
 function advance_output_judgment!(bank,key,task,image,work)
     state=get!(bank.evaluations,key) do
-        (;image,source=1,run=nothing,evaluation=nothing,
+        start=(;image,source=1,run=nothing,evaluation=nothing,
             observation=(supported=String[],refuted=String[],unknown=String[],errors=String[]))
+        hasproperty(image,:prediction_probe) ? merge(start,(;forecasts=Dict{String,Tuple}())) : start
     end
     while state.source<=length(task.front.sources) && work>0
         source=task.front.sources[state.source]
@@ -1208,6 +1216,10 @@ function advance_output_judgment!(bank,key,task,image,work)
                 work-=r.work
                 r.status==:incomplete && return nothing
                 r.status==:completed || error("A frozen construction input changed during evaluation")
+                if hasproperty(state,:forecasts) && r.table.enumerated && r.table.domain_complete &&
+                        !isnothing(r.table.completion_ref) && length(r.table.rows)==1
+                    state.forecasts[source.event]=only(keys(r.table.rows))
+                end
                 output_verdict(r.table,source.expected)
             catch ex
                 ex isa OverflowError || rethrow()
@@ -1222,7 +1234,7 @@ function advance_output_judgment!(bank,key,task,image,work)
     state.source<=length(task.front.sources) && return nothing
     delete!(bank.evaluations,key)
     task.front.tested[state.image.program]=state.observation
-    return (;state.image,state.observation)
+    return (;state.image,state.observation,forecasts=get(state,:forecasts,nothing))
 end
 
 const RESIDUAL_OUTPUT_SEED_VERSION=2
@@ -1231,11 +1243,17 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
     activated=NamedTuple[]
+    library=nothing
     for _ in 1:work
         isempty(bank.queue) && break
         key=popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
+        if !get(task,:prediction_catalog_ready,false) && !haskey(bank.evaluations,key)
+            isnothing(library) && (library=current_learning_library(directory))
+            reopen_prediction_catalog!(knowledge,task,library)
+            task=bank.tasks[key]=merge(task,(;prediction_catalog_ready=true))
+        end
         if get(task,:residual_seeded,0)!=RESIDUAL_OUTPUT_SEED_VERSION &&
                 isempty(task.inherited) && !haskey(bank.evaluations,key)
             candidates=residual_output_seeds(task.front,task.family)
@@ -1254,6 +1272,13 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         isnothing(image) && continue
         candidate=advance_output_judgment!(bank,key,task,image,query_work)
         isnothing(candidate) && continue
+        if !isnothing(candidate.forecasts)
+            seed=corrected_prediction_seed(task.front,image,candidate.forecasts)
+            if !isnothing(seed) && !haskey(task.front.tested,seed.program) && !any(s->s.program==seed.program,task.seeds)
+                pushfirst!(task.seeds,seed)
+            end
+            continue
+        end
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
         isnothing(adopted) || push!(activated,adopted)
     end

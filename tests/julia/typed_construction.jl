@@ -153,6 +153,9 @@ end
         for (color,action,residual) in ((4,2,2),(4,3,4),(6,2,4)) for d in (3,5)]
     held=motion_source("joint-held",7;marker=6,previous_action=2,residual=4)
     absent=motion_source("joint-absent",7;marker=6,previous_action=3,residual=2)
+    revised=[motion_source("composed-$color-$action-$d",d;marker=color,previous_action=action,residual=residual+1)
+        for (color,action,residual) in ((4,2,2),(4,3,4),(6,2,4)) for d in (4,6)]
+    composed_held=motion_source("composed-held",7;marker=6,previous_action=2,residual=5)
     k=T.OnlineKnowledge()
     append!(k.trials,[r.trial for r in examples])
     corpus_pairs=[(r.origin,r.result) for r in examples]
@@ -160,6 +163,11 @@ end
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     mktempdir() do dir
         library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        later=T.OnlineKnowledge()
+        append!(later.trials,[r.trial for r in revised])
+        later_pairs=[(r.origin,r.result) for r in revised]
+        later_corpus=T.relation_corpus(later_pairs;library=T.LibrarySnapshot())
+        T.activate_constructed_schemas!(later,later_corpus,later_pairs,limits;library)
         T.activate_constructed_schemas!(k,corpus,corpus_pairs,limits;library)
         tasks=filter(k.constructions.queue) do key
             task=k.constructions.tasks[key]
@@ -189,15 +197,16 @@ end
         @test Set(accepted.evidence.supported)==Set(r.example.event for r in examples)
         @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==accepted.definition,current.evidence)
         active=only(m for m in focused.active if m.rule.id==accepted.model)
-        function forecast(r)
+        function forecast(model,r)
             before=r.example.before
             groups=T.public_components(before)
-            T.candidate_evaluation(active,before,groups,T.enclosure_pairs(groups),r.example.command,
+            T.candidate_evaluation(model,before,groups,T.enclosure_pairs(groups),r.example.command,
                 [r.example.previous_action];source=r.example.before_ref,components=T.color_components(before))
         end
-        predicted=forecast(held)
+        predicted=forecast(active,held)
         @test only(predicted.fragments).expected==(11,0)
-        @test forecast(absent).truth!=T.proven && all(isnothing,forecast(absent).fragments)
+        outside=forecast(active,absent)
+        @test outside.truth!=T.proven && all(isnothing,outside.fragments)
         boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation)
         declarations=T.frozen_effect_queries(active,predicted,held.example.before,[held.example.previous_action],
             T.relation_context(held.origin.observation),Dict();source=held.example.before_ref,transients=nothing,
@@ -206,6 +215,76 @@ end
         after=last(held.result.observation.frames)
         checks=T.settle_effect_queries!(focused,[group],after,held.trial.effects,T.public_components(after);boundary)
         @test any(r->r.status==:supported && r.raw_value==(11,0),checks)
+
+        parent=record["stable_id"]
+        revised_events=Set(r.example.event for r in revised)
+        old_key=first(q for q in later.constructions.queue if later.constructions.tasks[q].selector==task.selector &&
+            later.constructions.tasks[q].family==:translation &&
+            Set(s.event for s in later.constructions.tasks[q].front.sources)==revised_events)
+        old=later.constructions.tasks[old_key]
+        @test !any(e->e["stable_id"]==parent,old.front.library)
+        legacy=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(later))))
+        legacy.constructions.tasks[old_key]=merge(legacy.constructions.tasks[old_key],(;prediction_catalog_ready=false))
+        T.advance_output_constructions!(legacy,length(legacy.constructions.queue),dir,limits;query_work=1)
+        T.stage_relation_reinterpretations!(later,dir,Set([parent]))
+        compose_key=only(q for q in later.constructions.queue if
+            parent in later.constructions.tasks[q].inherited && later.constructions.tasks[q].base_question==old_key)
+        @test haskey(legacy.constructions.tasks,compose_key)
+        @test later.constructions.tasks[compose_key].front.sources==old.front.sources
+        T.advance_output_constructions!(later,length(later.constructions.queue),dir,limits;query_work=1)
+        pending=later.constructions.evaluations[compose_key]
+        @test pending.image.prediction_probe==parent && !isnothing(pending.run)
+        later=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(later))))
+        adopted=T.advance_output_constructions!(later,18length(later.constructions.queue),dir,limits)
+        current=T.current_learning_library(dir)
+        child=only(e for e in current.evidence if
+            get(get(get(e,"typed_evidence",Dict()),"prediction_parent",Dict()),"definition",nothing)==parent &&
+            e["typed_evidence"]["question"]==old_key)
+        proof=child["typed_evidence"]
+        @test only(proof["structure"]["definition"]["definition"]["body"]["args"])==
+            T.wire_call(parent,[T.wire_parameter(0)])
+        @test Set(c["event"] for c in proof["prediction_parent"]["changed"])==Set(child["events"])
+        @test isempty(intersect(child["events"],record["events"]))
+        @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==child["stable_id"],current.evidence)
+        expression=proof["structure"]
+        image=(signature=expression["signature"],library=expression["library"],program=expression["row_program"])
+        source=first(proof["samples"])
+        rows=Tuple.(source["rows"])
+        table=T.evaluate_relation_effect(image,rows,source["before"];previous_action=source["previous_action"])
+        @test table.role==:prediction && table.domain_complete
+        missing=T.evaluate_relation_effect(image,rows,source["before"])
+        @test missing.role==:prediction && !missing.domain_complete && isempty(missing.rows)
+        input=T.relation_effect_inputs(image,rows,source["before"];previous_action=source["previous_action"])
+        @test_throws ErrorException T.relation_execution(image.program,input,image.signature;
+            slots=["SceneBefore"],library=image.library,purpose=:observation)
+        language=T.output_construction_language(:translation,current)
+        @test any(e->e["stable_id"]==child["stable_id"],language.entries)
+        learned=only(a for a in adopted if a.definition==child["stable_id"] && a.question==old_key)
+        model=only(m for m in later.active if m.rule.id==learned.model)
+        predicted=forecast(model,composed_held)
+        @test only(predicted.fragments).expected==(12,0)
+        outside=forecast(model,absent)
+        @test outside.truth!=T.proven && all(isnothing,outside.fragments)
+        declarations=T.frozen_effect_queries(model,predicted,composed_held.example.before,[2],
+            T.relation_context(composed_held.origin.observation),Dict();source=composed_held.example.before_ref,
+            transients=nothing,components=T.color_components(composed_held.example.before),action=composed_held.example.command)
+        group=(;choice=(model=model.rule,fragments=predicted.fragments),claims=declarations)
+        after=last(composed_held.result.observation.frames)
+        boundary=T.receipt_query_boundary(composed_held.origin.observation,composed_held.result.observation)
+        checks=T.settle_effect_queries!(later,[group],after,composed_held.trial.effects,T.public_components(after);boundary)
+        @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
+
+        if haskey(ENV,"TD_TEST_COMPOSED_PREDICTION")
+            packets=map([p for r in [examples;revised;composed_held;absent] for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                    frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            T.atomic_json(ENV["TD_TEST_COMPOSED_PREDICTION"],(;parent=record,child,packets,
+                held=composed_held.example.event,unseen=absent.example.event))
+        end
         if haskey(ENV,"TD_TEST_JOINT_RESIDUAL")
             packets=map([p for r in [examples;held;absent] for p in (r.origin,r.result)]) do p
                 o=p.observation

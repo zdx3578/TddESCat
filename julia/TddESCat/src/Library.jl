@@ -276,9 +276,37 @@ function constructed_definition(pattern,sorts,result_sort,registry)
     return Dict("stable_id"=>definition_id(def),"definition"=>def)
 end
 
+function output_prediction_parent(body,registry,defs)
+    op=registry[body["operator"]]
+    get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return nothing
+    parents=String[]
+    for arg in body["args"]
+        id=get(arg,"operator","")
+        haskey(defs,id) && scene_prediction_definition(defs[id],op["output"]) || continue
+        arg["args"]==[wire_parameter(0)] || error("A composed prediction must reuse the original before binding")
+        push!(parents,id)
+    end
+    return isempty(parents) ? nothing : only(parents)
+end
+
+function prediction_parent_evidence(image,parent,samples)
+    input=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)]))))
+    changed=NamedTuple[]
+    for s in samples
+        table=evaluate_relation_effect(input,Tuple.(s["rows"]),s["before"];previous_action=s["previous_action"],
+            interface_rows=isnothing(s["interface_rows"]) ? nothing : Tuple.(s["interface_rows"]))
+        table.enumerated && table.domain_complete && !isnothing(table.completion_ref) && !isempty(table.rows) ||
+            error("A composed output escaped its parent's prediction domain")
+        rows=sort!(collect(keys(table.rows)))
+        rows==[Tuple(s["expected"])] || push!(changed,(;event=s["event"],rows))
+    end
+    return (;definition=parent,changed)
+end
+
 function verify_constructed_sources(rows,signature,entries)
     registry,defs=registry_from(signature,entries)
     heads=Dict((row["stable_id"],row["typed_evidence"]["evidence_ref"])=>row for row in rows if haskey(row,"typed_evidence"))
+    published_outputs=Set(first(key) for key in keys(heads))
     for row in rows
         id=row["stable_id"]
         def=defs[id]
@@ -289,7 +317,7 @@ function verify_constructed_sources(rows,signature,entries)
         if haskey(row,"derived_head")
             h=row["derived_head"]
             parent=heads[(h["output"],h["evidence_ref"])]
-            !haskey(parent["typed_evidence"],"input_partition") ||
+            !any(k->haskey(parent["typed_evidence"],k),("input_partition","prediction_parent")) ||
                 error("A conditioned output cannot publish its head without the input constraint")
             defn=defs[h["output"]]
             layout=registry[defn["body"]["operator"]]["descriptor"]["layout"]
@@ -307,6 +335,16 @@ function verify_constructed_sources(rows,signature,entries)
                 error("Typed source evidence does not match the published definition")
             expr=proof["structure"]
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
+            parent=output_prediction_parent(def["body"],registry,defs)
+            if isnothing(parent)
+                !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
+            else
+                parent in published_outputs || error("Composed output lacks its parent's source evidence")
+                evidence=prediction_parent_evidence(image,parent,proof["samples"])
+                !isempty(evidence.changed) &&
+                    get(proof,"prediction_parent",nothing)==parse_json(JSON.json(evidence)) ||
+                    error("Composed output did not verify a changed parent prediction")
+            end
             for r in proof["samples"]
                 t=evaluate_relation_effect(image,Tuple.(r["rows"]),r["before"];previous_action=r["previous_action"],
                     interface_rows=isnothing(r["interface_rows"]) ? nothing : Tuple.(r["interface_rows"]))

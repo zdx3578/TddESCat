@@ -1127,11 +1127,14 @@ function output_construction_language(family,library;access=nothing)
     for op in ("true","false","not","and","or")
         pure_scalar_operator!(sig,op,fill("Boolean",op in ("true","false") ? 0 : op=="not" ? 1 : 2))
     end
+    output=family==:pigment ? [("Color","after")] : fill(("Integer","after"),2)
+    predicted=query_sort!(sig,output)
     entries=Dict{String,Any}[]
     if !isnothing(library) && !isnothing(library.signature)
         # Carry only callable definitions in the declared input and result types.
         registry,defs=registry_from(library.signature,library.snapshot.entries)
         allowed=Set(s["id"] for s in sig["sorts"])
+        delete!(allowed,predicted)
         push!(allowed,"SceneBefore")
         candidates=if isnothing(access)
             keys(defs)
@@ -1139,13 +1142,17 @@ function output_construction_language(family,library;access=nothing)
             index_definition_access!(access,library.snapshot.entries)
             Set(id for sort in allowed for id in access_ids(access,"definition",(mechanism=[("result",sort)],)) if haskey(defs,id))
         end
-        ids=Set(id for id in candidates if defs[id]["result_sort"] in allowed &&
-            all(in(allowed),defs[id]["parameter_sorts"]) && (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs)))
+        backed=Set(e["stable_id"] for e in get(library,:evidence,()) if
+            haskey(e,"typed_evidence") && e["typed_evidence"]["structure"]["family"]==string(family))
+        predictions=Set(id for id in backed if scene_prediction_definition(defs[id],predicted))
+        ids=union(predictions,Set(id for id in candidates if defs[id]["result_sort"] in allowed &&
+            all(in(allowed),defs[id]["parameter_sorts"]) &&
+            (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs))))
         filter!(ids) do id
             used=construction_vocabulary(library.signature,library.snapshot.entries,[wire_call(id,[])])
             all(used.signature["operators"]) do op
                 desc=get(op,"descriptor",nothing)
-                isnothing(desc) || desc["kind"]!="ExpectedRows" && (desc["kind"]!="Atom" ||
+                isnothing(desc) || (id in predictions || desc["kind"]!="ExpectedRows") && (desc["kind"]!="Atom" ||
                     desc["layout"]["name"] in OUTPUT_ATOMS && desc["layout"]["phase"]=="before")
             end
         end
@@ -1156,7 +1163,6 @@ function output_construction_language(family,library;access=nothing)
             merge_semantic_signature!(sig,scoped.signature)
         end
     end
-    output=family==:pigment ? [("Color","after")] : fill(("Integer","after"),2)
     result=(;sig,entries,output)
     isnothing(access) || isnothing(key) || (access.languages[key]=result)
     return result
@@ -1239,7 +1245,7 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
         front=typed_relation_catalog(question,language.sig,language.entries,OUTPUT_ATOMS,language.output,sources)
         seeds=output_construction_seeds(front,family)
         bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=schema.ref,accepted=Set{String}(),seeds,
-            inherited=Set{String}(),base_question=question)
+            inherited=Set{String}(),base_question=question,prediction_catalog_ready=!isnothing(library))
         push!(bank.queue,question)
         kinds=Set{String}()
         for r in front.rules, s in [r.result;r.inputs]
@@ -1291,6 +1297,14 @@ function output_construction_seeds(front,family)
     binding=(term=atom,sort=ops[atom.name]["output"])
     seeds=NamedTuple[(;signature=base.signature,program=base.program,library=Dict{String,Any}[])]
     registry,defs=registry_from(signature,front.library)
+    predicted=query_sort!(signature,front.output)
+    for entry in front.library
+        ref=entry["stable_id"]
+        scene_prediction_definition(defs[ref],predicted) || continue
+        parent=wire_call(ref,[wire_slot(0)])
+        vocabulary=construction_vocabulary(signature,front.library,[parent])
+        push!(seeds,(;vocabulary...,program=wire_text(parent),prediction_probe=ref))
+    end
     for entry in front.library
         ref=entry["stable_id"]
         is_scalar_definition(ref,registry,defs) || continue
@@ -1310,6 +1324,46 @@ function output_construction_seeds(front,family)
         end
     end
     return seeds
+end
+
+function output_row_residual(columns,baseline,expected)
+    return Tuple(map(columns,collect(baseline),collect(expected)) do (sort,_),predicted,actual
+        sort=="Integer" ? Base.Checked.checked_sub(actual,predicted) : actual==predicted ? nothing : actual
+    end)
+end
+
+function residual_output_head!(signature,columns,baseline,residual)
+    return map(columns,baseline,collect(residual)) do (sort,_),wire,correction
+        if sort=="Integer" && correction!=0
+            add=pure_scalar_operator!(signature,"add",["Integer","Integer"])
+            return wire_call(add,[wire,wire_const(sort,correction)])
+        end
+        return sort=="Color" && !isnothing(correction) ? wire_const(sort,correction) : wire
+    end
+end
+
+function corrected_prediction_seed(front,image,forecasts)
+    length(forecasts)==length(front.sources) && !isempty(forecasts) || return nothing
+    residuals=try
+        [output_row_residual(front.output,forecasts[s.event],s.expected) for s in front.sources]
+    catch ex
+        ex isa OverflowError || rethrow()
+        return nothing
+    end
+    allequal(residuals) || return nothing
+    residual=first(residuals)
+    all((isnothing(v) || sort=="Integer" && v==0) for (v,(sort,_)) in zip(residual,front.output)) && return nothing
+    signature=deepcopy(image.signature)
+    registry,_=registry_from(signature,image.library)
+    parent=decode_program(image.program,registry)
+    operand=(term=registered_pattern(parent),sort=registry[image.prediction_probe]["output"])
+    ints=[(v,) for (v,(sort,_)) in zip(residual,front.output) if sort=="Integer"]
+    merge_semantic_signature!(signature,typed_motion_signature(ints))
+    baseline=wire_parameter.(0:length(front.output)-1)
+    head=residual_output_head!(signature,front.output,baseline,residual)
+    yes=pure_scalar_operator!(signature,"true",String[])
+    typed=expected_rows_operator!(signature,[operand],front.output,head,wire_call(yes,[]);library=image.library)
+    return (;signature,program=render_term(typed.term),library=image.library)
 end
 
 function residual_output_image(base,columns,attributes,cases,information)
@@ -1340,17 +1394,10 @@ function residual_output_image(base,columns,attributes,cases,information)
         foldl((a,b)->wire_call(both,[a,b]),comparisons)
     end
     constraint=foldl((a,b)->wire_call(either,[a,b]),tests)
+    branch_heads=[residual_output_head!(signature,columns,layout["head"],c.residual) for c in cases]
     head=map(eachindex(columns)) do i
         sort=first(columns[i])
-        original=layout["head"][i]
-        answers=map(cases) do c
-            correction=c.residual[i]
-            if sort=="Integer" && correction!=0
-                add=pure_scalar_operator!(signature,"add",["Integer","Integer"])
-                return wire_call(add,[original,wire_const(sort,correction)])
-            end
-            return sort=="Color" && !isnothing(correction) ? wire_const(sort,correction) : original
-        end
+        answers=[branch[i] for branch in branch_heads]
         allequal(answers) && return first(answers)
         choose=pure_scalar_operator!(signature,"choose",["Boolean",sort,sort])
         return foldr(eachindex(answers)[1:end-1];init=last(answers)) do j,otherwise
@@ -1423,10 +1470,8 @@ function residual_output_seeds(front,family)
     layout=op["descriptor"]["layout"]
     headers=query_columns(base.signature,only(op["inputs"]))
     residuals=map(sources,bindings) do s,row
-        Tuple(map(front.output,layout["head"],collect(s.expected)) do (sort,_),wire,actual
-            value=evaluate_pure_scalar_wire(wire,row,registry,definitions)
-            sort=="Integer" ? Base.Checked.checked_sub(actual,value) : actual==value ? nothing : actual
-        end)
+        baseline=[evaluate_pure_scalar_wire(wire,row,registry,definitions) for wire in layout["head"]]
+        output_row_residual(front.output,baseline,s.expected)
     end
     allequal(residuals) && return NamedTuple[]
     function source_columns(atom,rows,sorts)
@@ -1458,31 +1503,56 @@ function residual_output_seeds(front,family)
     return [residual_output_image(base,front.output,c.attributes,c.cases,c.information) for c in candidates]
 end
 
+function stage_output_catalog!(knowledge,original,language,introduced)
+    registered=Set(e["stable_id"] for e in language.entries)
+    fresh=intersect(registered,introduced)
+    isempty(fresh) && return
+    key=semantic_hash([original.base_question,sort!(collect(registered))])
+    bank=knowledge.constructions
+    haskey(bank.tasks,key) && return
+    front=typed_relation_catalog(original.base_question,language.sig,language.entries,
+        OUTPUT_ATOMS,language.output,original.front.sources)
+    front.introduced=fresh
+    front.tested=original.front.tested
+    seeds=filter(output_construction_seeds(front,original.family)) do image
+        haskey(front.tested,image.program) && return false
+        root=decode_program(image.program,first(registry_from(image.signature,image.library)))
+        used=construction_vocabulary(image.signature,image.library,[root]).library
+        any(e->e["stable_id"] in fresh,used)
+    end
+    bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_ready=true))
+    push!(bank.queue,key)
+end
+
 function stage_output_catalogs!(knowledge,library,added)
     space="typed-output-construction"
-    updates=[(;kind=:interest,space,values=(e["definition"]["result_sort"],),id=e["stable_id"])
-        for e in library.snapshot.entries if e["stable_id"] in added]
-    bank=knowledge.constructions
-    for hit in affected_by(knowledge.dependencies;updates)
-        original=bank.tasks[hit.origin.key]
-        language=output_construction_language(original.family,library;access=knowledge.access)
-        registered=Set(e["stable_id"] for e in language.entries)
-        fresh=intersect(registered,Set(change.id for change in hit.causes))
-        isempty(fresh) && continue
-        key=semantic_hash([original.base_question,sort!(collect(registered))])
-        haskey(bank.tasks,key) && continue
-        front=typed_relation_catalog(original.base_question,language.sig,language.entries,
-            OUTPUT_ATOMS,language.output,original.front.sources)
-        front.introduced=fresh
-        front.tested=original.front.tested
-        seeds=filter(output_construction_seeds(front,original.family)) do image
-            root=decode_program(image.program,first(registry_from(image.signature,image.library)))
-            used=construction_vocabulary(image.signature,image.library,[root]).library
-            any(e->e["stable_id"] in fresh,used)
+    outputs=Set(e["stable_id"] for e in get(library,:evidence,()) if haskey(e,"typed_evidence"))
+    updates=NamedTuple[]
+    for e in library.snapshot.entries
+        id=e["stable_id"]
+        id in added || continue
+        sort=e["definition"]["result_sort"]
+        push!(updates,(;kind=:interest,space,values=(sort,),id))
+        if id in outputs
+            for column in unique(first.(query_columns(library.signature,sort)))
+                push!(updates,(;kind=:interest,space,values=(column,),id))
+            end
         end
-        bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh))
-        push!(bank.queue,key)
     end
+    for hit in affected_by(knowledge.dependencies;updates)
+        original=knowledge.constructions.tasks[hit.origin.key]
+        language=output_construction_language(original.family,library;access=knowledge.access)
+        stage_output_catalog!(knowledge,original,language,Set(change.id for change in hit.causes))
+    end
+end
+
+function reopen_prediction_catalog!(knowledge,task,library)
+    language=output_construction_language(task.family,library;access=knowledge.access)
+    old=Set(e["stable_id"] for e in task.front.library)
+    output=query_sort!(language.sig,language.output)
+    introduced=Set(e["stable_id"] for e in language.entries if
+        e["stable_id"] ∉ old && scene_prediction_definition(e["definition"],output))
+    return stage_output_catalog!(knowledge,task,language,introduced)
 end
 
 """Reopen only source domains which actually contained this parent appearance."""

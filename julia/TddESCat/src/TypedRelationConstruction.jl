@@ -18,9 +18,13 @@ mutable struct RelationConstructionFrontier
     sources::Vector{NamedTuple}
 end
 
+scene_prediction_definition(def,output_sort) =
+    def["result_sort"]==output_sort && def["parameter_sorts"]==["SceneBefore"]
+
 function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     sig=deepcopy(signature)
     library=deepcopy(Dict{String,Any}[entries...])
+    predicted=query_sort!(sig,output)
     registry,definitions=registry_from(sig,library)
     rules=NamedTuple[]
     rule(kind,symbol,inputs,result;p=nothing)=push!(rules,(;kind,symbol,inputs=String[inputs...],result,p))
@@ -48,16 +52,21 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
             rule(:relation,op["symbol"],rel.(op["inputs"]),rel(op["output"]))
         end
     end
-    # Construct bindings through all declared, typed relational definitions.
-    # Scalar-only definitions are admitted independently in each row environment.
+    # Predicted rows feed another output image. Only the before headers are
+    # eligible for the observation-side relation algebra above.
+    has_prediction=false
     for (symbol,def) in definitions
         out=def["result_sort"]
-        out in headers || continue
         ins=def["parameter_sorts"]
-        all(t->t=="SceneBefore" || t in headers,ins) || continue
+        if scene_prediction_definition(def,predicted)
+            has_prediction=true
+        elseif !(out in headers && all(t->t=="SceneBefore" || t in headers,ins))
+            continue
+        end
         rule(:defined_relation,symbol,[t=="SceneBefore" ? "scene" : rel(t) for t in ins],rel(out))
     end
     rule(:scene,"before",[],"scene";p=0)
+    has_prediction && push!(headers,predicted)
     for header in sort!(collect(headers))
         params=first.(query_columns(sig,header))
         for (i,t) in enumerate(params)
