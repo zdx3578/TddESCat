@@ -10,7 +10,11 @@ const TC=TddESCat
         entries=Any[]
         function entry(name,before,id,frames,level)
             observation=TC.PublicObservation("continuity","session",frames,"NOT_FINISHED",level,3,Dict("id"=>id),[1,2,3],false)
-            return (;event=Dict("event_id"=>name,"before_ref"=>before),observation)
+            payload=(;observation.game_id,observation.guid,observation.state,observation.levels_completed,
+                observation.win_levels,observation.available_actions,observation.full_reset,action_input=observation.action,
+                frame=[[collect(row) for row in eachrow(frame)] for frame in frames])
+            blob=TC.content_hash(TC.JSON.json(payload))
+            return (;event=Dict("event_id"=>name,"before_ref"=>before,"response_blob"=>blob),observation)
         end
         function reset(label,level=0)
             TC.begin_relation_attempt!(agenda,nothing)
