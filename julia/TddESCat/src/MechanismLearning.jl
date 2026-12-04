@@ -462,17 +462,27 @@ function mechanism_key(rule; composing=false)
     return content_hash(JSON.json(meaning))
 end
 
-function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing)
+function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
+                                original_program_outputs=Dict())
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
         measured=measure_joint(group.choice,after;effects,groups,boundary)
         # Within one jointly bound explanation, an unknown sibling cannot
         # transfer model credit. Its readable raw observations still survive.
-        joint = any(==("refuted"),values(measured.assessments)) ? :refuted :
-            any(==("unknown"),values(measured.assessments)) ? :unresolved : :established
-        incomplete=any(==("unknown"),values(measured.assessments))
+        assessments=measured.assessments
+        if !isempty(original_program_outputs)
+            assessments=copy(assessments)
+            for q in group.claims
+                reread=get(original_program_outputs,q.query_ref,nothing)
+                isnothing(reread) && continue
+                assessments[q.channel]=reread.value==q.value ? "supported" : "refuted"
+            end
+        end
+        incomplete=any(==("unknown"),values(assessments))
+        joint=any(==("refuted"),values(assessments)) ? :refuted : incomplete ? :unresolved : :established
         for q in group.claims
+            reread=get(original_program_outputs,get(q,:query_ref,nothing),nothing)
             actual = get(measured.actual,q.channel,nothing)
             reason = get(measured.reasons,q.channel,:unbound_role)
             window,phase=get(q,:window,:final),get(q,:phase,-1)
@@ -480,11 +490,14 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
             # response frame. Indexed endpoint measurements use their own reader.
             if window!=:final
                 actual=nothing;reason=:unavailable_effect_phase
+            elseif !isnothing(reread)
+                actual=reread.value
+                reason=:original_program_output
             end
             observable=!isnothing(actual)
             effect=observable && !isnothing(q.value) ? actual==q.value : nothing
             applicability=q.guard=="proven" ? :applicable : q.guard=="disproven" ? :inapplicable : :unknown
-            independent=length(group.choice.model.effects)==1 || independent_effect_port(q)
+            independent=!isnothing(reread) || length(group.choice.model.effects)==1 || independent_effect_port(q)
             status = isnothing(q.holds) ? (applicability==:inapplicable && q.semantics==:sufficient ? :inapplicable : :unknown) :
                 isnothing(effect) || incomplete && !independent ? :unknown : effect==q.holds ? :supported : :refuted
             row=(;q.definition,q.channel,q.context,qualification=get(q,:qualification,q.context),query_ref=get(q,:query_ref,nothing),

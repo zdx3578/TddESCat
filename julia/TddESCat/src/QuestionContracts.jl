@@ -474,6 +474,12 @@ function question_result(contract,checks,observations;event=nothing)
         exact=!isnothing(c) && c.event==event && c.before==contract.before_ref && c.dispatch.action==contract.action &&
             all(k->getproperty(c,k)==getproperty(contract.program_validation,k),keys(contract.program_validation))
         return exact ? (:resolved,:confirmed_repaired_program_interface) : (:pending,:awaiting_repaired_program_observation)
+    elseif source == :program && observations.program == "effect_refuted"
+        refutation=get(observations,:program_refutation,nothing)
+        if !isnothing(refutation) && refutation.event==event && refutation.question==contract.question &&
+                any(r->r.query_ref in contract.queries,refutation.queries)
+            return (:resolved,:required_step_output_refuted)
+        end
     elseif source == :program && observations.program in ("completed","advance") &&
             !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
         return (:resolved,:required_step_outputs_observed)

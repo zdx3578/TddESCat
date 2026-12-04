@@ -1633,6 +1633,9 @@ function read_waiting_step(store,dispatch,before,after;meter_bindings=())
     return evidence
 end
 
+program_bound_effects(observed,part) = filter(e->e.family==part.family &&
+    observed_port(e,false)==program_input(part),observed.effects)
+
 function waiting_step_port(evidence,part;numeric_probe=false)
     isnothing(part) && return nothing
     effects=evidence.effects
@@ -1646,7 +1649,7 @@ function waiting_step_port(evidence,part;numeric_probe=false)
         return (;value,output=(instance=part.instance,value),
             support=meter_support(binding,value),witness=part.instance)
     end
-    matches=filter(e->e.family==part.family && observed_port(e,false)==program_input(part),effects.effects)
+    matches=program_bound_effects(effects,part)
     length(matches)==1 || return nothing
     effect=only(matches)
     value=local_query_observation(effects,effect,evidence.phase)
@@ -1658,6 +1661,64 @@ function waiting_program_meters(gap)
     item=get(gap,:item,nothing)
     isnothing(item) && return ()
     return MeterBinding[p.binding for p in program_fragments(item) if p.family==:measurement && hasproperty(p,:binding)]
+end
+
+function read_adopted_program_outputs(store,cursor,item,assessment,observed,dispatch,proofs,choice,use_scope)
+    readings=Dict{String,NamedTuple}()
+    (isnothing(dispatch) || choice.source!=:program || !choice.control || isempty(proofs)) && return readings
+    application=get(item,:program_application,nothing)
+    isnothing(application) && return readings
+    local_ports=get(item,:program_ports,eachindex(program_choice(item).fragments))
+    fragments=program_fragments(item)
+    pending=NamedTuple[]
+    for (port,(slot,part)) in enumerate(zip(local_ports,fragments))
+        channel=program_query(item,part)
+        uses=filter(p->p.kind==:effect && p.consumer==:program && p.question==choice.question &&
+            p.port==slot && p.channel==channel && p.operand==program_input(part) &&
+            p.window==:final && p.phase==-1 && p.before_ref==dispatch.before && p.action==dispatch.action,proofs)
+        length(uses)==1 || continue
+        matches=program_bound_effects(observed,part)
+        if get(assessment.assessments,channel,"unknown")=="unknown" ||
+                length(matches)!=1 || !local_output_observed(observed,only(matches))
+            push!(pending,(;port,part,proof=only(uses)))
+        end
+    end
+    isempty(pending) && return readings
+    evidence=read_frozen_step(store,dispatch;meter_bindings=waiting_program_meters((;item)))
+    evidence.reason==:original_response || return readings
+    decision=evidence.decision
+    call=get(decision,"program",nothing)
+    frozen=get(get(decision,"task_arbitration",Dict()),"choice",Dict())
+    p=cursor.program
+    !isnothing(call) && get(call,"purpose",nothing)=="execute_program" &&
+        (call["definition"],call["publication"],call["training_events"],call["index"],call["use_scope"])==
+            (p.definition,p.publication,p.sources,cursor.next_step,use_scope) &&
+        response_digest(call["parameter_binding"])==response_digest(application) &&
+        response_digest(get(decision,"adopted_proofs",()))==response_digest(proofs) &&
+        (get(frozen,"source",nothing),get(frozen,"question",nothing),
+            get(frozen,"control",false),get(frozen,"action",nothing))==
+            ("program",choice.question,true,dispatch.action) || return readings
+    if dispatch.action["id"]==6
+        command=get(item,:program_command,nothing)
+        !isnothing(command) && command.action==dispatch.action &&
+            !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
+                support=semantic_hash(command.support)),evidence.source.observation,dispatch.action)) || return readings
+    end
+    declarations=Dict(q["query_ref"]=>q for q in get(decision,"effect_declarations",()))
+    for (;port,part,proof) in pending
+        q=get(declarations,proof.query_ref,nothing)
+        !isnothing(q) && q["holds"]===true && q["guard"]=="proven" &&
+            response_digest(q["value"])==response_digest(part.expected) &&
+            all(k->haskey(q,String(k)) && response_digest(q[String(k)])==response_digest(getproperty(proof,k)),
+                (:channel,:operand,:port,:window,:phase,:before_ref,:action,:context,:qualification,
+                 :definition,:definition_version,:semantic_digest)) || continue
+        answer=waiting_step_port(evidence,part)
+        isnothing(answer) && continue
+        actual=get(assessment.actual,proof.channel,nothing)
+        (isnothing(actual) || actual==answer.value) || continue
+        readings[proof.query_ref]=(;port,proof.channel,answer...,phase=evidence.phase)
+    end
+    return readings
 end
 
 function remeasure_waiting_program!(cursor,gap,evidence;recovered_at=nothing)
@@ -1930,7 +1991,7 @@ function program_receipt_use_ref(item)
     return content_hash(JSON.json(isnothing(numeric) ? scope : (scope...,numeric.version)))
 end
 
-function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_scope=nothing)
+function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_scope=nothing,original_ports=())
     event = observed.event_id
     item.action == observed.action || error("Receipt action differs from the frozen program action")
     frozen_bindings = [(program_query(item,f),f.expected) for f in program_fragments(item)]
@@ -1962,9 +2023,19 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
         expected = fragment.expected
         result = get(assessment.assessments,query,"unknown")
         raw_value=get(assessment.actual,query,nothing)
-        matched = filter(e->e.family == fragment.family &&
-            observed_port(e,false) == program_input(fragment),observed.effects)
-        binding = if hasproperty(item,:program_numeric_probe) && !isnothing(raw_value)
+        reread=get(original_ports,port,nothing)
+        matched = isnothing(reread) ? program_bound_effects(observed,fragment) : ()
+        binding = if !isnothing(reread)
+            reread.channel==query || error("Program reread used a different output port")
+            raw_value=reread.value
+            result=raw_value==expected ? "supported" : "refuted"
+            push!(outputs,reread.output)
+            result=="supported" && (verified_outputs[port]=reread.output)
+            if fragment.family==:count
+                domains[fragment.instance]=(model=choice.model.rule.effects[index],visibility=fragment.visibility)
+            end
+            :observed
+        elseif hasproperty(item,:program_numeric_probe) && !isnothing(raw_value)
             output = (instance=fragment.instance,value=raw_value)
             push!(outputs,output)
             result=="supported" && (verified_outputs[port]=output)
@@ -1983,9 +2054,10 @@ function program_receipt!(cursor,item,assessment,observed;dispatch=nothing,use_s
             :observed
         end
         raw_effect=isnothing(raw_value) || isnothing(expected) ? nothing : raw_value==expected
-        push!(checks,(;query,expected,result,binding,raw_value,raw_effect,
+        check=(;query,expected,result,binding,raw_value,raw_effect,
             contract_kind=:sufficient,applicability=hasproperty(item,:program_probe) ? :experimental : :applicable,
-            prediction_agreement=result,port,before=observed.before_id,event))
+            prediction_agreement=result,port,before=observed.before_id,event)
+        push!(checks,isnothing(reread) ? check : merge(check,(;reread.witness,window=:final,reread.phase)))
     end
     assignments=isnothing(application) ? Dict{String,NamedTuple}() :
         program_output_substitution(application,verified_outputs,event)

@@ -86,7 +86,7 @@ def tracks_cognitive_closure(public):
     if "cognitive_closure_version" not in session:
         return False
     version = session["cognitive_closure_version"]
-    if type(version) is not int or not 1 <= version <= 24:
+    if type(version) is not int or not 1 <= version <= 25:
         raise ValueError(f"Unsupported cognitive closure version: {version!r}")
     return True
 

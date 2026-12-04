@@ -478,6 +478,31 @@ def check_base_model_service(arbitration, contract, declarations, event, *, requ
             raise ValueError("Published base service used an unrelated frozen effect")
 
 
+def checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted):
+    from tests.bench.v14_policy_evidence import macro_control_channels, macro_port_witness
+
+    call=decision.get("program") or {}
+    params=call.get("parameter_binding") or {}
+    domains=[d for d in params.get("domains",()) if d["effect"]==q["channel"] and d["role"]==q["operand"]]
+    settled=check.get("program") or {}
+    judgments=[r for r in settled.get("query_judgments",()) if r["query"]==q["channel"]]
+    if (q["query_ref"] not in adopted or q["channel"] not in macro_control_channels(decision,call) or
+            len(domains)!=1 or len(judgments)!=1 or receipt_boundary(event,prior,response)!="continuous"):
+        raise ValueError("Original program reread changed the adopted output binding")
+    domain, port = domains[0], judgments[0]
+    value=row.get("raw_value")
+    result="supported" if value==q["value"] else "refuted"
+    if (value is None or (row["status"],row["agreement"],row["applicability"])!=(result,result,"applicable") or
+            row.get("observable") is not True or row.get("independent") is not True or
+            row["event"]!=event["event_id"] or row.get("raw_effect") is not (result=="supported") or
+            (port["event"],port["before"],port["port"],port["expected"],port["raw_value"],port["result"],port["binding"])!=
+            (event["event_id"],event["before_ref"],domain["port"],q["value"],value,result,"observed") or
+            port.get("window")!="final" or type(port.get("phase")) is not int or port["phase"]!=len(response["frame"])-1 or
+            not macro_port_witness(domain,port,prior["frame"][-1],response["frame"][-1],prediction,event["action"])):
+        raise ValueError("Original program reread lacks its measured final output")
+    return result
+
+
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False):
     if "adopted_proofs" not in decision:
@@ -569,6 +594,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
             raise ValueError("Open output changed its original condition owner or expression")
         check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image)
+        if row.get("observation_reason")=="original_program_output":
+            observed=checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted)
+            if question_effects is not None:
+                question_effects[ref]=observed
         if (question_effects is not None and q.get("numeric_scope") and q["window"]=="final" and
                 q["phase"]==-1 and q["holds"] is not None and
                 row.get("observable") is False and q["reads"] and receipt_boundary(event,prior,response)=="continuous"):
@@ -2618,7 +2647,7 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
-                              decision_at=None, open_waiting=None, interface_confirmation=None):
+                              decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -2733,6 +2762,13 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                       else ("pending","awaiting_repaired_program_observation"))
         elif c.get("program_numeric") and receipt is not None and prediction is not None:
             expected = checked_program_numeric(c,decision,check,prediction,event,prior,response,receipt)
+        elif (source=="program" and
+              c["question"]==((decision.get("task_arbitration") or {}).get("choice") or {}).get("question") and
+              (program_refutation or row["reason"]=="required_step_output_refuted")):
+            if (not program_refutation or program_refutation["event"]!=event["event_id"] or
+                    not any(q["query_ref"] in c["queries"] for q in program_refutation["queries"])):
+                raise ValueError("Program question lacks an original adopted counterexample")
+            expected=("resolved","required_step_output_refuted")
         elif c.get("preparation_probe"):
             from tests.bench.v14_preimage_evidence import checked_preparation
             expected = checked_preparation(c, check, event, prior, response, declarations, facts, question_effects or {}, receipt)
@@ -3060,7 +3096,8 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                                     len(done)<len(expected) and answers[len(done)]["truth"] in ("proven","disproven") and
                                     all(contracts[a["question"]]["request"]["event"]==a["origin"] for a in answers))
                     if session["cognitive_closure_version"]>=12 and deadline.get("timing_scope")=="required_program_optimization":
-                        original=required_program_condition(public,cut,decision,check)
+                        original=required_program_condition(public,cut,decision,check,
+                            allow_readable_waiting=session["cognitive_closure_version"]<25)
                         recovered=checked_recovered_program_refutations(public,cut,check)
                         roots=[r["root"] for r in recovered.values()]
                         done=[f["root"] for f in work.get("completed_recovered_programs",[])]
@@ -3897,7 +3934,7 @@ def read_public_program_input(public, ref):
                       previous_action=before["action"]["id"])
 
 
-def required_program_condition(public, event, decision, check):
+def required_program_condition(public, event, decision, check, *, allow_readable_waiting=True):
     from tests.bench.v14_policy_evidence import macro_control_channels, macro_port_witness
 
     call=decision.get("program") or {}
@@ -3921,7 +3958,7 @@ def required_program_condition(public, event, decision, check):
         row=rows[q["query_ref"]]
         family=q["channel"].split("-",1)[0]
         settled=check.get("program") or {}
-        waiting=(settled.get("confirmed_waiting_observation") is True and
+        waiting=(allow_readable_waiting and settled.get("confirmed_waiting_observation") is True and
                  any(p["query"]==q["channel"] and p["result"]=="unknown" for p in settled.get("query_judgments",())))
         if family=="pigment":
             color=directly_read_recolor(q["operand"],*frames)
@@ -4403,8 +4440,9 @@ def public_program_guards(inputs,positive,negative,legacy):
     return guards
 
 
-def checked_program_condition(public,event,decision,check,proof,opening):
-    required=None if proof["frozen"] else required_program_condition(public,event,decision,check)
+def checked_program_condition(public,event,decision,check,proof,opening,*,allow_readable_waiting=True):
+    required=None if proof["frozen"] else required_program_condition(public,event,decision,check,
+        allow_readable_waiting=allow_readable_waiting)
     fit=proof.get("program_condition")
     settled=check.get("program") or {}
     if (required!=opening.get("required_program") or fit!=opening.get("completed_program") or
@@ -4631,7 +4669,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         repairs_learned=repairs_learned or bool(changes)
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
-        program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+        program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
+            allow_readable_waiting=session["cognitive_closure_version"]<25)
     recovered_program_conditions=checked_recovered_program_conditions(public,event,recovered_refutations or {},
         proof,parent["cognitive_progress"]["open"][ref])
     interface_gain=None if not interface_confirmation else dict(
@@ -5105,6 +5144,9 @@ def audit_game(public, game):
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
             interface_recoveries=checked_program_interface_recoveries(public,event,check)
             recovered_refutations=checked_recovered_program_refutations(public,event,check)
+            program_refutation=None
+            if closure_session.get("cognitive_closure_version",0)>=25 and not closure_session["frozen"]:
+                program_refutation=required_program_condition(public,event,decision,check,allow_readable_waiting=False)
             context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
@@ -5127,7 +5169,7 @@ def audit_game(public, game):
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
-                    interface_confirmation=interface_confirmation)
+                    interface_confirmation=interface_confirmation,program_refutation=program_refutation)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

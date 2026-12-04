@@ -316,7 +316,19 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             spatial_origin = relation_context(resulting.observation)
         end
     end
-    query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;learn=!frozen,boundary)
+    assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
+        measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
+            effects,groups=after_groups,boundary)
+    confirmed_step = program_selected || !isnothing(relation_policy) ?
+        frozen_step_confirmation(before,resulting,ticket) : nothing
+    original_program_outputs = if program_selected && !frozen && boundary.reason==:continuous
+        read_adopted_program_outputs(store,program_cursor,item,assessment,effects,confirmed_step,
+            decision_record["adopted_proofs"],arbitration.choice,program_note["use_scope"])
+    else
+        Dict{String,NamedTuple}()
+    end
+    query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
+        learn=!frozen,boundary,original_program_outputs)
     required_open=frozen ? NamedTuple[] : required_open_effect_repairs(knowledge,item.forecasts,query_checks,
         decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
     continuations=NamedTuple[]
@@ -328,9 +340,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         repair_readings[c.question]=answer
         push!(continuations,(;answer,fragments))
     end
-    assessment = isnothing(item.chosen) ? (actual=Dict(),assessments=Dict()) :
-        measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),sample.after;
-            effects,groups=after_groups,boundary)
     relation_feedback = if relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
@@ -411,8 +420,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             policy=get(config.learning,"circuit_policy",nothing),store)
     end
     policy_experiment_after = nothing
-    confirmed_step = program_selected || !isnothing(relation_policy) ?
-        frozen_step_confirmation(before,resulting,ticket) : nothing
     relation_policy_feedback = if !isnothing(relation_policy)
         feedback = confirm_relation_policy!(relation_policy,relations,relation_feedback,resulting;dispatch=confirmed_step)
         relation_policy_cursor = feedback.cursor
@@ -470,7 +477,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     if program_selected
         use_scope = program_note["use_scope"]
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
-        settled = program_receipt!(program_cursor,item,program_assessment,effects;dispatch=confirmed_step,use_scope)
+        original_ports=Dict(r.port=>r for r in values(original_program_outputs))
+        settled = program_receipt!(program_cursor,item,program_assessment,effects;
+            dispatch=confirmed_step,use_scope,original_ports)
         if !frozen && boundary.reason==:continuous
             original=settled
             settled=recheck_repaired_program!(store,program_cursor,original)
@@ -739,6 +748,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     history_routes=settle_history_preparations(relations,contracts,event)
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
+    program_refutation=isnothing(required_program) ? nothing :
+        (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
@@ -746,7 +757,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
-            program_interface=program_interface_confirmation,
+            program_interface=program_interface_confirmation,program_refutation,
             program_numeric=isnothing(program_note) ? () : get(program_note,"query_judgments",())))
     check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,

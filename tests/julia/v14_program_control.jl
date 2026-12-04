@@ -530,24 +530,85 @@ end
             "interface_observation"=>T.program_interface_snapshot(good;previous_action=1))
         program=T.LearnedProgram("original-publication","program",1,[step["event_ref"]],[step],
             Vector{Tuple{Int,Int}}[],nothing)
-        cursor=T.ProgramCursor(program,1,Any[])
-        application=(;interface="original-interface")
         observed=T.observed_effects(before,after)
         counterexample=only(e for e in observed.effects if e.family==:pigment && first(e.values)==3)
         @test T.local_query_observation(observed,counterexample)==4
-        proof=(;query_ref="original-port",channel="pigment-3-3",kind=:effect,consumer=:program,question="execute")
-        choice=(;source=:program,control=true,question="execute")
-        checks=[(;proof.query_ref,event=id,status=:refuted,applicability=:applicable,observable=true,raw_effect=false)]
-        adopted=T.adopted_program_counterexamples(checks,[proof],choice,id)
-        judgment=(;response="effect_refuted",step=1,before=before.event["event_id"],event=id,application.interface,
-            checks=[(query=proof.channel,result="refuted",raw_effect=false)])
-        root=(;event=id,program=program.definition,publication=program.publication,step=1,application.interface,
-            use_scope="original-scope",training_event=step["event_ref"],queries=adopted)
-        original=(;event=id,before=before.event["event_id"],response=after.event["response_blob"],
-            before_response=before.event["response_blob"],decision_sha256="original-decision")
-        required_program=(;root,cursor,judgment,original,application,state_history=nothing)
+        # The ordinary segment cache has no readings for these ports. Only the
+        # first port is directly recoverable in the original receipt.
+        masked=T.PublicEffects(observed.event_id,observed.before_id,observed.action,observed.frame_before,
+            observed.frame_after,empty(observed.effects),observed.residual,observed.alternatives,
+            observed.public_delta,false,observed.candidate_roles,observed.live_meters,observed.uncertain_meters)
+        groups=T.public_components(failure)
+        other=only(g for g in T.public_components(bad) if first(g)[3]==6)
         state=(knowledge=T.OnlineKnowledge(),intervention_closure=T.InterventionClosure(),
             relations=(;transitions=T.TransitionMemory()),program_refutations=Dict{String,NamedTuple}())
+        function settle_adoption(color; other_port=false)
+            action=observed.action
+            cursor=T.ProgramCursor(program,1,Any[])
+            fragments=[(family=:pigment,basis=counterexample.before,value=3,expected=color)]
+            other_port && push!(fragments,(family=:pigment,basis=other,value=6,expected=8))
+            choice=(;source=:program,control=true,question="execute",action)
+            claims=map(eachindex(fragments)) do port
+                part=fragments[port]
+                (;query_ref="port-$port",channel=T.scope_key(part),operand=T.program_input(part),
+                    port,window=:final,phase=-1,before_ref=observed.before_id,action,context="here",
+                    qualification="scope-$port",definition="def-$port",definition_version="version",
+                    semantic_digest="meaning",guard="proven",holds=true,value=part.expected,
+                    semantics=:sufficient)
+            end
+            proofs=[merge(Base.structdiff(q,(;guard=nothing,holds=nothing,value=nothing,semantics=nothing)),
+                (;kind=:effect,consumer=:program,choice.question)) for q in claims]
+            effects=[T.EffectModel(:pigment,T.shape_template(part.basis),nothing,[part.value,part.expected],
+                T.ColorCell[],false) for part in fragments]
+            owner=(;effects)
+            chosen=(;model=(;rule=owner),fragments)
+            forecasts=[(;choice=(;model=owner,fragments),claims,qualification="published_joint_effects")]
+            application=(;stage=1,interface="original-interface",
+                inputs=Dict{String,NamedTuple}(),outputs=Dict{String,NamedTuple}(),
+                output_roles=Dict{String,Vector{Int}}())
+            item=(;action,chosen,program_ports=eachindex(fragments),program_application=application)
+            use_scope="original-scope"
+            note=Dict("purpose"=>"execute_program","definition"=>program.definition,"publication"=>program.publication,
+                "training_events"=>program.sources,"index"=>1,"use_scope"=>use_scope,"parameter_binding"=>application)
+            before_ref=before.event["event_id"]
+            cmd=after.event["command_ref"]
+            record=Dict("command_id"=>cmd,"before_ref"=>before_ref,"action"=>action,"program"=>note,
+                "task_arbitration"=>(;choice),"effect_declarations"=>claims,"adopted_proofs"=>proofs)
+            sha=T.atomic_json(T.store_path(store,"decisions",cmd*".json"),record;digest=true)
+            original=T.frozen_step_confirmation(before,after,(;before=before_ref,decision_record=record,decision_sha256=sha))
+            assessment=T.measure_joint(only(forecasts).choice,failure;effects=masked,groups)
+            @test all(==("unknown"),values(assessment.assessments))
+            reread=T.read_adopted_program_outputs(store,cursor,item,assessment,masked,original,proofs,choice,use_scope)
+            @test only(keys(reread))=="port-1" && only(values(reread)).phase==0
+            @test isempty(T.read_adopted_program_outputs(store,cursor,item,assessment,masked,
+                merge(original,(decision_sha256="other-decision",)),proofs,choice,use_scope))
+            checks=T.settle_effect_queries!(state.knowledge,forecasts,failure,masked,groups;original_program_outputs=reread)
+            original_ports=Dict(r.port=>r for r in values(reread))
+            judgment=T.program_receipt!(cursor,item,assessment,masked;dispatch=original,use_scope,original_ports)
+            note["feedback"]=judgment.response
+            check=Dict("effect_query_checks"=>checks,"program"=>note)
+            control=T.confirmed_control_outputs(check,proofs,choice,())
+            return (;original,judgment,application,cursor,choice,proofs,checks,control)
+        end
+        success_case=settle_adoption(4)
+        @test success_case.judgment.response=="completed" && success_case.control==["port-1"]
+        unobserved_case=settle_adoption(4;other_port=true)
+        @test unobserved_case.checks[2].status==:unknown && isempty(unobserved_case.control)
+        @test unobserved_case.judgment.response=="effect_query_unknown"
+        (;original,judgment,application,cursor,choice,proofs,checks,control)=settle_adoption(5;other_port=true)
+        @test judgment.response=="effect_refuted" && isempty(control) && checks[2].status==:unknown
+        @test checks[1].observation_reason==:original_program_output && checks[1].raw_value==4
+        adopted=T.adopted_program_counterexamples(checks,proofs,choice,id)
+        @test only(adopted).query_ref=="port-1"
+        contract=(;choice.source,choice.question,reason="revalidated_learned_program",
+            before_ref=original.before,choice.action,
+            queries=getproperty.(proofs,:query_ref))
+        refutation=(;event=id,choice.question,queries=adopted)
+        @test T.question_result(contract,Dict(r.query_ref=>r for r in checks),
+            (;program=judgment.response,program_refutation=refutation);event=id)==(:resolved,:required_step_output_refuted)
+        root=(;event=id,program=program.definition,publication=program.publication,step=1,application.interface,
+            use_scope="original-scope",training_event=step["event_ref"],queries=adopted)
+        required_program=(;root,cursor,judgment,original,application,state_history=nothing)
         push!(state.knowledge.programs,program)
         fit=(;roots=(),check="check",control=String[],required_endpoints=String[],required_program,open_limits=(;guard_work=1))
         work=(;fit,event=id,original.before,original.response,fit.required_endpoints,source=(;learned=false),frozen=false,

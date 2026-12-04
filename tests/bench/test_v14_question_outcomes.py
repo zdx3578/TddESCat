@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import (
-    checked_independent_dispatch, checked_open_effect_fits, checked_program_condition, checked_program_interface_confirmation,
+    checked_independent_dispatch, checked_open_effect_fits, checked_original_program_output,
+    checked_program_condition, checked_program_interface_confirmation,
     checked_program_interface_use, checked_query_contracts, checked_question_outcomes, read_public_program_input,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
@@ -2202,13 +2203,14 @@ class QuestionEvidenceTest(unittest.TestCase):
                operand=[[1,0,1]],value=5)
         call=dict(definition="program",publication="release",purpose="execute_program",index=1,
                   training_events=["training"],use_scope="old-use",
-                  parameter_binding=dict(stage=1,interface="stage-interface",domains=[]))
+                  parameter_binding=dict(stage=1,interface="stage-interface",
+                                         domains=[dict(port=1,effect=q["channel"],role=q["operand"])]))
         adopted=dict(kind="effect",consumer="program",question="chosen",query_ref=q["query_ref"],channel=q["channel"])
         choice=dict(source="program",action=self.action,control=True,question=adopted["question"])
+        contract=dict(source="program",question=choice["question"],action=self.action,queries=[q["query_ref"]],
+                      before_ref=event["before_ref"],subject=[],reason="revalidated_learned_program")
         decision=dict(action=self.action,program=call,task_arbitration=dict(choice=choice),
-                      effect_declarations=[q],adopted_proofs=[adopted],
-                      question_contracts=[dict(source="program",question=choice["question"],action=self.action,
-                                               queries=[q["query_ref"]])])
+                      effect_declarations=[q],adopted_proofs=[adopted],question_contracts=[contract])
         receipt=dict(query_ref=q["query_ref"],observable=True,raw_value=2,status="refuted",
                      event=event["event_id"],applicability="applicable")
         check=dict(effect_query_checks=[receipt])
@@ -2230,6 +2232,33 @@ class QuestionEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"omitted a required adopted program"):
                 checked_program_condition(public,event,decision,check,dict(frozen=False),
                                           dict(required_program=required))
+            prior=dict(self.prior,frame=[[[0,1,0,4,4]]])
+            response=dict(self.prior,frame=[[[0,2,0,4,4]]])
+            port=dict(query=q["channel"],port=1,expected=5,raw_value=2,result="refuted",binding="observed",
+                      event=event["event_id"],before=event["before_ref"],window="final",phase=0)
+            receipt.update(agreement="refuted",independent=True,raw_effect=False,
+                           observation_reason="original_program_output")
+            check["program"]=dict(feedback="effect_refuted",query_judgments=[port])
+            measured=lambda: checked_original_program_output(q,receipt,decision,check,{},event,prior,response,{"port"})
+            self.assertEqual(measured(),"refuted")
+            port["phase"]=1
+            with self.assertRaisesRegex(ValueError,"lacks its measured final output"):
+                measured()
+            port["phase"]=0
+            with self.assertRaisesRegex(ValueError,"changed the adopted output binding"):
+                checked_original_program_output(q,receipt,decision,check,{},event,prior,response,set())
+            answer=dict(contract,attempted=True,event=event["event_id"],status="resolved",
+                        reason="required_step_output_refuted")
+            check["question_settlement"]=dict(questions=[answer])
+            self.assertEqual(checked_question_outcomes(decision,check,event,prior,response,(),(),
+                program_refutation=required),{"chosen":("resolved","required_step_output_refuted")})
+            with self.assertRaisesRegex(ValueError,"lacks an original adopted counterexample"):
+                checked_question_outcomes(decision,check,event,prior,response,(),())
             receipt.update(observable=False,raw_value=None,status="unknown")
             with self.assertRaisesRegex(ValueError,"observable adopted program counterexample was omitted"):
                 required_program_condition(public,event,decision,check)
+            check["program"]["confirmed_waiting_observation"]=True
+            port["result"]="unknown"
+            self.assertIsNone(required_program_condition(public,event,decision,check))
+            with self.assertRaisesRegex(ValueError,"observable adopted program counterexample was omitted"):
+                required_program_condition(public,event,decision,check,allow_readable_waiting=False)
