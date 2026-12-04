@@ -398,7 +398,9 @@ impl Registry {
         for (name, image) in &self.images {
             let ports = &self.ports[name];
             ensure!(
-                !ports.inputs.is_empty() && image.version == 1 && image.result_role == "prediction",
+                matches!(image.version, 1 | 2)
+                    && ports.inputs.len() >= image.version as usize
+                    && image.result_role == "prediction",
                 "invalid predicted relation"
             );
             let params = ports

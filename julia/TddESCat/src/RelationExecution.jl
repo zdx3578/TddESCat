@@ -47,7 +47,7 @@ function relation_input_ranges(kind,layout,pattern,headers)
             link(1,l+1,ranges[2][r+1])
             link(2,r+1,ranges[1][l+1])
         end
-    elseif kind=="ExpectedRows"
+    elseif kind=="ExpectedRows" && layout["version"]==1
         cols=[(i,j) for (i,h) in enumerate(headers) for j in eachindex(h)]
         for (head,v) in zip(layout["head"],pattern)
             head["kind"]=="Param" || continue
@@ -200,15 +200,18 @@ function advance_relation_execution!(run,evaluation,limit)
                 error("An observed atom requires public evidence")
             reads[k]=run.reads[k]=evaluation.reads[k]
         elseif node.kind in ("Join","ExpectedRows")
-            isnothing(run.frontier) && (run.frontier=begin_relation_product(args))
-            f=run.frontier
-            advance_relation_product!(run,evaluation,node,f)
-            f.done || continue
-            t=if node.kind=="Join"
-                result=finite_relation_result(evaluation,"join",node.header,f.rows,args;detail=node.layout)
-                record_relation_operation!(evaluation,"Join",args,node.layout,result,"resumable-index")
-            else
-                finite_relation_result(evaluation,"expected_rows",node.header,f.rows,args;detail=node.name,role=:prediction)
+            t=node.kind=="ExpectedRows" ? joint_prediction_unresolved(evaluation,args,node.header,node.layout) : nothing
+            if isnothing(t)
+                isnothing(run.frontier) && (run.frontier=begin_relation_product(args))
+                f=run.frontier
+                advance_relation_product!(run,evaluation,node,f)
+                f.done || continue
+                t=if node.kind=="Join"
+                    result=finite_relation_result(evaluation,"join",node.header,f.rows,args;detail=node.layout)
+                    record_relation_operation!(evaluation,"Join",args,node.layout,result,"resumable-index")
+                else
+                    finite_relation_result(evaluation,"expected_rows",node.header,f.rows,args;detail=node.name,role=:prediction)
+                end
             end
             run.frontier=nothing
         else

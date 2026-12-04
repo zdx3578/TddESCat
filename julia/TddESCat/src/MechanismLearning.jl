@@ -1146,11 +1146,16 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
     frozen_samples=parse_json(JSON.json(samples))
     evidence_ref=semantic_hash(frozen_samples)
-    parent=output_prediction_parent(compiled["definition"]["body"],registry,defs)
+    predictors=output_prediction_parents(compiled["definition"]["body"],registry,defs)
     # A source question does not relearn its own accepted output through a descendant.
-    !isnothing(parent) && any(in(task.accepted),parents) && return nothing
-    composition=isnothing(parent) ? nothing : prediction_parent_evidence(compact,parent,frozen_samples)
-    !isnothing(composition) && isempty(composition.changed) && return nothing
+    !isempty(predictors) && any(in(task.accepted),parents) && return nothing
+    composition=if length(predictors)>1
+        joint_prediction_evidence(compact,predictors,frozen_samples)
+    elseif length(predictors)==1
+        proof=prediction_parent_evidence(compact,only(predictors),frozen_samples)
+        isempty(proof.changed) ? nothing : proof
+    end
+    !isempty(predictors) && isnothing(composition) && return nothing
     reads=unique([sources;[r.before for r in rows];isnothing(task.role_layout) ? String[] : task.role_layout.reads])
     for row in rows
         for proof in row.residual_sources
@@ -1190,7 +1195,10 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     proof=(;version=1,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
     isnothing(partition) || (proof=merge(proof,(;input_partition=partition)))
-    isnothing(composition) || (proof=merge(proof,(;prediction_parent=composition)))
+    if !isnothing(composition)
+        proof=length(predictors)==1 ? merge(proof,(;prediction_parent=composition)) :
+            merge(proof,(;prediction_parents=composition))
+    end
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
     publish_constructed_definitions!(directory,schemas,compact.signature)
@@ -1249,8 +1257,9 @@ function advance_output_judgment!(bank,key,task,image,work)
     end
     state.source<=length(task.front.sources) && return nothing
     delete!(bank.evaluations,key)
-    task.front.tested[state.image.program]=state.observation
-    return (;state.image,state.observation,forecasts=get(state,:forecasts,nothing))
+    forecasts=get(state,:forecasts,nothing)
+    task.front.tested[state.image.program]=isnothing(forecasts) ? state.observation : merge(state.observation,(;forecasts))
+    return (;state.image,state.observation,forecasts)
 end
 
 const RESIDUAL_OUTPUT_SEED_VERSION=2
@@ -1289,7 +1298,8 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         candidate=advance_output_judgment!(bank,key,task,image,query_work)
         isnothing(candidate) && continue
         if !isnothing(candidate.forecasts)
-            seeds=corrected_prediction_seeds(task.front,image,candidate.forecasts)
+            seeds=joint_prediction_seeds(task.front,image,candidate.forecasts)
+            append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts))
             isempty(seeds) && continue
             pending=Set(s.program for s in task.seeds)
             prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])

@@ -407,12 +407,23 @@ def verified_typed_source(public, proof, events, ref):
                if item["definition"]["result_sort"] == entry["definition"]["result_sort"]
                and item["definition"]["parameter_sorts"] == ["SceneBefore"]}
     calls = [arg for arg in body.get("args", ()) if arg.get("operator") in parents]
-    if len(calls) > 1 or any(arg["args"] != [{"kind": "Param", "index": 0}] for arg in calls):
+    predictor_refs = [arg["operator"] for arg in calls]
+    if any(arg["args"] != [{"kind": "Param", "index": 0}] for arg in calls):
         raise ValueError("Composition changed its original before binding")
-    parent = calls[0]["operator"] if calls else None
+    root = next((op.get("descriptor", {}) for op in expression["signature"]["operators"]
+                 if op["symbol"] == body.get("operator")), {})
+    joint = root.get("kind") == "ExpectedRows" and root["layout"]["version"] == 2
+    if joint and (len(predictor_refs) < 2 or len(predictor_refs) != len(body["args"])
+                  or len(set(predictor_refs)) != len(predictor_refs)):
+        raise ValueError("Joint output did not call distinct published predictions on the same binding")
+    if (len(predictor_refs) > 1 and not joint or joint and "input_partition" in proof
+            or joint and "prediction_parent" in proof or not joint and "prediction_parents" in proof):
+        raise ValueError("Output changed its original joint prediction contract")
+    parent = predictor_refs[0] if len(predictor_refs) == 1 else None
     changed = []
     forecasts = {}
-    if parent is not None:
+    readings = []
+    if predictor_refs:
         ops, defs = guard_registry(
             {"signature": expression["signature"], "definition_library": expression["library"]}, entry)
     for sample in samples:
@@ -437,19 +448,26 @@ def verified_typed_source(public, proof, events, ref):
                 sorted(map(tuple,sample["rows"]))!=sorted(cache["selected_role_rows"]) or
                 sorted(map(tuple,sample["interface_rows"]))!=sorted(cache["selected_count_rows"])):
             raise ValueError("Typed construction changed an original role or output")
-        if parent is not None:
+        if predictor_refs:
             tables = {"open-role-pair": set(cache["selected_role_rows"]),
                       "interface-component-count": set(cache["selected_count_rows"]),
                       "before-public-action": {(history,)}}
-            rows = sorted(map(list, guard_operand_rows(defs[parent]["body"], [None], ops, defs, tables)))
-            if not rows:
+            operands = [sorted(map(list, guard_operand_rows(defs[ref]["body"], [None], ops, defs, tables)))
+                        for ref in predictor_refs]
+            if any(not rows for rows in operands):
                 raise ValueError("Composition escaped its parent's prediction domain")
-            if "input_partition" in proof:
-                if len(rows) != 1:
-                    raise ValueError("A residual partition needs a unique original parent prediction")
-                forecasts[sample["event"]] = tuple(rows[0])
-            if rows != [expected]:
-                changed.append({"event": sample["event"], "rows": rows})
+            if joint:
+                if any(len(rows) != 1 for rows in operands):
+                    raise ValueError("Joint output lacks unique original parent predictions")
+                readings.append(dict(event=sample["event"], rows=[rows[0] for rows in operands]))
+            else:
+                rows = operands[0]
+                if "input_partition" in proof:
+                    if len(rows) != 1:
+                        raise ValueError("A residual partition needs a unique original parent prediction")
+                    forecasts[sample["event"]] = tuple(rows[0])
+                if rows != [expected]:
+                    changed.append({"event": sample["event"], "rows": rows})
         points={(x,y) for x,y,_ in operand}
         if expression["family"]=="translation":
             dx,dy=expected
@@ -488,7 +506,23 @@ def verified_typed_source(public, proof, events, ref):
             old=new
     if "input_partition" in proof:
         verified_residual_partition(expression, samples, proof["input_partition"], parent=parent, forecasts=forecasts)
-    if parent is None:
+    if joint:
+        distinctions = []
+        for port, ref in enumerate(predictor_refs):
+            other_outputs = {}
+            for i, reading in enumerate(readings):
+                rows = reading["rows"]
+                key = tuple(tuple(row) for j, row in enumerate(rows) if j != port)
+                previous = other_outputs.setdefault(key, i)
+                if samples[previous]["expected"] != samples[i]["expected"] and readings[previous]["rows"][port] != rows[port]:
+                    distinctions.append(dict(definition=ref, events=[readings[previous]["event"], reading["event"]]))
+                    break
+            else:
+                raise ValueError("Joint output lacks a measured distinction for each parent")
+        derived = dict(definitions=predictor_refs, readings=readings, distinctions=distinctions)
+        if proof.get("prediction_parents") != derived:
+            raise ValueError("Joint output changed its measured parent readings or distinctions")
+    elif parent is None:
         if "prediction_parent" in proof:
             raise ValueError("Output claimed a prediction it did not call")
     elif not changed or proof.get("prediction_parent") != {"definition": parent, "changed": changed}:
@@ -529,8 +563,12 @@ def construction_sources(public,*,original=None):
         return True
     for e in record["evidence"]:
         events, ref = e["events"], e["stable_id"]
-        parent = e.get("typed_evidence", {}).get("prediction_parent")
-        if parent is not None and parent["definition"] not in typed_ids:
+        proof = e.get("typed_evidence", {})
+        parent = proof.get("prediction_parent")
+        parents = set(proof.get("prediction_parents", {}).get("definitions", ()))
+        if parent is not None:
+            parents.add(parent["definition"])
+        if not parents <= typed_ids:
             raise ValueError("Composition lacks its parent's published source evidence")
         if len(events) < 2 or len(set(events)) != len(events):
             raise ValueError("Definition lacks distinct confirmed source interventions")
@@ -545,7 +583,7 @@ def construction_sources(public,*,original=None):
             if "derived_head" in e:
                 h=e["derived_head"]
                 parent=tables[h["output"],h["evidence_ref"]]
-                if {"input_partition", "prediction_parent"} & parent["typed_evidence"].keys():
+                if {"input_partition", "prediction_parent", "prediction_parents"} & parent["typed_evidence"].keys():
                     raise ValueError("Conditioned output published a scalar without its input constraint")
                 ops={o["symbol"]:o for o in record["signature"]["operators"]}
                 layout=ops[defs[h["output"]]["body"]["operator"]]["descriptor"]["layout"]

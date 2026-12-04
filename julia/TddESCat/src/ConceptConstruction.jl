@@ -1396,6 +1396,76 @@ function corrected_prediction_seeds(front,image,forecasts)
     return [(;signature,program=render_term(typed.term),library=image.library)]
 end
 
+function joint_integer_head!(signature,left,right,rows,answers,port)
+    for (operation,calculate) in (("add",Base.Checked.checked_add),("subtract",Base.Checked.checked_sub),
+            ("multiply",Base.Checked.checked_mul)), a in left, b in right, (i,j) in ((a,b),(b,a))
+        matched=try
+            all(calculate(r[i],r[j])==answer[port] for (r,answer) in zip(rows,answers))
+        catch ex
+            ex isa OverflowError || rethrow()
+            false
+        end
+        matched || continue
+        op=pure_scalar_operator!(signature,operation,["Integer","Integer"])
+        return wire_call(op,[wire_parameter(i-1),wire_parameter(j-1)])
+    end
+    return nothing
+end
+
+function measured_joint_prediction_head!(signature,output,inputs,answers)
+    width=length(output)
+    columns=first.(output)
+    rows=[(a...,b...) for (a,b) in inputs]
+    head=Dict{String,Any}[]
+    for (port,sort) in enumerate(columns)
+        left=findall(==(sort),columns)
+        right=left .+ width
+        matched=findfirst(j->all(r[j]==y[port] for (r,y) in zip(rows,answers)),[left;right])
+        if isnothing(matched)
+            sort=="Integer" || return nothing
+            term=joint_integer_head!(signature,left,right,rows,answers,port)
+            isnothing(term) && return nothing
+            push!(head,term)
+        else
+            push!(head,wire_parameter([left;right][matched]-1))
+        end
+    end
+    return head
+end
+
+function joint_prediction_seeds(front,image,forecasts)
+    sources=front.sources
+    length(forecasts)==length(sources) && residual_sources_readable(sources) || return NamedTuple[]
+    ref=image.prediction_probe
+    output=query_sort!(front.signature,front.output)
+    events=getproperty.(sources,:event)
+    answers=getproperty.(sources,:expected)
+    own=[forecasts[e] for e in events]
+    call(id)=wire_call(id,[wire_slot(0)])
+    seeds=NamedTuple[]
+    for entry in front.library
+        peer=entry["stable_id"]
+        peer!=ref && scene_prediction_definition(entry["definition"],output) || continue
+        tested=get(front.tested,wire_text(call(peer)),nothing)
+        isnothing(tested) && continue
+        readings=get(tested,:forecasts,Dict())
+        length(readings)==length(sources) || continue
+        other=[readings[e] for e in events]
+        parents=sort([ref,peer])
+        inputs=ref==parents[1] ? collect(zip(own,other)) : collect(zip(other,own))
+        isnothing(joint_prediction_distinctions(parents,events,inputs,answers)) && continue
+        roots=call.(parents)
+        (;signature,library)=construction_vocabulary(front.signature,front.library,roots)
+        head=measured_joint_prediction_head!(signature,front.output,inputs,answers)
+        isnothing(head) && continue
+        yes=pure_scalar_operator!(signature,"true",String[])
+        operands=[(term=registered_pattern(w),sort=output) for w in roots]
+        compiled=expected_rows_operator!(signature,operands,front.output,head,wire_call(yes,[]);library,joint=true)
+        push!(seeds,(;signature,library,program=render_term(compiled.term)))
+    end
+    return seeds
+end
+
 residual_attribute_source(a) = hasproperty(a,:definition) ? a.definition : a.atom
 
 function residual_output_image(base,columns,attributes,cases,information)

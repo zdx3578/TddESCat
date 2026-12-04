@@ -78,17 +78,22 @@ const T = TddESCat
     worker=isempty(ARGS) ? joinpath(root,"target","release","tddesc-stitch") : abspath(first(ARGS))
     mktempdir() do run
         slots=[Dict("index"=>0,"sort"=>"SceneBefore","time_role"=>"before","role_constraints"=>[])]
+        together=T.expected_rows_operator!(sig,[query,offsets],header,[param(0),param(1)],call(yes,[]);
+            library=lib,joint=true)
+        programs=[text,T.render_term(together.term)]
         resolved,_=T.registry_from(sig,lib)
         origins=Dict{String,Any}[]
-        T.walk_wire(T.decode_program(text,resolved)) do _,path
-            push!(origins,Dict("program_index"=>0,"expression_path"=>path,"occurrence_id"=>"occ-"*join([0;path],"."),
-                "event_ref"=>"source","interpretation_ref"=>"measured","slot_bindings_ref"=>"before1","support_ref"=>"before1"))
+        for (i,program) in enumerate(programs)
+            T.walk_wire(T.decode_program(program,resolved)) do _,path
+                push!(origins,Dict("program_index"=>i-1,"expression_path"=>path,"occurrence_id"=>"occ-"*join([i-1;path],"."),
+                    "event_ref"=>"source","interpretation_ref"=>"measured","slot_bindings_ref"=>"before1","support_ref"=>"before1"))
+            end
         end
         library=T.LibrarySnapshot(T.library_version(lib),lib)
         identity=T.parse_json(read(`$worker --identity`,String))
         input=joinpath(run,"input")
         output=mkdir(joinpath(run,"output"))
-        T.freeze_stitch_job(input,"row-image","seen-rows",library,sig,[text],origins,slots;repo_root=root,
+        T.freeze_stitch_job(input,"row-image","seen-rows",library,sig,programs,origins,slots;repo_root=root,
             config_path=joinpath(root,"config","stitch.toml"),engine_identity=identity,intent="relation")
         @test success(`$worker --manifest $(joinpath(input,"manifest.json")) --output $output`)
         packet=Dict("signature"=>sig,"definition_library"=>[doubled])
@@ -113,4 +118,68 @@ assert all(support_row_image(r['operation'])==r['image'] for r in data['support_
         @test success(pipeline(addenv(`$python -c $script $evidence`,"PYTHONPATH"=>join([root,joinpath(root,"python","src")],":"));stderr=stderr))
     end
     @test_throws OverflowError T.evaluate_pure_scalar_wire(call(add,[param(0),param(0)]),(typemax(Int),),registry,Dict())
+end
+
+@testset "Joint prediction tests the full shared binding before restricting any output column" begin
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"joint-row-image",
+        "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Boolean")],"operators"=>Dict{String,Any}[])
+    before=[("Integer","before")]
+    after=[("Integer","after")]
+    left=T.relation_atom!(signature,"left-source",before)
+    right=T.relation_atom!(signature,"right-source",before)
+    yes=T.wire_call(T.pure_scalar_operator!(signature,"true",String[]),[])
+    port=T.wire_parameter
+    parents=[T.expected_rows_operator!(signature,[binding],after,[port(0)],yes) for binding in (left,right)]
+    query=T.expected_rows_operator!(signature,parents,[after;after],[port(0),port(1)],yes;joint=true)
+    @test_throws ErrorException T.expected_rows_operator!(signature,[first(parents)],after,[port(0)],yes;joint=true)
+    function scene(left_rows;complete=true)
+        context=T.RelationEvaluation(T.RelationScope("joint","frame","public","bound","before"),
+            Dict("left-read"=>1,"right-read"=>2),3)
+        T.observe_relation!(context,"left-source",before,left_rows;event_reads=["left-read"],domain_complete=complete)
+        T.observe_relation!(context,"right-source",before,[(4,)];event_reads=["right-read"],domain_complete=true)
+        return context
+    end
+    function streamed(ctx)
+        cursor=T.relation_execution(query.term,ctx,signature;slots=["SceneBefore"],purpose=:prediction,pattern=(2,nothing))
+        @test T.advance_relation_execution!(cursor,ctx,1).status==:incomplete
+        cursor=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(cursor))))
+        result=T.advance_relation_execution!(cursor,ctx,64)
+        @test result.status==:completed
+        return result.table
+    end
+    for (rows,complete,truth) in (([(2,)],true,T.proven), ([(2,),(3,)],true,T.unknown_truth),
+            ([(2,)],false,T.unknown_truth), (Tuple[],true,T.disproven))
+        ctx=scene(rows;complete)
+        expected=T.evaluate_relation(query.term,ctx,signature;slots=["SceneBefore"],purpose=:prediction)
+        result=streamed(ctx)
+        @test T.same_relation(expected,result) && T.relation_member(result,(2,4))==truth
+        @test result.role==:prediction
+        if truth==T.proven
+            @test T.relation_support(ctx,result.rows[(2,4)]).events==Set(["left-read","right-read"])
+        end
+    end
+
+    parents=[T.relation_definition(T.render_term(p.term),signature,[]) for p in parents]
+    add=T.pure_scalar_operator!(signature,"add",["Integer","Integer"])
+    catalog=T.typed_relation_catalog("joint-derivation",signature,parents,[],after,NamedTuple[])
+    found=nothing
+    for _ in 1:12000
+        candidate=T.next_construction_image!(catalog)
+        isnothing(candidate) && continue
+        registry,defs=T.registry_from(candidate.signature,candidate.library)
+        body=T.decode_program(candidate.program,registry)
+        layout=registry[body["operator"]]["descriptor"]["layout"]
+        layout["version"]==2 || continue
+        head=only(layout["head"])
+        head==T.wire_call(add,[port(0),port(1)]) || continue
+        compiled=T.relation_definition(candidate.program,candidate.signature,candidate.library)
+        @test Set(T.output_prediction_parents(compiled["definition"]["body"],registry,defs))==
+            Set(entry["stable_id"] for entry in parents)
+        found=candidate
+        break
+    end
+    @test !isnothing(found)
+    result=T.evaluate_relation(found.program,scene([(2,)]),found.signature;
+        slots=["SceneBefore"],library=found.library,purpose=:prediction)
+    @test Set(keys(result.rows))==Set([(6,)])
 end

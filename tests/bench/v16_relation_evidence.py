@@ -163,8 +163,12 @@ def guard_operand_rows(node, params, ops, defs, tables):
     if kind == "Atom" and layout["phase"] == "before" and args == [None]:
         return tables[layout["name"]]
     if kind == "ExpectedRows":
-        if layout["result_role"] != "prediction":
+        version = layout.get("version")
+        if (layout["result_role"] != "prediction" or type(version) is not int
+                or version not in (1, 2) or len(args) < version):
             raise ValueError("Row image has no prediction contract")
+        if version == 2 and any(len(rows) != 1 for rows in args):
+            return set()
         rows = {sum(combo, ()) for combo in product(*args)}
         return {tuple(row_scalar(w, row, ops, defs) for w in layout["head"]) for row in rows
                 if row_scalar(layout["constraint"], row, ops, defs) is True}

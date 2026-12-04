@@ -54,21 +54,20 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     end
     # Predicted rows feed another output image. Only the before headers are
     # eligible for the observation-side relation algebra above.
-    has_prediction=false
+    predictions=0
     for (symbol,def) in definitions
         out=def["result_sort"]
         ins=def["parameter_sorts"]
         if scene_prediction_definition(def,predicted)
-            has_prediction=true
+            predictions+=1
         elseif !(out in headers && all(t->t=="SceneBefore" || t in headers,ins))
             continue
         end
         rule(:defined_relation,symbol,[t=="SceneBefore" ? "scene" : rel(t) for t in ins],rel(out))
     end
     rule(:scene,"before",[],"scene";p=0)
-    has_prediction && push!(headers,predicted)
-    for header in sort!(collect(headers))
-        params=first.(query_columns(sig,header))
+    predictions>0 && push!(headers,predicted)
+    function scalar_rules(header,params)
         for (i,t) in enumerate(params)
             rule(:parameter,string(i-1),[],scalar(header,t);p=i-1)
         end
@@ -86,7 +85,16 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
                 rule(:literal,name,[],scalar(header,op["output"]);p=decode_program(name,registry))
             end
         end
+    end
+    for header in sort!(collect(headers))
+        scalar_rules(header,first.(query_columns(sig,header)))
         rule(:image,header,[rel(header);[scalar(header,t) for (t,_) in output];scalar(header,"Boolean")],"prediction")
+    end
+    if predictions>1
+        pair=query_sort!(sig,[output;output])
+        scalar_rules(pair,first.(query_columns(sig,pair)))
+        rule(:joint_image,pair,[rel(predicted),rel(predicted),[scalar(pair,t) for (t,_) in output]...,
+            scalar(pair,"Boolean")],"prediction")
     end
     sort!(rules;by=r->(r.result,string(r.kind),r.symbol,Tuple(r.inputs)))
     identity=semantic_hash(parse_json(JSON.json([question,rules,output,sort!([e["stable_id"] for e in library])])))
@@ -176,10 +184,15 @@ end
 
 function construction_image(f,rule,children)
     sig=deepcopy(f.signature)
-    inputs=[(term=registered_pattern(constructed_wire(f,first(children))),sort=rule.symbol)]
-    head=[constructed_wire(f,i) for i in children[2:end-1]]
+    joint=rule.kind==:joint_image
+    n=joint ? 2 : 1
+    wires=[constructed_wire(f,i) for i in children[1:n]]
+    joint && wires[1]==wires[2] && return nothing
+    input_sort=joint ? last(split(first(rule.inputs),'/')) : rule.symbol
+    inputs=[(term=registered_pattern(w),sort=input_sort) for w in wires]
+    head=[constructed_wire(f,i) for i in children[n+1:end-1]]
     constraint=constructed_wire(f,last(children))
-    image=expected_rows_operator!(sig,inputs,f.output,head,constraint;library=f.library)
+    image=expected_rows_operator!(sig,inputs,f.output,head,constraint;library=f.library,joint)
     return (;signature=sig,program=render_term(image.term),library=f.library)
 end
 
@@ -190,9 +203,10 @@ function next_construction_image!(f)
     isnothing(derivation) && return nothing
     rule,children=derivation
     novel=rule.symbol in f.introduced || any(i->f.terms[i].novel,children)
-    if rule.kind==:image
+    if rule.kind in (:image,:joint_image)
         isempty(f.introduced) || novel || return nothing
         image=construction_image(f,rule,children)
+        isnothing(image) && return nothing
         return haskey(f.tested,image.program) ? nothing : image
     end
     push!(f.terms,(;operator,children,novel))

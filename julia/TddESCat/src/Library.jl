@@ -276,32 +276,71 @@ function constructed_definition(pattern,sorts,result_sort,registry)
     return Dict("stable_id"=>definition_id(def),"definition"=>def)
 end
 
-function output_prediction_parent(body,registry,defs)
+function output_prediction_parents(body,registry,defs)
     op=registry[body["operator"]]
-    get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return nothing
     parents=String[]
+    get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return parents
     for arg in body["args"]
         id=get(arg,"operator","")
         haskey(defs,id) && scene_prediction_definition(defs[id],op["output"]) || continue
         arg["args"]==[wire_parameter(0)] || error("A composed prediction must reuse the original before binding")
         push!(parents,id)
     end
-    return isempty(parents) ? nothing : only(parents)
+    if op["descriptor"]["layout"]["version"]==2
+        length(parents)==length(body["args"]) && allunique(parents) ||
+            error("Joint output requires distinct published predictions on the same binding")
+    else
+        length(parents)<=1 || error("Several predicted inputs require a joint output contract")
+    end
+    return parents
+end
+
+function prediction_source_rows(input,s)
+    table=evaluate_relation_effect(input,Tuple.(s["rows"]),s["before"];previous_action=s["previous_action"],
+        interface_rows=isnothing(s["interface_rows"]) ? nothing : Tuple.(s["interface_rows"]))
+    table.enumerated && table.domain_complete && !isnothing(table.completion_ref) && !isempty(table.rows) ||
+        error("A composed output escaped its parent's prediction domain")
+    return sort!(collect(keys(table.rows)))
 end
 
 function prediction_parent_evidence(image,parent,samples;forecasts=nothing)
     input=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)]))))
     changed=NamedTuple[]
     for s in samples
-        table=evaluate_relation_effect(input,Tuple.(s["rows"]),s["before"];previous_action=s["previous_action"],
-            interface_rows=isnothing(s["interface_rows"]) ? nothing : Tuple.(s["interface_rows"]))
-        table.enumerated && table.domain_complete && !isnothing(table.completion_ref) && !isempty(table.rows) ||
-            error("A composed output escaped its parent's prediction domain")
-        rows=sort!(collect(keys(table.rows)))
+        rows=prediction_source_rows(input,s)
         isnothing(forecasts) || (forecasts[s["event"]]=only(rows))
         rows==[Tuple(s["expected"])] || push!(changed,(;event=s["event"],rows))
     end
     return (;definition=parent,changed)
+end
+
+"""Each parent has a measured distinction with all other predicted rows fixed."""
+function joint_prediction_distinctions(parents,events,inputs,answers)
+    distinctions=NamedTuple[]
+    for (port,definition) in enumerate(parents)
+        buckets=Dict{Tuple,Int}()
+        found=false
+        for (i,rows) in enumerate(inputs)
+            key=Tuple(row for (j,row) in enumerate(rows) if j!=port)
+            prior=get!(buckets,key,i)
+            if answers[prior]!=answers[i] && inputs[prior][port]!=rows[port]
+                push!(distinctions,(;definition,events=[events[prior],events[i]]))
+                found=true
+                break
+            end
+        end
+        found || return nothing
+    end
+    return distinctions
+end
+
+function joint_prediction_evidence(image,parents,samples)
+    inputs=[merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])))) for parent in parents]
+    events=[s["event"] for s in samples]
+    rows=[Tuple(only(prediction_source_rows(input,s)) for input in inputs) for s in samples]
+    distinctions=joint_prediction_distinctions(parents,events,rows,[Tuple(s["expected"]) for s in samples])
+    isnothing(distinctions) && return nothing
+    return (;definitions=parents,readings=[(;event,rows=r) for (event,r) in zip(events,rows)],distinctions)
 end
 
 function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
@@ -349,7 +388,7 @@ function verify_constructed_sources(rows,signature,entries)
         if haskey(row,"derived_head")
             h=row["derived_head"]
             parent=heads[(h["output"],h["evidence_ref"])]
-            !any(k->haskey(parent["typed_evidence"],k),("input_partition","prediction_parent")) ||
+            !any(k->haskey(parent["typed_evidence"],k),("input_partition","prediction_parent","prediction_parents")) ||
                 error("A conditioned output cannot publish its head without the input constraint")
             defn=defs[h["output"]]
             layout=registry[defn["body"]["operator"]]["descriptor"]["layout"]
@@ -367,12 +406,22 @@ function verify_constructed_sources(rows,signature,entries)
                 error("Typed source evidence does not match the published definition")
             expr=proof["structure"]
             image=(signature=expr["signature"],library=expr["library"],program=expr["row_program"])
-            parent=output_prediction_parent(def["body"],registry,defs)
+            parents=output_prediction_parents(def["body"],registry,defs)
             partition=get(proof,"input_partition",nothing)
-            if isnothing(parent)
+            if length(parents)>1
+                all(in(published_outputs),parents) || error("Joint output lacks a parent's source evidence")
+                isnothing(partition) && !haskey(proof,"prediction_parent") ||
+                    error("A joint output claimed an unrelated single-parent proof")
+                evidence=joint_prediction_evidence(image,parents,proof["samples"])
+                !isnothing(evidence) && get(proof,"prediction_parents",nothing)==parse_json(JSON.json(evidence)) ||
+                    error("Joint output must reproduce the measured distinction of each parent")
+            elseif isempty(parents)
+                !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
                 (isnothing(partition) || partition["version"]!=3) || error("A parent residual partition has no parent")
             else
+                parent=only(parents)
+                !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 parent in published_outputs || error("Composed output lacks its parent's source evidence")
                 (isnothing(partition) || partition["version"]==3) || error("A composed residual partition changed its baseline")
                 forecasts=isnothing(partition) ? nothing : Dict{String,Tuple}()
