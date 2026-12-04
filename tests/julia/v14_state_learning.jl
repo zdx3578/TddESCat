@@ -607,3 +607,116 @@ end
         close(worker)
     end
 end
+
+@testset "Frozen crossing effect queries direct a joint fit and survive restoration" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            function declarations(i,action)
+                refs=(("a-one","a","pair",1),("b-one","b","pair",1),
+                    ("a-two","a","other",2),("unrelated","unrelated","third",0))
+                claims=[(;definition,channel,definition_version=version,query_ref=definition,action,
+                    before_ref="before-event-"*string(i),window=:final,phase=-1,predicate="applicable",
+                    guard="proven",holds=true,value) for (definition,channel,version,value) in refs]
+                return [(;claims)]
+            end
+            checks(decls,i,a,b,z)=[(;q.definition,q.channel,event="event-"*string(i),
+                actual=q.channel=="a" ? a : q.channel=="b" ? b : z) for q in only(decls).claims]
+            cases=[(1,1,1),(1,2,0),(2,0,0)]
+            for i in 1:12
+                id,a,b=cases[mod1(i,3)]
+                action=Dict("id"=>id)
+                decls=declarations(i,action)
+                record_state_sample!(agenda,memory,id,true;attempt=i,action,declarations=decls,
+                    checks=checks(decls,i,a,b,mod(div(i-1,3),2)))
+            end
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            at(id)=only(findall(v->v["id"]==id,schema))
+            variable,a,b,z,response=at.(("public-action","a","b","unrelated","public-action-response"))
+            target_columns=[a,b,z,response]
+            @test getindex.(schema[[a,b,z]],"domain")==[["i0;","i1;","i2;"],["i0;","i1;"],["i0;","i1;"]]
+            indicator(i,value)=(;kind="indicator",variable=i-1,value)
+            effect(a_value,b_value)=T.circuit_product([indicator(a,a_value),indicator(b,b_value)])
+            action_branch=T.circuit_mixture([
+                T.circuit_product([indicator(variable,0),T.circuit_mixture([effect(1,1),effect(2,0)])]),
+                T.circuit_product([indicator(variable,1),T.circuit_leaf(a),T.circuit_leaf(b)])])
+            shared=[T.circuit_leaf(i) for i in setdiff(eachindex(schema),[variable,a,b,response])]
+            tree=T.circuit_product([shared;indicator(response,0);action_branch])
+            original=T.response_digest(tree)
+            rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
+            dimensions=length.(getindex.(schema,"domain"))
+            sources=T.relation_ref.(agenda.samples)
+            config=T.response_training_policy((;steps=6,structure_work=1))
+            posterior=merge(config.posterior,Dict("min_ess"=>8,"max_rhat"=>1.5,"max_probability_mcse"=>0.15))
+            job=(;format="frozen-response-fit/v4",schema,schema_digest=T.response_digest(schema),dimensions,
+                targets=target_columns,baseline=fill(1/48,48),posterior_contract=T.response_posterior_contract(schema),
+                construction_events=sources,snapshot=last(sources),submitted=length(sources),batch=4,memory.level,
+                structures=[(;identity=original,tree,prior=1.0,source="fixture-conditional",
+                    generated_at=last(sources),source_events=sources)],
+                worker_pin=worker.pin,worker.config_digest,samples=[(;r.event,r.values) for r in rows],
+                events_digest=T.response_digest(rows),cursor="0",next="1",fitting=merge(config,(;posterior)))
+            T.checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
+            memory.worker=worker
+            T.run_circuit_job!(memory,store,worker,T.response_digest(job))
+            original_ref=fetch(memory.job)
+            publication=T.circuit_blob(store,original_ref)
+            @test publication["members"][original]["parameter_status"]=="qualified"
+            T.collect_response_model!(memory,store,agenda)
+            @test isnothing(memory.pending) && memory.circuit_ref==original_ref
+            action=Dict("id"=>1)
+            decls=declarations(13,action)
+            item=(;action,forecasts=decls)
+            decision=(;ranked=[item],groups=[])
+            before="before-event-13"
+            designs=current_designs(memory,agenda,worker,before,[item])
+            ticket=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000014",designs)
+            @test ticket.mapped_conflict_contract==2
+            @test only(ticket.members).forecast["status"]=="supported"
+            event=Dict("event_id"=>"event-13","before_ref"=>before,"action"=>action,"command_ref"=>ticket.command)
+            decision_record=(;circuit_prediction=ticket,effect_declarations=decls)
+            T.atomic_json(T.store_path(store,"events","event-13.json"),event)
+            T.atomic_json(T.store_path(store,"decisions",ticket.command*".json"),decision_record)
+            observed=checks(decls,13,1,0,0)
+            record_state_sample!(agenda,memory,1,true;attempt=13,declarations=decls,checks=observed)
+            feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=decls,checks=observed,worker)
+            @test feedback["structure_growth"] && feedback["mass_status"]=="structural_zero"
+            memory.submitted=12
+            T.request_response_model!(memory,worker,agenda,"event-13",4;store,policy=(;steps=4,structure_work=1))
+            refs=T.response_artifact_refs(memory)
+            next=T.read_circuit_job(store,refs.pending.id)["job"]
+            revision=next["output_revision"]
+            @test revision["rejected"]["layer"]=="mapped_output_relation"
+            @test revision["rejected"]["allowed_tuples"]==[["i0;","i0;"],["i0;","i1;"],["i1;","i0;"]]
+            @test revision["allowed_tuples"]==[[0,0],[0,1],[1,0]]
+            @test next["targets"]==[a,b,response]
+            wait(memory.job)
+            T.collect_response_model!(memory,store,agenda)
+            published()=only(m for m in memory.ensemble.models if m.id==revision["member"])
+            for _ in 1:5
+                published().parameter_status in ("continuation_required","readaptation_required") || break
+                T.request_response_model!(memory,worker,agenda,"event-13",4;store)
+                @test memory.pending.id==refs.pending.id
+                wait(memory.job)
+                T.collect_response_model!(memory,store,agenda)
+            end
+            @test published().parameter_status=="qualified"
+            refs=T.response_artifact_refs(memory)
+            updated=only(values(current_designs(memory,agenda,worker,"event-13",[(;action)])))
+            directed=only(m for m in updated.members if m.id==revision["member"])
+            @test directed.forecast["status"]=="supported" && directed.forecast["probabilities"][9]>0
+            recovered=T.ResponseLearning()
+            recovered.observations=copy(memory.observations)
+            recovered.schema=memory.schema
+            recovered.level=memory.level
+            restored=T.restore_response_artifacts!(recovered,store,agenda,worker;refs)
+            @test restored.circuit==:restored && recovered.ensemble.job["output_revision"]==revision
+            T.request_response_model!(recovered,worker,agenda,"event-13",4;store)
+            @test recovered.revision_jobs==refs.revision_jobs
+        end
+    finally
+        close(worker)
+    end
+end

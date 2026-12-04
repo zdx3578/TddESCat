@@ -265,8 +265,9 @@ def checked_output_revision(public, ledger, blob, job, values):
                 break
     positions = [i+1 for i in selected]
     rejected = dict(layer=layer,positions=positions) if layer else None
-    if frozen.get("mapped_conflict_contract")==1:
-        insist(feedback["layered_mass"].get("mapped_conflict_contract")==1,
+    contract = frozen.get("mapped_conflict_contract")
+    if contract in (1,2):
+        insist(feedback["layered_mass"].get("mapped_conflict_contract")==contract,
                "A structural repair changed its frozen projection contract")
         if "query_views" in frozen:
             insist(frozen["query_views"]==frozen_effect_query_views(frozen,decision),
@@ -286,16 +287,23 @@ def checked_output_revision(public, ledger, blob, job, values):
            "Directed circuit chose a different output than the original scoped counterexample")
     sample = next(row["values"] for row in job["samples"] if row["event"]==eid)
     cells = []
+    tuples = rejected.get("allowed_tuples") if rejected else None
+    new_domains = []
     for index,i in enumerate(selected):
         t = targets[i]
         (j,) = (j for j,v in enumerate(job["schema"]) if
                 all(v[k]==t[k] for k in ("id","kind","phase")))
         d = job["schema"][j]["domain"]
-        if rejected and rejected["layer"] == "mapped_output":
+        if tuples is not None:
+            allowed = {row[index] for row in tuples}
+            values_here = [v for v in targets[i]["domain"] if v in allowed]
+        elif rejected and rejected["layer"] == "mapped_output":
             values_here = rejected["allowed_values"][index]
         else:
             values_here = fibre if i==position and layer in ("public_outcome","common_refinement") else [actual[i]]
-        insist(sample[j]==d.index(actual[i]),"Directed circuit did not train on the original response")
+        observed = None if actual[i] is None else d.index(actual[i])
+        insist(sample[j]==observed,"Directed circuit did not train on the original response")
+        new_domains.append(d)
         cells.append(dict(index=j+1,values=[d.index(value) for value in values_here]))
     full = [dict(kind="category",variable=i) for i in range(len(job["schema"]))]
     focused = full.copy()
@@ -303,15 +311,26 @@ def checked_output_revision(public, ledger, blob, job, values):
     def combine(kind, children):
         return children[0] if len(children)==1 else dict(kind=kind,children=children)
 
-    for cell in cells:
-        j = cell["index"]-1
-        focused[j] = combine("sum",[dict(kind="indicator",variable=j,value=k) for k in cell["values"]])
-    expected = dict(kind="sum",children=[combine("product",full),combine("product",focused)])
+    joint_rows = None
+    if tuples is None:
+        for cell in cells:
+            j = cell["index"]-1
+            focused[j] = combine("sum",[dict(kind="indicator",variable=j,value=k) for k in cell["values"]])
+        focused = combine("product",focused)
+    else:
+        joint_rows = [[d.index(value) for d,value in zip(new_domains,row,strict=True)] for row in tuples]
+        positions_in_job = [cell["index"]-1 for cell in cells]
+        shared = [leaf for i,leaf in enumerate(full) if i not in positions_in_job]
+        terms = [combine("product",[dict(kind="indicator",variable=j,value=v)
+                  for j,v in zip(positions_in_job,row,strict=True)]) for row in joint_rows]
+        focused = combine("product",[*shared,combine("sum",terms)])
+    expected = dict(kind="sum",children=[combine("product",full),focused])
     insist(revision["cells"]==cells and job["targets"]==sorted({len(full),*(c["index"] for c in cells)})
+           and revision.get("allowed_tuples")==joint_rows
            and revision["member"]==digest(expected) and any(s["identity"]==revision["member"] and s["tree"]==expected
                                                           for s in job["structures"]),
            "Directed circuit did not evaluate the entire rejected output relation")
-    return dict(event=eid,member=revision["member"],positions=positions,layer=layer)
+    return dict(event=eid,member=revision["member"],positions=positions,layer=rejected["layer"] if rejected else None)
 
 
 def training(public, ledger, blob, report, values):
@@ -1087,6 +1106,7 @@ def mapped_repair_scope(prediction, actual, supported, original):
     rows,_,views = mapped_observation_fibres(prediction,actual)
     support = {i for i,row in enumerate(rows) if row in supported}
     domains = [t["domain"] for t in prediction["targets"]]
+    relations = prediction.get("mapped_conflict_contract")==2
     best, rank = None, (len(original),0)
     for i,(first_view,left) in enumerate(views):
         if left is None:
@@ -1102,13 +1122,29 @@ def mapped_repair_scope(prediction, actual, supported, original):
                 if joint != left and joint != right and not joint & support:
                     yield [first_view,second_view],joint
         for mappings,group in candidates():
-            allowed = [[v for v in d if any(rows[j][column]==v for j in group)] for column,d in enumerate(domains)]
-            if len(group) != math.prod(map(len,allowed)):
+            data = [rows[j] for j in sorted(group)]
+            if not data:
                 continue
-            required = [col for col,(values,d) in enumerate(zip(allowed,domains,strict=True)) if len(values)<len(d)]
-            if required and len(required)<len(original) and set(required)<=set(original) and (len(required),-len(group))<rank:
-                best = dict(layer="mapped_output",positions=[c+1 for c in required],projections=mappings,
-                            allowed_values=[allowed[c] for c in required])
+            present = [set(values) for values in zip(*data)]
+            allowed = [[v for v in domain if v in seen] for domain,seen in zip(domains,present,strict=True)]
+            if len(data) == math.prod(map(len,allowed)):
+                required = [c for c,(values,domain) in enumerate(zip(allowed,domains,strict=True)) if len(values)<len(domain)]
+                relation = dict(layer="mapped_output",allowed_values=[allowed[c] for c in required])
+            elif relations:
+                required = []
+                for c,domain in enumerate(domains):
+                    fibres = defaultdict(set)
+                    for row in data:
+                        fibres[row[:c]+row[c+1:]].add(row[c])
+                    if any(len(values)<len(domain) for values in fibres.values()):
+                        required.append(c)
+                tuples = dict.fromkeys(tuple(row[c] for c in required) for row in data)
+                relation = dict(layer="mapped_output_relation",allowed_tuples=[list(row) for row in tuples])
+            else:
+                continue
+            focused = len(required)<=len(original) if relations else len(required)<len(original) and set(required)<=set(original)
+            if required and focused and (len(required),-len(group))<rank:
+                best = dict(positions=[c+1 for c in required],projections=mappings,**relation)
                 rank = (len(required),-len(group))
     return best
 

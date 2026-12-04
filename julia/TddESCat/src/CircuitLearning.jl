@@ -746,7 +746,28 @@ function observed_coordinate_conflict(targets,mass)
     return (;positions,rejected=nothing)
 end
 
-function mapped_output_conflict(targets,mass,original)
+function mapped_output_restriction(targets,sizes,strides,assignments,projections;allow_relation)
+    isempty(assignments) && return nothing
+    value_at(cell,i)=mod(div(cell-1,strides[i]),sizes[i])+1
+    values=[sort!(unique(value_at(cell,i) for cell in assignments)) for i in eachindex(sizes)]
+    if length(assignments)==prod(length,values)
+        positions=findall(i->length(values[i])<sizes[i],eachindex(sizes))
+        allowed_values=[targets[i]["domain"][values[i]] for i in positions]
+        return (;layer="mapped_output",positions,projections,allowed_values)
+    end
+    allow_relation || return nothing
+    # A coordinate is relevant exactly when some fibre along that axis is only partly admitted.
+    positions=filter(eachindex(sizes)) do i
+        stride=strides[i]
+        fibres=Set(div(cell-1,stride*sizes[i])*stride+mod(cell-1,stride) for cell in assignments)
+        length(assignments)<sizes[i]*length(fibres)
+    end
+    indices=sort!(unique(Tuple(value_at(cell,i) for i in positions) for cell in assignments))
+    allowed_tuples=[[targets[i]["domain"][j] for (i,j) in zip(positions,row)] for row in indices]
+    return (;layer="mapped_output_relation",positions,projections,allowed_tuples)
+end
+
+function mapped_output_conflict(targets,mass,original;allow_relation=false)
     mapped=response_field(mass,:mapped)
     (isnothing(mapped) || length(original.positions)<=1) && return original
     sizes=[length(t["domain"]) for t in targets]
@@ -769,16 +790,16 @@ function mapped_output_conflict(targets,mass,original)
                 classes=output_partition_classes(sizes,view.mapping)
                 filter!(i->classes[i]==view.value,assignments)
             end
-            allowed=[sort!(unique(mod(div(cell-1,strides[i]),sizes[i])+1 for cell in assignments)) for i in eachindex(sizes)]
-            # A product of value restrictions is a legal repair source only
-            # when it describes exactly the witnessed fibre.
-            length(assignments)==prod(length,allowed) || continue
-            positions=findall(i->length(allowed[i])<sizes[i],eachindex(sizes))
+            rejected=mapped_output_restriction(targets,sizes,strides,assignments,mappings;allow_relation)
+            isnothing(rejected) && continue
+            positions=rejected.positions
             isempty(positions) && continue
-            length(positions)<length(original.positions) && issubset(positions,original.positions) || continue
+            if allow_relation
+                length(positions)<=length(original.positions) || continue
+            else
+                length(positions)<length(original.positions) && issubset(positions,original.positions) || continue
+            end
             (length(positions),-length(assignments)) < (length(selected.positions),-selected_cardinality) || continue
-            values=[targets[i]["domain"][allowed[i]] for i in positions]
-            rejected=(;layer="mapped_output",positions,projections=mappings,allowed_values=values)
             selected=(;positions,rejected)
             selected_cardinality=length(assignments)
         end
@@ -788,8 +809,9 @@ end
 
 function response_conflict_projection(targets,mass)
     original=observed_coordinate_conflict(targets,mass)
-    return !isnothing(mass) && response_field(mass,:mapped_conflict_contract)==1 ?
-        mapped_output_conflict(targets,mass,original) : original
+    isnothing(mass) && return original
+    contract=response_field(mass,:mapped_conflict_contract)
+    return contract in (1,2) ? mapped_output_conflict(targets,mass,original;allow_relation=contract==2) : original
 end
 
 function confirmed_circuit_ticket(store,source)
@@ -813,10 +835,14 @@ function response_conflict_source(store,feedback,ref)
     source==feedback && source["mass_status"]=="structural_zero" &&
         source["structure_growth"] || error("Directed circuit construction lost its confirmed conflict")
     ticket,forecast=confirmed_circuit_ticket(store,source)
+    mass=source["layered_mass"]
+    contract=isnothing(mass) ? nothing : response_field(mass,:mapped_conflict_contract)
+    response_field(ticket,:mapped_conflict_contract)==contract ||
+        error("Directed circuit construction changed its frozen conflict contract")
     path=store_path(store,"learning","circuit-obligations",event*".json")
     obligation=read_json(path)
     targets=ticket["targets"]
-    projection=response_conflict_projection(targets,source["layered_mass"])
+    projection=response_conflict_projection(targets,mass)
     selected=targets[projection.positions]
     obligation["reason"]=="all_declared_members_refuted_in_this_design" &&
         obligation["event"]==event && obligation["source"]==ref && obligation["targets"]==targets &&
@@ -843,6 +869,7 @@ function response_conflict_revision(memory,store,agenda,schema)
         haskey(memory.revision_jobs,request) && continue
         repair=response_conflict_source(store,feedback,source)
         repair.action==row.effects.action || error("The directed circuit changed its confirmed action")
+        tuples=isnothing(repair.rejected) ? nothing : response_field(repair.rejected,:allowed_tuples)
         cells=NamedTuple[]
         encoded=response_encoding(memory,agenda,row)
         for (index,(position,variable)) in enumerate(zip(repair.positions,repair.targets))
@@ -850,11 +877,16 @@ function response_conflict_revision(memory,store,agenda,schema)
                 v.phase==variable["phase"],schema)
             isnothing(i) && break
             actual=feedback["actual"][position]
-            isnothing(actual) && break
-            code=findfirst(isequal(actual),schema[i].domain)
-            isnothing(code) && break
-            encoded.values[i]==code-1 || error("The circuit repair read a different observed output")
-            values = if !isnothing(repair.rejected) && repair.rejected.layer=="mapped_output"
+            isnothing(actual) && isnothing(tuples) && break
+            domain=schema[i].domain
+            code=findfirst(isequal(actual),domain)
+            !isnothing(actual) && isnothing(code) && break
+            encoded.values[i]==(isnothing(code) ? nothing : code-1) ||
+                error("The circuit repair read a different observed output")
+            values = if !isnothing(tuples)
+                column=Set(t[index] for t in tuples)
+                filter(in(column),variable["domain"])
+            elseif !isnothing(repair.rejected) && repair.rejected.layer=="mapped_output"
                 repair.rejected.allowed_values[index]
             elseif !isnothing(repair.rejected) &&
                     repair.rejected.layer in ("public_outcome","common_refinement") && variable["kind"]=="response"
@@ -862,22 +894,37 @@ function response_conflict_revision(memory,store,agenda,schema)
             else
                 [actual]
             end
-            if !all(in(schema[i].domain),values)
+            if !all(in(domain),values)
                 break
             end
-            push!(cells,(;index=i,values=Int[findfirst(isequal(v),schema[i].domain)-1 for v in values]))
+            push!(cells,(;index=i,values=Int[findfirst(isequal(v),domain)-1 for v in values]))
         end
         length(cells)==length(repair.targets) && !isempty(cells) || continue
-        return (;repair...,request,cells)
+        result=(;repair...,request,cells)
+        isnothing(tuples) && return result
+        codes=[Dict(v=>j-1 for (j,v) in enumerate(schema[c.index].domain)) for c in cells]
+        allowed_tuples=[[index[v] for (index,v) in zip(codes,t)] for t in tuples]
+        observed=[encoded.values[c.index] for c in cells]
+        any(all(isnothing(x) || x==v for (x,v) in zip(observed,row)) for row in allowed_tuples) ||
+            error("The original response does not satisfy its mapped conflict")
+        return merge(result,(;allowed_tuples))
     end
     return nothing
 end
 
 function response_conflict_structure(schema,revision)
     full=NamedTuple[circuit_leaf(i) for i in eachindex(schema)]
+    indicator(i,value)=(;kind="indicator",variable=i-1,value)
+    if hasproperty(revision,:allowed_tuples)
+        indices=getproperty.(revision.cells,:index)
+        alternatives=[circuit_product([indicator(i,v) for (i,v) in zip(indices,row)]) for row in revision.allowed_tuples]
+        shared=full[setdiff(eachindex(schema),indices)]
+        focused=circuit_product([shared;circuit_mixture(alternatives)])
+        return circuit_mixture([circuit_product(full),focused])
+    end
     focused=copy(full)
     for cell in revision.cells
-        indicators=[(;kind="indicator",variable=cell.index-1,value) for value in cell.values]
+        indicators=[indicator(cell.index,value) for value in cell.values]
         focused[cell.index]=length(indicators)==1 ? only(indicators) : circuit_mixture(indicators)
     end
     # Keep open support while introducing a branch for the entire rejected joint event.
@@ -2122,7 +2169,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing);query_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=1,
+        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=2,
         query_views,query_information,numeric_ports)
     return (;prediction...,digest=response_digest(prediction))
 end
@@ -2360,8 +2407,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     mapped = get(p,"projection_mass_contract",nothing)==1
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
     layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing)
-    if !isnothing(layered_mass) && get(p,"mapped_conflict_contract",nothing)==1
-        layered_mass=merge(layered_mass,(mapped_conflict_contract=1,))
+    conflict_contract=get(p,"mapped_conflict_contract",nothing)
+    if !isnothing(layered_mass) && conflict_contract in (1,2)
+        layered_mass=merge(layered_mass,(mapped_conflict_contract=conflict_contract,))
     end
     if closed && !isnothing(layered_mass) && layered_mass.status=="finite_posterior_estimate"
         checked = last(layered_mass.layers).known_log_mass

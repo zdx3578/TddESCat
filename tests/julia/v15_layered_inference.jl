@@ -267,6 +267,35 @@ end
     @test isnothing(Layered.response_conflict_projection(targets,merge(compatible,(mapped_conflict_contract=1,))).rejected)
 end
 
+@testset "A rejected intersection keeps the exact jointly allowed tuples" begin
+    T=Layered
+    targets=[Dict("kind"=>"effect","id"=>"a","domain"=>["i0;","i1;","i2;"]),
+        Dict("kind"=>"effect","id"=>"b","domain"=>["i0;","i1;"]),
+        Dict("kind"=>"effect","id"=>"unrelated","domain"=>["i0;","i1;"]),
+        Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3])]
+    partitions=T.declared_output_partitions(targets,nothing,nothing;query_views=[(;mapping=(;matches=[
+        (;position=1,value=1),(;position=2,value=1)])),(;mapping=(;matches=[(;position=1,value=2)])),
+        (;mapping=(;matches=[(;position=2,value=1)]))])
+    support=[(div(i,16),mod(div(i,8),2)) in ((1,1),(2,0)) && mod(i,4)==0 for i in 0:47]
+    forecast=Dict("status"=>"supported","structural_support"=>support,
+        "log_probabilities"=>[yes ? log(0.25) : nothing for yes in support])
+    members=[Dict("id"=>"a","weight_status"=>"supported","weight"=>1.0,"forecast"=>forecast)]
+    mass(actual)=T.nested_circuit_mass(members,targets,actual;partitions)
+    observed=mass(["i1;","i0;","i0;",0])
+    old=T.response_conflict_projection(targets,merge(observed,(mapped_conflict_contract=1,)))
+    @test old.rejected.layer=="mapped_output" && old.rejected.allowed_values==[["i0;","i1;"],["i0;"]]
+    current=T.response_conflict_projection(targets,merge(observed,(mapped_conflict_contract=2,)))
+    @test current.positions==[1,2]
+    @test current.rejected.layer=="mapped_output_relation"
+    @test current.rejected.allowed_tuples==[["i0;","i0;"],["i0;","i1;"],["i1;","i0;"]]
+    @test length(current.rejected.projections)==2
+    compatible=mass([nothing,"i0;","i0;",0])
+    @test isnothing(T.response_conflict_projection(targets,merge(compatible,(mapped_conflict_contract=2,))).rejected)
+    no_weight=merge(only(members),Dict("weight"=>nothing))
+    bounded=T.nested_circuit_mass([no_weight],targets,["i1;","i0;","i0;",0];partitions)
+    @test isnothing(T.response_conflict_projection(targets,merge(bounded,(mapped_conflict_contract=2,))).rejected)
+end
+
 @testset "The reset hypothesis compares the same frozen nested receipt" begin
     targets = [Dict("kind"=>"response","id"=>"public-action-response","domain"=>[0,1,2,3]),
                Dict("kind"=>"effect","domain"=>[0,1])]

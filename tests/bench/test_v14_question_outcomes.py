@@ -63,6 +63,24 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(rejected["allowed_values"],[["b"],[0]])
         self.assertIsNone(mapped_repair_scope(p,["l","b",1],support,[2,0,1]))
 
+    def test_mapped_repair_preserves_the_original_crossing_relation(self):
+        targets = [dict(kind="effect",id=name,domain=domain) for name,domain in (
+            ("a",["i0;","i1;","i2;"]),("b",["i0;","i1;"]),("unrelated",["i0;","i1;"]))]
+        targets.append(dict(kind="response",id="public-action-response",domain=[0,1,2,3]))
+        maps = [{"matches":[{"position":1,"value":1},{"position":2,"value":1}]},
+                {"matches":[{"position":1,"value":2}]},{"matches":[{"position":2,"value":1}]}]
+        p = dict(targets=targets,query_views=[dict(mapping=m) for m in maps])
+        p["output_partitions"] = frozen_predictive_partitions(p,{"position":3,"classes":[0,0,1,1]})
+        support = {(a,b,z,0) for a,b in (("i1;","i1;"),("i2;","i0;")) for z in targets[2]["domain"]}
+        old = mapped_repair_scope(p,["i1;","i0;","i0;",0],support,[0,1,2])
+        self.assertEqual(old["allowed_values"],[["i0;","i1;"],["i0;"]])
+        p["mapped_conflict_contract"] = 2
+        rejected = mapped_repair_scope(p,["i1;","i0;","i0;",0],support,[0,1,2])
+        self.assertEqual(rejected,dict(layer="mapped_output_relation",positions=[1,2],
+                         projections=[dict(mapping=m,value=0) for m in maps[:2]],
+                         allowed_tuples=[["i0;","i0;"],["i0;","i1;"],["i1;","i0;"]]))
+        self.assertIsNone(mapped_repair_scope(p,[None,"i0;","i0;",0],support,[1,2,3]))
+
     def test_query_projection_recomputes_parameter_loss_on_the_original_draw_fibres(self):
         action=dict(id=6,x=2,y=3)
         mapping=dict(matches=[dict(position=1,value=1)])
