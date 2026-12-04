@@ -3595,7 +3595,7 @@ function circuit_comparison_receipt(arbitration,designs)
         design=designs[action_key(p.action)]
         p.source==:circuit && design.comparison_domain==choice.comparison_domain.target &&
             p.information==design.declared_model_information || error("A circuit comparison used incompatible information")
-        ready_questions=length(Set(q.question for q in ready if q.action==p.action))
+        ready_questions=length(Set(question_vote(q) for q in ready if q.action==p.action))
         return (;p.action,p.question,p.information,ready_questions,design)
     end
     return (;scope=choice.comparison_scope,domain=choice.comparison_domain,

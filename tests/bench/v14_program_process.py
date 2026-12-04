@@ -12,7 +12,7 @@ from scripts.v14_public_validation import (
     checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
-from tests.bench.check_real_public import frozen_history_priority, prospective_history_offer
+from tests.bench.check_real_public import frozen_history_priority, offer_choice_rank, offer_merit, prospective_history_offer, scientific_vote
 
 
 M1_IDS = tuple(f"P{i:02}" for i in range(9, 25)) + tuple(f"I{i:02}" for i in range(1, 8)) + ("I15",)
@@ -903,16 +903,14 @@ def select_frozen_offer(offers, frozen, index, *, priority=()):
     selection=set(priority) & frozen or frozen
     scopes=sorted({p["comparison_scope"] for p in offers if p["question"] in selection})
     scope=scopes[index%len(scopes)]
-    def merit(row):
-        return row["information"] if row["unit"]=="nats" else row["separation"] if row["unit"]=="excluded_models" else 0
     def allowed(row):
         return row["question"] in selection and row["comparison_scope"]==scope
     def score(action):
         rows=groups[action]
-        return (max((merit(r) for r in rows if allowed(r)),default=float("-inf")),
-                len({r["question"] for r in rows}&selection))
+        return (max((offer_merit(r) for r in rows if allowed(r)),default=float("-inf")),
+                len({scientific_vote(r) for r in rows if r["question"] in selection}))
     winner=max(sorted(groups),key=score)
-    return max((r for r in groups[winner] if allowed(r)),key=merit)
+    return max((r for r in groups[winner] if allowed(r)),key=offer_choice_rank)
 
 
 def circuit_dispatch_changed(decision):
@@ -988,6 +986,11 @@ class Fairness:
         shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
         verify(shared==set(arb.get("repair_questions",())), "Selected action omitted an available open revision reading")
         expected.update(shared)
+        aliases=[p for p in offers if "scientific_question" in p]
+        def vote_domain(p):
+            return p["scientific_question"], p["comparison_scope"], offer_merit(p)
+        active_votes={vote_domain(p) for p in aliases if p["question"] in expected}
+        expected.update(p["question"] for p in aliases if vote_domain(p) in active_votes)
         control = {p["question"]:p["control_request"] for p in candidates if "control_request" in p and p["question"] not in current}
         verify(arb.get("control_blocked",{})==control, "Missing control evidence lost its original owner or wake scope")
         for q,e in control.items():

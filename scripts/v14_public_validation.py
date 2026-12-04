@@ -3847,14 +3847,68 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     return verified
 
 
+def checked_scientific_questions(arbitration, event, prior, cutoff=None, relation_task=None):
+    from tests.bench.v14_computation_process import digest
+
+    registry = arbitration.get("scientific_questions", {})
+    offers = [p for p in arbitration.get("candidates", ()) if "scientific_question" in p]
+    if set(registry) != {p["scientific_question"] for p in offers}:
+        raise ValueError("Scientific question votes differ from their frozen requests")
+    context = response_context(prior) if offers else None
+    for p in offers:
+        key = p["scientific_question"]
+        record = registry[key]
+        request = record["request"]
+        if (p["control"] or digest(record) != key or record["action"] != p["action"] or record["before_ref"] != event["before_ref"]
+                or type(record["cutoff"]) is not int or not 0 <= record["cutoff"] < event["sequence"]
+                or cutoff is not None and record["cutoff"] != cutoff or record["context"] != context
+                or request["kind"] != "bound_effect_response"):
+            raise ValueError("Scientific vote moved to another action, prefix or evidence cutoff")
+        premise = request["premise"]
+        hypotheses = request["hypotheses"]
+        rows = [digest(h) for h in hypotheses]
+        if (not rows or rows != sorted(set(rows))
+                or premise["comparison"] not in ("distinguish_concrete_effects", "effect_at_bound_condition")
+                or premise["producers"] != sorted(set(premise["producers"]))
+                or any(not h["ports"] or [port["port"] for port in h["ports"]] != list(range(1,len(h["ports"])+1))
+                       for h in hypotheses)):
+            raise ValueError("Scientific question lost its competing definitions or ordered ports")
+        subject = p["subject"]
+        if p["source"] == "relation" and p["reason"] == "test_concrete_effect":
+            original = dict(subject[4], producers=sorted(set(subject[4]["producers"])))
+            if premise != original or set(subject[3]) != {h["definition"] for h in hypotheses}:
+                raise ValueError("Scientific vote changed the originally offered relation")
+        elif p["source"] == "intervention" and p["reason"] == "extend_observed_object_effect":
+            if (subject[3] != premise["comparison"] or sorted(set(subject[4])) != premise["producers"]
+                    or subject[5] != premise.get("context")):
+                raise ValueError("Scientific vote changed the originally offered intervention")
+        else:
+            raise ValueError("An unrelated proposal claimed the same scientific question")
+        domain = dict(unit=p["unit"], target=dict(kind=request["kind"], target=digest(request)))
+        if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
+            raise ValueError("Scientific vote used a different comparison domain")
+    selected = arbitration["choice"].get("scientific_question")
+    if (selected and arbitration["choice"]["source"] == "relation" and relation_task
+            and relation_task["intent"] == "test_concrete_effect"):
+        request = registry[selected]["request"]
+        premise = relation_task["obligation"]
+        original = [dict(producer=h["definition"], scope=h["scope"], expected=h["expected"], relations=h["relations"],
+                         roles=[dict(family=p["family"],port=p["operand"]) for p in h["ports"]],
+                         conditions=h["conditions"], projection_scope=h["projection"]) for h in request["hypotheses"]]
+        if (request["premise"] != dict(premise,producers=sorted(set(premise["producers"])))
+                or {digest(c) for c in relation_task["contracts"]} != {digest(c) for c in original}):
+            raise ValueError("Selected scientific vote changed the role or model read by its relation task")
+
+
 def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
-                 recovered_refutations=None):
+                 recovered_refutations=None, prior_sequence=None):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
     data = check["coverage"]
     domain = data["domain"]
     ready = decision["task_arbitration"]
+    checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=decision.get("relation_task"))
     frozen = {c["question"]:c for c in decision["question_contracts"]}
     outcomes = {r["question"]:r for r in settled["questions"]}
     pending = set(settled["before"])
@@ -3911,12 +3965,17 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     if len(recovered)!=len(expected) or {r["question"]:r for r in recovered}!=expected:
         raise ValueError("Recovered question settlement lost its original program observation")
     pending.difference_update(expected)
+    candidate_votes = {p["question"]:p.get("scientific_question") for p in ready.get("candidates", ())
+                       if p["ready"] and p["action"] == event["action"] and p["question"] in frozen}
     for key, contract in frozen.items():
         row = outcomes[key]
         if (row["attempted"] is not True or row["event"] != event["event_id"] or
                 any(contract[k] != row[k] for k in ("source","before_ref","action","queries")) or
                 contract["action"] != event["action"] or contract["before_ref"] != event["before_ref"]):
             raise ValueError("Question outcome was assigned to a different intervention")
+        if contract.get("scientific_question") != row.get("scientific_question") or (
+                "scientific_questions" in ready and contract.get("scientific_question") != candidate_votes.get(key)):
+            raise ValueError("Scientific question settlement changed its original vote")
         if row["status"] == "pending":
             pending.add(key)
         elif row["status"] == "resolved":
@@ -6390,7 +6449,8 @@ def audit_game(public, game):
                     closed["endpoint_support_experiments"] = consumed
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
-                                             interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations)
+                                             interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
+                                             prior_sequence=previous[0]["sequence"])
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if control and not frozen_public_experiment(decision,event,prior,check,exploration_only=False):

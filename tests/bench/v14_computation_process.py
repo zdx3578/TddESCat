@@ -3454,6 +3454,8 @@ def checked_output_distinction_answer(contract,decision,event,prediction,feedbac
 
 
 def verified_information_order(decision,event,prediction,blob,cache):
+    from tests.bench.check_real_public import scientific_vote
+
     trial=decision.get("circuit_experiment") or {}
     comparison=trial.get("comparison")
     secondary=decision.get("circuit_relation_order")
@@ -3471,7 +3473,7 @@ def verified_information_order(decision,event,prediction,blob,cache):
                and comparison["tie_break"]=="more_ready_questions_then_lexicographic_public_action",
                "The circuit comparison does not match the actual ready ranking domain")
         for row,candidate in zip(rows,candidates,strict=True):
-            count=len({p["question"] for p in ready if p["action"]==row["action"]})
+            count=len({scientific_vote(p) for p in ready if p["action"]==row["action"]})
             insist(candidate["source"]=="circuit" and all(row[k]==candidate[k] for k in ("action","question","information"))
                    and count==row["ready_questions"] and row["design"]["action"]==row["action"]
                    and row["design"]["comparison_domain"]==comparison["domain"]["target"]

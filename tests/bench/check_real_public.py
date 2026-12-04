@@ -207,6 +207,18 @@ def frozen_history_priority(arbitration):
     return set(continuing or starting)
 
 
+def scientific_vote(row):
+    return row.get("scientific_question", row["question"])
+
+
+def offer_merit(row):
+    return row["information"] if row["unit"] == "nats" else row["separation"] if row["unit"] == "excluded_models" else 0
+
+
+def offer_choice_rank(row):
+    return offer_merit(row), "scientific_question" in row and row["source"] == "relation"
+
+
 def frozen_public_experiment(decision, descriptor, before, check, *, exploration_only=True):
     arbitration = decision.get("task_arbitration")
     if not arbitration:
@@ -258,10 +270,9 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
 
     def rank(group):
         if index is not None:
-            merit = max((p["information"] if p["unit"] == "nats" else
-                         p["separation"] if p["unit"] == "excluded_models" else 0 for p in group
+            merit = max((offer_merit(p) for p in group
                          if p["comparison_scope"] == scope and p["question"] in priority), default=float("-inf"))
-            return merit, len({p["question"] for p in group} & priority)
+            return merit, len({scientific_vote(p) for p in group if p["question"] in priority})
         else:
             merit = max((p["separation"], p["control"], p["contrast"] or p.get("unvisited", False),
                          p.get("information", 0.0)) for p in group)
@@ -270,6 +281,10 @@ def frozen_public_experiment(decision, descriptor, before, check, *, exploration
     key = (action["id"], action.get("x", -1), action.get("y", -1))
     if key != max(sorted(by_action), key=lambda k: rank(by_action[k])) or (
             index is not None and choice["question"] not in priority):
+        return None
+    if index is not None and arbitration.get("scientific_questions") and max(
+            (p for p in by_action[key] if p["question"] in priority and p["comparison_scope"] == scope),
+            key=offer_choice_rank) != choice:
         return None
     return {"event": descriptor["event_id"], "command": descriptor["command_ref"], "action": action,
             "source": choice["source"], "round": arbitration["round"], "question": choice["question"],

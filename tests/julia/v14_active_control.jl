@@ -33,6 +33,73 @@ const T = TddESCat
     @test length(state.pending)==3
 end
 
+@testset "Object and relation producers share one vote for the same bound question" begin
+    act(id)=Dict("id"=>id)
+    frame=zeros(UInt8,8,8)
+    obs=T.PublicObservation("public","session",[frame],"NOT_FINISHED",0,1,act(0),[1,2,3],nothing)
+    scope=(before_ref="before",cutoff=4,context=T.relation_context(obs))
+    base=(;action=act(1),reason="coverage")
+    function hypothesis(key,version;position=(2,2))
+        step=key=="rival" ? (-1,0) : (0,1)
+        part=(;family=:translation,basis=T.ColorCell[(position...,0x01)],value=position,expected=step)
+        return (;key,scope=:bound,expected=Dict(T.scope_key(part)=>part.expected),relations=["move"],
+            fragments=[part],conditions=[(;version)])
+    end
+    tests=[hypothesis("existing","v1"),hypothesis("rival","v3")]
+    purpose=(;comparison=:distinguish_concrete_effects,producers=["rival","existing"],history=("same-history",))
+    relation(id,tests=tests)=(;action=act(id),intent=:test_concrete_effect,tests,obligation=purpose)
+    object(id,tests=tests)=(;action=act(id),goal=nothing,reason="extend_observed_object_effect",tests,effect_experiment=purpose)
+    choose(rel,inter=nothing;service=T.ServiceRound(),science_scope=scope)=T.task_arbitration(base,nothing,inter,rel,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope)
+    relations=[relation(2),relation(3)]
+    function question_round(rel,inter=nothing)
+        first_round=choose(rel,inter)
+        first_offer=first(p for p in first_round.candidates if p.source==:relation && p.action==act(2))
+        domains=sort!(unique(getproperty.(first_round.candidates,:comparison_scope)))
+        service=T.ServiceRound()
+        union!(service.receipts,["prior-$n" for n in 1:(findfirst(==(first_offer.comparison_scope),domains)-1)])
+        return choose(rel,inter;service)
+    end
+    single=question_round(relations)
+    repeated=question_round(reverse(relations),[object(3,reverse(tests)),object(3)])
+    @test single.choice.action==repeated.choice.action==act(2)
+    @test single.scientific_questions==repeated.scientific_questions
+    competing=[p for p in repeated.candidates if p.action==act(3)]
+    @test Set(p.source for p in competing)==Set([:relation,:intervention])
+    @test length(Set(T.question_vote(p) for p in competing))==1
+    both=question_round(relations,[object(2),object(2,reverse(tests))])
+    @test both.choice.source==:relation && both.choice.action==act(2)
+    active_round=T.ServiceRound()
+    object_reader=first(p for p in both.candidates if p.source==:intervention)
+    push!(active_round.remaining,object_reader.question)
+    joined=choose(relations,object(2);service=active_round)
+    @test joined.choice==both.choice && joined.served==joined.ready==both.served
+    contracts=T.freeze_question_contracts(both,(;action=act(2)),scope.before_ref,(),nothing)
+    @test length(contracts)==2 && all(c->c.scientific_question==both.choice.scientific_question,contracts)
+    event=Dict("event_id"=>"receipt","before_ref"=>scope.before_ref,"sequence"=>5,"action"=>act(2),"completion"=>"confirmed")
+    state=T.ServiceRound()
+    verdict=T.settle_service!(state,merge(both,(;contracts)),event)
+    @test length(verdict.questions)==2 && all(r->r.scientific_question==both.choice.scientific_question,verdict.questions)
+    @test isempty(T.settle_service!(state,merge(both,(;contracts)),event).questions)
+    parts=[only(first(tests).fragments);only(hypothesis("additional","v1";position=(4,2)).fragments)]
+    expanded=merge(first(tests),(;fragments=parts,expected=T.plan_channels(parts)))
+    for changed in ([hypothesis("existing","v2"),last(tests)],
+                    [hypothesis("existing","v1";position=(3,2)),last(tests)],[expanded,last(tests)])
+        added=question_round(relations,[object(3,changed)])
+        @test added.choice.action==act(3)
+        @test length(added.scientific_questions)==3
+    end
+    later=choose(relations;science_scope=merge(scope,(cutoff=5,)))
+    @test isempty(intersect(keys(single.scientific_questions),keys(later.scientific_questions)))
+    if haskey(ENV,"TD_TEST_SCIENTIFIC_QUESTIONS")
+        select_named_keys=(:choice,:baseline,:candidates,:round,:ready,:served,:blocked,:service_index,
+            :history_continuations,:history_starts,:scientific_questions)
+        records=[NamedTuple{select_named_keys}(Tuple(getproperty(r,k) for k in select_named_keys)) for r in (single,repeated,both,joined)]
+        T.atomic_json(ENV["TD_TEST_SCIENTIFIC_QUESTIONS"],(;records,contracts,event,
+            prior=(frame=[[[0 for _ in 1:8] for _ in 1:8]],levels_completed=0,available_actions=[1,2,3]),verdict))
+    end
+end
+
 @testset "A co-served base forecast freezes all its own ports without control credit" begin
     action=Dict("id"=>2)
     parts=[(;family=:translation,value=(x,2),expected=(0,1)) for x in (3,5)]

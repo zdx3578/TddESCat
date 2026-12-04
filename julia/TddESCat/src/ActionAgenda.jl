@@ -28,23 +28,59 @@ end
 service_question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
 output_observation_identity(scope,events)=(scope,events)
 
+question_vote(proposal)=get(proposal,:scientific_question,proposal.question)
+
+function bound_effect_question(obligation,tests)
+    isnothing(obligation) && return nothing
+    comparison=get(obligation,:comparison,nothing)
+    comparison in (:distinguish_concrete_effects,:effect_at_bound_condition) || return nothing
+    (isnothing(tests) || isempty(tests) || !hasproperty(obligation,:producers)) && return nothing
+    all(t->hasproperty(t,:fragments) && !isempty(t.fragments) && all(!isnothing,t.fragments) &&
+        plan_channels(t.fragments)==t.expected,tests) || return nothing
+    hypotheses=map(collect(tests)) do t
+        ports=[(;port=i,channel=scope_key(f),family=f.family,operand=program_input(f),layout=get(f,:rival_layout,()))
+            for (i,f) in enumerate(t.fragments)]
+        rule=get(t,:rule,nothing)
+        mechanism=isnothing(rule) ? t.key : rule.id
+        (;definition=t.key,mechanism,t.scope,t.expected,ports,relations=t.relations,
+            conditions=get(t,:conditions,()),comparisons=get(t,:comparisons,()),
+            projection=get(t,:projection_scope,:not_requested))
+    end
+    sort!(hypotheses;by=response_digest)
+    unique!(hypotheses)
+    premise=merge(obligation,(producers=sort!(unique(collect(obligation.producers))),))
+    return (;kind=:bound_effect_response,premise,hypotheses)
+end
+
 function task_arbitration(item,spatial,intervention,relation,experiment;
                           program,continuing_contact,conditional,object_probes,policy=nothing,
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
-                          service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing)
+                          service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
+                          science_scope=nothing)
     proposals = NamedTuple[]
+    scientific_questions = Dict{String,NamedTuple}()
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
-                 measure=nothing,identity=question,available=true)
+                 measure=nothing,identity=question,available=true,scientific=nothing)
+        vote=nothing
+        if !isnothing(scientific)
+            digest=response_digest(scientific)
+            record=(;science_scope...,action,request=scientific)
+            vote=response_digest(record)
+            scientific_questions[vote]=record
+            identity=(action_key(action),digest)
+            measure=(;scientific.kind,target=digest)
+        end
         q = service_question_key(source,identity)
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
             contrast ? :controlled_contrast : unvisited ? :public_coverage : :observation
         comparison_domain=(;unit=string(unit),target=measure)
         comparison_scope=compute_digest(parse_json(JSON.json(comparison_domain)))
-        push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
-            information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0)))
+        p=(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
+            information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0))
+        push!(proposals,isnothing(vote) ? p : merge(p,(scientific_question=vote,)))
     end
     function add_circuit(offers)
         for c in as_offers(offers)
@@ -203,11 +239,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     intervention_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     for option in as_offers(intervention)
-        binding = isnothing(option.candidate) ? nothing : option.candidate.instance
+        candidate=get(option,:candidate,nothing)
+        binding = isnothing(candidate) ? nothing : candidate.instance
         purpose = get(option,:effect_experiment,get(option,:changed_context,nothing))
         subject = (option.reason,action_key(option.action),binding,get(something(purpose,(;)),:comparison,nothing),
             get(something(purpose,(;)),:producers,nothing),get(something(purpose,(;)),:context,nothing))
-        add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal))
+        scientific=isnothing(science_scope) || option.reason!="extend_observed_object_effect" || !isnothing(option.goal) ? nothing :
+            bound_effect_question(purpose,get(option,:tests,()))
+        add(:intervention,option.action,option.reason,subject;control=!isnothing(option.goal),scientific)
         intervention_tickets[ticket_key(last(proposals))] = option
     end
     relation_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -251,7 +290,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 endpoint_blocked[id]=:unchanged_endpoint_evidence
             end
         end
-        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,
+        scientific=isnothing(science_scope) || source!=:relation || task.intent!=:test_concrete_effect ? nothing :
+            bound_effect_question(get(task,:obligation,nothing),get(task,:tests,()))
+        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,
             control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=get(task,:information,0.0)>0 ||
@@ -327,9 +368,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
     union!(round_ready,history_starts)
+    merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
+    vote_domain(p)=(p.scientific_question,p.comparison_scope,merit(p))
+    active_science=Set(vote_domain(p) for p in available if hasproperty(p,:scientific_question) && p.question in round_ready)
+    union!(round_ready,(p.question for p in available if hasproperty(p,:scientific_question) && vote_domain(p) in active_science))
     priority=isempty(history_continuations) ? history_starts : history_continuations
     selection=isempty(priority) ? round_ready : priority
-    merit(p) = p.unit==:nats ? p.information : p.unit==:excluded_models ? Float64(p.separation) : 0.0
     service_index = length(service.receipts)
     function select_group(offers,ready_questions)
         grouped = Dict{PublicActionKey,Vector{NamedTuple}}()
@@ -340,10 +384,10 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scope = scopes[mod1(service_index+1,length(scopes))]
         eligible(p) = p.question in ready_questions && p.comparison_scope==scope
         rank(group) = (maximum((merit(p) for p in group if eligible(p));init=-Inf),
-            length(Set(p.question for p in group if p.question in ready_questions)))
+            length(Set(question_vote(p) for p in group if p.question in ready_questions)))
         winner = argmax(key->rank(grouped[key]),sort!(collect(keys(grouped))))
         group = grouped[winner]
-        return group,argmax(merit,filter(eligible,group))
+        return group,argmax(p->(merit(p),hasproperty(p,:scientific_question) && p.source==:relation),filter(eligible,group))
     end
     group,choice = select_group(available,selection)
     # The selected binding will cease to be unmeasured after this receipt.
@@ -431,7 +475,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
-        served,without_comparison=without_source(:effect_comparison),
+        served,scientific_questions,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 

@@ -191,6 +191,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         public_query=isnothing(prefix_queries) ? public_relation_question(p) :
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        if hasproperty(p,:scientific_question)
+            query=arbitration.scientific_questions[p.scientific_question]
+            query.before_ref==before_ref && query.action==item.action ||
+                error("A scientific question changed its original action or prefix")
+            record=merge(record,(;p.scientific_question))
+        end
         isnothing(distinction) || (record=merge(record,(;output_distinction=distinction)))
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
@@ -615,6 +621,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         end
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
+        hasproperty(c,:scientific_question) && (last_result=merge(last_result,(;c.scientific_question)))
         isnothing(answer) || (last_result=merge(last_result,(repair_answer=answer,)))
         isnothing(output_answer) || (last_result=merge(last_result,(;output_answer)))
         if hasproperty(c,:evidence)
