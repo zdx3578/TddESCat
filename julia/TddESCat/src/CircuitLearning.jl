@@ -1360,20 +1360,56 @@ end
 
 function control_output_views(targets,declarations,before,action,control)
     isnothing(control) && return NamedTuple[]
-    (;choice)=control
+    choice=response_field(control,:choice)
     source=string(response_field(choice,:source))
     source in ("program","public_goal") && response_field(choice,:action)==action || return NamedTuple[]
     claims=Dict(response_field(q,:query_ref)=>q for q in frozen_final_effect_claims(declarations,before,action)
         if response_field(q,:query_ref) isa String)
     if source=="program"
-        view=program_output_view(targets,claims,choice,control.proofs,control.program)
+        view=program_output_view(targets,claims,choice,response_field(control,:proofs,()),response_field(control,:program))
         return isnothing(view) ? NamedTuple[] : [view]
     end
-    return goal_output_views(targets,claims,choice,control.preparation,action)
+    return goal_output_views(targets,claims,choice,response_field(control,:preparation),action)
 end
 
-function control_output_checks(views,checks,actual;readable=true)
-    by_query=Dict(response_field(q,:query_ref)=>q for q in checks)
+# Preserve the qualified proposal that supplies the question. The experiment
+# may win the command without adopting that proposal as control.
+function control_experiment_source(p,ticket,before)
+    choice=(;p.source,p.action,p.question,p.control)
+    note=ticket.note
+    if p.source==:program
+        p.control && get(note,"purpose",nothing)=="execute_program" || return nothing
+        application=get(note,"parameter_binding",nothing)
+        isnothing(application) && return nothing
+        proofs=adopted_control_proofs(p,ticket.item,before,nothing,nothing)
+        isempty(proofs) && return nothing
+        domains=[(;d.effect,d.role,d.port) for d in application.domains]
+        revision=get(note,"interface_read",nothing)
+        interface_read=isnothing(revision) ? nothing : (;revision.interface,revision.version,revision.qualified)
+        program=(;purpose=note["purpose"],definition=note["definition"],publication=note["publication"],index=note["index"],
+            parameter_binding=(;application.stage,application.interface,domains),interface_read)
+        reads=unique([note["training_events"];isnothing(revision) ? String[] : revision.reads])
+        return (;choice,proofs,program,preparation=nothing,reads)
+    end
+    probe=get(p,:preparation_probe,nothing)
+    isnothing(probe) && return nothing
+    condition=probe.goal["preparation"]
+    condition.kind==:joint_effect_values || return nothing
+    goal=(;definition=probe.goal["definition"],preparation=condition)
+    worlds=probe.preimage.preimage.contracts
+    contracts=[(;r.rule,r.version,r.action,r.gate,r.rows) for r in worlds]
+    preparation=(;goal,probe.operation,preimage=(;preimage=(;contracts,)))
+    return (;choice,proofs=(),program=nothing,preparation,reads=note["event_reads"])
+end
+
+function experiment_control_views(targets,declarations,before,action,sources)
+    return unique(reduce(vcat,(control_output_views(targets,declarations,before,action,s) for s in sources);
+        init=NamedTuple[]))
+end
+
+function control_output_checks(views,checks,actual;readable=true,event=nothing)
+    by_query=Dict(response_field(q,:query_ref)=>q for q in checks
+        if isnothing(event) || response_field(q,:event)==event)
     return map(views) do v
         reads=NamedTuple[]
         for p in (readable ? v.ports : ())
@@ -1385,8 +1421,10 @@ function control_output_checks(views,checks,actual;readable=true)
                 response_field(check,:observable)===true && !isnothing(raw) || continue
             if v.owner.kind=="goal_preparation"
                 typed=response_field(check,:typed_observation)
-                !isnothing(typed) && typed.model==v.owner.producer && typed.query==p.query &&
-                    typed.port==p.port && typed.value==raw && check.definition_version==v.owner.version || continue
+                !isnothing(typed) && response_field(typed,:model)==v.owner.producer &&
+                    response_field(typed,:query)==p.query && response_field(typed,:port)==p.port &&
+                    response_field(typed,:value)==raw &&
+                    response_field(check,:definition_version)==v.owner.version || continue
             end
             encoded=sprint(compute_wire,parse_json(JSON.json(raw)))
             encoded==actual[p.position] || continue
@@ -1397,9 +1435,12 @@ function control_output_checks(views,checks,actual;readable=true)
     end
 end
 
-function unread_control_partitions(partitions,ordinary,views,checks)
-    return [i for i in length(ordinary)+1:length(partitions) if !any(
-        v.mapping==partitions[i] && !isnothing(c.value) for (v,c) in zip(views,checks))]
+function unread_control_partitions(targets,partitions,ordinary,views,checks)
+    length(ordinary)==length(partitions) && return Int[]
+    readable=[ordinary;[v.mapping for (v,c) in zip(views,checks) if !isnothing(c.value)]]
+    sizes=length.(getindex.(targets,"domain"))
+    fibres=Set(output_partition_classes(sizes,m) for m in readable)
+    return findall(m->output_partition_classes(sizes,m) ∉ fibres,partitions)
 end
 
 function frozen_numeric_effect_ports(targets,declarations,before,action)
@@ -1582,7 +1623,7 @@ function observed_output_projection(targets,actual,positions)
     return value
 end
 
-function effect_refinement_bindings(views,declarations,before,action)
+function effect_refinement_bindings(views,declarations,before,action;experiment_views=())
     definitions=Dict{String,Tuple{String,Union{Nothing,String}}}()
     for claim in frozen_final_effect_claims(declarations,before,action)
         ref,definition=response_field(claim,:query_ref),response_field(claim,:definition)
@@ -1591,8 +1632,16 @@ function effect_refinement_bindings(views,declarations,before,action)
         key=(definition,digest)
         get!(definitions,ref,key)==key || error("One output query named different definitions")
     end
-    return [(;v.mapping,v.version,v.queries,definitions=sort!(unique(definitions[r] for r in v.queries);
+    result=[(;v.mapping,v.version,v.queries,definitions=sort!(unique(definitions[r] for r in v.queries);
             by=x->(first(x),something(last(x),"")))) for v in views if all(haskey(definitions,r) for r in v.queries)]
+    scoped=NamedTuple[]
+    for v in experiment_views
+        queries=sort!(unique(getproperty.(v.ports,:query)))
+        all(haskey(definitions,r) for r in queries) || continue
+        meanings=sort!(unique(definitions[r] for r in queries);by=x->(first(x),something(last(x),"")))
+        push!(scoped,(;v.mapping,v.owner.version,queries,definitions=meanings,control=v.owner))
+    end
+    return [unique(scoped);result]
 end
 
 function refined_effect_mapping(parent,added)
@@ -1603,8 +1652,25 @@ function refined_effect_mapping(parent,added)
     return (;parts=[parent,added])
 end
 
-effect_view_identity(view)=response_digest((;mapping=response_field(view,:mapping),
-    version=response_field(view,:version),definitions=response_field(view,:definitions)))
+function effect_view_identity(view)
+    identity=(;mapping=response_field(view,:mapping),version=response_field(view,:version),
+        definitions=response_field(view,:definitions))
+    control=response_field(view,:control)
+    isnothing(control) && return response_digest(identity)
+    owner=parse_json(JSON.json(control))
+    delete!(owner,"question")
+    return response_digest(merge(identity,(;control=owner)))
+end
+
+function confirmed_control_bindings(bindings,views,checks)
+    return Set(effect_view_identity(b) for b in bindings if !isnothing(response_field(b,:control)) && any(
+        !isnothing(c.value) && response_digest(response_field(b,:control))==response_digest(v.owner) &&
+        response_digest(response_field(b,:mapping))==response_digest(v.mapping) &&
+        response_field(b,:queries)==sort!(unique(getproperty.(v.ports,:query))) for (v,c) in zip(views,checks)))
+end
+
+effect_binding_readable(binding,confirmed) = isnothing(binding) || isnothing(response_field(binding,:control)) ||
+    effect_view_identity(binding) in confirmed
 
 function effect_evidence_scope(design)
     fields=(:schema_digest,:context,:action,:role,:conditions,:random,:targets)
@@ -1682,7 +1748,7 @@ function effect_refinement_parent(memory,events,targets,bindings;scope,stratum,e
     lineage=[(;s.event,s.forecast,s.mapping) for s in stages]
     source=isempty(stages) ? nothing : (;last(stages).event,last(stages).forecast)
     reads=[s.binding for s in stages if !isnothing(s.binding)]
-    return (;mapping,source,reads,lineage)
+    return (;mapping,source,reads,lineage,requirements=getproperty.(stages,:binding))
 end
 
 function effect_refinement_plan(memory,design,bindings;coordinates=true,preference=nothing,
@@ -1814,7 +1880,7 @@ function observed_effect_partition(targets,actual,mapping)
     return length(result)==1 ? only(result) : nothing
 end
 
-function effect_projection_withdrawal(p,actual,plan)
+function effect_projection_withdrawal(p,actual,plan;confirmed=())
     lineage=plan.parent.lineage
     isempty(lineage) && return nothing
     targets=p["targets"]
@@ -1828,9 +1894,11 @@ function effect_projection_withdrawal(p,actual,plan)
         return (;mapping,result,log_probability=probability)
     end
     coarser=read((;positions=findall(t->t["kind"]=="response",targets)))
+    requirements=get(plan.parent,:requirements,nothing)
     for (i,stage) in enumerate(lineage)
         isnothing(coarser) && return nothing
         isnothing(coarser.log_probability) && return nothing
+        isnothing(requirements) || effect_binding_readable(requirements[i],confirmed) || return nothing
         observed=read(stage.mapping)
         isnothing(observed) && return nothing
         if isnothing(observed.log_probability)
@@ -1842,7 +1910,7 @@ function effect_projection_withdrawal(p,actual,plan)
     return nothing
 end
 
-function confirm_refined_effect_partition(memory,p,actual,mass_status)
+function confirm_refined_effect_partition(memory,p,actual,mass_status;confirmed=())
     bindings=p["effect_query_bindings"]
     preference=get(p,"selected_output_distinction",nothing)
     plan=effect_refinement_plan(memory,p,bindings;preference)
@@ -1851,10 +1919,12 @@ function confirm_refined_effect_partition(memory,p,actual,mass_status)
     all(p[string(k)]==parse_json(JSON.json(v)) for (k,v) in pairs(expected)) ||
         error("The effect refinement differs from the original comparison")
     p["provenance"]=="live_decision" || return (;refinement=nothing,observation=nothing)
-    coarse=observed_effect_partition(p["targets"],actual,plan.parent.mapping)
+    coarse=all(b->effect_binding_readable(b,confirmed),plan.parent.reads) ?
+        observed_effect_partition(p["targets"],actual,plan.parent.mapping) : nothing
     refinement=nothing
     if !isnothing(coarse) && mass_status in ("supported","numeric_underflow")
         for candidate in p["effect_refinement_tests"]
+            effect_binding_readable(candidate["view"],confirmed) || continue
             value=observed_effect_partition(p["targets"],actual,candidate["refined"]["partition"])
             any(w->w["parent_value"]==coarse && value in w["values"],candidate["witnesses"]) || continue
             refinement=candidate
@@ -1863,7 +1933,7 @@ function confirm_refined_effect_partition(memory,p,actual,mass_status)
     end
     published=expected.effect_abstraction
     withdrawal=plan.contract==5 && mass_status=="structural_zero" ?
-        effect_projection_withdrawal(p,actual,plan) : nothing
+        effect_projection_withdrawal(p,actual,plan;confirmed) : nothing
     (isnothing(published) || isnothing(coarse)) && return (;refinement,observation=nothing,withdrawal)
     log_probability=published.log_probabilities[coarse+1]
     status=isnothing(log_probability) ? "structural_zero" :
@@ -1872,9 +1942,9 @@ function confirm_refined_effect_partition(memory,p,actual,mass_status)
     return (;refinement,observation,withdrawal)
 end
 
-function confirm_effect_projection(memory,p,actual;mass_status=nothing)
+function confirm_effect_projection(memory,p,actual;mass_status=nothing,confirmed=())
     contract=get(p,"effect_projection_contract",nothing)
-    contract in (4,5) && return confirm_refined_effect_partition(memory,p,actual,mass_status)
+    contract in (4,5) && return confirm_refined_effect_partition(memory,p,actual,mass_status;confirmed)
     contract in (1,2,3) && p["provenance"]=="live_decision" ||
         return (;refinement=nothing,observation=nothing)
     active=[m for m in p["members"] if m["weight_status"]!="excluded"]
@@ -2617,7 +2687,7 @@ function circuit_confidence_references(job,members,random)
 end
 
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
-        provenance="live_decision",preference=nothing,control=nothing)
+        provenance="live_decision",preference=nothing,control=nothing,experiment_sources=())
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
@@ -2633,15 +2703,17 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     declarations=get(item,:forecasts,())
     query_views=effect_query_output_views(design.targets,declarations,before_ref,item.action)
     control_views=control_output_views(design.targets,declarations,before_ref,item.action,control)
+    experiment_views=experiment_control_views(design.targets,declarations,before_ref,item.action,experiment_sources)
+    semantic_views=unique([control_views;experiment_views])
     numeric_ports=frozen_numeric_effect_ports(design.targets,declarations,before_ref,item.action)
-    bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action)
+    bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action;experiment_views)
     plan=effect_refinement_plan(memory,design,bindings;preference,contract=5)
     if !isnothing(preference)
         plan!==nothing && preference.condition==response_digest(output_distinction_condition(design)) ||
             error("The dispatched distinction changed its before-action conditions")
         design=merge(design,(;selected_output_distinction=preference))
     end
-    all_views=[query_views;control_views]
+    all_views=[query_views;semantic_views]
     mappings=NamedTuple[v.mapping for v in all_views]
     isnothing(plan) || append!(mappings,[plan.parent.mapping;getproperty.(plan.candidates,:mapping)])
     design=read_effect_partitions(design,mappings,memory.ensemble,worker)
@@ -2651,11 +2723,12 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         reference=confidence_references.reset)
     query_information=effect_query_information(design,all_views)
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
-        get(design,:effect_abstraction,nothing);query_views,control_views)
+        get(design,:effect_abstraction,nothing);query_views,control_views=semantic_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
         query_views,query_information,numeric_ports)
     isnothing(control) || (prediction=merge(prediction,(;control_views)))
+    isempty(experiment_views) || (prediction=merge(prediction,(;experiment_views)))
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -2758,7 +2831,7 @@ function circuit_confidence_comparison(references,active,bayesian)
 end
 
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing,
-                                    control=nothing,control_readable=true)
+                                    control=nothing,control_readable=true,experiment_sources=())
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
@@ -2893,10 +2966,14 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     else
         NamedTuple[]
     end
+    experiment_views=experiment_control_views(p["targets"],declarations,p["before_ref"],p["action"],experiment_sources)
+    get(p,"experiment_views",[])==parse_json(JSON.json(experiment_views)) ||
+        error("Frozen output experiments changed their original prepared control queries")
+    semantic_views=unique([control_views;experiment_views])
     query_views = if haskey(p,"query_views")
         views=effect_query_output_views(p["targets"],declarations,p["before_ref"],p["action"])
         p["query_views"]==parse_json(JSON.json(views)) &&
-            p["query_information"]==parse_json(JSON.json(effect_query_information(p,[views;control_views]))) ||
+            p["query_information"]==parse_json(JSON.json(effect_query_information(p,[views;semantic_views]))) ||
             error("Output query partition changed its original executable observations")
         views
     else
@@ -2907,21 +2984,26 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         p["numeric_ports"]==parse_json(JSON.json(ports)) ||
             error("Numeric outputs changed the declared effects of the original action")
     end
+    bindings=()
     if get(p,"effect_projection_contract",nothing) in (4,5)
-        bindings=effect_refinement_bindings(query_views,declarations,p["before_ref"],p["action"])
+        bindings=effect_refinement_bindings(query_views,declarations,p["before_ref"],p["action"];experiment_views)
         p["effect_query_bindings"]==parse_json(JSON.json(bindings)) ||
             error("Effect refinement changed its frozen query definitions")
     end
-    control_checks=isempty(control_views) ? () : control_output_checks(control_views,checks,actual;readable=control_readable)
+    control_checks=isempty(semantic_views) ? () :
+        control_output_checks(semantic_views,checks,actual;readable=control_readable,event=id)
+    confirmed=confirmed_control_bindings(bindings,semantic_views,control_checks)
     unread=()
     if !isnothing(partitions)
-        ordinary = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
-            get(p,"effect_abstraction",nothing);query_views)
-        expected = isempty(control_views) ? ordinary : declared_output_partitions(p["targets"],
-            get(p,"output_abstraction",nothing),get(p,"effect_abstraction",nothing);query_views,control_views)
+        output_effect=get(p,"effect_abstraction",nothing)
+        public_output=get(p,"output_abstraction",nothing)
+        expected=declared_output_partitions(p["targets"],public_output,output_effect;query_views,control_views=semantic_views)
         partitions == parse_json(JSON.json(expected)) || error("Frozen output views changed their receipt semantics")
         partitions = expected
-        unread=unread_control_partitions(partitions,ordinary,control_views,control_checks)
+        readable_effect=all(b->effect_binding_readable(b,confirmed),response_field(something(output_effect,(;)),:bindings,())) ?
+            output_effect : nothing
+        ordinary=declared_output_partitions(p["targets"],public_output,readable_effect;query_views)
+        unread=unread_control_partitions(p["targets"],partitions,ordinary,semantic_views,control_checks)
     end
     mapped = get(p,"projection_mass_contract",nothing)==1
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
@@ -2960,7 +3042,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     output=confirm_output_projection(memory,p,actual)
     isnothing(output.refinement) || (row=merge(row,(output_refinement=output.refinement,)))
     isnothing(output.observation) || (row=merge(row,(output_observation=output.observation,)))
-    projected_effect=confirm_effect_projection(memory,p,actual;mass_status)
+    projected_effect=confirm_effect_projection(memory,p,actual;mass_status,confirmed)
     isnothing(projected_effect.refinement) || (row=merge(row,(effect_refinement=projected_effect.refinement,)))
     isnothing(projected_effect.observation) || (row=merge(row,(effect_observation=projected_effect.observation,)))
     withdrawal=get(projected_effect,:withdrawal,nothing)
@@ -3013,10 +3095,15 @@ function output_distinction_condition(design)
         design.question_scope,design.covered_members)
 end
 
-function output_distinction_proposals(memory,decision,designs,worker)
+function output_distinction_proposals(memory,decision,designs,worker;controls=())
     compared=Dict{PublicActionKey,NamedTuple}()
     prepared=Dict{PublicActionKey,Any}()
+    sources=Dict{PublicActionKey,Vector{NamedTuple}}()
     groups=Dict{Tuple{String,String},Vector{NamedTuple}}()
+    proposals=Dict{PublicActionKey,Vector{NamedTuple}}()
+    for c in controls
+        push!(get!(Vector{NamedTuple},proposals,action_key(c.proposal.action)),c)
+    end
     cache=Dict()
     for item in decision.ranked
         key=action_key(item.action)
@@ -3024,7 +3111,15 @@ function output_distinction_proposals(memory,decision,designs,worker)
         isnothing(design) && continue
         declarations=get(item,:forecasts,())
         views=effect_query_output_views(design.targets,declarations,design.before_ref,item.action)
-        bindings=effect_refinement_bindings(views,declarations,design.before_ref,item.action)
+        sources_at_action=NamedTuple[]
+        for (;proposal,ticket) in get(proposals,key,())
+            source=control_experiment_source(proposal,ticket,design.before_ref)
+            isempty(control_output_views(design.targets,declarations,design.before_ref,item.action,source)) ||
+                push!(sources_at_action,source)
+        end
+        isempty(sources_at_action) || (sources[key]=unique(sources_at_action))
+        experiment_views=experiment_control_views(design.targets,declarations,design.before_ref,item.action,sources_at_action)
+        bindings=effect_refinement_bindings(views,declarations,design.before_ref,item.action;experiment_views)
         plan=effect_refinement_plan(memory,design,bindings;coordinates=false,contract=5)
         (isnothing(plan) || isempty(plan.candidates)) && continue
         supported=compare_effect_refinements(design,plan).candidates
@@ -3043,13 +3138,22 @@ function output_distinction_proposals(memory,decision,designs,worker)
         fields=(:query_ref,:definition,:definition_version,:semantic_digest,:before_ref,:action,
             :window,:phase,:guard,:holds,:channel,:value)
         compact=[NamedTuple{fields}(Tuple(response_field(q,k) for k in fields)) for q in claims]
+        if !isempty(sources_at_action)
+            compact=[merge(c,(;port=response_field(q,:port),operand=response_field(q,:operand),
+                qualification=response_field(q,:qualification),open_owner=response_field(q,:open_owner),
+                output_interface=effect_query_interface(q))) for (c,q) in zip(compact,claims)]
+        end
         measured_parameters=Dict(effect_view_identity(c.view)=>!isnothing(c.parameter_gain) for c in tests)
         compared[key]=(;conditions,claims=compact,bindings,parent=plan.parent.mapping,measured_parameters,
             effect_scope=plan.evidence_scope,effect_history=plan.history,role=design.role)
+        isempty(sources_at_action) || (compared[key]=merge(compared[key],(;experiment_sources=sources[key])))
         for c in tests
             question_scope=response_digest((;design.question_scope,parent=c.parent,view=effect_view_identity(c.view)))
+            owner=response_field(c.view,:control)
+            control_reads=isnothing(owner) ? String[] : reduce(vcat,
+                (s.reads for s in sources_at_action if s.choice.question==owner.question);init=String[])
             push!(get!(Vector{NamedTuple},groups,(question_scope,design.comparison_domain)),(;c,conditions,
-                reads=unique([design.before_ref;design.reads;design.weight_events;
+                reads=unique([design.before_ref;design.reads;design.weight_events;control_reads;
                     reduce(vcat,(q.reads for q in claims if q.query_ref in c.view.queries);init=String[])])))
         end
     end
@@ -3067,7 +3171,7 @@ function output_distinction_proposals(memory,decision,designs,worker)
                 obligation=(;circuit=conditions.scope,question_scope,comparison_scope,output_distinction=distinction)))
         end
     end
-    return (;offers,compared,prepared)
+    return (;offers,compared,prepared,sources)
 end
 
 function output_distinction_comparison(arbitration,compared)
@@ -4201,13 +4305,40 @@ function restore_effect_evidence(prior,features,store,row,decision,recovered)
     actual==recovered["actual"] || error("Restored effect evidence differs from the original receipt")
     declarations=saved_effect_declarations(decision)
     views=effect_query_output_views(p["targets"],declarations,p["before_ref"],p["action"])
-    bindings=effect_refinement_bindings(views,declarations,p["before_ref"],p["action"])
+    sources=get(decision,"control_experiment_sources",())
+    experiment_views=experiment_control_views(p["targets"],declarations,p["before_ref"],p["action"],sources)
+    get(p,"experiment_views",[])==parse_json(JSON.json(experiment_views)) ||
+        error("Restored output experiments changed their original prepared control queries")
+    bindings=effect_refinement_bindings(views,declarations,p["before_ref"],p["action"];experiment_views)
     parse_json(JSON.json(bindings))==p["effect_query_bindings"] ||
         error("Restored effect evidence changed its original query definitions")
+    confirmed=if !isempty(experiment_views)
+        event,before=recovered["event"],p["before_ref"]
+        entry(ref)=frozen_step_entry(store,ref,read_json(store_path(store,"events",ref*".json"))["response_blob"])
+        original,previous=entry(event),entry(before)
+        !isnothing(original) && !isnothing(previous) || error("Missing original output experiment receipt")
+        check=read_json(store_path(store,"checks",p["command"]*".json"))
+        check["event_ref"]==event || error("Output experiment received another action's check")
+        boundary=receipt_query_boundary(previous.observation,original.observation)
+        readable=query_window(boundary,:final,-1;global_extent=true).readable
+        choice=decision["task_arbitration"]["choice"]
+        control=(;choice,proofs=get(decision,"adopted_proofs",()),program=get(decision,"program",nothing),
+            preparation=get(choice,"preparation_probe",nothing))
+        adopted=control_output_views(p["targets"],declarations,before,p["action"],control)
+        get(p,"control_views",[])==parse_json(JSON.json(adopted)) ||
+            error("Restored output experiments changed the selected control")
+        semantic_views=unique([adopted;experiment_views])
+        checks=control_output_checks(semantic_views,get(check,"effect_query_checks",()),actual;readable,event)
+        get(recovered,"control_output_checks",[])==parse_json(JSON.json(checks)) ||
+            error("Restored output experiment changed the original receipt reads")
+        confirmed_control_bindings(bindings,semantic_views,checks)
+    else
+        ()
+    end
     mass=nested_circuit_mass(p["members"],p["targets"],actual)
     final=isnothing(mass) || isempty(mass.layers) ? nothing : last(mass.layers).status
     status=final=="estimate" ? "supported" : final
-    expected=confirm_refined_effect_partition(prior,p,actual,status)
+    expected=confirm_refined_effect_partition(prior,p,actual,status;confirmed)
     for (key,value) in (("effect_refinement",expected.refinement),("effect_observation",expected.observation),
             ("effect_withdrawal",get(expected,:withdrawal,nothing)))
         parse_json(JSON.json(value))==get(recovered,key,nothing) ||

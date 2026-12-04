@@ -138,6 +138,22 @@ end
         @test T.output_partition_classes([2],view.mapping)==[0,1]
         @test only(T.control_output_checks([view],checks,["[i10;i0;]"])).value==1
         @test isnothing(only(T.control_output_checks([view],checks,["[i10;i0;]"];readable=false)).value)
+        goal_offer=merge(o,(;item=dispatch))
+        prepare=controls->(;offers=NamedTuple[],sources=[T.control_experiment_source(p.proposal,p.ticket,
+            held.example.before_ref) for p in controls])
+        arb=T.task_arbitration(dispatch,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,goal_offers=[goal_offer],distinguish_outputs=prepare)
+        source=only(arb.output_distinctions.sources)
+        @test isempty(source.proofs) && source.choice.source==:public_goal
+        saved=T.saved_effect_declarations(Dict("effect_declarations"=>T.parse_json(T.JSON.json(declarations))))
+        experiment=only(T.experiment_control_views(target_definitions,saved,held.example.before_ref,action,
+            T.parse_json(T.JSON.json([source]))))
+        @test experiment.mapping==view.mapping && experiment.owner.producer==rule.id
+        r=T.control_output_checks([experiment],T.parse_json(T.JSON.json(checks)),["[i10;i0;]"];event="outside")
+        @test only(r).value==1
+        bindings=T.effect_refinement_bindings([],compact.forecasts,held.example.before_ref,action;
+            experiment_views=[experiment])
+        @test T.confirmed_control_bindings(bindings,[experiment],r)==Set([T.effect_view_identity(only(bindings))])
         if haskey(ENV,"TD_TEST_PREIMAGE_EVIDENCE")
             T.atomic_json(ENV["TD_TEST_PREIMAGE_EVIDENCE"],(;witness,goal=o.note["goal"],action,declarations,checks,
                 before=collect.(eachrow(before)),after=collect.(eachrow(last(held.result.observation.frames)))))

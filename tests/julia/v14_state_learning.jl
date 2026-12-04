@@ -3,9 +3,9 @@ include("v14_recorded_circuit.jl")
 const StateLearn = TddESCat
 
 function record_state_sample!(agenda,memory,id,unchanged;attempt=1,preceding=0,context="origin",
-        response="receipt",declarations=(),checks=(),action=Dict("id"=>id),binding=nothing)
-    event = "event-"*string(length(agenda.samples)+1)
-    effects = StateLearn.PublicEffects(event,"before-"*event,action,0,1,StateLearn.LocalEffect[],StateLearn.Pixel[],
+        response="receipt",declarations=(),checks=(),action=Dict("id"=>id),binding=nothing,
+        event="event-"*string(length(agenda.samples)+1),before_ref="before-"*event)
+    effects = StateLearn.PublicEffects(event,before_ref,action,0,1,StateLearn.LocalEffect[],StateLearn.Pixel[],
         String[],Dict{String,Any}(),true,0,StateLearn.MeterBinding[],String[])
     depth = preceding==0 ? 1 : agenda.samples[preceding].history_depth+1
     sample = StateLearn.RelationSample(effects,0,attempt,context,unchanged ? context : response,response,preceding,
@@ -455,10 +455,10 @@ end
             store=T.RunStore(path)
             agenda,memory=T.RelationAgenda(),T.ResponseLearning()
             action=Dict("id"=>1)
-            function claims(i)
+            function claims(i;before_ref="before-event-"*string(i))
                 map(("count-first","second")) do channel
                     (;definition=channel,definition_version="two-effects",semantic_digest="typed-effects",
-                        context="origin",qualification="original",query_ref="query-"*channel,before_ref="before-event-"*string(i),
+                        context="origin",qualification="original",query_ref="query-"*channel,before_ref,
                         action,window=:final,phase=-1,predicate="applicable",semantics=:sufficient,channel,
                         guard="proven",holds=true,value=1,reads=String[],port=channel=="count-first" ? 1 : 2,operand=[channel])
                 end
@@ -493,11 +493,23 @@ end
             report_ref=fetch(memory.job)
             report=T.circuit_blob(store,report_ref)
             @test T.activate_circuit!(memory,store,report,report_ref,agenda,worker)
-            qs=claims(19)
+            function recorded(seq,before)
+                id=T.command_id(seq)
+                packet=Dict("game_id"=>"output-distinction-fixture","guid"=>"fixture-guid","state"=>"NOT_FINISHED",
+                    "levels_completed"=>0,"win_levels"=>1,"action_input"=>action,"available_actions"=>[1,2],
+                    "frame"=>[[fill(0,4) for _ in 1:4]])
+                raw=codeunits(T.JSON.json(packet))
+                command=Dict{String,Any}("command_id"=>id,"sequence"=>seq,"path"=>"/api/cmd/ACTION1",
+                    "request_body"=>"{}","request_sha256"=>T.content_hash("{}"),"before_ref"=>before,
+                    "kind"=>"action","prediction_ref"=>id,"response_blob"=>T.write_blob(store,raw),
+                    "expected_game_id"=>packet["game_id"],"expected_guid"=>packet["guid"],"http_status"=>200)
+                return T.finalize_receipt(store,command,T.decode_receipt(command,raw))
+            end
+            before=recorded(19,nothing)["event_id"]
+            qs=claims(19;before_ref=before)
             other=merge(first(qs),(;query_ref="query-other-output",value=0))
             item=(;action,forecasts=[group([qs...;other])],chosen=nothing,reason="program output query")
             decision=(;ranked=[item],groups=[])
-            before="before-event-19"
             designs=current_designs(memory,agenda,worker,before,[item])
             selected=(;source=:program,question="execute-interface",action,control=true)
             proofs=[(;kind=:effect,consumer=:program,selected.question,q.definition,q.definition_version,q.semantic_digest,
@@ -518,18 +530,65 @@ end
             @test !any(row->haskey(row,"partition"),only(only(values(designs)).members).forecast["projections"])
             @test any(row->haskey(row,"partition"),only(prediction.members).forecast["projections"])
 
+            function arbitrate(qs,item,decision,designs;service=T.ServiceRound())
+                fragments=[(;family=:count,instance=q.channel,expected=q.value) for q in qs]
+                model=(;fragments,proofs=Dict(T.scope_key(f)=>q for (f,q) in zip(fragments,qs)))
+                program_item=merge(item,(;program_choice=model))
+                note=Dict{String,Any}(string(k)=>v for (k,v) in Base.pairs(program))
+                note["interface_read"]=merge(program.interface_read,(;reads=sources))
+                note["use_scope"]="program-at-public-frame"
+                note["service_question"]=["release","learned-program","run",1,"confirmed-revision"]
+                note["training_events"]=sources
+                offer=(;item=program_item,note,cursor=(;next_step=1),forecast=nothing)
+                compare=controls->T.output_distinction_proposals(memory,decision,designs,worker;controls)
+                return T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+                    conditional=false,object_probes=false,program_offers=[offer],distinguish_outputs=compare,service)
+            end
+
+            initial=arbitrate(qs,item,decision,designs)
+            candidates=filter(initial.candidates) do p
+                hasproperty(p,:output_distinction) && hasproperty(p.output_distinction.view,:control)
+            end
+            @test length(candidates)==1
+            service=T.ServiceRound()
+            push!(service.remaining,only(candidates).question)
+            arbitration=arbitrate(qs,item,decision,designs;service)
+            chosen=arbitration.choice
+            @test chosen.source==:circuit && chosen.reason=="test_output_distinction" && !chosen.control
+            @test isnothing(arbitration.program_offer)
+            distinctions=arbitration.output_distinctions
+            experiment_sources=only(values(distinctions.sources))
+            @test isempty(T.adopted_control_proofs(chosen,item,before,nothing,nothing))
+            prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000020",
+                distinctions.prepared;preference=chosen.output_distinction,experiment_sources)
+            scope=only(prediction.experiment_views)
+            @test scope.owner.version=="confirmed-revision" && !hasproperty(prediction,:control_views)
+            @test first(prediction.effect_refinement_tests).view.control==scope.owner
+            @test prediction.selected_output_distinction.gain>0
+
             frozen=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(
-                (;forecasts=T.receipt_action_item(item).forecasts,control)))))
+                (;forecasts=T.receipt_action_item(item).forecasts,experiment_sources)))))
             retained=frozen.forecasts
-            measured=[merge(r,(;q.query_ref,raw_value=r.actual,observable=true,applicability=:applicable,status=:supported))
+            event=recorded(20,before)
+            id=event["event_id"]
+            measured=[merge(r,(;q.query_ref,event=id,raw_value=r.actual,observable=true,applicability=:applicable,status=:supported))
                 for (r,q) in zip(checks(qs,19,(1,1)),qs)]
-            record_state_sample!(agenda,memory,1,true;attempt=19,declarations=retained,checks=measured)
-            event=Dict("event_id"=>"event-19","before_ref"=>before,"action"=>action,"command_ref"=>prediction.command)
+            row=record_state_sample!(agenda,memory,1,true;attempt=19,declarations=retained,checks=measured,event=id,before_ref=before)
+            p=T.parse_json(T.JSON.json(prediction))
+            unread=T.control_output_checks([scope],[measured[1],merge(measured[2],(;event="different-receipt"))],
+                ["i1;","i1;",0];event=id)
+            @test isnothing(only(unread).value)
+            confirmed=T.confirmed_control_bindings(p["effect_query_bindings"],[scope],unread)
+            @test isempty(confirmed)
+            unmatched=T.confirm_effect_projection(memory,p,["i1;","i1;",0];mass_status="supported",confirmed)
+            @test isnothing(unmatched.refinement) || !haskey(unmatched.refinement["view"],"control")
             feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;
-                event,declarations=retained,checks=measured,worker,control=frozen.control)
+                event,declarations=retained,checks=measured,worker,experiment_sources=frozen.experiment_sources)
             mapped=feedback["layered_mass"]["mapped"]["views"]
             @test last(mapped)["value"]==1
             @test only(feedback["control_output_checks"])["value"]==1
+            @test feedback["effect_refinement"]["view"]["control"]["question"]==scope.owner.question
+            @test T.circuit_effect_projection_learning(memory,prediction,feedback).consumer=="published_effect_projection"
             @test feedback["parameter_predictive_update"]["status"]=="supported"
             @test any(row->row["mapping"]==last(mapped)["mapping"],
                 feedback["parameter_predictive_update"]["projections"])
@@ -539,15 +598,38 @@ end
             squared=only(feedback["surprise"]["entries"]["squared_error.old"]["value"])
             @test absolute["unit"]=="component" && absolute["value"]≈sum(forecast[1:8])
             @test squared["unit"]=="component^2" && squared["value"]≈absolute["value"]^2
+            public_decision=(;task_arbitration=(;choice=chosen,arbitration.candidates,arbitration.ready,
+                    arbitration.served,arbitration.service_index),circuit_prediction=prediction,
+                control_experiment_sources=experiment_sources,effect_declarations=[qs...;other],
+                output_distinction_comparison=T.output_distinction_comparison(arbitration,distinctions.compared))
+            decision_path=T.store_path(store,"decisions",prediction.command*".json")
+            check_path=T.store_path(store,"checks",prediction.command*".json")
+            T.atomic_json(decision_path,public_decision)
+            T.atomic_json(check_path,(;event_ref=id,effect_query_checks=measured))
+            original=T.read_json(decision_path)
+            prior=(;evaluations=Dict(),effect_evidence=Dict())
+            @test T.restore_effect_evidence(prior,memory.observations[id],store,row,original,feedback)
+            T.atomic_json(check_path,(;event_ref=id,effect_query_checks=[measured[1],merge(measured[2],(;event=before))]))
+            @test_throws ErrorException T.restore_effect_evidence(prior,memory.observations[id],store,row,original,feedback)
             if haskey(ENV,"TD_TEST_CONTROL_EVIDENCE")
-                public_decision=(;task_arbitration=(;choice=selected),adopted_proofs=proofs,
-                    program,effect_declarations=[qs...;other])
                 member=report["members"][identity]
-                model=(;artifact=T.circuit_blob(store,member["artifact"])["artifact"],
-                    posterior=T.circuit_blob(store,member["posterior"]),targets=job.targets)
+                model=(;artifact=T.circuit_blob(store,member["artifact"])["artifact"],artifact_ref=member["artifact"],
+                    posterior=T.circuit_blob(store,member["posterior"]),posterior_ref=member["posterior"],
+                    targets=job.targets,report,report_ref)
                 T.atomic_json(ENV["TD_TEST_CONTROL_EVIDENCE"],(;prediction,decision=public_decision,feedback,
                     check=(;effect_query_checks=measured),event,model))
             end
+            next_qs=map(q->merge(q,(;before_ref="before-event-20",query_ref=q.query_ref*"-next")),qs)
+            next_other=merge(other,(;before_ref="before-event-20",query_ref=other.query_ref*"-next"))
+            next_item=merge(item,(;forecasts=[group([next_qs...;next_other])]))
+            next_decision=(;ranked=[next_item],groups=[])
+            next_designs=current_designs(memory,agenda,worker,"before-event-20",[next_item])
+            next_arbitration=arbitrate(next_qs,next_item,next_decision,next_designs)
+            next_sources=only(values(next_arbitration.output_distinctions.sources))
+            ordinary=T.freeze_circuit_prediction(memory,agenda,"origin",next_decision,next_item,worker,
+                "before-event-20","c000000021",next_designs;experiment_sources=next_sources)
+            @test ordinary.effect_abstraction.event==id
+            @test only(ordinary.effect_abstraction.bindings).queries==[q.query_ref for q in next_qs]
         end
     finally
         close(worker)

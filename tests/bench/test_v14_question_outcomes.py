@@ -22,8 +22,9 @@ from tests.bench.v14_computation_process import (
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
-    checked_query_output_information, checked_receipt_predictive_change, digest, frozen_event_mass_verifier,
-    frozen_control_output_views, frozen_effect_query_views, frozen_predictive_partitions,
+    checked_query_output_information, checked_receipt_predictive_change, digest, effect_view_identity,
+    frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
+    frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -183,6 +184,31 @@ class QuestionEvidenceTest(unittest.TestCase):
         changed["program"]["interface_read"]=dict(interface="program-port-domain",version="candidate",qualified=False)
         self.assertEqual(frozen_control_output_views(p,changed),[])
 
+        model_fields=("query_ref","port","channel","definition","definition_version","semantic_digest")
+        prepared=dict(selected,ready=True,subject=[["published","program","execution",1,None],None],
+                      model_outputs=[{k:q[k] for k in model_fields} for q in claims[:2]])
+        source=dict(choice=dict(selected),program=call,proofs=proofs,preparation=None,reads=[before])
+        experimental=dict(task_arbitration=dict(choice=dict(source="circuit"),candidates=[deepcopy(prepared)]),
+                          control_experiment_sources=[source],effect_declarations=claims)
+        self.assertEqual(frozen_experiment_output_views(p,experimental),[view])
+        binding=dict(mapping=view["mapping"],control=view["owner"],queries=["color","count"],
+                     definitions=[["color","model-meaning"],["count","model-meaning"]],version="program-port-domain")
+        scoped=dict(p,control_views=[],experiment_views=[view],effect_query_bindings=[binding])
+        scoped["output_partitions"]=frozen_predictive_partitions(scoped,None)
+        confirmed=set()
+        self.assertEqual(checked_control_output_reads(scoped,experimental,check,
+            dict(control_output_checks=[unknown]),actual,event,confirmed=confirmed),(1,))
+        self.assertEqual(confirmed,set())
+        self.assertEqual(checked_control_output_reads(scoped,experimental,dict(effect_query_checks=checks),
+            feedback,actual,event,confirmed=confirmed),())
+        self.assertEqual(confirmed,{effect_view_identity(binding)})
+        self.assertEqual(effect_view_identity(dict(binding,control=dict(view["owner"],question="later"))),
+                         effect_view_identity(binding))
+        changed=deepcopy(experimental)
+        changed["task_arbitration"]["candidates"][0]["ready"]=False
+        with self.assertRaisesRegex(ValueError,"qualified control proposal"):
+            frozen_experiment_output_views(scoped,changed)
+
         world_rows=[dict(interface=q["channel"]+"-interface",operand=q["operand"],value=q["value"],port=q["port"])
                     for q in (claims[0],claims[2])]
         goal=dict(definition="goal",preparation=dict(kind="joint_effect_values",phase="final",
@@ -205,6 +231,17 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"borrowed another receipt or port"):
             checked_control_output_reads(p,decision,dict(effect_query_checks=typed),
                 dict(control_output_checks=[accepted]),actual,event)
+        prepared=dict(selected,ready=True,preparation_probe=dict(probe,
+            preimage=dict(preimage=dict(contracts=[dict(world,conditions=[],reads=[before])]))))
+        source=dict(choice={k:selected[k] for k in ("source","control","action","question")},program=None,
+                    proofs=[],preparation=probe,reads=[before])
+        experimental=dict(task_arbitration=dict(choice=dict(source="circuit"),candidates=[deepcopy(prepared)]),
+                          control_experiment_sources=[source],effect_declarations=claims)
+        self.assertEqual(frozen_experiment_output_views(p,experimental),[goal_view])
+        changed=deepcopy(experimental)
+        changed["control_experiment_sources"][0]["preparation"]["goal"]["preparation"]["rows"][0]["value"]=0
+        with self.assertRaisesRegex(ValueError,"prepared typed target"):
+            frozen_experiment_output_views(p,changed)
 
     def test_numeric_effect_errors_use_original_units_and_single_port_observations(self):
         action=dict(id=6,x=2,y=3)

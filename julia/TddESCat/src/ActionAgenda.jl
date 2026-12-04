@@ -30,6 +30,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           continuing_policy=false,policy_yield=false,frontier=nothing,confirmation=nothing,
                           program_offers=(),goal_offers=(),
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
+                          distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing)
     proposals = NamedTuple[]
     question_key(source,identity)=content_hash(JSON.json(Vector{UInt8},[string(source),identity]))
@@ -43,15 +44,18 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         push!(proposals,(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
             information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0)))
     end
-    for c in as_offers(circuit)
-        isfinite(c.information) && c.information>=0 || continue
-        target = get(c.obligation,:comparison_scope,(get(c.obligation,:circuit,nothing),
-            get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
-        add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
-            contrast=c.information>0,information=c.information,measure=target)
-        hasproperty(c.obligation,:output_distinction) &&
-            (proposals[end]=merge(last(proposals),(;c.obligation.output_distinction)))
+    function add_circuit(offers)
+        for c in as_offers(offers)
+            isfinite(c.information) && c.information>=0 || continue
+            target = get(c.obligation,:comparison_scope,(get(c.obligation,:circuit,nothing),
+                get(c.obligation,:weight_version,nothing),get(c.obligation,:targets,nothing)))
+            add(:circuit,c.action,string(c.intent),get(c.obligation,:question_scope,target);
+                contrast=c.information>0,information=c.information,measure=target)
+            hasproperty(c.obligation,:output_distinction) &&
+                (proposals[end]=merge(last(proposals),(;c.obligation.output_distinction)))
+        end
     end
+    add_circuit(circuit)
     for c in as_offers(contrast)
         ids = sort!(unique(q.definition for f in c.forecasts for q in f.claims if !isnothing(q.holds)))
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
@@ -173,6 +177,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
         end
         tickets[ticket_key(last(proposals))] = g
+    end
+    output_distinctions = if !isnothing(distinguish_outputs)
+        controls = [(;proposal=p,ticket=tickets[ticket_key(p)]) for p in proposals
+            if p.ready && haskey(tickets,ticket_key(p))]
+        distinctions=distinguish_outputs(controls)
+        add_circuit(distinctions.offers)
+        distinctions
     end
     if !isnothing(spatial)
         action=Dict("id"=>spatial.id)
@@ -413,7 +424,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
         if haskey(repair_tickets,(q,action_key(choice.action))))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
-        goal_offer=lookup(goal_ticket),round=service.number+fresh,
+        goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
