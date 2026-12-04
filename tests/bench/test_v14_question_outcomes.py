@@ -1649,6 +1649,8 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
 
     def test_program_repair_reads_its_frozen_raw_ports_and_ordinary_control_reads_the_earlier_certificate(self):
+        from scripts.v14_public_validation import check_ledger, checked_program_interface_recoveries, read_recovered_program
+
         with TemporaryDirectory() as temp:
             public=Path(temp)
 
@@ -1690,8 +1692,10 @@ class QuestionEvidenceTest(unittest.TestCase):
             scope=dict(definition="paint",**{k:view[k] for k in ("interface","version","domain","cell")})
             domain=[dict(port=i,role=[[x,1,color]],effect=f"pigment-{color}-{color}")
                     for i,x,color in ((1,1,3),(2,3,4))]
-            application=dict(stage=1,interface="typed-paint",domains=domain)
+            application=dict(stage=1,interface="typed-paint",domains=domain,inputs={},outputs={},
+                             output_roles={"second-role":[2]})
             call=dict(definition="paint",publication="initial",index=1,training_events=["on-train"],
+                      service_question=["initial","paint",None,1,"v1"],
                       parameter_binding=application,interface_read=view,purpose="test_program_interface")
             contract=dict(question="interface",source="program",before_ref=before["event_id"],action=action,
                           program_validation=scope,subject=[],queries=[])
@@ -1754,6 +1758,70 @@ class QuestionEvidenceTest(unittest.TestCase):
             ordinary["program"]["interface_read"].update(version="v2",origin=new_origin)
             with self.assertRaisesRegex(ValueError,"substituted its version-specific confirmation"):
                 checked_program_interface_use(public,later,ordinary)
+
+            recovery=event("recovery",6,"held-out",dict(id=1),output)
+            waiting=deepcopy(check)
+            w=waiting["program"]
+            w.update(feedback="effect_query_unknown",confirmed_waiting_observation=True)
+            del w["repaired_interface"]
+            w["confirmed_bindings"]["verified_outputs"].pop("2")
+            w["query_judgments"][1].update(result="unknown",raw_value=None,raw_effect=None)
+            waiting["question_settlement"]["questions"][0].update(status="pending",
+                                                                  reason="awaiting_repaired_program_observation")
+            save("checks/"+name,waiting)
+            late_proof=dict(certificate,recovered_at=recovery["event_id"])
+            del late_proof["digest"]
+            late_proof["digest"]=digest(late_proof)
+            row=dict(origin=semantic_digest(["initial","paint","held-out"]),program="paint",original="held-out",
+                     observed_at="recovery",status="settled",reason="original_result_observed",unresolved=[],
+                     validation=dict(question="interface",proof=late_proof))
+            recovered_check=dict(confirmed_step_recoveries=dict(programs=[row]))
+            recovery_path="checks/"+recovery["command_ref"]+".json"
+            save(recovery_path,recovered_check)
+            known=checked_program_interface_recoveries(public,recovery,recovered_check)
+            self.assertEqual(known[late_proof["digest"]]["substitution"]["second-role"],dict(
+                sort="RoleAfter",value=[[3,1,6]],kind="step_output",port=2,step=1,event="held-out",
+                recovered_at="recovery",confirmation=late_proof["digest"]))
+            self.assertIsNone(checked_program_interface_confirmation(public,trial,decision,waiting))
+            consumer=dict(program=dict(call,purpose="execute_program",interface_read=dict(view,qualified=True,
+                confirmation={k:late_proof[k] for k in ("event","digest","recovered_at")})))
+            with self.assertRaisesRegex(ValueError,"before its recovered observation"):
+                checked_program_interface_use(public,later,consumer)
+            uses=dict(event_reads=["failed","held-out","recovery"])
+            save(later_pred,uses)
+            self.assertEqual(checked_program_interface_use(public,later,consumer),late_proof)
+            self.assertEqual(read_recovered_program(public,consumer["program"]["interface_read"]["confirmation"],
+                                                    later,uses)["outputs"],{p["port"]:p["output"] for p in ports})
+
+            base=dict(question="base",source="base",before_ref="held-out",action=recovery["action"],queries=[])
+            continuation=dict(pending_before=["interface"],question_contracts=[base],
+                              task_arbitration=dict(served=["base"],choice={"question":"base"}))
+            scope_read=dict(available=[1,2],level=0,parameter_count=2)
+            recovered_check.update(coverage=dict(domain=scope_read,intervention="recovery",action=recovery["action"],
+                before="held-out",ordered_frames=[dict(ordinal=0,blob=recovery["response_blob"],shape=[4,5])],
+                unexplained_pixels=0,role_alternatives=[],queries=[]), evidence=dict(residual=[],alternatives=[]),
+                effect_query_checks=[],question_settlement=dict(before=["interface"],after=[],event="recovery",
+                    questions=[dict(base,attempted=True,event="recovery",status="resolved")],
+                    recovered=[dict(question="interface",event="held-out",observed_at="recovery",
+                                    confirmation=late_proof["digest"])]))
+            self.assertEqual(check_ledger(continuation,recovered_check,recovery,packet,dict(packet,frame=[output]),
+                                          {"interface"},interface_recoveries=known),set())
+            recovered_check["question_settlement"]["recovered"][0]["event"]="recovery"
+            with self.assertRaisesRegex(ValueError,"lost its original program observation"):
+                check_ledger(continuation,recovered_check,recovery,packet,dict(packet,frame=[output]),
+                             {"interface"},interface_recoveries=known)
+
+            # The later response still contains both changes. Remove a required output
+            # only from the original, and update the digest to request a fresh raw audit.
+            hidden=deepcopy(output)
+            hidden[1][3]=4
+            missing=event("held-out",5,"held-out-before",action,hidden)
+            corrupt=dict(late_proof,dispatch=dict(dispatch,response=missing["response_blob"]))
+            del corrupt["digest"]
+            corrupt["digest"]=digest(corrupt)
+            row["validation"]["proof"]=corrupt
+            with self.assertRaisesRegex(ValueError,"observed required output"):
+                checked_program_interface_recoveries(public,recovery,recovered_check)
 
     def test_selected_program_port_requires_a_confirmed_change_to_the_clicked_object(self):
         from tests.bench.v14_policy_evidence import macro_port_witness

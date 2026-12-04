@@ -2207,12 +2207,16 @@ def checked_program_numeric(contract, decision, check, prediction, event, prior,
         actual = readings[-1] if readings and None not in readings else None
         agreement = "unknown" if actual is None else "supported" if actual == expected else "refuted"
         row = checks[query]
-        if ((row["before"],row["event"],row["port"],row["expected"],row["applicability"]) !=
-                (event["before_ref"],event["event_id"],index,expected,"experimental") or
-                (row["raw_value"],row["result"],row["prediction_agreement"],row["raw_effect"]) !=
-                (actual,agreement,agreement,None if actual is None else actual == expected)):
+        if (row["before"],row["event"],row["port"],row["expected"],row["applicability"]) != (
+                event["before_ref"],event["event_id"],index,expected,"experimental"):
             raise ValueError("Program numeric verdict disagrees with the original ordered observation")
-        known &= actual is not None
+        result=(row["raw_value"],row["result"],row["prediction_agreement"],row["raw_effect"])
+        deferred=(measured.get("confirmed_waiting_observation") is True and
+                  measured["feedback"] in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved") and
+                  result==(None,"unknown","unknown",None))
+        if not deferred and result!=(actual,agreement,agreement,None if actual is None else actual==expected):
+            raise ValueError("Program numeric verdict disagrees with the original ordered observation")
+        known &= actual is not None and not deferred
     return ("resolved","checked_program_numeric_prediction") if known else ("pending","needs_observation")
 
 
@@ -2866,7 +2870,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     return verified
 
 
-def check_ledger(decision, check, event, prior, response, preceding_pending):
+def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
@@ -2918,6 +2922,13 @@ def check_ledger(decision, check, event, prior, response, preceding_pending):
         if (unit["role"] != q["operand"] or unit["pre_action_references"] != q["reads"] or
                 unit["expected"] != q["value"] or unit["asserted"] != q["holds"] or unit["verdict"] != outputs[ref]["status"]):
             raise ValueError("Role, context or verdict differs from its frozen query")
+    recovered=settled.get("recovered",())
+    expected={g["question"]:dict(question=g["question"],event=g["proof"]["event"],
+                                 observed_at=event["event_id"],confirmation=stamp)
+              for stamp,g in (interface_recoveries or {}).items() if g["pending"] and g["question"] in pending}
+    if len(recovered)!=len(expected) or {r["question"]:r for r in recovered}!=expected:
+        raise ValueError("Recovered question settlement lost its original program observation")
+    pending.difference_update(expected)
     for key, contract in frozen.items():
         row = outcomes[key]
         if (row["attempted"] is not True or row["event"] != event["event_id"] or
@@ -4019,14 +4030,27 @@ def recorded_interface_inputs(public, event, decision):
     return revision,before,observation,facts
 
 
-def checked_program_interface_confirmation(public,event,decision,check):
+def frozen_program_validation_question(call,view,decision,event):
+    scope={k:call["definition"] if k=="definition" else view[k]
+           for k in ("definition","interface","version","domain","cell")}
+    served=(decision.get("task_arbitration") or {}).get("served",())
+    for c in decision["question_contracts"]:
+        if (c["source"]=="program" and c["question"] in served and
+                (c["before_ref"],c["action"])==(event["before_ref"],event["action"]) and
+                (c.get("program_validation")==scope or
+                 c.get("program_numeric") and c["program_numeric"]==call.get("numeric_step"))):
+            return c["question"]
+    raise ValueError("Program confirmation did not serve its original experimental question")
+
+
+def checked_program_interface_confirmation(public,event,decision,check,*,recovery=None):
     from tests.bench.v14_computation_process import digest
     from tests.bench.v14_policy_evidence import macro_port_witness
 
     call=decision.get("program") or {}
     view=call.get("interface_read") or {}
     settled=check.get("program") or {}
-    declared=settled.get("repaired_interface")
+    declared=settled.get("repaired_interface") if recovery is None else recovery["validation"]["proof"]
     if view.get("confirmation_contract")!=1:
         return None
     if call.get("purpose")!="test_program_interface":
@@ -4047,36 +4071,43 @@ def checked_program_interface_confirmation(public,event,decision,check):
     dispatch=dict(before=event["before_ref"],event=ref,command=event["command_ref"],action=command,
         decision_sha256=hashlib.sha256(raw).hexdigest(),response=event["response_blob"],
         before_response=before["response_blob"],window="final",phase=len(after["frame"])-1)
+    initial=settled.get("local_feedback",settled["feedback"])
+    result_ok=(initial in ("advance","completed") if recovery is None else
+               settled.get("confirmed_waiting_observation") is True and not settled.get("repaired_interface") and
+               initial in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved"))
     if (not view["ready"] or view["qualified"] or view["confirmation"] is not None or
             "unknown_truth" in view["cell"] or ref in call["training_events"] or ref in revision["reads"] or
             ref in revision["failures"] or json.loads(raw)!=decision or event["completion"]!="confirmed" or
             not transition_condition_continuous(event,prior,after) or
-            settled.get("local_feedback",settled["feedback"]) not in ("advance","completed") or
+            not result_ok or
             (bound["before"],bound["event"],bound["interface"],bound["step"])!=(dispatch["before"],ref,view["interface"],stage) or
             (params["interface"],params["stage"])!=(view["interface"],stage)):
         raise ValueError("Program confirmation did not use a fresh receipt for an experimental interface")
-    scope={k:call["definition"] if k=="definition" else view[k]
-           for k in ("definition","interface","version","domain","cell")}
-    served=(decision.get("task_arbitration") or {}).get("served",())
-    frozen=[c for c in decision["question_contracts"] if c["source"]=="program" and c["question"] in served
-            and (c["before_ref"],c["action"])==(dispatch["before"],command)]
-    if not any(c.get("program_validation")==scope or
-               c.get("program_numeric") and c["program_numeric"]==call.get("numeric_step") for c in frozen):
-        raise ValueError("Program confirmation did not serve its original experimental question")
+    question=frozen_program_validation_question(call,view,decision,event)
+    if recovery is not None and recovery["validation"]["question"]!=question:
+        raise ValueError("Recovered interface answered a different experimental question")
     pred=json.loads(read_public_file(public,Path("predictions")/name)[0])
     if pred["action"]!=command or not set(view["reads"]) <= set(pred["event_reads"]):
         raise ValueError("Program confirmation changed its frozen action or revision reads")
     shared=[*params.get("shared_inputs",()),*params.get("shared_roles",())]
     for read in shared:
         source=json.loads(read_public_file(public,Path("events")/(read["event"]+".json"))[0])
-        source_check=json.loads(read_public_file(public,Path("checks")/(source["command_ref"]+".json"))[0])["program"]
-        binding=source_check["confirmed_bindings"]
         root=call["service_question"][2]
-        source_decision=json.loads(read_public_file(public,Path("decisions")/(source["command_ref"]+".json"))[0])["program"]
-        source_root=source_decision["service_question"][2] or semantic_digest([call["publication"],call["definition"],read["event"]])
-        if (source["sequence"]>=event["sequence"] or root!=source_root or read["step"]!=stage-1 or binding["event"]!=read["event"] or
-                binding["step"]!=read["step"] or source_check["definition"]!=call["definition"] or
-                binding["verified_outputs"].get(str(read["source_port"]))!=read["value"] or
+        if "recovered_at" in read:
+            recovered=read_recovered_program(public,read,event,pred)
+            source_root=recovered["invocation"]
+            proof=recovered["proof"]
+            produced=(proof["step"],proof["definition"],recovered["outputs"].get(read["source_port"]))
+        else:
+            source_check=json.loads(read_public_file(public,Path("checks")/(source["command_ref"]+".json"))[0])["program"]
+            binding=source_check["confirmed_bindings"]
+            source_decision=json.loads(read_public_file(public,Path("decisions")/(source["command_ref"]+".json"))[0])["program"]
+            source_root=source_decision["service_question"][2] or semantic_digest([call["publication"],call["definition"],read["event"]])
+            if binding["event"]!=read["event"]:
+                raise ValueError("Shared output refers to another receipt")
+            produced=(binding["step"],source_check["definition"],binding["verified_outputs"].get(str(read["source_port"])))
+        if (source["sequence"]>=event["sequence"] or root!=source_root or read["step"]!=stage-1 or
+                produced!=(read["step"],call["definition"],read["value"]) or
                 read["event"] not in pred["event_reads"] or
                 not any(d["port"]==read["target_port"] and d["role"]==read["value"] and
                         d["effect"].startswith(read["family"]+"-") for d in params["domains"])):
@@ -4084,29 +4115,117 @@ def checked_program_interface_confirmation(public,event,decision,check):
     numeric={p["query"]:p["raw"] for p in (call.get("numeric_step") or {}).get("ports",())}
     claims={c["port"]:c for c in settled["query_judgments"]}
     ports=[]
+    outputs={}
+    seen=set()
     for domain in params["domains"]:
         port=domain["port"]
-        q=claims[port]
-        witness=macro_port_witness(domain,q,prior["frame"][-1],after["frame"][-1],pred,command,numeric_scope=numeric.get(q["query"]))
+        initial_vote=claims[port]
+        reported=bound["verified_outputs"].get(str(port))
+        q=initial_vote
+        already_read=q["result"]=="supported" and q["binding"]=="observed"
+        if recovery is not None and not already_read:
+            if reported is not None or q["result"]=="refuted":
+                raise ValueError("Program recovery rewrote an original output decision")
+            q=dict(q,raw_value=q["expected"],result="supported",binding="observed",raw_effect=True)
+        else:
+            seen.add(str(port))
+        witness=macro_port_witness(domain,q,prior["frame"][-1],after["frame"][-1],pred,command,
+                                   numeric_scope=numeric.get(q["query"]))
         if (witness is None or q["query"]!=domain["effect"] and not q["query"].endswith("-"+domain["effect"]) or
                 q["result"]!="supported" or q["binding"]!="observed" or
                 q["query"] not in pred["query_scope"] or pred["predicted_values"].get(q["query"])!=q["expected"] or
                 q["raw_value"]!=q["expected"] or q["raw_effect"] is not True or
-                (q["event"],q["before"])!=(ref,dispatch["before"]) or bound["verified_outputs"].get(str(port))!=witness):
+                (q["event"],q["before"])!=(ref,dispatch["before"]) or str(port) in seen and reported!=witness):
             raise ValueError("Program confirmation lacked an independently observed required output")
         ports.append(dict(port=port,query=q["query"],value=q["raw_value"],output_sha256=digest(witness)))
+        outputs[port]=witness
     if (not ports or len(ports)!=len(claims) or len(ports)!=len(settled["query_judgments"]) or
-            len(ports)!=len(bound["verified_outputs"])):
+            seen!=set(bound["verified_outputs"]) or recovery is not None and len(seen)==len(ports)):
         raise ValueError("Program confirmation omitted a necessary output")
     expected=dict(event=ref,before=dispatch["before"],definition=call["definition"],publication=call["publication"],
                   step=stage,interface=view["interface"],version=view["version"],domain=view["domain"],cell=view["cell"],
                   dispatch=dispatch,shared=[dict({k:v for k,v in r.items() if k!="value"},value_sha256=digest(r["value"]))
                                             for r in shared],
                   ports=sorted(ports,key=lambda p:p["port"]),input_sha256=digest(facts))
+    if recovery is not None:
+        expected["recovered_at"]=recovery["observed_at"]
     expected["digest"]=digest(expected)
     if expected!=declared:
         raise ValueError("Program interface certificate changed its original version, receipt or required ports")
-    return expected
+    return expected if recovery is None else (expected,outputs)
+
+
+def recovered_program_substitution(application,outputs,proof):
+    bindings=dict(application["inputs"])
+    reference=dict(event=proof["event"],kind="step_output",step=proof["step"],
+                   recovered_at=proof["recovered_at"],confirmation=proof["digest"])
+    for name, spec in application["outputs"].items():
+        value=spec["value"]
+        if {c[2] for c in outputs[spec["port"]]}!={value}:
+            raise ValueError("Recovered scalar binding differed from the original public output")
+        bindings[name]=dict(spec,**reference)
+    for name, ports in application["output_roles"].items():
+        value=outputs[ports[0]]
+        if any(outputs[p]!=value for p in ports):
+            raise ValueError("Recovered roles differed between required output ports")
+        sort="MeasureAfter" if isinstance(value,dict) and "value" in value else "RoleAfter"
+        previous=application["inputs"].get(name)
+        if previous is not None and (previous["sort"],previous["value"])!=(sort,value):
+            raise ValueError("Recovered role contradicted the original binding")
+        bindings[name]=dict(reference,sort=sort,value=value,port=ports[0])
+    return bindings
+
+
+def checked_program_interface_recoveries(public,event,check):
+    """Verify recovered outputs on the original action, with availability at this later receipt."""
+    verified={}
+    for row in (check.get("confirmed_step_recoveries") or {}).get("programs",()):
+        validation=row.get("validation")
+        if validation is None:
+            continue
+        ref=row["original"]
+        if (row["observed_at"]!=event["event_id"] or ref!=event["before_ref"] or
+                (row["status"],row["reason"]) not in (("settled","original_result_observed"),
+                                                       ("replan","current_binding_unresolved")) or row["unresolved"]):
+            raise ValueError("Recovered interface did not complete its original waiting step")
+        origin=json.loads(read_public_file(public,Path("events")/(ref+".json"))[0])
+        previous=public_response(public,origin)
+        following=public_response(public,event)
+        if (origin["sequence"]>=event["sequence"] or event["completion"]!="confirmed" or
+                not transition_condition_continuous(event,previous,following)):
+            raise ValueError("Recovered program interface crossed a public boundary")
+        name=origin["command_ref"]+".json"
+        decision=json.loads(read_public_file(public,Path("decisions")/name)[0])
+        original=json.loads(read_public_file(public,Path("checks")/name)[0])
+        call=decision["program"]
+        invocation=call["service_question"][2] or semantic_digest([call["publication"],call["definition"],ref])
+        if row["origin"]!=invocation or row["program"]!=call["definition"]:
+            raise ValueError("Recovered interface changed its original program invocation")
+        result=checked_program_interface_confirmation(public,origin,decision,original,recovery=row)
+        if not result:
+            raise ValueError("Recovered interface lacks a checked certificate")
+        proof,outputs=result
+        if proof["digest"] in verified:
+            raise ValueError("Recovered interface lacks a unique checked certificate")
+        question=validation["question"]
+        pending=any(r["question"]==question and r["status"]=="pending" and r["event"]==ref
+                    for r in (original.get("question_settlement") or {}).get("questions",()))
+        verified[proof["digest"]]=dict(proof=proof,question=question,pending=pending,outputs=outputs,invocation=invocation,
+                                     substitution=recovered_program_substitution(call["parameter_binding"],outputs,proof))
+    return verified
+
+
+def read_recovered_program(public,claim,event,pred):
+    observed_at=claim["recovered_at"]
+    prior=json.loads(read_public_file(public,Path("events")/(observed_at+".json"))[0])
+    if (prior["sequence"]>=event["sequence"] or not {claim["event"],observed_at}<=set(pred["event_reads"])):
+        raise ValueError("Program used an interface before its recovered observation was available")
+    check=json.loads(read_public_file(public,Path("checks")/(prior["command_ref"]+".json"))[0])
+    certificate=claim.get("confirmation",claim.get("digest"))
+    recovered=checked_program_interface_recoveries(public,prior,check).get(certificate)
+    if not recovered or recovered["proof"]["event"]!=claim["event"]:
+        raise ValueError("Program substituted its original recovered observation")
+    return recovered
 
 
 def checked_program_interface_use(public,event,decision):
@@ -4121,13 +4240,18 @@ def checked_program_interface_use(public,event,decision):
     if not view["qualified"] or not claim or claim["event"] in revision["failures"] or claim["event"] in call["training_events"]:
         raise ValueError("A program used a revised interface without its held-out confirmation")
     old=json.loads(read_public_file(public,Path("events")/(claim["event"]+".json"))[0])
-    old_name=old["command_ref"]+".json"
-    original=json.loads(read_public_file(public,Path("decisions")/old_name)[0])
-    feedback=json.loads(read_public_file(public,Path("checks")/old_name)[0])
-    checked=checked_program_interface_confirmation(public,old,original,feedback)
     pred=json.loads(read_public_file(public,Path("predictions")/(event["command_ref"]+".json"))[0])
+    refs={"event","digest"}
+    if "recovered_at" in claim:
+        refs.add("recovered_at")
+        checked=read_recovered_program(public,claim,event,pred)["proof"]
+    else:
+        old_name=old["command_ref"]+".json"
+        original=json.loads(read_public_file(public,Path("decisions")/old_name)[0])
+        feedback=json.loads(read_public_file(public,Path("checks")/old_name)[0])
+        checked=checked_program_interface_confirmation(public,old,original,feedback)
     if (not checked or old["sequence"]>=event["sequence"] or claim["event"] not in pred["event_reads"] or
-            claim!={k:checked[k] for k in ("event","digest")} or checked["definition"]!=call["definition"] or
+            claim!={k:checked[k] for k in refs} or checked["definition"]!=call["definition"] or
             any(checked[k]!=view[k] for k in ("interface","version","domain","cell"))):
         raise ValueError("Program adoption substituted its version-specific confirmation")
     return checked
@@ -4821,6 +4945,7 @@ def audit_game(public, game):
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
+            interface_recoveries=checked_program_interface_recoveries(public,event,check)
             context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
@@ -4880,7 +5005,8 @@ def audit_game(public, game):
                 if consumed:
                     closed["endpoint_support_experiments"] = consumed
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
-            preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending)
+            preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
+                                             interface_recoveries=interface_recoveries)
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if control and not frozen_public_experiment(decision,event,prior,check,exploration_only=False):

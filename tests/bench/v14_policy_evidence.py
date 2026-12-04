@@ -443,7 +443,7 @@ def macro_control_channels(decision, call):
 def inspect_macros(public,sequence,state,program_conditions=None):
     from tests.bench.v14_program_process import read, verify
     from scripts.check_v13_process import public_response
-    from scripts.v14_public_validation import checked_program_interface_use, checked_program_numeric
+    from scripts.v14_public_validation import checked_program_interface_use, checked_program_numeric, read_recovered_program
 
     def receipt(ref):
         row=read(public/"events"/(ref+".json"))
@@ -487,7 +487,23 @@ def inspect_macros(public,sequence,state,program_conditions=None):
         token=call["service_question"]
         verify(token[:2]==list(identity[:2]) and token[3]==stage,"Mixed program use identity")
         invocation=token[2] or semantic_digest([identity[0],identity[1],ref])
-        previous=closures.get(invocation,{})
+        previous=dict(closures.get(invocation,{}))
+        pred=read(public/"predictions"/name)
+        recovery_reads={r["confirmation"]:r for r in [*params["inputs"].values(),
+                        *params.get("shared_inputs",()),*params.get("shared_roles",())] if "recovered_at" in r}
+        for r in recovery_reads.values():
+            recovered=read_recovered_program(public,r,event,pred)
+            witness=recovered["proof"]
+            verify(recovered["invocation"]==invocation and witness["definition"]==call["definition"] and
+                   witness["publication"]==call["publication"] and witness["step"]<stage,
+                   "Recovered output escaped its original program invocation")
+            required=contract["shared"][witness["step"]-2] if witness["step"]>1 else ()
+            verify({(r["source_port"],r["target_port"]) for r in witness["shared"]}==
+                   {(source+1,target+1) for source,target in required},"Recovered step omitted a published shared port")
+            previous.update((name,binding) for name,binding in recovered["substitution"].items()
+                            if binding.get("event")==witness["event"] and binding["kind"]=="step_output")
+            observed_steps[invocation,witness["step"]]=(witness["event"],recovered["outputs"],
+                {"recovered_at":witness["recovered_at"],"confirmation":witness["digest"]})
         paramspec=contract["parameters"][stage-1]
         symbol=paramspec["action"]["variable"]
         cmd=event["action"]
@@ -502,7 +518,6 @@ def inspect_macros(public,sequence,state,program_conditions=None):
         _, prior=receipt(event["before_ref"])
         response=public_response(public,event)
         before,after=prior["frame"][-1],response["frame"][-1]
-        pred=read(public/"predictions"/name)
         channels = (("shared_inputs", {"count", "measurement"}), ("shared_roles", {"translation", "pigment", "selection"}))
         for name, families in channels:
             shared = params.get(name)
@@ -510,7 +525,7 @@ def inspect_macros(public,sequence,state,program_conditions=None):
                 continue
             previous_step=observed_steps.get((invocation,stage-1))
             verify(stage>1 and previous_step is not None,"Shared input has no preceding program receipt")
-            predecessor,outputs=previous_step
+            predecessor,outputs,provenance=previous_step
             domains={d["port"]:d for d in params["domains"]}
             expected=[]
             for source,target in contract["shared"][stage-2]:
@@ -521,7 +536,7 @@ def inspect_macros(public,sequence,state,program_conditions=None):
                 value=outputs.get(source+1)
                 if family in families and value is not None and value==domain["role"]:
                     expected.append(dict(event=predecessor,step=stage-1,source_port=source+1,target_port=target+1,
-                                         family=family,value=value))
+                                         family=family,value=value,**provenance))
             verify(shared==expected and predecessor in pred["event_reads"] and sequence[predecessor]<sequence[ref],
                    "Program changed its confirmed shared input")
             state.record("P36","local_variable",dict(proof,invocation=invocation,producer=predecessor))
@@ -576,7 +591,7 @@ def inspect_macros(public,sequence,state,program_conditions=None):
         closures[invocation]=dict(binding["substitution"])
         if settled.get("feedback")=="advance":
             outputs={n:raw for n,raw in known.items() if binding["verified_outputs"].get(str(n))==raw}
-            observed_steps[invocation,stage]=(ref,outputs)
+            observed_steps[invocation,stage]=(ref,outputs,{})
         if fresh:
             state.record("P36","qualified_output",proof)
         evidence=observations.setdefault(identity[:2],set())
@@ -589,6 +604,9 @@ def inspect_macros(public,sequence,state,program_conditions=None):
             if settled.get("repaired_interface") or step_control:
                 verify(includes==expected,"Repaired program omitted a published shared port")
             confirmation=checked_program_interface_use(public,event,dec) if step_control else None
+            if confirmation:
+                verify({(r["source_port"],r["target_port"]) for r in confirmation["shared"]}==expected,
+                       "Repaired interface certificate omitted a published shared port")
             key_=(identity[1],inherited["interface"],inherited["version"])
             previous_use=(confirmation and key_ in repairs and repairs[key_]!=invocation and
                           ref not in inherited["reads"])

@@ -967,8 +967,12 @@ function program_confirmed_inputs(cursor,item,ports)
         fragment=fragments[ports[target]]
         value=get(outputs,source+1,nothing)
         !isnothing(value) && value==program_input(fragment) || continue
-        push!(inputs,(;event=prior.event,step=prior.step,source_port=source+1,target_port=target,
-            family=fragment.family,value))
+        read=(;event=prior.event,step=prior.step,source_port=source+1,target_port=target,
+            family=fragment.family,value)
+        if hasproperty(prior,:recovery_confirmation)
+            read=merge(read,(;prior.recovered_at,confirmation=prior.recovery_confirmation))
+        end
+        push!(inputs,read)
     end
     return unique!(inputs)
 end
@@ -1175,6 +1179,7 @@ function program_interface_view(cursor,application,decision,item)
                 get(c,:domain,nothing)==domain && get(c,:interface,nothing)==application.interface &&
                 get(c,:cell,nothing)==string.(cell) && hasproperty(c,:digest) || continue
             confirmation=(;c.event,c.digest)
+            hasproperty(c,:recovered_at) && (confirmation=merge(confirmation,(;c.recovered_at)))
             break
         end
     end
@@ -1188,7 +1193,7 @@ function program_interface_read(view)
         reads=revision.reads,origin=get(revision,:origin,nothing),confirmation_contract=1)
 end
 
-function confirm_program_interface!(cursor,item,judgment,dispatch,note,observation;programs=())
+function confirm_program_interface!(cursor,item,judgment,dispatch,note,observation;programs=(),recovered_at=nothing)
     view=get(item,:program_interface,nothing)
     application=get(item,:program_application,nothing)
     if isnothing(view) || isnothing(application) || isnothing(dispatch) ||
@@ -1202,7 +1207,7 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
     !isnothing(current) && current.version==view.revision.version && view.ready && !view.qualified &&
         unknown_truth ∉ view.cell && !isnothing(view.domain) || return nothing
     event=judgment.event
-    get(note,"interface_read",nothing)==program_interface_read(view) &&
+    response_digest(note["interface_read"])==response_digest(program_interface_read(view)) &&
         (dispatch.event,dispatch.before,dispatch.action,dispatch.window)==(event,judgment.before,item.action,:final) &&
         application.stage==judgment.step==current.step && judgment.interface==interface ||
         error("Program interface confirmation changed its frozen use")
@@ -1212,6 +1217,7 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
     !isnothing(before) && program_interface_cell(current,before)==view.cell &&
         program_interface_domain(observation)==view.domain ||
         error("Program interface confirmation changed its original observed inputs")
+    program_interface_view(cursor,application,decision,item).qualified && return nothing
     shared=[collect(get(application,:shared_inputs,()));collect(get(application,:shared_roles,()))]
     required=judgment.step==1 ? () : p.shared[judgment.step-1]
     Set((s.source_port,s.target_port) for s in shared)==Set((source+1,target+1) for (source,target) in required) ||
@@ -1219,7 +1225,9 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
     for read in shared
         previous=get(cursor.receipts,read.event,nothing)
         !isnothing(previous) && previous.step==read.step==judgment.step-1 && previous.response=="advance" &&
-            get(previous.verified_outputs,read.source_port,nothing)==read.value ||
+            get(previous.verified_outputs,read.source_port,nothing)==read.value &&
+            get(previous,:recovery_confirmation,nothing)==get(read,:confirmation,nothing) &&
+            (!hasproperty(read,:recovered_at) || read.recovered_at==previous.recovered_at) ||
             error("Program interface confirmation changed a confirmed earlier output")
     end
     ports=sort!(collect(judgment.checks);by=c->c.port)
@@ -1228,13 +1236,22 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
             c.event==event && c.before==dispatch.before,ports) || return nothing
     values=[(;c.port,c.query,value=c.raw_value,output_sha256=response_digest(judgment.verified_outputs[c.port]))
         for c in ports]
-    sources=[(;r.event,r.step,r.source_port,r.target_port,r.family,value_sha256=response_digest(r.value)) for r in shared]
+    sources=map(shared) do r
+        source=(;r.event,r.step,r.source_port,r.target_port,r.family,value_sha256=response_digest(r.value))
+        return hasproperty(r,:recovered_at) ? merge(source,(;r.recovered_at,r.confirmation)) : source
+    end
     payload=(;event,before=dispatch.before,p.definition,p.publication,step=judgment.step,interface,
         current.version,domain=view.domain,cell=string.(view.cell),dispatch,shared=sources,ports=values,
         input_sha256=response_digest(before))
+    isnothing(recovered_at) || (payload=merge(payload,(;recovered_at)))
     confirmation=merge(payload,(;digest=response_digest(payload)))
     index=(;confirmation.event,confirmation.digest,confirmation.definition,confirmation.interface,
         confirmation.version,confirmation.domain,confirmation.cell)
+    ref=(;confirmation.event,confirmation.digest)
+    if !isnothing(recovered_at)
+        index=merge(index,(;recovered_at))
+        ref=merge(ref,(;recovered_at))
+    end
     previous=get(get(current,:confirmed,Dict()),event,nothing)
     if !isnothing(previous)
         previous==index || error("One receipt confirmed two different program interfaces")
@@ -1246,7 +1263,7 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
     current.confirmed[event]=index
     publish_program_interface!(p,programs,current)
     ordinary=program_interface_view(cursor,application,decision,item)
-    ordinary.confirmation==(;confirmation.event,confirmation.digest) ||
+    ordinary.confirmation==ref ||
         error("Program interface confirmation did not reach ordinary program selection")
     return confirmation
 end
@@ -1535,7 +1552,7 @@ function remember_program_prefix!(pending,cursor)
     id = program_execution_ref(cursor)
     isnothing(id) && return
     waiting=!isnothing(cursor.binding_gap) && get(cursor.binding_gap,:reason,nothing)==:confirmed_waiting_observation
-    if (waiting || 1 < cursor.next_step <= length(cursor.program.steps)) && isnothing(cursor.repair)
+    if waiting || isnothing(cursor.repair) && 1 < cursor.next_step <= length(cursor.program.steps)
         pending[id] = cursor
     else
         delete!(pending,id)
@@ -1575,20 +1592,16 @@ function frozen_step_entry(store,ref,response)
     return (;event,observation)
 end
 
-function read_waiting_step(store,dispatch,before,after)
+function read_frozen_step(store,dispatch;meter_bindings=())
     isnothing(dispatch) && return (;reason=:missing_frozen_dispatch)
-    before.event["event_id"]==dispatch.event && after.event["before_ref"]==dispatch.event &&
-        before.event["response_blob"]==dispatch.response &&
-        receipt_query_boundary(before.observation,after.observation).reason==:continuous ||
-        return (;reason=:public_continuity_lost)
     occursin(r"^c[0-9]+\z",dispatch.command) || return (;reason=:invalid_frozen_dispatch)
     path=store_path(store,"decisions",dispatch.command*".json")
-    isfile(path) && bytes2hex(open(sha256,path))==dispatch.decision_sha256 ||
-        return (;reason=:frozen_dispatch_unavailable)
+    isfile(path) || return (;reason=:frozen_dispatch_unavailable)
+    raw=read(path)
+    content_hash(raw)==dispatch.decision_sha256 || return (;reason=:frozen_dispatch_unavailable)
     source=frozen_step_entry(store,dispatch.before,dispatch.before_response)
     original=frozen_step_entry(store,dispatch.event,dispatch.response)
-    !isnothing(source) && !isnothing(original) && original.event==before.event &&
-        program_command_scene(original.observation)==program_command_scene(before.observation) &&
+    !isnothing(source) && !isnothing(original) &&
         original.event["before_ref"]==dispatch.before && original.event["command_ref"]==dispatch.command &&
         original.event["action"]==dispatch.action && source.event["sequence"]<original.event["sequence"] ||
         return (;reason=:confirmed_receipt_mismatch)
@@ -1596,13 +1609,43 @@ function read_waiting_step(store,dispatch,before,after)
     phase=query_window(boundary,dispatch.window,dispatch.phase;global_extent=true)
     phase.readable && phase.index==dispatch.phase && dispatch.window==:final ||
         return (;reason=:original_phase_unavailable)
-    effects=observed_effects(source,original)
-    return (;reason=:original_response,source,original,effects,phase=phase.index)
+    meters=meter_context!(MeterContext(),source.observation)
+    for binding in meter_bindings
+        key=meter_window(binding.face.box)
+        meters.faces[key]=binding.face
+        meters.bindings[key]=binding
+    end
+    effects=observed_effects(source,original;meters)
+    return (;reason=:original_response,source,original,effects,phase=phase.index,decision=parse_json(String(raw)))
 end
 
-function waiting_step_port(evidence,part)
+function read_waiting_step(store,dispatch,before,after;meter_bindings=())
+    isnothing(dispatch) && return (;reason=:missing_frozen_dispatch)
+    before.event["event_id"]==dispatch.event && after.event["before_ref"]==dispatch.event &&
+        before.event["response_blob"]==dispatch.response &&
+        receipt_query_boundary(before.observation,after.observation).reason==:continuous ||
+        return (;reason=:public_continuity_lost)
+    evidence=read_frozen_step(store,dispatch;meter_bindings)
+    evidence.reason==:original_response || return evidence
+    evidence.original.event==before.event &&
+        program_command_scene(evidence.original.observation)==program_command_scene(before.observation) ||
+        return (;reason=:confirmed_receipt_mismatch)
+    return evidence
+end
+
+function waiting_step_port(evidence,part;numeric_probe=false)
     isnothing(part) && return nothing
     effects=evidence.effects
+    if numeric_probe && part.family==:measurement
+        binding=part.binding
+        part.instance ∉ effects.uncertain_meters &&
+            any(m->meter_identity(m)==part.instance,effects.live_meters) &&
+            read_meter(last(evidence.source.observation.frames),binding)==part.basis || return nothing
+        value=read_meter(evidence.original.observation.frames[evidence.phase+1],binding)
+        isnothing(value) && return nothing
+        return (;value,output=(instance=part.instance,value),
+            support=meter_support(binding,value),witness=part.instance)
+    end
     matches=filter(e->e.family==part.family && observed_port(e,false)==program_input(part),effects.effects)
     length(matches)==1 || return nothing
     effect=only(matches)
@@ -1611,88 +1654,159 @@ function waiting_step_port(evidence,part)
     return (;value,output=observed_port(effect,true),support=effect.after,witness=local_effect_key(effect))
 end
 
-function recover_program_steps!(pending,selected,store,before,after,effects=nothing,groups=();programs=())
+function waiting_program_meters(gap)
+    item=get(gap,:item,nothing)
+    isnothing(item) && return ()
+    return MeterBinding[p.binding for p in program_fragments(item) if p.family==:measurement && hasproperty(p,:binding)]
+end
+
+function remeasure_waiting_program!(cursor,gap,evidence;recovered_at=nothing)
+    original=get(cursor.receipts,gap.event,nothing)
+    evidence.reason==:original_response || return (;evidence.reason,gap.unresolved,receipt=nothing)
+    !isnothing(original) && cursor.next_step==gap.step==original.step ||
+        return (;reason=:original_step_unavailable,gap.unresolved,receipt=nothing)
+    (;item,dispatch)=gap
+    original.before==dispatch.before && original.action==dispatch.action && item.action==dispatch.action &&
+        original.use_ref==program_receipt_use_ref(item) &&
+        original.binding==[(program_query(item,p),p.expected) for p in program_fragments(item)] ||
+        error("Waiting program ports differ from the frozen receipt")
+    outputs=copy(original.verified_outputs)
+    domains=copy(original.domains)
+    fragments=program_fragments(item)
+    checks=map(original.checks) do row
+        row.result=="supported" && row.binding==:observed && haskey(outputs,row.port) && return row
+        part=fragments[row.port]
+        answer=waiting_step_port(evidence,part;numeric_probe=hasproperty(item,:program_numeric_probe))
+        (isnothing(answer) || isnothing(row.expected)) && return row
+        supported=answer.value==row.expected
+        if supported
+            outputs[row.port]=answer.output
+            if part.family==:count
+                model=program_choice(item).model.rule.effects[item.program_ports[row.port]]
+                domains[part.instance]=(;model,visibility=part.visibility)
+            end
+        end
+        result=supported ? "supported" : "refuted"
+        return merge(row,(;result,binding=:observed,raw_value=answer.value,raw_effect=supported,
+            prediction_agreement=result,witness=answer.witness,window=dispatch.window,phase=dispatch.phase))
+    end
+    unresolved=[r.query for r in checks if r.result!="supported" || r.binding!=:observed]
+    if any(r->r.result=="refuted",checks)
+        receipt=merge(original,(;response="effect_refuted",checks,verified_outputs=outputs,domains))
+        cursor.receipts[gap.event]=receipt
+        cursor.binding_gap=nothing
+        return (;reason=:original_result_refuted,unresolved,receipt)
+    end
+    application=get(item,:program_application,nothing)
+    assigned=isnothing(application) ? nothing : program_output_substitution(application,outputs,gap.event)
+    command=get(item,:program_command,nothing)
+    command_observed=dispatch.action["id"]!=6 || !isnothing(command) && command.action==dispatch.action &&
+        get(original,:command_role,nothing)==semantic_hash([command.action,command.contract,command.support]) &&
+        !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
+            support=semantic_hash(command.support)),evidence.source.observation,dispatch.action))
+    if !command_observed || isnothing(assigned) || !isempty(unresolved) || isempty(checks) || length(outputs)!=length(fragments)
+        reason=!command_observed ? :original_command_role_unproved :
+            isnothing(assigned) && isempty(unresolved) ? :shared_output_unproved : :original_queries_unobservable
+        return (;reason,unresolved,receipt=nothing)
+    end
+    merge!(cursor.substitution,application.inputs,assigned)
+    cursor.outputs=[outputs[i] for i in eachindex(fragments)]
+    cursor.next_step+=1
+    response=cursor.next_step>length(cursor.program.steps) ? "completed" : "advance"
+    receipt=merge(original,(;response,checks,outputs=copy(cursor.outputs),
+        verified_outputs=outputs,domains,substitution=copy(cursor.substitution)))
+    isnothing(recovered_at) || (receipt=merge(receipt,(;recovered_at)))
+    cursor.receipts[gap.event]=receipt
+    cursor.binding_gap=nothing
+    return (;reason=:original_result_observed,unresolved,receipt)
+end
+
+function frozen_program_validation(cursor,gap,evidence)
+    call=get(evidence.decision,"program",nothing)
+    view=get(gap.item,:program_interface,nothing)
+    application=get(gap.item,:program_application,nothing)
+    if isnothing(call) || isnothing(view) || isnothing(application) || view.qualified ||
+            get(call,"purpose",nothing)!="test_program_interface" || get(call,"definition",nothing)!=cursor.program.definition ||
+            get(call,"publication",nothing)!=cursor.program.publication ||
+            get(call,"training_events",nothing)!=cursor.program.sources ||
+            response_digest(get(call,"interface_read",nothing))!=response_digest(program_interface_read(view)) ||
+            response_digest(get(call,"parameter_binding",nothing))!=response_digest(application)
+        return nothing
+    end
+    (;dispatch)=gap
+    served=get(get(evidence.decision,"task_arbitration",Dict()),"served",())
+    scope=(;cursor.program.definition,application.interface,view.revision.version,view.domain,cell=string.(view.cell))
+    for c in get(evidence.decision,"question_contracts",())
+        c["source"]=="program" && c["question"] in served &&
+            (c["before_ref"],c["action"])==(dispatch.before,dispatch.action) || continue
+        validation=get(c,"program_validation",nothing)
+        numeric=get(c,"program_numeric",nothing)
+        if !isnothing(validation) && response_digest(validation)==response_digest(scope) ||
+                !isnothing(numeric) && numeric==get(call,"numeric_step",nothing)
+            return (;call,question=c["question"])
+        end
+    end
+    return nothing
+end
+
+function recheck_repaired_program!(store,cursor,original)
+    gap=cursor.binding_gap
+    (isnothing(gap) || gap.reason!=:confirmed_waiting_observation || gap.event!=original.event) && return original
+    view=get(something(gap.item,(;)),:program_interface,nothing)
+    (isnothing(view) || !view.ready || view.qualified) && return original
+    evidence=read_frozen_step(store,gap.dispatch;meter_bindings=waiting_program_meters(gap))
+    evidence.reason==:original_response && !isnothing(frozen_program_validation(cursor,gap,evidence)) || return original
+    result=remeasure_waiting_program!(cursor,gap,evidence)
+    return something(result.receipt,original)
+end
+
+function recover_program_steps!(pending,selected,store,before,after,effects=nothing,groups=();programs=(),learn=true)
     recovered=NamedTuple[]
     observed_at=after.event["event_id"]
     for (origin,cursor) in collect(pending)
         gap=cursor.binding_gap
         (cursor===selected || isnothing(gap) || get(gap,:reason,nothing)!=:confirmed_waiting_observation) && continue
         frozen=get(gap,:dispatch,nothing)
-        evidence=read_waiting_step(store,frozen,before,after)
-        original=get(cursor.receipts,gap.event,nothing)
+        evidence=read_waiting_step(store,frozen,before,after;meter_bindings=waiting_program_meters(gap))
+        (;reason,unresolved,receipt)=remeasure_waiting_program!(cursor,gap,evidence;recovered_at=observed_at)
         status=:replan
-        reason=evidence.reason
-        unresolved=gap.unresolved
-        if reason==:original_response && !isnothing(original) && cursor.next_step==gap.step==original.step
-            item=gap.item
-            original.before==frozen.before && original.action==frozen.action && item.action==frozen.action &&
-                original.use_ref==program_receipt_use_ref(item) &&
-                original.binding==[(program_query(item,p),p.expected) for p in program_fragments(item)] ||
-                error("Waiting program ports differ from the frozen receipt")
-            outputs=copy(original.verified_outputs)
-            domains=copy(original.domains)
-            fragments=program_fragments(item)
-            checks=map(original.checks) do row
-                row.result=="supported" && row.binding==:observed && haskey(outputs,row.port) && return row
-                part=fragments[row.port]
-                answer=waiting_step_port(evidence,part)
-                (isnothing(answer) || isnothing(row.expected)) && return row
-                supported=answer.value==row.expected
-                if supported
-                    outputs[row.port]=answer.output
-                    if part.family==:count
-                        model=program_choice(item).model.rule.effects[item.program_ports[row.port]]
-                        domains[part.instance]=(;model,visibility=part.visibility)
+        validation=nothing
+        if reason==:original_result_refuted && learn
+            scope=get(gap,:use_scope,nothing)
+            isnothing(scope) || reopen_program_interface!(cursor,evidence.source.observation,receipt,scope;
+                programs,state_history=get(gap.item,:state_history,nothing))
+        elseif reason==:original_result_observed
+            trial=learn ? frozen_program_validation(cursor,gap,evidence) : nothing
+            if !isnothing(trial)
+                proof=confirm_program_interface!(cursor,gap.item,receipt,frozen,trial.call,evidence.source.observation;
+                    programs,recovered_at=observed_at)
+                if !isnothing(proof)
+                    validation=(;trial.question,proof,scope=gap.item.program_interface.revision.scope)
+                    reference=(;recovered_at=observed_at,confirmation=proof.digest)
+                    for (name,binding) in cursor.substitution
+                        get(binding,:kind,nothing)==:step_output && binding.event==gap.event || continue
+                        cursor.substitution[name]=merge(binding,reference)
                     end
+                    cursor.receipts[gap.event]=merge(receipt,
+                        (;recovery_confirmation=proof.digest,substitution=copy(cursor.substitution)))
                 end
-                result=supported ? "supported" : "refuted"
-                return merge(row,(;result,binding=:observed,raw_value=answer.value,raw_effect=supported,
-                    prediction_agreement=result,witness=answer.witness,window=frozen.window,phase=frozen.phase))
             end
-            unresolved=[r.query for r in checks if r.result!="supported" || r.binding!=:observed]
-            application=get(item,:program_application,nothing)
-            assigned=isnothing(application) ? nothing : program_output_substitution(application,outputs,gap.event)
-            command=get(item,:program_command,nothing)
-            command_observed=frozen.action["id"]!=6 || !isnothing(command) && command.action==frozen.action &&
-                get(original,:command_role,nothing)==semantic_hash([command.action,command.contract,command.support]) &&
-                !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
-                    support=semantic_hash(command.support)),evidence.source.observation,frozen.action))
-            if any(r->r.result=="refuted",checks)
-                reason=:original_result_refuted
-                receipt=merge(original,(;response="effect_refuted",checks,verified_outputs=outputs,domains))
-                cursor.receipts[gap.event]=receipt
-                scope=get(gap,:use_scope,nothing)
-                isnothing(scope) || reopen_program_interface!(cursor,evidence.source.observation,receipt,scope;
-                    programs,state_history=get(item,:state_history,nothing))
-            elseif isempty(unresolved) && !isempty(checks) && length(outputs)==length(fragments) &&
-                    !isnothing(assigned) && command_observed
-                merge!(cursor.substitution,application.inputs,assigned)
-                cursor.outputs=[outputs[i] for i in eachindex(fragments)]
-                cursor.next_step+=1
-                response=cursor.next_step>length(cursor.program.steps) ? "completed" : "advance"
-                cursor.receipts[gap.event]=merge(original,(;response,checks,outputs=copy(cursor.outputs),
-                    verified_outputs=outputs,domains,substitution=copy(cursor.substitution),recovered_at=observed_at))
-                status=:settled
-                reason=:original_result_observed
-                cursor.binding_gap=nothing
-                if response=="advance" && (isnothing(effects) ||
-                        transport_program_outputs!(cursor,effects,groups;frame=last(after.observation.frames))==:unresolved)
-                    status=:replan
-                    reason=:current_binding_unresolved
-                else
-                    remember_program_prefix!(pending,cursor)
-                end
+            cursor.repair=nothing
+            status=:settled
+            if receipt.response=="advance" && (isnothing(effects) ||
+                    transport_program_outputs!(cursor,effects,groups;frame=last(after.observation.frames))==:unresolved)
+                status=:replan
+                reason=:current_binding_unresolved
             else
-                reason=!command_observed ? :original_command_role_unproved :
-                    isnothing(assigned) && isempty(unresolved) ? :shared_output_unproved : :original_queries_unobservable
+                remember_program_prefix!(pending,cursor)
             end
         end
         if status==:replan
             cursor.binding_gap=merge(gap,(;reason=:historical_step_requires_replan,unresolved,
                 recovery_reason=reason,observed_at))
         end
-        push!(recovered,(;origin,program=cursor.program.definition,original=gap.event,
-            observed_at,status,reason,unresolved))
+        result=(;origin,program=cursor.program.definition,original=gap.event,observed_at,status,reason,unresolved)
+        push!(recovered,isnothing(validation) ? result : merge(result,(;validation)))
     end
     return recovered
 end

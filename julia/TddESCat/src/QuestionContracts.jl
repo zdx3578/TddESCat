@@ -500,13 +500,25 @@ function settle_history_preparations(agenda,contracts,event)
     return answers
 end
 
-function settle_service!(state,ticket,event;checks=(),observations=(;confirmation=nothing,goal=nothing,program=nothing))
+function settle_service!(state,ticket,event;checks=(),observations=(;confirmation=nothing,goal=nothing,program=nothing),
+                         recovered_validations=())
     event["action"] == ticket.choice.action && event["completion"] == "confirmed" ||
         error("Service requires the selected command's confirmed receipt")
     hasproperty(ticket,:contracts) && check_served_contracts(ticket.served,ticket.contracts,event["action"],event["before_ref"])
     before = sort!(collect(keys(state.pending)))
     event["event_id"] in state.receipts && return (;event=event["event_id"],before,after=before,questions=NamedTuple[])
     state.number <= ticket.round <= state.number + 1 || error("Stale service round")
+    recovered=NamedTuple[]
+    for validation in recovered_validations
+        (;question,proof)=validation
+        previous=get(state.pending,question,nothing)
+        isnothing(previous) && continue
+        previous.source==:program && previous.event==proof.event==event["before_ref"] &&
+            previous.before_ref==proof.before && previous.action==proof.dispatch.action &&
+            proof.recovered_at==event["event_id"] || continue
+        push!(recovered,(;question,event=proof.event,observed_at=proof.recovered_at,confirmation=proof.digest))
+        delete!(state.pending,question)
+    end
     for question in ticket.blocked
         request=get(get(ticket,:repair_blocked,Dict()),question,nothing)
         if !isnothing(request)
@@ -580,7 +592,8 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         end
     end
     push!(state.receipts,event["event_id"])
-    return (;event=event["event_id"],before,after=sort!(collect(keys(state.pending))),questions=results)
+    settlement=(;event=event["event_id"],before,after=sort!(collect(keys(state.pending))),questions=results)
+    return isempty(recovered) ? settlement : merge(settlement,(;recovered))
 end
 
 function freeze_open_repair_ports(rule,fragments)

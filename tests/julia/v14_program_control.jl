@@ -572,6 +572,133 @@ end
     end
 end
 
+@testset "Waiting repairs qualify the frozen original receipt and preserve when it became readable" begin
+    T=V14Control
+    action=Dict("id"=>2)
+    scene=zeros(UInt8,12,12)
+    scene[3:4,3:4].=3
+    scene[8:9,8:9].=7
+    repaired=copy(scene)
+    repaired[3:4,3:4].=5
+    failed=copy(scene)
+    failed[8:9,8:9].=0
+    continued=copy(scene)
+    continued[3:4,3:4].=9
+    effect(frame,after,from,to)=let
+        part(f,c)=only(s for s in T.public_components(f) if first(s)[3]==c)
+        a,b=part(frame,from),part(after,to)
+        T.local_effect(:pigment,a,b,[from,to],T.effect_points(a))
+    end
+    effects=(effect(scene,repaired,3,5),effect(repaired,continued,5,9))
+    function step(e,i)
+        Dict{String,Any}("action"=>action,"before_ref"=>"train-before-$i","event_ref"=>"train-$i",
+            "effects"=>[T.sequence_effect_record(e)],"interface_inputs"=>T.program_shape_facts(scene),
+            "interface_observation"=>T.program_interface_snapshot(scene;previous_action=1))
+    end
+    observation(frame)=T.PublicObservation("program-fixture","original-guid",[frame],"NOT_FINISHED",0,1,
+        Dict("id"=>1),[1,2],false)
+    function candidate(effect)
+        part=(;family=:pigment,basis=effect.before,value=first(effect.values),expected=last(effect.values))
+        model=T.EffectModel(:pigment,T.shape_template(effect.before),nothing,effect.values,T.ColorCell[],false)
+        chosen=(;model=(;rule=(;effects=[model]),condition=(;atoms=T.MotionPredicate[])),fragments=[part])
+        return (;action,chosen,reason="test_repaired_program_interface",forecasts=())
+    end
+    decision(frame,e)= (;ranked=[candidate(e)],public_observation=observation(frame))
+    function waiting_case(root,supported)
+        store=T.RunStore(root)
+        function confirmed(sequence,id,frame,before)
+            cmd=T.command_id(sequence)
+            packet=Dict("game_id"=>"program-fixture","guid"=>"original-guid","state"=>"NOT_FINISHED",
+                "levels_completed"=>0,"win_levels"=>1,"action_input"=>Dict("id"=>id),"available_actions"=>[1,2],
+                "frame"=>[[collect(row) for row in eachrow(frame)]])
+            raw=codeunits(T.JSON.json(packet))
+            response=T.write_blob(store,raw)
+            command=Dict{String,Any}("command_id"=>cmd,"sequence"=>sequence,"path"=>"/api/cmd/ACTION"*string(id),
+                "request_body"=>"{}","request_sha256"=>T.content_hash("{}"),"before_ref"=>before,"kind"=>"action",
+                "prediction_ref"=>cmd,"response_blob"=>response,"expected_game_id"=>packet["game_id"],
+                "expected_guid"=>packet["guid"],"http_status"=>200)
+            obs=T.decode_receipt(command,raw)
+            return (;event=T.finalize_receipt(store,command,obs),observation=obs)
+        end
+        source=confirmed(1,1,scene,nothing)
+        original=confirmed(2,2,supported ? repaired : scene,source.event["event_id"])
+        later=confirmed(3,1,repaired,original.event["event_id"])
+        program=T.LearnedProgram("fixture","color-chain",1,["train-1","train-2"],
+            [step(e,i) for (i,e) in enumerate(effects)],[[(0,0)]],nothing)
+        program.parameters[1]=merge(program.parameters[1],(;roles=[(before=nothing,after="painted")]))
+        cursor=T.ProgramCursor(program,1,Any[])
+        d=decision(scene,effects[1])
+        original_item=T.current_program_step(cursor,d)
+        application=original_item.program_application
+        rejected=(;response="effect_refuted",step=1,before="failed-before",event="independent-counterexample",
+            application.interface,checks=[(query="paint",result="refuted",raw_effect=false)])
+        revision=T.reopen_program_interface!(cursor,observation(failed),rejected,"failed-scope")
+        trial=T.current_program_step(cursor,d;inspect_interface=true)
+        view=T.program_interface_read(trial.program_interface)
+        prior=source.event["event_id"]
+        cmd=original.event["command_ref"]
+        scope=(;program.definition,view.interface,view.version,view.domain,view.cell)
+        note=Dict("purpose"=>"test_program_interface","interface_read"=>view,"publication"=>program.publication,
+            "definition"=>program.definition,"training_events"=>program.sources,"parameter_binding"=>application)
+        contract=(;source=:program,question="validate",before_ref=prior,action,program_validation=scope)
+        record=Dict("command_id"=>cmd,"before_ref"=>prior,"action"=>action,"program"=>note,
+            "question_contracts"=>[contract],"task_arbitration"=>(;served=[contract.question]))
+        sha=T.atomic_json(T.store_path(store,"decisions",cmd*".json"),record;digest=true)
+        dispatch=T.frozen_step_confirmation(source,original,(;before=prior,decision_record=record,decision_sha256=sha))
+        measured=(;actual=Dict(),assessments=Dict())
+        deferred=T.program_receipt!(cursor,T.receipt_action_item(trial),measured,T.observed_effects(source,original);
+            dispatch,use_scope="repair-use")
+        @test deferred.response=="effect_query_unknown" && cursor.next_step==1 && cursor.repair==revision
+        frontier=Dict{String,T.ProgramCursor}()
+        T.remember_program_prefix!(frontier,cursor)
+        @test only(values(frontier))===cursor
+        return (;store,program,cursor,frontier,trial,original,later,source,dispatch,deferred,note,d)
+    end
+
+    mktempdir() do root
+        same=waiting_case(joinpath(root,"same"),true)
+        checked=T.recheck_repaired_program!(same.store,same.cursor,same.deferred)
+        @test checked.response=="advance" && checked.event==same.original.event["event_id"]
+        proof=T.confirm_program_interface!(same.cursor,same.trial,checked,same.dispatch,same.note,same.source.observation)
+        @test proof.event==checked.event && !hasproperty(proof,:recovered_at)
+
+        delayed=waiting_case(joinpath(root,"delayed"),true)
+        frontier=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(delayed.frontier))))
+        resumed=only(values(frontier))
+        cursor=T.ProgramCursor(resumed.program,1,Any[])
+        @test isnothing(T.current_program_step(cursor,delayed.d))
+        effects_after=T.observed_effects(delayed.original,delayed.later)
+        roles=T.public_components(last(delayed.later.observation.frames))
+        recovered=only(T.recover_program_steps!(frontier,nothing,delayed.store,delayed.original,delayed.later,
+                                                effects_after,roles))
+        @test recovered.status==:settled && resumed.binding_gap===nothing && resumed.repair===nothing
+        receipt=recovered.validation.proof
+        @test receipt.event==delayed.original.event["event_id"] && receipt.dispatch==delayed.dispatch
+        @test receipt.recovered_at==delayed.later.event["event_id"]
+        ordinary=T.current_program_step(cursor,delayed.d)
+        @test ordinary.program_interface.confirmation == (;receipt.event,receipt.digest,receipt.recovered_at)
+        next=T.current_program_step(resumed,decision(repaired,effects[2]))
+        @test only(next.program_application.shared_roles).recovered_at==receipt.recovered_at
+        @test next.program_application.inputs["painted"].confirmation==receipt.digest
+        @test resumed.receipts[receipt.event].verified_outputs[1]==effects[1].after
+        @test isempty(T.recover_program_steps!(frontier,nothing,delayed.store,delayed.original,delayed.later,
+                                               effects_after,roles))
+        service=T.ServiceRound()
+        service.pending["validate"]=(;source=:program,receipt.event,before_ref=receipt.before,action)
+        service.pending["other"]=(;source=:program,event="another-event")
+        later=delayed.later.event
+        settlement=T.settle_service!(service,(;choice=(;action=later["action"]),round=0,ready=[],blocked=[],served=[]),
+            later;recovered_validations=[recovered.validation])
+        @test settlement.after==["other"] && only(settlement.recovered).event==receipt.event
+
+        wrong=waiting_case(joinpath(root,"wrong"),false)
+        recovered=only(T.recover_program_steps!(wrong.frontier,nothing,wrong.store,wrong.original,wrong.later,
+            T.observed_effects(wrong.original,wrong.later),roles))
+        @test recovered.reason==:original_queries_unobservable && !hasproperty(recovered,:validation)
+        @test isnothing(T.current_program_step(T.ProgramCursor(wrong.program,1,Any[]),wrong.d))
+    end
+end
+
 @testset "Several calibrated measurements can acquire distinct movement-use evidence" begin
     T = V14Control
     ctrl = T.VisualControl()
@@ -608,9 +735,15 @@ end
     c = T.ProgramCursor(p,2,[(instance=T.meter_identity(first(bindings)),value=3)])
     unchanged = T.PublicEffects("other","prior",Dict("id"=>1),0,0,T.LocalEffect[],T.Pixel[],
         String[],Dict{String,Any}(),true,0,bindings,String[])
+    meter=first(bindings)
+    part=(;family=:measurement,binding=meter,instance=T.meter_identity(meter),basis=2,expected=2)
+    old=(;observation=(;frames=[frame]))
+    evidence=(;source=old,original=old,effects=unchanged,phase=0)
+    @test T.waiting_step_port(evidence,part;numeric_probe=true).output==(;part.instance,value=2)
     @test T.transport_program_outputs!(c,unchanged,T.public_components(frame);frame) == :observed
     @test only(c.outputs).value == 2
     push!(unchanged.uncertain_meters,T.meter_identity(first(bindings)))
+    @test isnothing(T.waiting_step_port(evidence,part;numeric_probe=true))
     @test T.transport_program_outputs!(c,unchanged,T.public_components(frame);frame) == :unresolved
     confounded = T.VisualMeterUse(first(bindings))
     confounded.contrasts[(1,((2,3),()))] = Dict{String,NamedTuple}(

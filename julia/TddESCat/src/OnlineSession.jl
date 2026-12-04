@@ -471,6 +471,14 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         use_scope = program_note["use_scope"]
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
         settled = program_receipt!(program_cursor,item,program_assessment,effects;dispatch=confirmed_step,use_scope)
+        if !frozen && boundary.reason==:continuous
+            original=settled
+            settled=recheck_repaired_program!(store,program_cursor,original)
+            if settled!==original
+                program_note["rechecked_observation"]=(;original.response,
+                    queries=[r.query for r in original.checks if r.result!="supported" || r.binding!=:observed])
+            end
+        end
         program_note["query_judgments"] = settled.checks
         program_note["confirmed_bindings"] = (;settled.step,settled.before,settled.event,settled.interface,
             settled.verified_outputs,settled.substitution)
@@ -590,7 +598,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     program_interruptions = transport_program_frontier!(program_frontier,settled_cursor,effects,after_groups;frame=sample.after)
     program_recoveries = recover_program_steps!(program_frontier,settled_cursor,store,before,resulting,effects,after_groups;
-        programs=knowledge.programs)
+        programs=knowledge.programs,learn=!frozen)
+    recovered_validations=[r.validation for r in program_recoveries if hasproperty(r,:validation)]
+    for validation in recovered_validations
+        prior=get(program_refutations,validation.scope,nothing)
+        isnothing(prior) && continue
+        program_refutations[validation.scope]=(;prior.event,prior.queries,repaired_event=validation.proof.event)
+    end
     if !isnothing(program_cursor) && any(r->r.origin == program_execution_ref(program_cursor),program_interruptions)
         program_cursor = nothing
     end
@@ -722,6 +736,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
+        recovered_validations,
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -1734,11 +1749,20 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             interface=get(program_note,"interface_read",nothing)
             if !isnothing(interface)
                 union!(plan_reads,interface.reads)
-                isnothing(interface.confirmation) || push!(plan_reads,interface.confirmation.event)
+                if !isnothing(interface.confirmation)
+                    push!(plan_reads,interface.confirmation.event)
+                    hasproperty(interface.confirmation,:recovered_at) && push!(plan_reads,interface.confirmation.recovered_at)
+                end
             end
             application = something(get(item,:program_application,nothing),(;))
             for channel in (:shared_inputs,:shared_roles)
-                append!(plan_reads,(r.event for r in get(application,channel,())))
+                for r in get(application,channel,())
+                    push!(plan_reads,r.event)
+                    hasproperty(r,:recovered_at) && push!(plan_reads,r.recovered_at)
+                end
+            end
+            for r in values(get(application,:inputs,Dict()))
+                hasproperty(r,:recovered_at) && append!(plan_reads,[r.event,r.recovered_at])
             end
             role=get(program_note,"command_role_read",nothing)
             isnothing(role) || append!(plan_reads,[role.before,role.event])

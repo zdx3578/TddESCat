@@ -8,7 +8,9 @@ import struct
 from pathlib import Path
 
 from scripts.check_v13_process import check_command_binding, public_response
-from scripts.v14_public_validation import checked_query_contracts, checked_question_outcomes, semantic_digest
+from scripts.v14_public_validation import (
+    checked_program_interface_confirmation, checked_query_contracts, checked_question_outcomes, semantic_digest,
+)
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.check_real_public import frozen_history_priority, prospective_history_offer
 
@@ -842,7 +844,8 @@ def original_decision(public,state,event,prior,response,seen,dec,check,pred,repo
             return row,public_response(public,row)
         program_observations=any("program_binding" in c or "program_numeric" in c for c in contracts.values())
         verified=checked_question_outcomes(dec,check,event,prior,response,endpoint_windows,facts,
-            receipt=receipt if program_observations else None,prediction=pred)
+            receipt=receipt if program_observations else None,prediction=pred,
+            interface_confirmation=checked_program_interface_confirmation(public,event,dec,check))
         if len(contracts)>1 and set(contracts)==set(verified):
             state.record("P23","shared_settlement",point)
         if any(q.get("reason")=="distinguished_predictions" and len(q.get("queries",[]))>=2 for q in answers):
