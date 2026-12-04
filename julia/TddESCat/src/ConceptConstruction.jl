@@ -44,10 +44,10 @@ const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component
 """Resolve the before inputs actually read by each callable prediction in the frozen body."""
 function typed_output_read_plan(structure)
     root=structure.definition
-    output=root["definition"]["result_sort"]
     library=[structure.library;[root]]
+    registry=Dict(op["symbol"]=>op for op in structure.signature["operators"])
     used=construction_vocabulary(structure.signature,library,[root["definition"]["body"]]).library
-    parents=sort!(filter(e->scene_prediction_definition(e["definition"],output),used);by=e->e["stable_id"])
+    parents=sort!(filter(e->scene_prediction_definition(e["definition"],registry),used);by=e->e["stable_id"])
     return map([root;parents]) do e
         vocabulary=construction_vocabulary(structure.signature,library,[e["definition"]["body"]])
         atoms=sort!([op["descriptor"]["layout"]["name"] for op in vocabulary.signature["operators"]
@@ -1113,11 +1113,14 @@ function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,
 end
 
 
+const OUTPUT_PREDICTION_CATALOG_VERSION=2
+
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
 function output_construction_language(family,library;access=nothing)
     key=isnothing(library) ? nothing : (library.snapshot.version,family)
     if !isnothing(access) && !isnothing(key) && haskey(access.languages,key)
-        return access.languages[key]
+        cached=access.languages[key]
+        get(cached,:version,0)==OUTPUT_PREDICTION_CATALOG_VERSION && return cached
     end
     sig=Dict{String,Any}("schema_version"=>3,"signature_id"=>"public-role-construction-v1",
         "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],
@@ -1166,9 +1169,8 @@ function output_construction_language(family,library;access=nothing)
             index_definition_access!(access,library.snapshot.entries)
             Set(id for sort in allowed for id in access_ids(access,"definition",(mechanism=[("result",sort)],)) if haskey(defs,id))
         end
-        backed=Set(e["stable_id"] for e in get(library,:evidence,()) if
-            haskey(e,"typed_evidence") && e["typed_evidence"]["structure"]["family"]==string(family))
-        predictions=Set(id for id in backed if scene_prediction_definition(defs[id],predicted))
+        backed=Set(e["stable_id"] for e in get(library,:evidence,()) if haskey(e,"typed_evidence"))
+        predictions=Set(id for id in backed if scene_prediction_definition(defs[id],registry))
         ids=union(predictions,Set(id for id in candidates if defs[id]["result_sort"] in allowed &&
             all(in(allowed),defs[id]["parameter_sorts"]) &&
             (startswith(defs[id]["result_sort"],"rel_") || is_scalar_definition(id,registry,defs))))
@@ -1187,7 +1189,7 @@ function output_construction_language(family,library;access=nothing)
             merge_semantic_signature!(sig,scoped.signature)
         end
     end
-    result=(;sig,entries,output)
+    result=(;sig,entries,output,version=OUTPUT_PREDICTION_CATALOG_VERSION)
     isnothing(access) || isnothing(key) || (access.languages[key]=result)
     return result
 end
@@ -1269,7 +1271,7 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
         front=typed_relation_catalog(question,language.sig,language.entries,OUTPUT_ATOMS,language.output,sources)
         seeds=output_construction_seeds(front,family)
         bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=schema.ref,accepted=Set{String}(),seeds,
-            inherited=Set{String}(),base_question=question,prediction_catalog_ready=!isnothing(library))
+            inherited=Set{String}(),base_question=question,prediction_catalog_version=isnothing(library) ? 0 : language.version)
         push!(bank.queue,question)
         kinds=Set{String}()
         for r in front.rules, s in [r.result;r.inputs]
@@ -1321,10 +1323,9 @@ function output_construction_seeds(front,family)
     binding=(term=atom,sort=ops[atom.name]["output"])
     seeds=NamedTuple[(;signature=base.signature,program=base.program,library=Dict{String,Any}[])]
     registry,defs=registry_from(signature,front.library)
-    predicted=query_sort!(signature,front.output)
     for entry in front.library
         ref=entry["stable_id"]
-        scene_prediction_definition(defs[ref],predicted) || continue
+        scene_prediction_definition(defs[ref],registry) || continue
         parent=wire_call(ref,[wire_slot(0)])
         vocabulary=construction_vocabulary(signature,front.library,[parent])
         push!(seeds,(;vocabulary...,program=wire_text(parent),prediction_probe=ref))
@@ -1371,6 +1372,10 @@ residual_sources_readable(sources) = length(sources)>=2 && allunique(s.event for
 
 function corrected_prediction_seeds(front,image,forecasts)
     length(forecasts)==length(front.sources) && residual_sources_readable(front.sources) || return NamedTuple[]
+    registry,_=registry_from(image.signature,image.library)
+    parent=decode_program(image.program,registry)
+    parent_sort=registry[image.prediction_probe]["output"]
+    query_columns(image.signature,parent_sort)==front.output || return NamedTuple[]
     residuals=try
         [output_row_residual(front.output,forecasts[s.event],s.expected) for s in front.sources]
     catch ex
@@ -1384,9 +1389,7 @@ function corrected_prediction_seeds(front,image,forecasts)
     all((isnothing(v) || sort=="Integer" && v==0) for (v,(sort,_)) in zip(residual,front.output)) &&
         return NamedTuple[]
     signature=deepcopy(image.signature)
-    registry,_=registry_from(signature,image.library)
-    parent=decode_program(image.program,registry)
-    operand=(term=registered_pattern(parent),sort=registry[image.prediction_probe]["output"])
+    operand=(term=registered_pattern(parent),sort=parent_sort)
     ints=[(v,) for (v,(sort,_)) in zip(residual,front.output) if sort=="Integer"]
     merge_semantic_signature!(signature,typed_motion_signature(ints))
     baseline=wire_parameter.(0:length(front.output)-1)
@@ -1412,40 +1415,66 @@ function joint_integer_head!(signature,left,right,rows,answers,port)
     return nothing
 end
 
-function measured_joint_prediction_head!(signature,output,inputs,answers)
-    width=length(output)
-    columns=first.(output)
+function measured_joint_prediction_head!(signature,output,headers,inputs,answers)
+    left_sorts,right_sorts=first.(headers[1]),first.(headers[2])
     rows=[(a...,b...) for (a,b) in inputs]
     head=Dict{String,Any}[]
-    for (port,sort) in enumerate(columns)
-        left=findall(==(sort),columns)
-        right=left .+ width
-        matched=findfirst(j->all(r[j]==y[port] for (r,y) in zip(rows,answers)),[left;right])
+    for (port,(sort,_)) in enumerate(output)
+        left=findall(==(sort),left_sorts)
+        right=findall(==(sort),right_sorts) .+ length(left_sorts)
+        matching=[left;right]
+        matched=findfirst(j->all(r[j]==y[port] for (r,y) in zip(rows,answers)),matching)
         if isnothing(matched)
             sort=="Integer" || return nothing
             term=joint_integer_head!(signature,left,right,rows,answers,port)
             isnothing(term) && return nothing
             push!(head,term)
         else
-            push!(head,wire_parameter([left;right][matched]-1))
+            push!(head,wire_parameter(matching[matched]-1))
         end
     end
     return head
+end
+
+function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources)
+    images=NamedTuple[]
+    offsets=(0,length(first(headers)))
+    for i in eachindex(headers)
+        headers[i]==output || continue
+        j=3-i
+        residuals=try
+            [output_row_residual(output,rows[i],source.expected) for (rows,source) in zip(inputs,sources)]
+        catch ex
+            ex isa OverflowError || rethrow()
+            continue
+        end
+        attributes=[(;attribute=(;definition=parents[j],column=k-1,sort),values=[rows[j][k] for rows in inputs])
+            for (k,(sort,_)) in enumerate(headers[j])]
+        baseline=wire_parameter.(offsets[i] .+ (0:length(output)-1))
+        for partition in measured_residual_partitions(sources,attributes,residuals)
+            sig=deepcopy(signature)
+            ports=[(;column=offsets[j]+a.column,a.sort) for a in partition.attributes]
+            (;head,constraint)=residual_class_expressions!(sig,output,baseline,ports,partition.cases)
+            image=expected_rows_operator!(sig,operands,output,head,constraint;library,joint=true)
+            push!(images,(;signature=sig,library,program=render_term(image.term)))
+        end
+    end
+    return images
 end
 
 function joint_prediction_seeds(front,image,forecasts)
     sources=front.sources
     length(forecasts)==length(sources) && residual_sources_readable(sources) || return NamedTuple[]
     ref=image.prediction_probe
-    output=query_sort!(front.signature,front.output)
     events=getproperty.(sources,:event)
     answers=getproperty.(sources,:expected)
     own=[forecasts[e] for e in events]
     call(id)=wire_call(id,[wire_slot(0)])
+    definitions=Dict(e["stable_id"]=>e["definition"] for e in front.library)
     seeds=NamedTuple[]
     for entry in front.library
         peer=entry["stable_id"]
-        peer!=ref && scene_prediction_definition(entry["definition"],output) || continue
+        peer!=ref || continue
         tested=get(front.tested,wire_text(call(peer)),nothing)
         isnothing(tested) && continue
         readings=get(tested,:forecasts,Dict())
@@ -1456,17 +1485,48 @@ function joint_prediction_seeds(front,image,forecasts)
         isnothing(joint_prediction_distinctions(parents,events,inputs,answers)) && continue
         roots=call.(parents)
         (;signature,library)=construction_vocabulary(front.signature,front.library,roots)
-        head=measured_joint_prediction_head!(signature,front.output,inputs,answers)
-        isnothing(head) && continue
-        yes=pure_scalar_operator!(signature,"true",String[])
-        operands=[(term=registered_pattern(w),sort=output) for w in roots]
-        compiled=expected_rows_operator!(signature,operands,front.output,head,wire_call(yes,[]);library,joint=true)
-        push!(seeds,(;signature,library,program=render_term(compiled.term)))
+        sorts=[definitions[id]["result_sort"] for id in parents]
+        headers=[query_columns(signature,sort) for sort in sorts]
+        operands=[(term=registered_pattern(w),sort) for (w,sort) in zip(roots,sorts)]
+        head=measured_joint_prediction_head!(signature,front.output,headers,inputs,answers)
+        if isnothing(head)
+            append!(seeds,joint_residual_images(signature,library,operands,front.output,headers,parents,inputs,sources))
+        else
+            yes=pure_scalar_operator!(signature,"true",String[])
+            compiled=expected_rows_operator!(signature,operands,front.output,head,wire_call(yes,[]);library,joint=true)
+            push!(seeds,(;signature,library,program=render_term(compiled.term)))
+        end
     end
     return seeds
 end
 
 residual_attribute_source(a) = hasproperty(a,:definition) ? a.definition : a.atom
+
+function residual_class_expressions!(signature,columns,baseline,ports,cases)
+    integers=Int[v for c in cases for (v,p) in zip(c.values,ports) if p.sort=="Integer"]
+    append!(integers,[v for c in cases for (v,(sort,_)) in zip(c.residual,columns) if sort=="Integer"])
+    merge_semantic_signature!(signature,typed_motion_signature([(n,) for n in integers]))
+    equalities=[pure_scalar_operator!(signature,"equal",fill(p.sort,2)) for p in ports]
+    both=pure_scalar_operator!(signature,"and",["Boolean","Boolean"])
+    either=pure_scalar_operator!(signature,"or",["Boolean","Boolean"])
+    tests=map(cases) do c
+        comparisons=[wire_call(eq,[wire_parameter(p.column),wire_const(p.sort,v)])
+            for (p,eq,v) in zip(ports,equalities,c.values)]
+        foldl((a,b)->wire_call(both,[a,b]),comparisons)
+    end
+    constraint=foldl((a,b)->wire_call(either,[a,b]),tests)
+    branch_heads=[residual_output_head!(signature,columns,baseline,c.residual) for c in cases]
+    head=map(eachindex(columns)) do i
+        sort=first(columns[i])
+        answers=[branch[i] for branch in branch_heads]
+        allequal(answers) && return first(answers)
+        choose=pure_scalar_operator!(signature,"choose",["Boolean",sort,sort])
+        return foldr(eachindex(answers)[1:end-1];init=last(answers)) do j,otherwise
+            wire_call(choose,[tests[j],answers[j],otherwise])
+        end
+    end
+    return (;head,constraint)
+end
 
 function residual_output_image(base,columns,attributes,cases,information)
     signature=deepcopy(base.signature)
@@ -1494,28 +1554,8 @@ function residual_output_image(base,columns,attributes,cases,information)
         offsets[atom]=width
         width+=length(header)
     end
-    integers=Int[v for c in cases for (v,a) in zip(c.values,attributes) if a.sort=="Integer"]
-    append!(integers,[v for c in cases for (v,(sort,_)) in zip(c.residual,columns) if sort=="Integer"])
-    merge_semantic_signature!(signature,typed_motion_signature([(n,) for n in integers]))
-    equalities=[pure_scalar_operator!(signature,"equal",fill(a.sort,2)) for a in attributes]
-    both=pure_scalar_operator!(signature,"and",["Boolean","Boolean"])
-    either=pure_scalar_operator!(signature,"or",["Boolean","Boolean"])
-    tests=map(cases) do c
-        comparisons=[wire_call(eq,[wire_parameter(offsets[residual_attribute_source(a)]+a.column),wire_const(a.sort,v)])
-            for (a,eq,v) in zip(attributes,equalities,c.values)]
-        foldl((a,b)->wire_call(both,[a,b]),comparisons)
-    end
-    constraint=foldl((a,b)->wire_call(either,[a,b]),tests)
-    branch_heads=[residual_output_head!(signature,columns,baseline,c.residual) for c in cases]
-    head=map(eachindex(columns)) do i
-        sort=first(columns[i])
-        answers=[branch[i] for branch in branch_heads]
-        allequal(answers) && return first(answers)
-        choose=pure_scalar_operator!(signature,"choose",["Boolean",sort,sort])
-        return foldr(eachindex(answers)[1:end-1];init=last(answers)) do j,otherwise
-            wire_call(choose,[tests[j],answers[j],otherwise])
-        end
-    end
+    ports=[(;column=offsets[residual_attribute_source(a)]+a.column,a.sort) for a in attributes]
+    (;head,constraint)=residual_class_expressions!(signature,columns,baseline,ports,cases)
     image=expected_rows_operator!(signature,operands,columns,head,constraint;library)
     scores=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
     partition=if !isnothing(parent)
@@ -1600,9 +1640,7 @@ function measured_residual_partition(sources,attributes,fine,residuals,columns,c
     return (;attributes=[attributes[j].attribute for j in columns],cases,information)
 end
 
-function conditioned_residual_outputs(front,base,residuals;forecasts=nothing)
-    sources=front.sources
-    attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts)
+function measured_residual_partitions(sources,attributes,residuals)
     fine=residual_input_rows(attributes,length(sources))
     candidates=NamedTuple[]
     for (;columns,cells) in residual_input_partitions(fine,residuals)
@@ -1611,7 +1649,14 @@ function conditioned_residual_outputs(front,base,residuals;forecasts=nothing)
     end
     sort!(candidates;by=c->(-c.information.recovered,length(c.attributes),length(c.cases),
         Tuple((residual_attribute_source(a),a.column) for a in c.attributes)))
-    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information) for c in candidates]
+    return candidates
+end
+
+function conditioned_residual_outputs(front,base,residuals;forecasts=nothing)
+    sources=front.sources
+    attributes=residual_source_attributes(sources,front.output;parent=get(base,:prediction_probe,nothing),forecasts)
+    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information)
+        for c in measured_residual_partitions(sources,attributes,residuals)]
 end
 
 """Propose a typed output whose existing expression has a shared residual within each observed input class."""
@@ -1645,13 +1690,20 @@ function stage_output_catalog!(knowledge,original,language,introduced)
         OUTPUT_ATOMS,language.output,original.front.sources)
     front.introduced=fresh
     front.tested=original.front.tested
+    registry,_=registry_from(front.signature,front.library)
+    new_predictions=any(e->e["stable_id"] in fresh && scene_prediction_definition(e["definition"],registry),front.library)
     seeds=filter(output_construction_seeds(front,original.family)) do image
+        if new_predictions && hasproperty(image,:prediction_probe)
+            return image.prediction_probe in fresh || !hasproperty(get(front.tested,image.program,(;)),:forecasts)
+        end
         haskey(front.tested,image.program) && return false
         root=decode_program(image.program,first(registry_from(image.signature,image.library)))
         used=construction_vocabulary(image.signature,image.library,[root]).library
         any(e->e["stable_id"] in fresh,used)
     end
-    bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_ready=true))
+    # Read the definition which reopened this problem before filling missing peer readings.
+    new_predictions && sort!(seeds;by=image->get(image,:prediction_probe,nothing) ∉ fresh)
+    bank.tasks[key]=merge(original,(;front,seeds,inherited=fresh,prediction_catalog_version=language.version))
     push!(bank.queue,key)
 end
 
@@ -1680,9 +1732,9 @@ end
 function reopen_prediction_catalog!(knowledge,task,library)
     language=output_construction_language(task.family,library;access=knowledge.access)
     old=Set(e["stable_id"] for e in task.front.library)
-    output=query_sort!(language.sig,language.output)
+    registry,_=registry_from(language.sig,language.entries)
     introduced=Set(e["stable_id"] for e in language.entries if
-        e["stable_id"] ∉ old && scene_prediction_definition(e["definition"],output))
+        e["stable_id"] ∉ old && scene_prediction_definition(e["definition"],registry))
     return stage_output_catalog!(knowledge,task,language,introduced)
 end
 

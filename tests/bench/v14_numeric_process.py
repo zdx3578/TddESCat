@@ -394,7 +394,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
 def verified_typed_source(public, proof, events, ref):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import has_public_component, read_open_effect_value, receipt_boundary, semantic_digest
-    from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry
+    from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, scene_prediction_definition
 
     samples=proof["samples"]
     expression=proof["structure"]
@@ -403,29 +403,30 @@ def verified_typed_source(public, proof, events, ref):
         raise ValueError("Typed construction changed its measured comparison domain")
     entry = expression["definition"]
     body = entry["definition"]["body"]
-    parents = {item["stable_id"] for item in expression["library"]
-               if item["definition"]["result_sort"] == entry["definition"]["result_sort"]
-               and item["definition"]["parameter_sorts"] == ["SceneBefore"]}
+    ops, defs = guard_registry(
+        {"signature": expression["signature"], "definition_library": expression["library"]}, entry)
+    parents = {ref for ref, definition in defs.items() if scene_prediction_definition(definition, ops)}
     calls = [arg for arg in body.get("args", ()) if arg.get("operator") in parents]
     predictor_refs = [arg["operator"] for arg in calls]
     if any(arg["args"] != [{"kind": "Param", "index": 0}] for arg in calls):
         raise ValueError("Composition changed its original before binding")
-    root = next((op.get("descriptor", {}) for op in expression["signature"]["operators"]
-                 if op["symbol"] == body.get("operator")), {})
+    root_op = ops.get(body.get("operator"), {})
+    root = root_op.get("descriptor", {})
     joint = root.get("kind") == "ExpectedRows" and root["layout"]["version"] == 2
     if joint and (len(predictor_refs) < 2 or len(predictor_refs) != len(body["args"])
                   or len(set(predictor_refs)) != len(predictor_refs)):
         raise ValueError("Joint output did not call distinct published predictions on the same binding")
+    if joint and root_op["inputs"] != [defs[ref]["result_sort"] for ref in predictor_refs]:
+        raise ValueError("Joint output changed the typed order of its published predictions")
     if (len(predictor_refs) > 1 and not joint or joint and "input_partition" in proof
-            or joint and "prediction_parent" in proof or not joint and "prediction_parents" in proof):
+            or joint and "prediction_parent" in proof or not joint and "prediction_parents" in proof
+            or not joint and any(defs[ref]["result_sort"] != entry["definition"]["result_sort"]
+                                 for ref in predictor_refs)):
         raise ValueError("Output changed its original joint prediction contract")
     parent = predictor_refs[0] if len(predictor_refs) == 1 else None
     changed = []
     forecasts = {}
     readings = []
-    if predictor_refs:
-        ops, defs = guard_registry(
-            {"signature": expression["signature"], "definition_library": expression["library"]}, entry)
     for sample in samples:
         event=load(public/"events"/(sample["event"]+".json"))
         before=load(public/"events"/(event["before_ref"]+".json"))

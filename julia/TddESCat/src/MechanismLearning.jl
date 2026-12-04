@@ -1274,10 +1274,10 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         key=popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
-        if !get(task,:prediction_catalog_ready,false) && !haskey(bank.evaluations,key)
+        if get(task,:prediction_catalog_version,0)!=OUTPUT_PREDICTION_CATALOG_VERSION && !haskey(bank.evaluations,key)
             isnothing(library) && (library=current_learning_library(directory))
             reopen_prediction_catalog!(knowledge,task,library)
-            task=bank.tasks[key]=merge(task,(;prediction_catalog_ready=true))
+            task=bank.tasks[key]=merge(task,(;prediction_catalog_version=OUTPUT_PREDICTION_CATALOG_VERSION))
         end
         if get(task,:residual_seeded,0)!=RESIDUAL_OUTPUT_SEED_VERSION &&
                 isempty(task.inherited) && !haskey(bank.evaluations,key)
@@ -1295,7 +1295,12 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
             !isempty(task.seeds) && seed ? popfirst!(task.seeds) : next_construction_image!(f)
         end
         isnothing(image) && continue
-        candidate=advance_output_judgment!(bank,key,task,image,query_work)
+        cached=get(task.front.tested,image.program,(;))
+        candidate=if hasproperty(image,:prediction_probe) && !haskey(bank.evaluations,key) && hasproperty(cached,:forecasts)
+            (;image,observation=cached,forecasts=cached.forecasts)
+        else
+            advance_output_judgment!(bank,key,task,image,query_work)
+        end
         isnothing(candidate) && continue
         if !isnothing(candidate.forecasts)
             seeds=joint_prediction_seeds(task.front,image,candidate.forecasts)

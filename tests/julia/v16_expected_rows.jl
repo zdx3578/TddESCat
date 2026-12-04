@@ -183,3 +183,40 @@ end
         slots=["SceneBefore"],library=found.library,purpose=:prediction)
     @test Set(keys(result.rows))==Set([(6,)])
 end
+
+@testset "A joint derivation binds parents with different typed headers" begin
+    signature=Dict{String,Any}("schema_version"=>3,"signature_id"=>"mixed-predicted-rows",
+        "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],"operators"=>Dict{String,Any}[])
+    bindings=[(name="distance",before=[("Integer","before")],after=[("Integer","after")],value=7),
+              (name="shade",before=[("Color","before")],after=[("Color","after")],value=9)]
+    yes=T.wire_call(T.pure_scalar_operator!(signature,"true",String[]),[])
+    parents=map(bindings) do binding
+        atom=T.relation_atom!(signature,binding.name,binding.before)
+        query=T.expected_rows_operator!(signature,[atom],binding.after,[T.wire_parameter(0)],yes)
+        T.relation_definition(T.render_term(query.term),signature)
+    end
+    output=vcat(getproperty.(bindings,:after)...)
+    catalog=T.typed_relation_catalog("different-headers",signature,parents,[],output,NamedTuple[])
+    for _ in 1:20
+        T.next_construction_image!(catalog)
+    end
+    catalog=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(catalog))))
+    ctx=T.RelationEvaluation(T.RelationScope("mixed","frame","public","bound","before"),
+        Dict("distance"=>1,"shade"=>2),3)
+    for binding in bindings
+        T.observe_relation!(ctx,binding.name,binding.before,[(binding.value,)];event_reads=[binding.name],domain_complete=true)
+    end
+    image=nothing
+    for _ in 1:1500
+        image=T.next_construction_image!(catalog)
+        isnothing(image) || break
+    end
+    @test !isnothing(image)
+    registry,definitions=T.registry_from(image.signature,image.library)
+    definition=T.relation_definition(image.program,image.signature,image.library)
+    called=T.output_prediction_parents(definition["definition"]["body"],registry,definitions)
+    @test Set(called)==Set(e["stable_id"] for e in parents)
+    table=T.evaluate_relation(image.program,ctx,image.signature;slots=["SceneBefore"],library=image.library,purpose=:prediction)
+    @test table.domain_complete && Set(keys(table.rows))==Set([(7,9)])
+    @test T.relation_support(ctx,table.rows[(7,9)]).events==Set(["distance","shade"])
+end

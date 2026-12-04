@@ -422,6 +422,8 @@ def check_open_effect_value(query,before,cache,*,require_image=False):
         raise ValueError("Open output does not follow from the frozen before-frame relation")
 
 def typed_output_read_scopes(query, prior, cache):
+    from tests.bench.v16_relation_evidence import scene_prediction_definition
+
     expression = query["expression"]
     ops, defs = open_effect_registry(expression, cache)
     root = expression["definition"]["stable_id"]
@@ -450,8 +452,7 @@ def typed_output_read_scopes(query, prior, cache):
             return ancestors, atoms
 
         parents = sorted(ref for ref in definition_reads(root)[0]
-                         if defs[ref]["result_sort"] == defs[root]["result_sort"]
-                         and defs[ref]["parameter_sorts"] == ["SceneBefore"])
+                         if scene_prediction_definition(defs[ref], ops))
         cache[key] = [(ref, sorted(definition_reads(ref)[1])) for ref in (root, *parents)]
     frame = prior["frame"][-1]
     domain = [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]

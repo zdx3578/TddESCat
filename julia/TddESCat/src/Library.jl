@@ -280,13 +280,16 @@ function output_prediction_parents(body,registry,defs)
     op=registry[body["operator"]]
     parents=String[]
     get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return parents
+    joint=op["descriptor"]["layout"]["version"]==2
     for arg in body["args"]
         id=get(arg,"operator","")
-        haskey(defs,id) && scene_prediction_definition(defs[id],op["output"]) || continue
+        haskey(defs,id) && scene_prediction_definition(defs[id],registry) || continue
         arg["args"]==[wire_parameter(0)] || error("A composed prediction must reuse the original before binding")
+        joint || defs[id]["result_sort"]==op["output"] ||
+            error("A prediction with a different header requires a joint output contract")
         push!(parents,id)
     end
-    if op["descriptor"]["layout"]["version"]==2
+    if joint
         length(parents)==length(body["args"]) && allunique(parents) ||
             error("Joint output requires distinct published predictions on the same binding")
     else

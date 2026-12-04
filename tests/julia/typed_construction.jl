@@ -31,15 +31,19 @@ const T=TddESCat
     @test any(x->!isempty(x.observation.refuted),full)
 end
 
-function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0)
+function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0,paint=nothing)
     before=zeros(UInt8,20,24)
     x=3+offset
     before[5,x:x+1].=0x01
     before[5:7,x+distance].=UInt8(marker)
     after=copy(before)
-    after[5,x:x+1].=0
-    target=x+distance+residual
-    after[5,target:target+1].=0x01
+    if isnothing(paint)
+        after[5,x:x+1].=0
+        target=x+distance+residual
+        after[5,target:target+1].=0x01
+    else
+        after[5,x:x+1].=UInt8(paint)
+    end
     action=Dict("id"=>1)
     origin=(event=Dict{String,Any}("event_id"=>id*"-before","before_ref"=>nothing),
         observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>previous_action),[1],false))
@@ -53,11 +57,103 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
     result=(event=Dict("event_id"=>id,"before_ref"=>origin.event["event_id"],"sequence"=>2),
         observation=T.PublicObservation("game","guid",frames,"NOT_FINISHED",0,1,action,[1],false))
     output=T.observed_effects(origin,result)
-    e=only(e for e in output.effects if e.family==:translation && first(e.before)[3]==0x01)
+    family=isnothing(paint) ? :translation : :pigment
+    e=only(e for e in output.effects if e.family==family && first(e.before)[3]==0x01)
     trial=T.PublicTrial(T.motion_example(origin,result;history=[previous_action]),action,output)
     model=T.observed_joint_model(output,before,after)
     example=(;event=id,before_ref=origin.event["event_id"],before,effect=e,pattern=output.pattern,command=action,prior=origin,result,previous_action,port=1)
     return (;example,trial,model,origin,result)
+end
+
+function check_heterogeneous_predictions(dir,limits,translation,earlier_sources,forecast)
+    initial=T.current_learning_library(dir)
+    translation_id=translation["stable_id"]
+    selector=only(translation["typed_evidence"]["structure"]["selectors"])
+    examples=[motion_source("heterogeneous-$color-$d",d;marker=color,previous_action=2,residual)
+        for (color,residual,distances) in ((4,7,(5,7)),(6,12,(3,5))) for d in distances]
+    held=motion_source("heterogeneous-held",7;marker=6,previous_action=2,residual=12)
+    outside=motion_source("heterogeneous-other-color",6;marker=4,previous_action=3,residual=12)
+    contrary=motion_source("heterogeneous-parent-refuted",7;marker=6,previous_action=2,paint=11)
+    function task_for(samples,ref)
+        k=T.OnlineKnowledge()
+        append!(k.trials,getproperty.(samples,:trial))
+        T.register_output_construction!(k,(;ref),getproperty.(samples,:example),first(samples).model,initial;new_roles=[selector])
+        return k,only(k.constructions.queue)
+    end
+    later,key=task_for(examples,"heterogeneous-motion")
+    original=later.constructions.tasks[key]
+    probe=T.wire_text(T.wire_call(translation_id,[T.wire_slot(0)]))
+    for _ in 1:50
+        T.advance_output_constructions!(later,1,dir,limits;query_work=256)
+        hasproperty(get(original.front.tested,probe,(;)),:forecasts) && break
+    end
+    @test length(original.front.tested[probe].forecasts)==length(examples)
+
+    paints=[motion_source("heterogeneous-color-$marker-$action-$d",d;marker,previous_action=action,paint)
+        for (marker,action,paint) in ((4,2,8),(6,2,9),(4,3,10)) for d in (3,5)]
+    teacher,paint_key=task_for(paints,"heterogeneous-color")
+    painted=T.advance_output_constructions!(teacher,4,dir,limits;query_work=256)
+    pigment=only(p for p in painted if p.question==paint_key)
+    parent=only(m for m in teacher.active if m.rule.id==pigment.model)
+    current=T.current_learning_library(dir)
+    color_source=only(e for e in current.evidence if e["stable_id"]==pigment.definition)
+    @test color_source["typed_evidence"]["input_partition"]["version"]==2
+    @test !any(e->e["stable_id"]==pigment.definition,original.front.library)
+    @test only(forecast(parent,outside).fragments).expected==10
+
+    # Restore a task whose vocabulary was frozen before predictions of this type were visible.
+    legacy=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(later))))
+    legacy.constructions.tasks[key]=merge(legacy.constructions.tasks[key],(;prediction_catalog_version=0))
+    T.stage_relation_reinterpretations!(later,dir,Set([pigment.definition]))
+    staged=only(k for k in later.constructions.queue if pigment.definition in later.constructions.tasks[k].inherited)
+    T.advance_output_constructions!(legacy,1,dir,limits;query_work=1)
+    @test haskey(legacy.constructions.tasks,staged)
+    @test haskey(legacy.constructions.tasks[staged].front.tested,probe)
+    before_cursor=T.construction_release(later.constructions)
+    later=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(later))))
+    @test T.construction_release(later.constructions)==before_cursor
+    learned=T.advance_output_constructions!(later,28length(later.constructions.queue),dir,limits;query_work=256)
+    parents=sort([translation_id,pigment.definition])
+    entry=only(e for e in T.current_learning_library(dir).evidence if
+        get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
+        get(get(e["typed_evidence"],"prediction_parents",Dict()),"definitions",nothing)==parents)
+    candidate=only(c for c in learned if c.definition==entry["stable_id"])
+    active=only(m for m in later.active if m.rule.id==candidate.model)
+    predicted=forecast(active,held)
+    @test only(predicted.fragments).expected==(19,0)
+    uncovered=forecast(active,outside)
+    @test uncovered.truth!=T.proven && all(isnothing,uncovered.fragments)
+
+    function declare(model,r)
+        T.frozen_effect_queries(model,forecast(model,r),r.example.before,[r.example.previous_action],
+            T.relation_context(r.origin.observation),later.query_feedback;source=r.example.before_ref,
+            transients=nothing,components=T.color_components(r.example.before),action=r.example.command,
+            output_domain=T.trial_domain(r.origin.observation))
+    end
+    function settle(model,r,declarations,sequence)
+        group=(;choice=(model=model.rule,fragments=forecast(model,r).fragments),claims=declarations)
+        after=last(r.result.observation.frames)
+        boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+        return T.settle_effect_queries!(later,[group],after,r.trial.effects,T.public_components(after);boundary,sequence)
+    end
+    frozen=declare(active,held)
+    @test Set(r.definition for r in first(frozen).output_reads)==Set([entry["stable_id"];parents])
+    @test any(r->r.status==:refuted && r.raw_value==11,settle(parent,contrary,declare(parent,contrary),3))
+    pending=declare(active,held)
+    @test any(q->any(d->d.definition==pigment.definition && d.event==contrary.example.event,q.output_revalidation),pending)
+    @test any(r->r.status==:supported && r.raw_value==(19,0),settle(active,held,pending,4))
+    @test all(q->isempty(q.output_revalidation),declare(active,held))
+    if haskey(ENV,"TD_TEST_HETEROGENEOUS_PREDICTION")
+        packets=map([p for r in [earlier_sources;paints;examples;held;outside;contrary] for p in (r.origin,r.result)]) do p
+            o=p.observation
+            event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+            response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+            (;event,response)
+        end
+        T.atomic_json(ENV["TD_TEST_HETEROGENEOUS_PREDICTION"],(;ancestors=[translation,color_source],entry,packets,
+            held=held.example.event,outside=outside.example.event,query=first(pending)))
+    end
 end
 
 function check_scoped_prediction_revalidation(parent,child)
@@ -458,7 +554,7 @@ end
         old=later.constructions.tasks[old_key]
         @test !any(e->e["stable_id"]==parent,old.front.library)
         legacy=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(later))))
-        legacy.constructions.tasks[old_key]=merge(legacy.constructions.tasks[old_key],(;prediction_catalog_ready=false))
+        legacy.constructions.tasks[old_key]=merge(legacy.constructions.tasks[old_key],(;prediction_catalog_version=0))
         T.advance_output_constructions!(legacy,length(legacy.constructions.queue),dir,limits;query_work=1)
         T.stage_relation_reinterpretations!(later,dir,Set([parent]))
         compose_key=only(q for q in later.constructions.queue if
@@ -509,6 +605,7 @@ end
         @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
         check_scoped_prediction_revalidation(active,model)
         check_recursive_residual_refinement(dir,limits,record,child,earlier_library,[examples;revised],forecast)
+        check_heterogeneous_predictions(dir,limits,record,examples,forecast)
 
         if haskey(ENV,"TD_TEST_COMPOSED_PREDICTION")
             packets=map([p for r in [examples;revised;composed_held;absent] for p in (r.origin,r.result)]) do p

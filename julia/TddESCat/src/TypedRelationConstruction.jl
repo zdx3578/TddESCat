@@ -18,8 +18,11 @@ mutable struct RelationConstructionFrontier
     sources::Vector{NamedTuple}
 end
 
-scene_prediction_definition(def,output_sort) =
-    def["result_sort"]==output_sort && def["parameter_sorts"]==["SceneBefore"]
+function scene_prediction_definition(def,registry)
+    def["parameter_sorts"]==["SceneBefore"] || return false
+    op=get(registry,get(def["body"],"operator",""),nothing)
+    return !isnothing(op) && get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows"
+end
 
 function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     sig=deepcopy(signature)
@@ -54,20 +57,23 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
     end
     # Predicted rows feed another output image. Only the before headers are
     # eligible for the observation-side relation algebra above.
-    predictions=0
+    predictions=Dict{String,Int}()
     for (symbol,def) in definitions
         out=def["result_sort"]
         ins=def["parameter_sorts"]
-        if scene_prediction_definition(def,predicted)
-            predictions+=1
+        if scene_prediction_definition(def,registry)
+            predictions[out]=get(predictions,out,0)+1
         elseif !(out in headers && all(t->t=="SceneBefore" || t in headers,ins))
             continue
         end
         rule(:defined_relation,symbol,[t=="SceneBefore" ? "scene" : rel(t) for t in ins],rel(out))
     end
     rule(:scene,"before",[],"scene";p=0)
-    predictions>0 && push!(headers,predicted)
+    haskey(predictions,predicted) && push!(headers,predicted)
+    scalar_headers=Set{String}()
     function scalar_rules(header,params)
+        header in scalar_headers && return
+        push!(scalar_headers,header)
         for (i,t) in enumerate(params)
             rule(:parameter,string(i-1),[],scalar(header,t);p=i-1)
         end
@@ -90,10 +96,13 @@ function typed_relation_catalog(question,signature,entries,atoms,output,sources)
         scalar_rules(header,first.(query_columns(sig,header)))
         rule(:image,header,[rel(header);[scalar(header,t) for (t,_) in output];scalar(header,"Boolean")],"prediction")
     end
-    if predictions>1
-        pair=query_sort!(sig,[output;output])
-        scalar_rules(pair,first.(query_columns(sig,pair)))
-        rule(:joint_image,pair,[rel(predicted),rel(predicted),[scalar(pair,t) for (t,_) in output]...,
+    result_sorts=sort!(collect(keys(predictions)))
+    for (i,left) in enumerate(result_sorts), right in @view(result_sorts[i:end])
+        left==right && predictions[left]<2 && continue
+        columns=[query_columns(sig,left);query_columns(sig,right)]
+        pair=query_sort!(sig,columns)
+        scalar_rules(pair,first.(columns))
+        rule(:joint_image,pair,[rel(left),rel(right),[scalar(pair,t) for (t,_) in output]...,
             scalar(pair,"Boolean")],"prediction")
     end
     sort!(rules;by=r->(r.result,string(r.kind),r.symbol,Tuple(r.inputs)))
@@ -188,8 +197,7 @@ function construction_image(f,rule,children)
     n=joint ? 2 : 1
     wires=[constructed_wire(f,i) for i in children[1:n]]
     joint && wires[1]==wires[2] && return nothing
-    input_sort=joint ? last(split(first(rule.inputs),'/')) : rule.symbol
-    inputs=[(term=registered_pattern(w),sort=input_sort) for w in wires]
+    inputs=[(term=registered_pattern(w),sort=chopprefix(rule.inputs[i],"relation/")) for (i,w) in enumerate(wires)]
     head=[constructed_wire(f,i) for i in children[n+1:end-1]]
     constraint=constructed_wire(f,last(children))
     image=expected_rows_operator!(sig,inputs,f.output,head,constraint;library=f.library,joint)

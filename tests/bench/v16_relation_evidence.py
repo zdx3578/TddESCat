@@ -8,6 +8,11 @@ from scripts.check_v13_process import public_response
 from tests.bench.v14_numeric_process import digest, load, term_text, unpack_term
 
 
+def scene_prediction_definition(definition, ops):
+    root = ops.get(definition["body"].get("operator"), {}).get("descriptor", {})
+    return definition["parameter_sorts"] == ["SceneBefore"] and root.get("kind") == "ExpectedRows"
+
+
 def guard_registry(packet, entry):
     ops = {op["symbol"]: op for op in packet["signature"]["operators"]}
     entries = [*packet["definition_library"], entry]
