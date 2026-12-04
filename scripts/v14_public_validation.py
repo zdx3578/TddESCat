@@ -203,7 +203,7 @@ def independently_read_port(q, row, before, after):
     return {"support": sorted(old), "template": sorted((x-x0,y-y0,c) for x,y,c in old)}
 
 
-def check_scoped_joint_visual(q, row, event, prior, response, groups):
+def scoped_visual_value(q, event, prior, response, groups, *, aligned=True):
     from tests.bench.v14_numeric_process import shape
 
     before, after = prior["frame"][-1], response["frame"][-1]
@@ -216,14 +216,8 @@ def check_scoped_joint_visual(q, row, event, prior, response, groups):
     if translation and sum(len(cells) == len(old) and shape(color, cells) == template
                            for color, cells in groups(-1)) != 1:
         raise ValueError("Scoped displacement did not bind a unique before support")
-    raw = row.get("raw_value")
-    if raw is not None and any(type(v) is not int for v in (raw if isinstance(raw, list) else [raw])):
-        raise ValueError("Scoped visual output has a non-integral public coordinate or color")
-    if row.get("observation_reason") == "original_program_output":
-        # The original program reread also has to pass its own public-frame witness check.
-        return
     value = None
-    if (q["window"] == "final" and q["phase"] == -1 and receipt_boundary(event, prior, response) == "continuous"
+    if (aligned and q["window"] == "final" and q["phase"] == -1 and receipt_boundary(event, prior, response) == "continuous"
             and len(before) == len(after) and all(len(a) == len(b) for a, b in zip(before, after))):
         last = groups(len(response["frame"])-1)
         if translation:
@@ -235,6 +229,18 @@ def check_scoped_joint_visual(q, row, event, prior, response, groups):
             matches = [color for color, cells in last if cells == footprint]
             if len(matches) == 1:
                 value = matches[0]
+    return value
+
+
+def check_scoped_joint_visual(q, row, event, prior, response, groups):
+    raw = row.get("raw_value")
+    if raw is not None and any(type(v) is not int for v in (raw if isinstance(raw, list) else [raw])):
+        raise ValueError("Scoped visual output has a non-integral public coordinate or color")
+    reread = row.get("observation_reason") == "original_program_output"
+    value = scoped_visual_value(q, event, prior, response, groups, aligned=not reread)
+    if reread:
+        # The original program reread also has to pass its own public-frame witness check.
+        return
     if row.get("observable") is not (value is not None) or raw != value:
         raise ValueError("Scoped visual output disagrees with the independently read original component")
 
@@ -356,7 +362,7 @@ def quantity_operand(scope, frame, groups):
                 support=sorted([x, y, frame[y][x]] for cells in members for x, y in cells)), members
 
 
-def typed_before_value(expression, tables, cache):
+def typed_before_value(expression, tables, cache, *, inspect_empty=False):
     from tests.bench.v16_relation_evidence import guard_operand_rows, term_text
 
     entry = expression["definition"]
@@ -373,6 +379,22 @@ def typed_before_value(expression, tables, cache):
         raise ValueError("Typed prediction used an unavailable before-action interface")
     cache["selected_relation_tables"] = tables
     rows = guard_operand_rows(body, [None], ops, defs, tables)
+    if inspect_empty:
+        def parameter_columns(node):
+            if node["kind"] == "Param":
+                yield node["index"]
+            for argument in node.get("args", ()):
+                yield from parameter_columns(argument)
+
+        spec = ops[body["operator"]]["descriptor"]
+        if rows or spec["kind"] != "ExpectedRows":
+            raise ValueError("Observed output class was already covered")
+        columns = sorted(set(parameter_columns(spec["layout"]["constraint"])))
+        operands = [guard_operand_rows(arg, [None], ops, defs, tables) for arg in body["args"]]
+        if not columns or any(len(arg) != 1 for arg in operands):
+            raise ValueError("Output observation did not have complete before bindings")
+        values = [value for arg in operands for value in next(iter(arg))]
+        return dict(columns=columns, values=[values[i] for i in columns])
     if len(rows) != 1:
         raise ValueError("The selected action lacks a unique bound typed output")
     row = rows.pop()
@@ -386,7 +408,7 @@ def typed_before_value(expression, tables, cache):
     raise ValueError("Typed output differs from its public port")
 
 
-def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None):
+def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None,inspect_empty=False):
     from tests.bench.v14_numeric_process import components
 
     if expression.get("kind") not in OPEN_ROLE_OUTPUTS:
@@ -479,7 +501,7 @@ def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None)
         cache["selected_role_rows"]=list(values)
         cache["selected_count_rows"]=chosen_counts
         return typed_before_value(expression, {"open-role-pair": set(values),
-                                               "interface-component-count": set(chosen_counts)}, cache)
+                                               "interface-component-count": set(chosen_counts)}, cache, inspect_empty=inspect_empty)
     if any(v!=values[0] for v in values):
         raise ValueError("Original open-output roles disagree")
     return values[0]
@@ -3245,10 +3267,90 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
     return "pending","rebound_window_unresolved"
 
 
+def output_observation_proofs(public):
+    from tests.bench.v14_numeric_process import construction_publication
+
+    @lru_cache(maxsize=1)
+    def records():
+        release = construction_publication(public) or {}
+        return {(r["stable_id"], r["typed_evidence"]["evidence_ref"]): r["typed_evidence"]
+                for r in release.get("evidence", ()) if "typed_evidence" in r}
+
+    def lookup(ref, evidence):
+        proof = records().get((ref, evidence))
+        if proof is None:
+            raise ValueError("Output observation lacks its original published proof")
+        return proof
+
+    return lookup
+
+
+def checked_output_observation(c, row, decision, event, prior, response, prediction, proofs, observations):
+    from tests.bench.v14_numeric_process import components
+
+    probe = c["output_observation"]
+    action = event["action"]
+    before = prior["frame"][-1]
+    domain = [prior["game_id"], prior["levels_completed"], [len(before), len(before[0])]]
+    identity = [probe["scope"], probe["previous"]]
+    arbitration = decision.get("task_arbitration") or {}
+    candidates = arbitration.get("candidates", ())
+    if (proofs is None or prediction is None or c["source"] != "effect_discrimination"
+            or c["reason"] != "observe_unseen_output_class" or c["queries"]
+            or event.get("completion") != "confirmed" or (arbitration.get("choice") or {}).get("action") != action
+            or c["question"] not in arbitration.get("served", ())
+            or c["action"] != probe["action"] or action != probe["action"]
+            or c["before_ref"] != probe["before"] or event["before_ref"] != probe["before"]
+            or row["question"] != c["question"] or row["event"] != event["event_id"]
+            or row["before_ref"] != probe["before"] or row["action"] != action
+            or row.get("attempted") is not True or row["source"] != c["source"] or row["queries"] != c["queries"]
+            or c["subject"] != identity or c["question"] != semantic_digest([c["source"], identity])
+            or probe["domain"] != domain or probe["family"] not in ("translation", "pigment")
+            or action["id"] not in prior["available_actions"]
+            or action["id"] == 6 and not (0 <= action["x"] < 64 and 0 <= action["y"] < 64)
+            or not any(p["question"] == c["question"] and p["source"] == c["source"] and p["action"] == action
+                       and p.get("ready") and p.get("control") is False and p.get("output_observation") == probe
+                       for p in candidates)
+            or prediction["predicted_values"].get("question-" + c["question"]) != c
+            or not set(probe["reads"]) <= set(prediction["event_reads"])):
+        raise ValueError("Output observation changed its frozen question or before scope")
+    proof = proofs(probe["definition"], probe["evidence"])
+    expression = proof["structure"]
+    original = {r[k] for r in proof["samples"] for k in ("before", "event")}
+    if (probe["origin"] != proof["question"] or probe["family"] != expression["family"]
+            or probe["definition"] != expression["definition"]["stable_id"]
+            or probe["evidence"] != semantic_digest(proof["samples"])
+            or not (original | set(probe["previous"])) <= set(probe["reads"]) or set(probe["previous"]) & original):
+        raise ValueError("Output observation substituted its source definition")
+    cell = read_open_effect_value(expression, probe["operand"], before,
+                                  dict(previous_action=prior["action_input"]["id"]), inspect_empty=True)
+    scope = semantic_digest([probe["definition"], probe["evidence"], domain, action, cell])
+    if semantic_digest(probe["cell"]) != semantic_digest(cell) or scope != probe["scope"]:
+        raise ValueError("Output observation changed its closed input class")
+    earlier = observations.get(scope, [])
+    if probe["previous"] != earlier or len(earlier) >= 2 or event["event_id"] in earlier:
+        raise ValueError("Output observation changed its earlier confirmed receipts")
+    query = dict(expression=expression, operand=probe["operand"], window="final", phase=-1)
+    aligned = all(len(frame) == len(before) and all(len(a) == len(b) for a, b in zip(frame, before))
+                  for frame in response["frame"])
+    value = scoped_visual_value(query, event, prior, response,
+                               lambda i: components(before if i == -1 else response["frame"][i]), aligned=aligned)
+    expected = dict(question=c["question"], scope=scope, event=event["event_id"], before=probe["before"], value=value)
+    if semantic_digest(row.get("output_answer")) != semantic_digest(expected):
+        raise ValueError("Output-class observation disagrees with the original receipt")
+    verdict = ("pending", "output_class_unobserved") if value is None else ("resolved", "output_class_observed")
+    if (row["status"], row["reason"]) != verdict:
+        raise ValueError("Output-class observation changed its measured status")
+    if value is not None:
+        observations[scope] = [*earlier, event["event_id"]]
+    return verdict
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
-                              decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None):
+                              decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
+                              output_proofs=None, output_observations=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3271,6 +3373,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         expected = None
         if c.get("repair_probe"):
             expected=checked_repair_answer(c,row,event,prior,response,open_waiting or {})
+        elif c.get("output_observation"):
+            expected=checked_output_observation(c,row,decision,event,prior,response,prediction,output_proofs,
+                                               {} if output_observations is None else output_observations)
         elif evidence := c.get("evidence"):
             outputs=evidence["outputs"]
             refs={p["query_ref"] for p in outputs}
@@ -5572,6 +5677,7 @@ def audit_game(public, game):
     endpoint_waiting = {}
     qualifications = {}
     typed_output_feedback = {}
+    output_observations = {}
     open_waiting = {}
     preceding_pending = None
     ledger_events = {}
@@ -5611,6 +5717,7 @@ def audit_game(public, game):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
     joint_certificate=typed_joint_certificate_reader(public,receipt)
+    read_output_proof=output_observation_proofs(public)
     @lru_cache(maxsize=32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
@@ -5811,7 +5918,8 @@ def audit_game(public, game):
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
-                    interface_confirmation=interface_confirmation,program_refutation=program_refutation)
+                    interface_confirmation=interface_confirmation,program_refutation=program_refutation,
+                    output_proofs=read_output_proof,output_observations=output_observations)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

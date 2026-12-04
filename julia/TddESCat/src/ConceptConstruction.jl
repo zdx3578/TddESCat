@@ -207,6 +207,41 @@ function singleton_output_row(table)
     return only(keys(table.rows))
 end
 
+"""Locate a closed, empty output on a complete and uniquely grounded input."""
+function unobserved_output_cell(relation,inputs,before)
+    image=relation.image
+    registry,_=registry_from(image.signature,image.library)
+    body=decode_program(image.program,registry)
+    body["kind"]=="Call" || return nothing
+    descriptor=registry[body["operator"]]["descriptor"]
+    descriptor["kind"]=="ExpectedRows" || return nothing
+    columns=Int[]
+    walk_wire(descriptor["layout"]["constraint"]) do node,_
+        node["kind"]=="Param" && push!(columns,node["index"])
+    end
+    isempty(columns) && return nothing
+    sort!(unique!(columns))
+    evaluation=relation_effect_inputs(image,inputs.bindings,before;inputs.name,
+        interface_rows=inputs.counts,inputs.previous_action)
+    rows=Tuple[]
+    try
+        table=execute_output_relation(image,evaluation)
+        table.enumerated && table.domain_complete && table.witnesses_complete &&
+            !isnothing(table.completion_ref) && isempty(table.rows) || return nothing
+        for operand in body["args"]
+            program=wire_text(operand)
+            row=singleton_output_row(execute_output_relation(merge(image,(;program)),evaluation))
+            isnothing(row) && return nothing
+            push!(rows,row)
+        end
+    catch ex
+        ex isa OverflowError || rethrow()
+        return nothing
+    end
+    values=collect(Iterators.flatten(rows))
+    return (;columns,values=[values[i+1] for i in columns])
+end
+
 function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
     inputs=joint_input_tables(rule.effects,fragments,image)
     row=if !isnothing(inputs)
@@ -1558,7 +1593,8 @@ function register_output_task!(knowledge,source_schema,model,family,root,selecto
     front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources)
     seeds=output_construction_seeds(front,family)
     bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),seeds,
-        inherited=Set{String}(),base_question=question,prediction_catalog_version=library_ready ? language.version : 0)
+        inherited=Set{String}(),base_question=question,domain=knowledge.trial_scope,
+        prediction_catalog_version=library_ready ? language.version : 0)
     push!(bank.queue,question)
     kinds=Set{String}()
     for r in front.rules, s in [r.result;r.inputs]

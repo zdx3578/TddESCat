@@ -1255,6 +1255,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     evidence=candidate.observation
     good=Set(evidence.supported)
     length(good)>=2 && isempty(evidence.refuted) && isempty(evidence.errors) || return nothing
+    all(in(good),get(task,:extended_sources,())) || return nothing
     # Constant answers and duplicate readings do not establish this open relation.
     rows=[s for s in task.front.sources if s.event in good]
     length(unique(s.expected for s in rows))>=2 || return nothing
@@ -1276,6 +1277,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     sources=[r.event for r in rows]
     samples=[(;s.event,s.before,s.role,s.operand,s.rows,s.expected,s.observed_windows,s.residual_sources,s.command,
         s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
+    samples=[hasproperty(source,:output_observation) ? merge(sample,(;source.output_observation)) : sample
+        for (sample,source) in zip(samples,rows)]
     if quantity_output(task.family)
         samples=[merge(sample,(;source.numeric_scope)) for (sample,source) in zip(samples,rows)]
     end
@@ -1411,6 +1414,25 @@ function queue_output_seeds!(task,seeds)
     isempty(seeds) && return
     pending=Set(s.program for s in task.seeds)
     prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
+end
+
+function extend_output_construction!(knowledge,probe,observations,directory)
+    bank=knowledge.constructions
+    original=bank.tasks[probe.origin]
+    rule=only(r for r in knowledge.rules if r.id==probe.rule)
+    relation=only(rule.effects).output_relation
+    source_events=Set(relation.sources)
+    prior=[s for s in original.front.sources if s.event in source_events]
+    Set(getproperty.(prior,:event))==source_events || error("Output refinement lost its original training sources")
+    allunique(s.event for s in [prior;observations]) || error("Output refinement has a duplicate source")
+    library=current_learning_library(directory)
+    language=output_construction_language(original.family,library;access=knowledge.access)
+    root=semantic_hash([probe.origin,probe.definition,probe.scope,getproperty.(observations,:event)])
+    sources=[prior;observations]
+    register_output_task!(knowledge,original.parent,original.model,original.family,root,original.selector,
+        original.role_layout,sources,language;library_ready=true)
+    key=semantic_hash([root,original.selector])
+    bank.tasks[key]=merge(bank.tasks[key],(extended_sources=getproperty.(sources,:event),))
 end
 
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)

@@ -772,7 +772,8 @@ end
 
 function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(), relative_transfer=false,
                              measurement_transfer=false,observed_click=nothing, trained_click=nothing,
-                             role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing)
+                             role_index=nothing,binding_guard=nothing,role_condition=nothing,history=nothing,before_ref=nothing,
+                             output_binding_only=false)
     clicked = nothing
     support = nothing
     relative = false
@@ -806,9 +807,10 @@ function evaluate_joint_rule(rule, before, groups, enclosure, action; meters=(),
     positions = relative ? [isnothing(offset) ? nothing : anchor(support) .+ offset for offset in rule.click.offsets] :
         fill(nothing,length(rule.effects))
     joint_image=typed_joint_image(rule)
-    defer=!isnothing(joint_image)
+    defer=output_binding_only || !isnothing(joint_image)
     fragments = Union{Nothing,NamedTuple}[result_model(effect,before,groups,enclosure,action;meters,clicked,position,shift,role_index,history,before_ref,defer)
         for (effect,position) in zip(rule.effects,positions)]
+    output_binding_only && return (truth=unknown_truth,fragments,reason="read_output_binding")
     if !isnothing(role_condition)
         model = only(rule.effects)
         domain = model.enclosed ? [pair.target for pair in enclosure] : groups

@@ -457,10 +457,11 @@ def checked_quantity_calibration(public, scope, event, prior, checked):
             raise ValueError("Typed quantity used a calibration outside its original predecessor scope")
 
 
-def verified_typed_source(public, proof, events, ref):
+def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import (
-        QUANTITY_OUTPUT_ATOMS, has_public_component, read_open_effect_value, receipt_boundary, semantic_digest,
+        QUANTITY_OUTPUT_ATOMS, checked_output_observation, output_observation_proofs,
+        has_public_component, read_open_effect_value, receipt_boundary, semantic_digest,
     )
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, scene_prediction_definition
 
@@ -498,6 +499,7 @@ def verified_typed_source(public, proof, events, ref):
     forecasts = {}
     readings = []
     checked = {}
+    observed_classes = defaultdict(list)
     quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
     for sample in samples:
         event=load(public/"events"/(sample["event"]+".json"))
@@ -525,6 +527,24 @@ def verified_typed_source(public, proof, events, ref):
                 sorted(map(tuple,sample["rows"]))!=actual_rows or
                 (None if sample["interface_rows"] is None else sorted(map(tuple,sample["interface_rows"])))!=original_interface):
             raise ValueError("Typed construction changed an original role or output")
+        if link := sample.get("output_observation"):
+            if output_proofs is None:
+                output_proofs = output_observation_proofs(public)
+            command = event["command_ref"] + ".json"
+            decision, check, prediction = [
+                load(public / folder / command) for folder in ("decisions", "checks", "predictions")
+            ]
+            contract, = [c for c in decision["question_contracts"] if c["question"] == link["question"]]
+            answer, = [r for r in check["question_settlement"]["questions"] if r["question"] == link["question"]]
+            probe = contract["output_observation"]
+            if (probe["scope"] != link["scope"] or probe["operand"] != operand or
+                    answer["output_answer"]["value"] != value or
+                    checked_output_observation(contract, answer, decision, event, prior, response, prediction,
+                                               output_proofs, observed_classes) != ("resolved", "output_class_observed")):
+                raise ValueError("Typed construction used a different output observation")
+            original = output_proofs(probe["definition"], probe["evidence"])
+            if not {s["event"] for s in original["samples"]} <= set(events):
+                raise ValueError("Typed refinement discarded its original training domain")
         if predictor_refs:
             operands = [sorted(map(list, guard_operand_rows(defs[ref]["body"], [None], ops, defs, tables)))
                         for ref in predictor_refs]
@@ -587,6 +607,8 @@ def verified_typed_source(public, proof, events, ref):
                     window["read"]!=digest):
                 raise ValueError("Typed evidence differs from the original public window or address domain")
             old=new
+    if any(len(values) != 2 for values in observed_classes.values()):
+        raise ValueError("Typed refinement lacks two confirmed receipts in its new output class")
     if partition is not None:
         verified_residual_partition(expression, samples, partition, parent=parent, forecasts=forecasts,
                                     joint=(predictor_refs, readings) if joint else None)
@@ -614,19 +636,25 @@ def verified_typed_source(public, proof, events, ref):
     return True
 
 
-def construction_sources(public,*,original=None):
+def construction_publication(public):
     source = public / "publication"
     from scripts.v14_public_prefix import public_library_head
     head=public_library_head(public)
     if "construction" not in head:
-        return {}, {}
+        return None
     key = head["construction"]
     if not re.fullmatch(r"[0-9a-f]{64}", key):
         raise ValueError("Malformed construction reference")
     raw = (source / f"construction-{key}.json").read_bytes()
     if sha256(raw).hexdigest() != key:
         raise ValueError("Constructed library digest differs from the publication")
-    record = json.loads(raw)
+    return json.loads(raw)
+
+
+def construction_sources(public,*,original=None):
+    record = construction_publication(public)
+    if record is None:
+        return {}, {}
     defs = {}
     for e in record["entries"]:
         d, ref = e["definition"], e["stable_id"]
@@ -637,13 +665,19 @@ def construction_sources(public,*,original=None):
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
+    def output_proofs(ref, key):
+        row = tables.get((ref, key))
+        if row is None:
+            raise ValueError("Output observation lacks its original published proof")
+        return row["typed_evidence"]
     typed_ids = {ref for ref, _ in tables}
     joint_reader = None
     checked=set()
     def verified(parent):
         key=id(parent)
         if key not in checked:
-            verified_typed_source(original or public,parent["typed_evidence"],parent["events"],parent["stable_id"])
+            verified_typed_source(original or public,parent["typed_evidence"],parent["events"],parent["stable_id"],
+                                  output_proofs=output_proofs)
             checked.add(key)
         return True
     for e in record["evidence"]:

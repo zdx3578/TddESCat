@@ -475,6 +475,91 @@ function check_recursive_residual_refinement(dir,limits,ancestor,parent,earlier_
     end
 end
 
+function check_new_output_class(knowledge,definition,sample,directory,limits,last_sequence)
+    unread=sample("output-class-ambiguous",6,3,9,9)
+    last(unread.result.observation.frames)[11,3:4].=0x01
+    observed=sample("output-class-first",6,3,9,9)
+    repeated=sample("output-class-second",6,3,10,9)
+    held=sample("output-class-held",6,3,7,9)
+    examples=[unread,observed,repeated,held]
+    for (i,example) in pairs(examples)
+        example.origin.event["sequence"]=last_sequence+2i-1
+        example.result.event["sequence"]=last_sequence+2i
+        example.result.event["command_ref"]="observe-output-$i"
+        example.result.event["action"]=example.result.observation.action
+        example.result.event["completion"]="confirmed"
+    end
+    service=T.ServiceRound()
+    original=Set(keys(knowledge.constructions.tasks))
+    disabled=T.ranked_public_actions(knowledge,unread.origin.observation,[3],Dict(),0;
+        guard_source=unread.example.before_ref,observe_unseen_outputs=false)
+    @test isempty(only(disabled.ranked).output_observations)
+    function measure(knowledge,service,example)
+        prior,result=example.origin,example.result
+        before=prior.event["event_id"]
+        out=T.observed_effects(prior,result)
+        boundary=T.receipt_query_boundary(prior.observation,result.observation)
+        ranked=T.ranked_public_actions(knowledge,prior.observation,[3],Dict(),0;guard_source=before)
+        item=only(ranked.ranked)
+        options=[q for q in T.open_effect_questions(ranked,knowledge.query_feedback)
+            if q.reason=="observe_unseen_output_class" && q.definition==definition]
+        @test length(options)==1
+        ar=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,open_questions=options,service)
+        @test ar.choice.action==item.action && !ar.choice.control
+        contracts=T.freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
+        c=only(c for c in contracts if hasproperty(c,:output_observation))
+        @test isempty(c.queries)
+        push!(knowledge.trials,T.PublicTrial(example.trial.sample,c.action,out))
+        compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+        readings=T.settle_output_observations!(knowledge,compact,contracts,prior,result,out,
+            T.public_components(last(result.observation.frames)),boundary,directory)
+        settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=readings))
+        answer=only(q for q in settlement.questions if q.question==c.question)
+        decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
+        values=Dict("question-"*t.question=>t for t in contracts)
+        prediction=(;predicted_values=values,event_reads=unique([before;c.output_observation.reads]))
+        return (;probe=c.output_observation,answer,decision,prediction,check=(;question_settlement=settlement))
+    end
+
+    missing=measure(knowledge,service,unread)
+    @test missing.decision.task_arbitration.choice.question==missing.answer.question
+    @test missing.answer.status==:pending && isnothing(missing.answer.output_answer.value)
+    @test isempty(knowledge.constructions.output_observations)
+    a=measure(knowledge,service,observed)
+    @test a.decision.task_arbitration.choice.source==:base
+    @test a.answer.status==:resolved && a.answer.output_answer.value==(18,0)
+    @test Set(keys(knowledge.constructions.tasks))==original
+    @test missing.probe.scope==a.probe.scope && isempty(a.probe.previous)
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;knowledge,service)))))
+    b=measure(restored.knowledge,restored.service,repeated)
+    @test b.decision.task_arbitration.choice.question==b.answer.question
+    @test b.answer.status==:resolved && b.answer.output_answer.value==(19,0)
+    @test b.probe.scope==a.probe.scope && b.probe.previous==[observed.example.event]
+    learned=restored.knowledge
+    @test length(learned.constructions.output_observations[b.probe.scope])==2
+    extended=only(setdiff(Set(keys(learned.constructions.tasks)),original))
+    task=learned.constructions.tasks[extended]
+    @test task.extended_sources[end-1:end]==[observed.example.event,repeated.example.event]
+
+    added=T.advance_output_constructions!(learned,5length(learned.constructions.queue),directory,limits;query_work=256)
+    candidate=first(c for c in added if c.question==extended)
+    chosen=only(m for m in learned.active if m.rule.id==candidate.model)
+    ranked=T.ranked_public_actions(learned,held.origin.observation,[3],Dict(),0;guard_source=held.example.before_ref)
+    item=only(ranked.ranked)
+    @test !any(o->o.probe.scope==b.probe.scope,item.output_observations)
+    predicted=only(f for f in item.forecasts if f.choice.model.id==chosen.rule.id)
+    @test only(predicted.choice.fragments).expected==(16,0)
+    boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation)
+    after=last(held.result.observation.frames)
+    checks=T.settle_effect_queries!(learned,[predicted],after,held.trial.effects,T.public_components(after);boundary)
+    @test any(c->c.status==:supported && c.raw_value==(16,0),checks)
+    @test !any(s->s.model.rule.id==chosen.rule.id,item.effect_sources)
+    release=T.current_learning_library(directory)
+    proof=only(e for e in release.evidence if e["stable_id"]==candidate.definition && e["typed_evidence"]["question"]==extended)
+    return (;release,proof,examples,attempts=[missing,a,b])
+end
+
 function check_joint_residual_parents()
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
     offset(marker)=marker==4 ? 1 : 2
@@ -601,6 +686,21 @@ function check_joint_residual_parents()
             frozen=T.freeze_effect_values!(Dict{String,Any}(),[forecast])
             T.atomic_json(ENV["TD_TEST_JOINT_RESIDUAL_PARENTS"],(;child,parents=parents_source,publication,packets,
                 held=held.example.event,unseen=unseen.example.event,claims=forecast.claims,checks,frozen))
+        end
+        extension=check_new_output_class(restored,child["stable_id"],sample,dir,limits,unseen.result.event["sequence"])
+        if haskey(ENV,"TD_TEST_UNSEEN_OUTPUT_CLASS")
+            packets=map([p for r in [displacement;color;sources;history;held;unseen;extension.examples]
+                 for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            publication=(;extension.release.signature,entries=extension.release.snapshot.entries,
+                evidence=extension.release.evidence)
+            T.atomic_json(ENV["TD_TEST_UNSEEN_OUTPUT_CLASS"],(;publication,packets,original=child,
+                extension.proof,extension.attempts,held=last(extension.examples).example.event))
         end
     end
 end

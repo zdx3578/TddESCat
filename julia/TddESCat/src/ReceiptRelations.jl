@@ -12,6 +12,48 @@ function read_open_repair(knowledge,contract,fragments,event,effects,after,group
         event=event["event_id"],before=probe.before,scope=probe.scope,prior=probe.prior,truth,outputs)
 end
 
+function settle_output_observations!(knowledge,item,contracts,prior,result,effects,groups,boundary,directory;learn=true)
+    answers=Dict{String,NamedTuple}()
+    for c in contracts
+        hasproperty(c,:output_observation) || continue
+        probe=c.output_observation
+        event=result.event
+        probe.before==c.before_ref==event["before_ref"]==prior.event["event_id"] &&
+            probe.action==c.action==event["action"] && event["completion"]=="confirmed" ||
+            error("Output observation moved to a different action")
+        frozen=only(o for o in item.output_observations if o.probe==probe)
+        pattern=effects.pattern
+        window=query_window(boundary,:final,-1;global_extent=true)
+        complete=window.readable && !isnothing(pattern) && all(w->w.alignment==:aligned,pattern.windows)
+        value=complete ? read_scoped_joint_visual((;probe.family,basis=probe.operand),groups) : nothing
+        answer=(;c.question,probe.scope,event=event["event_id"],before=probe.before,value)
+        answers[c.question]=answer
+        learn && !isnothing(value) || continue
+        sources=get!(Vector{NamedTuple},knowledge.constructions.output_observations,probe.scope)
+        any(s->s.event==answer.event,sources) && continue
+        probe.previous==getproperty.(sources,:event) && length(sources)<2 ||
+            error("Output observation changed the original evidence cutoff")
+        points=Set(effect_points(probe.operand))
+        expected=value isa Tuple ? value : (value,)
+        if probe.family==:translation
+            old,after=last(prior.observation.frames),last(result.observation.frames)
+            dx,dy=expected
+            for (x,y,_) in probe.operand
+                u,v=x+dx,y+dy
+                old[v+1,u+1]!=after[v+1,u+1] && push!(points,(u,v))
+            end
+        end
+        observed_windows=construction_windows((;effect=nothing,pattern,prior,result);points)
+        source=(;answer.event,answer.before,role=semantic_hash(probe.operand),probe.operand,
+            rows=frozen.inputs.bindings,frozen.interface_rows,expected,readable=true,pattern,phase=:final,
+            command=probe.action,observed_windows,residual_sources=(),frozen.inputs.previous_action,
+            cutoff=event["sequence"],output_observation=(;c.question,probe.scope))
+        push!(sources,source)
+        length(sources)==2 && extend_output_construction!(knowledge,probe,sources,directory)
+    end
+    return answers
+end
+
 function publish_receipt_regions!(knowledge,store,entry,view=receipt_regions(entry);previous=nothing)
     event = entry.event
     view.event == event["event_id"] || error("Grounding belongs to a different public receipt")

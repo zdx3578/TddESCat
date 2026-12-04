@@ -76,7 +76,8 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
     @test !isempty(queries)
     boundary=T.receipt_query_boundary(prior.observation,result.observation)
     joint_output_gains=NamedTuple[]
-    checks=T.settle_effect_queries!(knowledge,forecasts,after,output,T.public_components(after);
+    settlement_forecasts=ranked ? T.receipt_action_item((;action,chosen=nothing,reason="published_joint_effects",forecasts)).forecasts : forecasts
+    checks=T.settle_effect_queries!(knowledge,settlement_forecasts,after,output,T.public_components(after);
         learn,boundary,sequence=result.event["sequence"],joint_output_gains)
     frozen=T.freeze_effect_values!(Dict{String,Any}(),forecasts)
     decision=(;adopted_proofs=NamedTuple[],effect_declarations=queries,question_contracts=NamedTuple[])

@@ -63,6 +63,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for q in open_questions
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity)
+        hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
     end
     repair_blocked=Dict{String,NamedTuple}()
     repair_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -499,6 +500,12 @@ function open_effect_questions(decision,feedback)
                 (q.definition,q.qualification,[(r.definition,r.scope,r.event) for r in pending])
             push!(questions,(;row.action,definition=q.definition,identity))
         end
+    end
+    for row in decision.ranked, o in get(row,:output_observations,())
+        p=o.probe
+        identity=(p.scope,p.previous)
+        push!(questions,(;row.action,p.definition,identity,definitions=identity,
+            reason="observe_unseen_output_class",output_observation=p))
     end
     return unique!(questions)
 end

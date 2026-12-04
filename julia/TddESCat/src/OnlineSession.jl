@@ -176,7 +176,7 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
 end
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
-function receipt_action_item(item)
+function receipt_action_item(item;contracts=())
     fields = (:state_history,:program_choice,:program_ports,:program_probe,
               :program_application,:program_interface,:program_command,:program_numeric_probe)
     kept = (;(name=>getproperty(item,name) for name in fields if hasproperty(item,name))...)
@@ -189,11 +189,15 @@ function receipt_action_item(item)
                 independent_port=independent_effect_port(q))
             isnothing(get(q,:open_owner,nothing)) && return compact
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
+            hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
         (;group.choice,group.qualification,claims)
     end
-    return (;item.action,item.chosen,item.reason,kept...,forecasts)
+    observations=[o for o in get(item,:output_observations,())
+        if any(c->get(c,:output_observation,nothing)==o.probe,contracts)]
+    compact=(;item.action,item.chosen,item.reason,kept...,forecasts)
+    return isempty(observations) ? compact : merge(compact,(output_observations=observations,))
 end
 
 """Record the confirmed intervention and score the original frozen decision once."""
@@ -678,6 +682,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     old_observed = frozen || new_scene ? empty(knowledge.observed_conditions) : copy(knowledge.observed_conditions)
     old=update_trial_archive!(knowledge,PublicTrial(sample,item.action,effects),obs,resulting.observation,
         limits,required_open;frozen,new_scene)
+    output_observations=settle_output_observations!(knowledge,item,arbitration.contracts,
+        entry,resulting,effects,after_groups,boundary,store_path(store,"publication");learn=!frozen)
     observed_condition_revisions = !frozen && !new_scene && !isnothing(relation_feedback) ?
         revise_observed_conditions!(knowledge,relations,relation_proposal,relation_feedback,limits) : NamedTuple[]
     if !frozen
@@ -764,7 +770,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
+        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -1373,7 +1379,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;sequence_by_event=rec.sequence_by_event,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
-            program_continuations,include_program_starts=true,
+            program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
@@ -1983,6 +1989,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 end
                 hasproperty(c,:evidence) && union!(prediction.payload["event_reads"],c.evidence.reads)
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
+                hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
                 public_query=get(c,:public_query,nothing)
                 if !isnothing(public_query) && public_query.kind==:delayed_response
                     public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
@@ -2098,7 +2105,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,arbitration.program_binding_offers,contracts)
-        ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item),program_selected,program_attempt,relation_policy,
+        ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,

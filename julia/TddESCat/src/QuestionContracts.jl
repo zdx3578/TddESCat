@@ -147,6 +147,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             distinction.view.queries
         elseif !isnothing(observation)
             [q.query_ref for q in observation.predictions]
+        elseif p.source == :effect_discrimination && p.reason=="observe_unseen_output_class"
+            probe=p.output_observation
+            probe.before==before_ref && probe.action==item.action &&
+                any(o->o.probe==probe,get(item,:output_observations,())) ||
+                error("Output observation lost its original input class")
+            String[]
         elseif p.source == :effect_discrimination && p.reason=="test_joint_effect_output"
             definitions=Set(p.subject)
             queries=[q for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions &&
@@ -188,6 +194,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         isnothing(distinction) || (record=merge(record,(;output_distinction=distinction)))
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
+        hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
         hasproperty(p,:program_validation) && (record=merge(record,(;p.program_validation)))
         if haskey(bindings,id)
@@ -591,9 +598,12 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         spatial_probe=get(c,:spatial_probe,nothing)
         spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
+        output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         status,reason = if !isnothing(answer)
             answer.truth==proven ? (:resolved,:observed_supporting_joint_response) :
                 (:pending,answer.truth==disproven ? :observed_contrary_joint_response : :awaiting_readable_joint_response)
+        elseif !isnothing(output_answer)
+            isnothing(output_answer.value) ? (:pending,:output_class_unobserved) : (:resolved,:output_class_observed)
         elseif !isnothing(measured)
             measured.status,measured.reason
         elseif !isnothing(public_answer)
@@ -606,6 +616,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         last_result = (;question=c.question,source=c.source,event=event["event_id"],c.before_ref,
             c.action,c.queries,status,reason,attempted=true)
         isnothing(answer) || (last_result=merge(last_result,(repair_answer=answer,)))
+        isnothing(output_answer) || (last_result=merge(last_result,(;output_answer)))
         if hasproperty(c,:evidence)
             last_result=merge(last_result,(;c.evidence))
             isempty(c.evidence.roles) || (last_result=merge(last_result,

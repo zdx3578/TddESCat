@@ -469,10 +469,47 @@ function disputed_control_channels(supports,forecasts)
     return disputed
 end
 
+function output_observation(knowledge,rule,selected,frame,groups,enclosure,action,history,domain,before;
+                            meters,observed_click,trained_click,role_index)
+    selected.reason=="incomplete_effect_binding" && length(rule.effects)==1 || return nothing
+    effect=only(rule.effects)
+    effect.family in (:translation,:pigment) || return nothing
+    relation=effect.output_relation
+    (isnothing(relation) || !hasproperty(relation,:certificate)) && return nothing
+    origin=relation.certificate.question
+    task=get(knowledge.constructions.tasks,origin,nothing)
+    isnothing(task) && return nothing
+    # Only extend the original comparison domain. Older tasks have their
+    # domain identified by the still-present local intervention sources.
+    get(task,:domain,nothing)==domain ||
+        (isnothing(get(task,:domain,nothing)) &&
+         all(ref->any(t->t.sample.event_id==ref,knowledge.trials),relation.sources)) || return nothing
+    binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;
+        meters,observed_click,trained_click,role_index,history,before_ref=before,output_binding_only=true)
+    part=only(binding.fragments)
+    (isnothing(part) || !hasproperty(part,:output_inputs)) && return nothing
+    effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return nothing
+    cell=unobserved_output_cell(relation,part.output_inputs,before)
+    isnothing(cell) && return nothing
+    other=selected_before_role(only(relation.structure.selectors),part.basis,groups,role_index;
+        layout=get(relation.structure,:role_layout,nothing))
+    isnothing(other) && return nothing
+    definition=relation.structure.definition["stable_id"]
+    scope=semantic_hash([definition,relation.certificate.evidence_ref,domain,action,cell])
+    earlier=get(knowledge.constructions.output_observations,scope,())
+    length(earlier)>=2 && return nothing
+    previous=getproperty.(earlier,:event)
+    reads=unique([relation.reads;[r.before for r in earlier];collect(previous)])
+    probe=(;rule=rule.id,definition,evidence=relation.certificate.evidence_ref,origin,domain,scope,cell,
+        before,action,operand=sort(part.basis),family=effect.family,previous=collect(previous),reads)
+    return (;probe,inputs=part.output_inputs,interface_rows=[interface_component_count(other,groups)])
+end
+
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
-        object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing)
+        object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
+        observe_unseen_outputs=true)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -509,6 +546,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     slice_cache = Dict{String,Any}()
     output_plans = Dict{String,Any}()
     output_domain = hasproperty(observation,:game_id) && hasproperty(observation,:levels_completed) ? trial_domain(observation) : nothing
+    before=guard_source isa GuardQueryFrame ? guard_source.event : guard_source
+    inspect_unseen=observe_unseen_outputs && !isnothing(output_domain) && before isa AbstractString && !composing
     joint_frame_ref = Ref{Union{Nothing,String}}(nothing)
     source_frames = Ref{Union{Nothing,Dict}}(nothing)
     function source_frame(rule,selected)
@@ -522,6 +561,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         action["id"] in observation.available_actions || error("Unavailable public action")
         supports = []
         forecasts = NamedTuple[]
+        output_observations = NamedTuple[]
         meter_predictions = NamedTuple[]
         reasons = String[]
         blocked_parents = Set{String}()
@@ -539,6 +579,13 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source,components=guard_components)
+            if inspect_unseen
+                novel_output=output_observation(knowledge,model.rule,selected,values.frame,values.groups,values.enclosure,
+                    action,history,output_domain,before;meters,observed_click,trained_click,role_index)
+                if !isnothing(novel_output) && all(o->o.probe.scope!=novel_output.probe.scope,output_observations)
+                    push!(output_observations,novel_output)
+                end
+            end
             if !isnothing(output_domain) && !isnothing(guard_source) && !isnothing(typed_joint_image(model.rule))
                 isnothing(joint_frame_ref[]) && (joint_frame_ref[]=content_hash(vec(values.frame)))
                 selected=observed_joint_alternatives(selected,model.rule,knowledge.access,output_domain,
@@ -652,7 +699,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
         return (;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
-            projection_probe,projection_conflicts,relation_reads,role_comparisons=role_index.comparisons[first_comparison:end],
+            projection_probe,projection_conflicts,relation_reads,output_observations,
+            role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count))
     end
     judged = [evaluate_action(action) for action in values.actions]
