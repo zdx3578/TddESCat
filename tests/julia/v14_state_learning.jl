@@ -804,3 +804,88 @@ end
         close(worker)
     end
 end
+
+@testset "A measured semantic partition is read by a later ordinary forecast" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            function item(i,id;meaning="typed-count")
+                action=Dict("id"=>id)
+                query=(;definition="count-effect",definition_version="original-count",semantic_digest=meaning,
+                    context="origin",qualification="selected",query_ref="count-query-"*string(i),
+                    before_ref="before-event-"*string(i),action,window=:final,phase=-1,predicate="applicable",
+                    semantics=:sufficient,channel="count-effect",guard="proven",holds=true,value=1,reads=String[],port=1)
+                return (;action,forecasts=[(;claims=[query],choice=nothing,qualification="original")],
+                    chosen=nothing,reason="observe the declared count")
+            end
+            checks(i,value)=isnothing(value) ? NamedTuple[] :
+                [(;definition="count-effect",channel="count-effect",event="event-"*string(i),actual=value)]
+            for i in 1:15
+                id,observed=((1,0),(1,1),(2,2))[mod1(i,3)]
+                choice=item(i,id)
+                record_state_sample!(agenda,memory,id,true;attempt=i,declarations=choice.forecasts,checks=checks(i,observed))
+            end
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            at(id)=only(findall(v->v["id"]==id,schema))
+            control,count,response=at.(("public-action","count-effect","public-action-response"))
+            @test schema[count]["domain"]==["i0;","i1;","i2;"]
+            indicator(i,value)=(;kind="indicator",variable=i-1,value)
+            normal=T.circuit_product([indicator(control,0),T.circuit_mixture([indicator(count,0),indicator(count,1)])])
+            other=T.circuit_product([indicator(control,1),indicator(count,2)])
+            shared=[T.circuit_leaf(i) for i in setdiff(eachindex(schema),[control,count,response])]
+            tree=T.circuit_product([shared;indicator(response,0);T.circuit_mixture([normal,other])])
+            original=fit_fixture_response_model!(memory,store,agenda,worker,schema,tree,[count,response])
+            @test memory.circuit_ref==original && only(memory.ensemble.models).parameter_status=="qualified"
+            freeze(i,choice)=begin
+                before="before-event-"*string(i)
+                decision=(;ranked=[choice],groups=[])
+                T.freeze_circuit_prediction(memory,agenda,"origin",decision,choice,worker,before,"command-"*string(i),
+                    current_designs(memory,agenda,worker,before,[choice]))
+            end
+            function receive(i,choice,prediction,value)
+                declarations=T.receipt_action_item(choice).forecasts
+                observed=checks(i,value)
+                event=Dict("event_id"=>"event-"*string(i),"before_ref"=>prediction.before_ref,
+                    "action"=>choice.action,"command_ref"=>prediction.command)
+                T.atomic_json(T.store_path(store,"events",event["event_id"]*".json"),event)
+                T.atomic_json(T.store_path(store,"decisions",prediction.command*".json"),
+                    (;circuit_prediction=prediction,effect_declarations=declarations))
+                record_state_sample!(agenda,memory,1,true;attempt=i,declarations,checks=observed)
+                feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,declarations,checks=observed,worker)
+                return (;event,feedback,declarations,observed)
+            end
+            first_item=item(16,1)
+            first=freeze(16,first_item)
+            @test first.effect_projection_contract==4 && isnothing(first.effect_abstraction)
+            chosen=Base.first(first.effect_refinement_tests)
+            @test chosen.view.queries==["count-query-16"] && chosen.parameter_gain>0 && chosen.classes==8
+            @test chosen.classes<prod(length.(getindex.(first.targets,"domain")))
+            receipt=receive(16,first_item,first,1)
+            proof=receipt.feedback["effect_refinement"]
+            @test proof["view"]["queries"]==["count-query-16"]
+            gain=T.circuit_effect_projection_learning(memory,first,receipt.feedback)
+            @test gain.event=="event-16" && gain.consumer=="published_effect_projection"
+
+            second_item=item(17,1)
+            second=freeze(17,second_item)
+            @test second.weight_events==["event-16"] && second.effect_abstraction.forecast==first.digest
+            @test only(second.effect_abstraction.bindings).queries==["count-query-17"]
+            @test second.effect_abstraction.mapping in second.output_partitions
+            unread=receive(17,second_item,second,nothing)
+            @test !haskey(unread.feedback,"effect_observation") && !haskey(unread.feedback,"effect_refinement")
+            third_item=item(18,1)
+            third=freeze(18,third_item)
+            measured=receive(18,third_item,third,0)
+            @test measured.feedback["effect_observation"]["source"]=="event-16"
+            @test measured.feedback["effect_observation"]["status"]=="finite_posterior_estimate"
+            replacement=freeze(19,item(19,1;meaning="replaced-count"))
+            @test isnothing(replacement.effect_abstraction)
+            @test only(replacement.effect_query_bindings).definitions==[("count-effect","replaced-count")]
+        end
+    finally
+        close(worker)
+    end
+end

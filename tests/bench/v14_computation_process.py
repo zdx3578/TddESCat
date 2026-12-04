@@ -698,6 +698,178 @@ def effect_projection_columns(targets, contract=1, parent=None):
     return parent,children
 
 
+def refined_effect_mapping(parent, added):
+    if "positions" in parent and "positions" in added:
+        return dict(positions=sorted(set(parent["positions"]) | set(added["positions"])))
+    return dict(parts=[parent,added])
+
+
+def planned_effect_refinements(p, decision, values):
+    definitions = {}
+    for claim in frozen_claims(decision):
+        if (claim.get("guard") != "proven" or claim.get("holds") is not True or claim.get("window") != "final"
+                or claim.get("phase") != -1 or claim.get("before_ref") != p["before_ref"] or claim.get("action") != p["action"]):
+            continue
+        ref, definition, meaning = claim.get("query_ref"), claim.get("definition"), claim.get("semantic_digest")
+        if isinstance(ref,str) and isinstance(definition,str) and (meaning is None or isinstance(meaning,str)):
+            insist(definitions.setdefault(ref,(definition,meaning)) == (definition,meaning),
+                   "One frozen output query claimed different definitions")
+    bindings = [{**query,"definitions":[list(d) for d in sorted({definitions[r] for r in query["queries"]},
+                                                                key=lambda d:(d[0],d[1] or ""))]}
+                for query in frozen_effect_query_views(p,decision) if all(r in definitions for r in query["queries"])]
+    insist(p["effect_query_bindings"] == bindings,"Output refinement used a definition absent from the dispatch")
+    targets = p["targets"]
+    effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
+    parent = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
+    published, reads = None, []
+    def identity(view):
+        return digest({k:view.get(k) for k in ("mapping","version","definitions")})
+    available = {identity(view):view for view in bindings}
+    for event in p["weight_events"]:
+        prior = values(event)[1]["circuit_prediction_feedback"]
+        insist((prior["scope"],prior["stratum"]) == (p["scope"],p["stratum"]),
+               "The learned output partition moved to another input")
+        proof = prior.get("effect_refinement")
+        if not proof:
+            continue
+        if "view" not in proof:
+            positions = parent.get("positions")
+            child = proof["refined"]["positions"]
+            if positions is None or proof["parent"]!=positions:
+                continue
+            added = set(child)-set(positions)
+            if not added or not added<=set(effects) or child!=sorted(set(positions)|added):
+                continue
+            parent = dict(positions=child)
+        else:
+            if proof["parent"]!=parent:
+                continue
+            view = proof["view"]
+            if "version" in view:
+                current = available.get(identity(view))
+                if current is None:
+                    continue
+                reads.append(current)
+            elif not view["mapping"]["positions"] or not set(view["mapping"]["positions"])<=set(effects):
+                continue
+            parent = refined_effect_mapping(parent,view["mapping"])
+            insist(proof["refined"]["partition"]==parent,"The prior receipt published a different effect partition")
+        published = dict(event=event,forecast=prior["prediction"])
+    dimensions = [len(t["domain"]) for t in targets]
+    parent_groups = tuple(map(tuple,output_partition_fibres(parent,dimensions)))
+    coordinate_views = [dict(mapping=dict(positions=list(group))) for count in range(1,len(effects)+1)
+                        for group in itertools.combinations(effects,count)]
+    candidates, seen = [], set()
+    for view in (*bindings,*coordinate_views):
+        mapping = refined_effect_mapping(parent,view["mapping"])
+        groups = tuple(map(tuple,output_partition_fibres(mapping,dimensions)))
+        canonical = tuple(sorted(groups))
+        if len(groups)>len(parent_groups) and canonical not in seen:
+            seen.add(canonical)
+            candidates.append((view,mapping,groups))
+    return parent, parent_groups, published, reads, candidates
+
+
+def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,plan):
+    parent,parent_groups,published,reads,candidates = plan
+    shape = [len(t["domain"]) for t in p["targets"]]
+    fitted = [m for m in p["members"] if m["weight_status"]=="supported"]
+    weights = [m["weight"] for m in fitted]
+    total = math.fsum(weights)
+    weights = [w/total for w in weights]
+    mixture = [log_sum(math.log(w)+member_logs[m["id"]][i] for w,m in zip(weights,fitted,strict=True))
+               for i in range(math.prod(shape))]
+
+    def loss(mapping, groups):
+        records = [marginals[m["id"]][groups] for m in fitted]
+        retained = information(weights,[r[0] for r in records])
+        structure_lost = max(0.,p["structure_information"]-retained)
+        labels = class_labels(groups,math.prod(shape))
+        projected = [next((r for r in m["forecast"].get("projections",())
+                           if r.get("partition")=={"classes":labels}),None) for m in fitted]
+        for row,(_,expected) in zip(projected,records,strict=True):
+            if row is not None and row["status"]=="supported":
+                insist(close(row["parameter_information"],expected),"An effect refinement integral changed its original draws")
+        parameter = None if p["parameter_information"] is None or any(r is None or r["status"]!="supported" for r in projected) else (
+            math.fsum(w*r[1] for w,r in zip(weights,records,strict=True)))
+        parameter_lost = None if parameter is None else max(0.,p["parameter_information"]-parameter)
+        return dict(partition=mapping,domain=shape,structure_retained=retained,structure_lost=structure_lost,
+                    parameter_retained=parameter,parameter_lost=parameter_lost,
+                    joint_lost=None if parameter_lost is None else structure_lost+parameter_lost,
+                    unit="nats",target="structure_and_finite_posterior_draws")
+
+    def same(a,b):
+        if isinstance(b,float):
+            return close(a,b)
+        if isinstance(b,dict):
+            return isinstance(a,dict) and a.keys()==b.keys() and all(same(a[k],v) for k,v in b.items())
+        if isinstance(b,list):
+            return isinstance(a,list) and len(a)==len(b) and all(same(x,y) for x,y in zip(a,b,strict=True))
+        return a==b
+
+    root = loss(parent,parent_groups)
+    insist(same(p["effect_parent_loss"],root),"Effect refinement evaluated a different parent partition")
+    logs = [log_sum(mixture[i] for i in group) for group in parent_groups]
+    if published is None:
+        expected_projection = None
+    else:
+        expected_projection = dict(**published,mapping=parent,bindings=reads,
+                                   log_probabilities=[x if math.isfinite(x) else None for x in logs])
+    insist(same(p["effect_abstraction"],expected_projection),"Ordinary prediction did not read its qualified effect partition")
+    scored = []
+    parent_labels = class_labels(parent_groups,math.prod(shape))
+    for view,mapping,groups in candidates:
+        by_parent = defaultdict(list)
+        finer = [log_sum(mixture[i] for i in group) for group in groups]
+        for value,group in enumerate(groups):
+            (label,) = {parent_labels[i] for i in group}
+            if math.isfinite(finer[value]):
+                by_parent[label].append(value)
+        witnesses = [dict(parent_value=k,values=group,log_mass=[finer[i] for i in group])
+                     for k,group in sorted(by_parent.items()) if len(group)>1]
+        if not witnesses:
+            continue
+        refined = loss(mapping,groups)
+        structural = max(0.,root["structure_lost"]-refined["structure_lost"])
+        before,after = root["parameter_lost"],refined["parameter_lost"]
+        parameter = None if before is None or after is None else max(0.,before-after)
+        scored.append((dict(parent=parent,view=view,refined=refined,witnesses=witnesses,structure_gain=structural,
+                            parameter_gain=parameter,classes=len(groups)),groups))
+    joint = all(c["parameter_gain"] is not None for c,_ in scored)
+    target = "structure_and_finite_posterior_draws" if joint else "structure"
+    for c,_ in scored:
+        c.update(gain=c["structure_gain"]+(c["parameter_gain"] if joint else 0.),information_target=target)
+    expected = sorted(((c,groups) for c,groups in scored if c["gain"]>1e-8),
+                      key=lambda row:(-round(row[0]["gain"],10),row[0]["classes"],"version" not in row[0]["view"]))
+    tests = p["effect_refinement_tests"]
+    insist(same(tests,[r for r,_ in expected]),"Frozen effect refinements changed their common measure or witnesses")
+    outcomes = itertools.product(*(t["domain"] for t in p["targets"]))
+    fine = {i for i,row in enumerate(outcomes) if all(v is None or v==x for v,x in zip(actual,row,strict=True))}
+    def observed(groups):
+        return next((i for i,g in enumerate(groups) if fine and fine.issubset(g)),None)
+
+    live = p["provenance"]=="live_decision"
+    coarse = observed(parent_groups)
+    selected, result = None, None
+    if live and coarse is not None and feedback["mass_status"] in ("supported","numeric_underflow"):
+        for recorded,(_,groups) in zip(tests,expected,strict=True):
+            value = observed(groups)
+            if any(w["parent_value"]==coarse and value in w["values"] for w in recorded["witnesses"]):
+                selected,result=recorded,value
+                break
+    insist(feedback.get("effect_refinement")==selected,"A refinement was credited without its original witnessed distinction")
+    observation = None
+    if live and published is not None and coarse is not None:
+        logp=logs[coarse]
+        status="structural_zero" if not math.isfinite(logp) else "numeric_underflow" if math.exp(logp)==0 else "finite_posterior_estimate"
+        observation=dict(source=published["event"],result=coarse,log_probability=logp if math.isfinite(logp) else None,status=status)
+    insist(same(feedback.get("effect_observation"),observation),"The receipt changed the published effect partition's raw observation")
+    if selected is None:
+        return {"event":published["event"],"applied":True} if published is not None else None
+    return dict(event=feedback["event"],applied=False,current=dict(parent=parent,mapping=selected["refined"]["partition"],
+                before=coarse,after=result))
+
+
 def checked_effect_projection(p, feedback, actual, member_logs, weights, projections, values):
     targets = p["targets"]
     contract = p["effect_projection_contract"]
@@ -969,6 +1141,14 @@ def output_partition_fibres(mapping, dimensions):
     return fibres
 
 
+def class_labels(groups, width):
+    labels = [0]*width
+    for label,group in enumerate(groups):
+        for cell in group:
+            labels[cell] = label
+    return labels
+
+
 def frozen_predictive_partitions(prediction, quotient):
     targets = prediction["targets"]
     responses = [i for i, t in enumerate(targets, 1) if t["kind"] == "response"]
@@ -989,7 +1169,7 @@ def frozen_predictive_partitions(prediction, quotient):
             views.append({"parts":[public["quotient"], {"positions":effects}]})
     effect = prediction.get("effect_abstraction")
     if effect is not None:
-        mapped = {"positions":effect["positions"]}
+        mapped = effect["mapping"] if "mapping" in effect else {"positions":effect["positions"]}
         views.append(mapped)
         if public is not None:
             views.append({"parts":[mapped, public["quotient"]]})
@@ -1052,10 +1232,7 @@ def checked_query_output_information(prediction,decision,member_logs,parameter_m
                and close(loss["structure_retained"],retained) and close(loss["structure_lost"],lost)
                and loss["unit"]=="nats" and loss["target"]=="structure_and_finite_posterior_draws",
                "Output query information changed the frozen structural measure")
-        labels=[0]*math.prod(dimensions)
-        for label,group in enumerate(groups):
-            for cell in group:
-                labels[cell]=label
+        labels=class_labels(groups,math.prod(dimensions))
         rows=[]
         for m in active:
             matches=[row for row in m["forecast"].get("projections",())
@@ -1766,16 +1943,20 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     projected=[]
     alternative=()
     reduced={}
-    parent,effect_children=effect_projection_columns(p["targets"],p.get("effect_projection_contract",1))
-    coordinate_projections=(parent,*effect_children.values()) if p.get("effect_projection_contract") is not None else ()
+    effect_contract=p.get("effect_projection_contract")
+    parent,effect_children=effect_projection_columns(p["targets"],effect_contract or 1)
+    coordinate_projections=(parent,*effect_children.values()) if effect_contract in (1,2,3) else ()
+    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract==4 else None
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
         for view in frozen_effect_query_views(p,decision)
     )) if "query_views" in p and p["declared_model_information"] is not None else ()
+    if effect_plan is not None:
+        query_fibres=tuple(dict.fromkeys((*query_fibres,effect_plan[1],*(g for _,_,g in effect_plan[4]))))
     parameter_marginals={}
     effect_marginals={k:[] for k in coordinate_projections}
-    insist(coordinate_projections or all(v is None for v in (p.get("effect_abstraction"),p.get("effect_refinement_tests"),
+    insist(coordinate_projections or effect_plan is not None or all(v is None for v in (p.get("effect_abstraction"),p.get("effect_refinement_tests"),
            feedback.get("effect_refinement"),feedback.get("effect_observation"))),
            "Effect abstraction has no frozen projection contract")
     quotient_loss=p.get("public_outcome_loss")
@@ -2023,8 +2204,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         checked_projected_information(p,quotient_loss,w,projected)
     output_abstraction = (checked_output_abstraction(p,feedback,actual,enumerated_members,w,reduced,values)
                           if alternative else None)
-    effect_abstraction = (checked_effect_projection(p,feedback,actual,enumerated_members,w,effect_marginals,values)
-                          if coordinate_projections else None)
+    effect_abstraction = None
+    if effect_plan is not None:
+        insist(not p["unresolved"],"An incomplete model supplied a classified effect refinement")
+        effect_abstraction=checked_refined_effect_partitions(p,feedback,actual,enumerated_members,parameter_marginals,effect_plan)
+    elif coordinate_projections:
+        effect_abstraction=checked_effect_projection(p,feedback,actual,enumerated_members,w,effect_marginals,values)
     query_information = checked_query_output_information(p,decision,enumerated_members,parameter_marginals)
     if "independent_response_feedback" in check:
         checked_independent_response(p,decision,check,event,actual,enumerated_members)

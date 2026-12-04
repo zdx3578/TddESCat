@@ -301,6 +301,35 @@ end
     @test isnothing(final.refinement) && isempty(third["effect_refinement_tests"])
 end
 
+@testset "Effect refinements use a common information measure and preserve partial observations" begin
+    T=V15Progress
+    targets=[Dict("kind"=>"response","id"=>"response","domain"=>[0]),
+             Dict("kind"=>"effect","id"=>"value","domain"=>[0,1,2])]
+    query=(;mapping=(;matches=[(;position=2,value=1)]),version="v",queries=["q"],definitions=[("effect","semantic")])
+    parent=(;positions=[1])
+    child=T.refined_effect_mapping(parent,query.mapping)
+    projections=[Dict("partition"=>Dict("classes"=>T.output_partition_classes([1,3],mapping)),
+                      "status"=>"supported","parameter_information"=>kept)
+        for (mapping,kept) in ((parent,0.0),(child,0.08))]
+    probabilities=[[0.7,0.2,0.1],[0.1,0.8,0.1]]
+    forecasts=[Dict("probabilities"=>row,"log_probabilities"=>log.(row),"structural_support"=>trues(3),
+                    "projections"=>projections) for row in probabilities]
+    structure=T.model_information([0.5,0.5],probabilities)
+    design=(;declared_model_information=structure+0.2,targets,scope="scope",stratum="input",
+        weight_events=String[],structure_information=structure,parameter_information=0.2,
+        members=[(;weight=0.5,weight_status="supported",forecast) for forecast in forecasts])
+    bindings=[query]
+    plan=T.effect_refinement_plan(T.ResponseLearning(),design,bindings)
+    tests=T.effect_refinement_record(design,plan,bindings).effect_refinement_tests
+    @test length(tests)==2
+    @test all(t->t.information_target=="structure" && t.gain==t.structure_gain,tests)
+    @test only(t for t in tests if hasproperty(t.view,:version)).parameter_gain≈0.08
+    extra=[targets;Dict("kind"=>"effect","id"=>"other","domain"=>[0,1])]
+    conjunction=(;matches=[(;position=2,value=1),(;position=3,value=1)])
+    @test T.observed_effect_partition(extra,[0,0,nothing],conjunction)==0
+    @test isnothing(T.observed_effect_partition(extra,[0,1,nothing],conjunction))
+end
+
 @testset "Qualified controlled operators begin at the measured prefix and reach ordinary forecasts" begin
     T=V15Progress
     memory,agenda=T.ResponseLearning(),T.RelationAgenda()
