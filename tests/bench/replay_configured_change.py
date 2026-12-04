@@ -63,6 +63,27 @@ def main():
     def numeric_error(case):
         case["feedback"]["surprise"]["entries"]["absolute_error.mixed"]["value"][0]["value"] = 0.25
 
+    def omit_family(case):
+        case["prediction"].pop("variational_contract")
+
+    def wrong_prior(case):
+        case["prediction"]["variational_contract"]["prior"] = "frozen_structure_prior"
+
+    def wrong_winner(case):
+        case["feedback"]["surprise"]["variational_fit"]["winner"] = ["2"]
+
+    def wrong_size_objective(case):
+        case["feedback"]["surprise"]["variational_fit"]["size_objectives"][1] += 0.2
+
+    def wrong_gap(case):
+        case["feedback"]["surprise"]["variational_fit"]["posterior_gap"] = 0.0
+
+    def fake_zero_evidence_fit(case):
+        case["feedback"]["surprise"]["variational_fit"] = cases["rate-0.25"]["feedback"]["surprise"]["variational_fit"]
+
+    def wrong_read_positions(case):
+        case["feedback"]["surprise"]["variational_fit"]["read_positions"] = [1, 2]
+
     corruptions = (
         ("rate-0.25", rate, "declared run process"),
         ("rate-0.25", omitted, "declared run process"),
@@ -73,6 +94,13 @@ def main():
         ("underflow-event", false_zero, "receipt mass qualification"),
         ("underflow-posterior", false_positive, "Change posterior differs"),
         ("rate-0.25", numeric_error, "frozen typed effect comparison"),
+        ("rate-0.25", omit_family, "Frozen variational family"),
+        ("rate-0.25", wrong_prior, "Frozen variational family"),
+        ("rate-0.25", wrong_winner, "Variational optimum"),
+        ("rate-0.25", wrong_size_objective, "Variational optimum"),
+        ("rate-0.25", wrong_gap, "Variational optimum"),
+        ("structural-zero", fake_zero_evidence_fit, "unqualified minimum"),
+        ("partial-read", wrong_read_positions, "Variational optimum"),
     )
     for name, mutate, reason in corruptions:
         case = deepcopy(cases[name])

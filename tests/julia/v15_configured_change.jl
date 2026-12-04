@@ -10,7 +10,7 @@ const Change = TddESCat
     regular=(log.([0.2,0.6,0.1,0.1]),log.([0.6,0.2,0.15,0.05]))
     frozen_wire(x)=T.parse_json(T.JSON.json(x))
 
-    function evaluate(name,probability;forecasts=regular,reset_prior=[0.5,0.5],measured=1,prior_receipt=true)
+    function evaluate(name,probability;forecasts=regular,weights=[0.8,0.2],reset_prior=[0.5,0.5],measured=1,prior_receipt=true)
         process=isnothing(probability) ? nothing : Dict("kind"=>"reset_prospective_structure_scores","probability"=>probability)
         mktempdir() do folder
             store=T.RunStore(folder)
@@ -31,13 +31,12 @@ const Change = TddESCat
             before=receipt(2,reset,1)["event_id"]
             event=receipt(3,before,1)
             ref=event["event_id"]
-            weight=[0.8,0.2]
-            members=map(1:2) do i
+            members=map(eachindex(weights)) do i
                 id=string(i)
                 logs=forecasts[i]
                 forecast=Dict("status"=>"supported","log_probabilities"=>logs,"structural_support"=>map(!isnothing,logs),
                     "probabilities"=>[isnothing(v) ? 0.0 : exp(v) for v in logs])
-                (;id,weight=weight[i],log_weight=log(weight[i]),weight_status="supported",forecast,
+                (;id,weight=weights[i],log_weight=log(weights[i]),weight_status="supported",forecast,
                     posterior_ref=id*"-posterior",parameters=id*"-point",parameter_checkpoint=id*"-posterior")
             end
             job=Dict("format"=>"frozen-response-fit/v4","schema"=>targets,"schema_digest"=>T.response_digest(targets),
@@ -73,6 +72,14 @@ const Change = TddESCat
                 @test_throws ErrorException T.settle_circuit_prediction!(memory,store,altered,agenda;
                     event,declarations=item.forecasts,checks,change_process=process)
             end
+            if name=="rate-0.25"
+                altered=deepcopy(sealed)
+                delete!(altered,"variational_contract")
+                delete!(altered,"digest")
+                altered["digest"]=T.response_digest(altered)
+                @test_throws ErrorException T.settle_circuit_prediction!(memory,store,altered,agenda;
+                    event,declarations=item.forecasts,checks,change_process=process)
+            end
             feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;
                 event,declarations=item.forecasts,checks,change_process=process)
             T.atomic_json(T.store_path(store,"decisions",event["command_ref"]*".json"),(;circuit_prediction=ticket))
@@ -81,6 +88,12 @@ const Change = TddESCat
             T.restore_circuit_evaluations!(restored,store,agenda,refs;change_process=process)
             @test restored.evaluations[ref]==feedback
             isnothing(process) || @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,refs)
+            if name=="rate-0.25"
+                altered=deepcopy(feedback)
+                altered["surprise"]["variational_fit"]["posterior_gap"]=2.0
+                invalid=(;evaluation_refs=Dict(ref=>T.save_circuit_blob(store,altered)))
+                @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,invalid;change_process=process)
+            end
             config=isnothing(process) ? Dict() : Dict("learning"=>Dict("circuit_policy"=>Dict("change_process"=>process)))
             push!(artifact,(;name,prediction=sealed,feedback,config,job,decision=(;effect_declarations=item.forecasts)))
             return feedback
@@ -101,24 +114,57 @@ const Change = TddESCat
         @test only(entries["squared_error.mixed"]["value"])["value"]≈(1-mean)^2
         @test entries["bayesian.mixed"]["status"]=="qualified"
         @test entries["postdictive.mixed"]["scope"]=="same_input_frozen_parameters"
+        a=log(((1-c)*0.8+c*0.5)*0.6)
+        b=log(((1-c)*0.2+c*0.5)*0.2)
+        expected=min(-a,-log(2)-(a+b)/2)
+        proof=feedback["surprise"]["variational_fit"]
+        @test entries["minimized_free_energy"]["value"]≈expected
+        @test entries["minimized_free_energy"]["scope"]=="propagated_structure_prior"
+        @test proof["neg_log_evidence"]≈-log(event)
+        @test proof["posterior_gap"]≈expected+log(event)
+        @test proof["winner"]==(c==1.0 ? ["1","2"] : ["1"])
     end
     undeclared=evaluate("no-prior",nothing)
     @test undeclared["change_comparison"]["change_probability_status"]=="no_qualified_change_rate"
     @test undeclared["surprise"]["entries"]["shannon.mixed"]["status"]=="unsupported"
+    @test undeclared["surprise"]["entries"]["minimized_free_energy"]["scope"]=="frozen_structure_prior"
+    @test undeclared["surprise"]["entries"]["minimized_free_energy"]["value"]≈-log(0.48)
     unavailable=evaluate("no-weight-evidence",0.25;prior_receipt=false)
     @test last(artifact).prediction["change_rate"]["status"]=="no_prospective_weight_evidence"
     @test unavailable["change_comparison"]===nothing
     @test unavailable["surprise"]["entries"]["shannon.mixed"]["status"]=="unsupported"
+    @test unavailable["surprise"]["entries"]["minimized_free_energy"]["reason"]=="unresolved_structure_prior"
+    @test !haskey(unavailable["surprise"],"variational_fit")
     partial=evaluate("partial-read",0.25;measured=nothing)
     @test partial["surprise"]["entries"]["shannon.mixed"]["value"]≈-log(0.8)
     @test partial["surprise"]["entries"]["absolute_error.mixed"]["status"]=="incomplete"
+    @test partial["surprise"]["variational_fit"]["read_positions"]==[1]
+    exact=evaluate("exact-posterior-in-family",1.0;forecasts=(regular[2],regular[2]))
+    exact_fit=exact["surprise"]["variational_fit"]
+    @test exact_fit["exact_posterior_in_family"] && iszero(exact_fit["posterior_gap"])
+    @test exact_fit["winner"]==["1","2"]
+    @test exact["surprise"]["entries"]["minimized_free_energy"]["value"]≈-log(0.2)
+    uniform=fill(1/12,12)
+    large=evaluate("larger-variational-family",nothing;forecasts=fill(regular[2],12),weights=uniform,reset_prior=uniform)
+    large_fit=large["surprise"]["variational_fit"]
+    @test length(large_fit["winner"])==length(large_fit["size_objectives"])==12
+    @test large_fit["exact_posterior_in_family"] && iszero(large_fit["posterior_gap"])
+    @test large["surprise"]["entries"]["minimized_free_energy"]["value"]≈-log(0.2)
     rare=([0.0,-1000.0,nothing,nothing],[-log(2),-1001.0,-log(2),nothing])
     tail=evaluate("underflow-event",0.25;forecasts=rare)
     @test tail["surprise"]["entries"]["shannon.mixed"]["value"]>1000
     @test tail["surprise"]["entries"]["shannon.mixed"]["reason"]=="numeric_underflow"
+    @test tail["surprise"]["entries"]["minimized_free_energy"]["value"]>1000
     impossible=evaluate("structural-zero",0.25;forecasts=([0.0,nothing,nothing,nothing],[-log(2),nothing,-log(2),nothing]))
     @test impossible["change_comparison"]["change_probability_status"]=="zero_observation_support"
     @test impossible["surprise"]["entries"]["shannon.mixed"]["value"]=="positive_infinity"
+    @test impossible["surprise"]["entries"]["minimized_free_energy"]["reason"]=="zero_observation_support"
+    @test !haskey(impossible["surprise"],"variational_fit")
+    one=evaluate("one-joint-support",0.25;forecasts=(regular[1],[0.0,nothing,nothing,nothing]))
+    @test one["surprise"]["variational_fit"]["winner"]==["1"]
+    @test length(one["surprise"]["variational_fit"]["size_objectives"])==1
+    @test one["surprise"]["variational_fit"]["exact_posterior_in_family"]
+    @test one["surprise"]["entries"]["minimized_free_energy"]["value"]≈-log(0.725*0.6)
     unlikely=evaluate("underflow-posterior",1e-200;forecasts=([nothing,0.0,nothing,nothing],rare[2]),
         reset_prior=[1e-200,1.0])
     change=unlikely["change_comparison"]
@@ -140,6 +186,17 @@ const Change = TddESCat
     outcomes[1]=merge(first_read,(status="unknown",log_probability=nothing))
     unresolved=T.propagated_surprise(ticket,(;members=outcomes,mass_status="unresolved"))
     @test unresolved.mass_status=="unresolved" && unresolved.logp===nothing && unresolved.posterior===nothing
+    ticket["variational_contract"]=frozen_wire(T.frozen_variational_contract(ticket))
+    unresolved_fit=T.variational_free_energy(ticket,(;members=outcomes,actual=[0,"i1;"]))
+    @test unresolved_fit.entry.reason=="unresolved_observation_likelihood" && isnothing(unresolved_fit.proof)
+    unread_fit=T.variational_free_energy(ticket,(;members=outcomes,actual=[nothing,nothing]))
+    @test unread_fit.entry.reason=="unread_observation" && isnothing(unread_fit.proof)
+    delete!(ticket,"change_rate")
+    ticket["members"][1]["log_weight"]=0.0
+    ticket["members"][2]["weight_status"]="numeric_unknown"
+    ticket["members"][2]["weight"]=nothing
+    ticket["members"][2]["log_weight"]=-1000.0
+    @test [m.log_weight for m in T.variational_structure_prior(ticket)]==[0.0,-1000.0]
 
     path=get(ENV,"TD_TEST_CONFIGURED_CHANGE",nothing)
     isnothing(path) || T.atomic_json(path,(;cases=artifact))

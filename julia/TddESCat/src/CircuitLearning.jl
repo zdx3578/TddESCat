@@ -3094,6 +3094,17 @@ function verify_frozen_change_rate(ticket,process)
     return
 end
 
+function verify_frozen_variational_contract(ticket)
+    version=get(ticket,"extended_surprise_contract",0)
+    version isa Int && version in (0,1,2) || error("Unsupported extended surprise contract")
+    if version==2
+        expected=frozen_variational_contract(ticket)
+        get(ticket,"variational_contract",nothing)==parse_json(JSON.json(expected)) ||
+            error("Frozen variational family differs from the original prediction")
+    end
+    return version
+end
+
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
         provenance="live_decision",preference=nothing,control=nothing,experiment_sources=(),change_process=nothing)
     isnothing(memory.ensemble) && return nothing
@@ -3134,13 +3145,16 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     query_information=effect_query_information(design,all_views)
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
         get(design,:effect_abstraction,nothing);query_views,control_views=semantic_views)
+    extended_surprise_contract=provenance=="live_decision" ? 2 : 1
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
-        extended_surprise_contract=1,query_views,query_information,numeric_ports)
+        extended_surprise_contract,query_views,query_information,numeric_ports)
     isnothing(control) || (prediction=merge(prediction,(;control_views)))
     isempty(experiment_views) || (prediction=merge(prediction,(;experiment_views)))
     change_rate=frozen_circuit_change_rate(prediction,change_process)
     isnothing(change_rate) || (prediction=merge(prediction,(;change_rate)))
+    variational_contract=frozen_variational_contract(prediction)
+    isnothing(variational_contract) || (prediction=merge(prediction,(;variational_contract)))
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -3273,9 +3287,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
     response_digest(p)==checksum && p["format"]=="circuit-prediction/v3" || error("Corrupt frozen circuit prediction")
-    extended_surprise=get(p,"extended_surprise_contract",0)
-    extended_surprise in (0,1) && extended_surprise isa Int ||
-        error("Unsupported extended surprise contract")
+    extended_surprise=verify_frozen_variational_contract(p)>0
     id = event["event_id"]
     p["command"]==event["command_ref"] && p["before_ref"]==event["before_ref"] && p["action"]==event["action"] ||
         error("Circuit prediction does not belong to the confirmed public action")
@@ -3459,7 +3471,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
     conflict_contract=get(p,"mapped_conflict_contract",nothing)
     layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing,
-        joint_conflicts=conflict_contract==3,unread,extended=extended_surprise==1)
+        joint_conflicts=conflict_contract==3,unread,extended=extended_surprise)
     if !isnothing(layered_mass) && conflict_contract in (1,2,3)
         layered_mass=merge(layered_mass,(mapped_conflict_contract=conflict_contract,))
     end
@@ -3475,7 +3487,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
         circuit_parameter_predictive_update(active,p["targets"],postdictive_update,partitions) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
     confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update;
-        extended=extended_surprise==1) : nothing
+        extended=extended_surprise) : nothing
     row=(;format="circuit-feedback/v6",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,
@@ -4739,7 +4751,17 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
         !isnothing(frozen) && frozen["digest"]==recovered["prediction"] &&
             frozen["model_ref"]==recovered["model_ref"] || error("Missing frozen source of circuit score")
         verify_frozen_change_rate(frozen,change_process)
-        isnothing(get(frozen,"change_rate",nothing)) || confirmed_circuit_ticket(store,recovered)
+        if verify_frozen_variational_contract(frozen)==2
+            ticket,_=confirmed_circuit_ticket(store,recovered)
+            fit=variational_free_energy(ticket,recovered)
+            catalog=recovered["surprise"]
+            catalog["entries"]["minimized_free_energy"]==parse_json(JSON.json(fit.entry)) &&
+                haskey(catalog,"variational_fit")==!isnothing(fit.proof) &&
+                get(catalog,"variational_fit",nothing)==parse_json(JSON.json(fit.proof)) ||
+                error("Restored variational fit differs from the frozen prediction and settled likelihoods")
+        elseif !isnothing(get(frozen,"change_rate",nothing))
+            confirmed_circuit_ticket(store,recovered)
+        end
         contract=get(frozen,"effect_projection_contract",nothing)
         if contract in (5,6,7,8)
             job=if contract==8 || haskey(recovered,"effect_scope")

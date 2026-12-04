@@ -455,11 +455,12 @@ end
 
 
 function qualified_change_rate(ticket)
-    rate=get(ticket,"change_rate",nothing)
+    rate=response_field(ticket,:change_rate)
     isnothing(rate) && return nothing
-    rate["before_ref"]==ticket["before_ref"] && rate["model_ref"]==ticket["model_ref"] &&
-        rate["status"]=="qualified" || return nothing
-    probability=rate["probability"]
+    response_field(rate,:before_ref)==response_field(ticket,:before_ref) &&
+        response_field(rate,:model_ref)==response_field(ticket,:model_ref) &&
+        response_field(rate,:status)=="qualified" || return nothing
+    probability=response_field(rate,:probability)
     return valid_probability(probability) ? Float64(probability) : nothing
 end
 
@@ -509,6 +510,102 @@ function circuit_change_terms(old,changed,probability)
     steady=probability==1 || isnothing(old) ? nothing : log1p(-probability)+old
     reset=probability==0 || isnothing(changed) ? nothing : log(probability)+changed
     return (;reset,total=circuit_logsumexp(Float64[value for value in (steady,reset) if !isnothing(value)]))
+end
+
+function variational_structure_prior(ticket)
+    members=response_field(ticket,:members)
+    ids=[response_field(m,:id) for m in members]
+    allunique(ids) || return nothing
+    if !isnothing(response_field(ticket,:change_rate))
+        probability=qualified_change_rate(ticket)
+        isnothing(probability) && return nothing
+        prior=circuit_change_weight_logs(members,response_field(ticket,:change_hypothesis))
+        isnothing(prior) && return nothing
+        logs=[circuit_change_terms(a,b,probability).total for (a,b) in zip(prior.old,prior.reset)]
+    else
+        logs=Union{Float64,Nothing}[]
+        for member in members
+            status=response_field(member,:weight_status)
+            weight=response_field(member,:log_weight)
+            if status=="excluded" && isnothing(weight)
+                push!(logs,nothing)
+                continue
+            end
+            weight isa Real && !(weight isa Bool) && isfinite(weight) &&
+                (status=="supported" || status=="numeric_unknown" && iszero(exp(weight))) || return nothing
+            push!(logs,weight)
+        end
+    end
+    finite=[(;id,log_weight) for (id,log_weight) in zip(ids,logs) if !isnothing(log_weight)]
+    total=circuit_logsumexp([m.log_weight for m in finite])
+    (isnothing(total) || abs(total)>1e-6) && return nothing
+    return finite
+end
+
+function frozen_variational_contract(ticket)
+    response_field(ticket,:extended_surprise_contract,0)==2 || return nothing
+    response_field(ticket,:provenance)=="live_decision" || error("A variational contract requires a live prediction")
+    prior=isnothing(response_field(ticket,:change_rate)) ? "frozen_structure_prior" : "propagated_structure_prior"
+    models=variational_structure_prior(ticket)
+    return (family="uniform_on_nonempty_structure_subsets/v1",prior,
+        status=isnothing(models) ? "unresolved_prior" : "declared",
+        members=isnothing(models) ? String[] : [m.id for m in models])
+end
+
+function variational_free_energy(ticket,feedback)
+    contract=get(ticket,"variational_contract",nothing)
+    if get(ticket,"extended_surprise_contract",0)!=2
+        status,reason=isnothing(contract) ? ("inapplicable","no_variational_model_or_objective") :
+            ("unsupported","missing_verified_optimum")
+        return (;entry=(;status,reason,value=nothing,unit=nothing,scope=nothing),proof=nothing)
+    end
+    scope=contract["prior"]
+    unavailable(reason;status="incomplete") =
+        (;entry=(;status,reason,value=nothing,unit=nothing,scope),proof=nothing)
+    contract["status"]=="declared" || return unavailable("unresolved_structure_prior")
+    positions=findall(!isnothing,response_field(feedback,:actual))
+    isempty(positions) && return unavailable("unread_observation")
+    outcomes=response_field(feedback,:members)
+    [response_field(o,:id) for o in outcomes]==[m["id"] for m in ticket["members"]] ||
+        error("Variational scoring changed the frozen candidate order")
+    by_id=Dict(response_field(o,:id)=>o for o in outcomes)
+    joint=NamedTuple{(:id,:log_mass),Tuple{String,Float64}}[]
+    for model in variational_structure_prior(ticket)
+        outcome=by_id[model.id]
+        status=response_field(outcome,:status)
+        status=="structural_conflict" && continue
+        likelihood=response_field(outcome,:log_probability)
+        if status!="scored" || !(likelihood isa Real && !(likelihood isa Bool) && isfinite(likelihood))
+            failed=status in ("failed","execution_error","worker_error")
+            return unavailable("unresolved_observation_likelihood";status=failed ? "failed" : "incomplete")
+        end
+        log_mass=model.log_weight+likelihood
+        isfinite(log_mass) || return unavailable("unresolved_joint_log_mass")
+        push!(joint,(;model.id,log_mass))
+    end
+    isempty(joint) && return unavailable("zero_observation_support")
+
+    # At each support size, exchanging any lower joint mass for a higher one
+    # can only reduce the objective. Zero-mass terms yield infinite objectives.
+    sort!(joint;by=m->(-m.log_mass,m.id))
+    peak=first(joint).log_mass
+    offsets=[m.log_mass-peak for m in joint]
+    mean_offset=0.0
+    relative_scores=Float64[]
+    for (k,offset) in enumerate(offsets)
+        mean_offset+=(offset-mean_offset)/k
+        push!(relative_scores,log(k)+mean_offset)
+    end
+    best=argmax(relative_scores)
+    relative_log_evidence=circuit_logsumexp(offsets)
+    objectives=[-peak-score for score in relative_scores]
+    neg_log_evidence=-peak-relative_log_evidence
+    all(isfinite,objectives) && isfinite(neg_log_evidence) || return unavailable("unresolved_joint_log_mass")
+    proof=(method="top_k_uniform_support/v1",read_positions=positions,winner=[m.id for m in joint[1:best]],
+        size_objectives=objectives,neg_log_evidence,posterior_gap=max(0.0,relative_log_evidence-relative_scores[best]),
+        exact_posterior_in_family=all(iszero,offsets))
+    entry=(status="qualified",reason="verified_finite_optimum",value=objectives[best],unit="nats",scope)
+    return (;entry,proof)
 end
 
 function circuit_change_probability(ticket,comparison)
@@ -748,10 +845,10 @@ function surprise_catalog(ticket,feedback)
         # A log representation also identifies ratios outside the floating range.
         save("bayes_factor","qualified","changed_over_old",factor;unit="log_ratio")
     end
-    variational=field(ticket,:variational_contract)
-    save("minimized_free_energy",isnothing(variational) ? "inapplicable" : "unsupported",
-        isnothing(variational) ? "no_variational_model_or_objective" : "missing_verified_optimum")
-    return (;version="surprise-definitions/v1",before=ticket["before_ref"],prediction=feedback.prediction,
+    fit=variational_free_energy(ticket,feedback)
+    entries["minimized_free_energy"]=fit.entry
+    catalog=(;version="surprise-definitions/v1",before=ticket["before_ref"],prediction=feedback.prediction,
         model=ticket["model_ref"],command=ticket["command"],targets=ticket["targets"],weight_version=ticket["weight_version"],
         comparison="original_action_conditional_prediction",entries)
+    return isnothing(fit.proof) ? catalog : merge(catalog,(variational_fit=fit.proof,))
 end

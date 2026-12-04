@@ -1,4 +1,5 @@
 """Compare reported surprise measures with the independently verified frozen forecast and feedback."""
+from itertools import combinations
 import math
 import re
 
@@ -66,9 +67,9 @@ def checked_numeric_effect_errors(p, actual, ports, weights):
 
 def extended_surprise(prediction):
     version = prediction.get("extended_surprise_contract", 0)
-    if type(version) is not int or version not in (0, 1):
+    if type(version) is not int or version not in (0, 1, 2):
         raise ValueError("Unsupported extended surprise contract")
-    return version == 1
+    return version > 0
 
 
 def shared_confidence_parameters(members, reference):
@@ -199,6 +200,129 @@ def change_terms(old, reset, c):
     a = -math.inf if c == 1 else math.log1p(-c) + old
     b = -math.inf if c == 0 else math.log(c) + reset
     return b, log_sum((a, b))
+
+
+def variational_structure_prior(prediction):
+    from tests.bench.v14_computation_process import log_sum
+
+    members = prediction["members"]
+    ids = [member["id"] for member in members]
+    if len(ids) != len(set(ids)):
+        return None
+    if prediction.get("change_rate") is not None:
+        rate = qualified_change_rate(prediction)
+        weights = change_weight_logs(members, prediction.get("change_hypothesis")) if rate is not None else None
+        if weights is None:
+            return None
+        logs = [change_terms(a, b, rate)[1] for a, b in zip(*weights, strict=True)]
+    else:
+        logs = []
+        for member in members:
+            weight, status = member.get("log_weight"), member.get("weight_status")
+            if status == "excluded" and weight is None:
+                logs.append(-math.inf)
+            elif (type(weight) in (int, float) and math.isfinite(weight) and
+                    (status == "supported" or status == "numeric_unknown" and weight < 0 and not math.exp(weight))):
+                logs.append(weight)
+            else:
+                return None
+    if abs(log_sum(logs)) > 1e-6:
+        return None
+    return {key: value for key, value in zip(ids, logs, strict=True) if math.isfinite(value)}
+
+
+def checked_variational_fit(prediction, feedback, catalog):
+    entry = catalog["entries"]["minimized_free_energy"]
+    contract = prediction.get("variational_contract")
+    fit = catalog.get("variational_fit")
+
+    def unavailable(status, reason, scope):
+        if (entry != dict(status=status, reason=reason, value=None, unit=None, scope=scope)
+                or "variational_fit" in catalog):
+            raise ValueError("Variational fit claims an unqualified minimum")
+
+    if prediction.get("extended_surprise_contract", 0) != 2:
+        if contract is None:
+            unavailable("inapplicable", "no_variational_model_or_objective", None)
+        else:
+            unavailable("unsupported", "missing_verified_optimum", None)
+        return
+    prior = variational_structure_prior(prediction)
+    scope = "propagated_structure_prior" if prediction.get("change_rate") is not None else "frozen_structure_prior"
+    expected = dict(family="uniform_on_nonempty_structure_subsets/v1", prior=scope,
+                    status="unresolved_prior" if prior is None else "declared", members=list(prior or ()))
+    if contract != expected or prediction["provenance"] != "live_decision":
+        raise ValueError("Frozen variational family differs from the original prediction")
+    if prior is None:
+        unavailable("incomplete", "unresolved_structure_prior", scope)
+        return
+    positions = [j for j, value in enumerate(feedback["actual"], 1) if value is not None]
+    if not positions:
+        unavailable("incomplete", "unread_observation", scope)
+        return
+    outcomes = feedback["members"]
+    if [o["id"] for o in outcomes] != [m["id"] for m in prediction["members"]]:
+        raise ValueError("Variational scoring changed the frozen candidate order")
+    joint = {}
+    for outcome in outcomes:
+        m, status, likelihood = (outcome[k] for k in ("id", "status", "log_probability"))
+        if m not in prior or status == "structural_conflict":
+            continue
+        if status != "scored" or type(likelihood) not in (int, float) or not math.isfinite(likelihood):
+            failed = status in ("failed", "execution_error", "worker_error")
+            unavailable("failed" if failed else "incomplete", "unresolved_observation_likelihood", scope)
+            return
+        joint[m] = prior[m] + likelihood
+        if not math.isfinite(joint[m]):
+            unavailable("incomplete", "unresolved_joint_log_mass", scope)
+            return
+    if not joint:
+        unavailable("incomplete", "zero_observation_support", scope)
+        return
+
+    peak = max(joint.values())
+    offsets = {m: mass - peak for m, mass in joint.items()}
+
+    def gain(support):
+        return math.log(len(support)) + math.fsum(offsets[m] / len(support) for m in support)
+
+    ranked = sorted(offsets, key=offsets.get, reverse=True)
+    if len(ranked) <= 8:
+        gains = [max(map(gain, combinations(ranked, size))) for size in range(1, len(ranked) + 1)]
+    else:
+        # For larger families verify all optimal sizes by the exchange bound.
+        mean = 0.0
+        gains = []
+        for size, m in enumerate(ranked, 1):
+            mean += (offsets[m] - mean) / size
+            gains.append(math.log(size) + mean)
+    evidence_gain = math.log(math.fsum(math.exp(v) for v in offsets.values()))
+
+    def matches(value, expected):
+        return (type(value) in (int, float) and math.isfinite(expected)
+                and math.isclose(value, expected, rel_tol=1e-10, abs_tol=2e-8))
+
+    if not math.isfinite(-peak - min(gains)) or not math.isfinite(-peak - evidence_gain):
+        unavailable("incomplete", "unresolved_joint_log_mass", scope)
+        return
+    if not isinstance(fit, dict) or set(fit) != {
+        "method", "read_positions", "winner", "size_objectives", "neg_log_evidence", "posterior_gap",
+        "exact_posterior_in_family",
+    }:
+        raise ValueError("Missing finite variational certificate")
+    winner, values = fit["winner"], fit["size_objectives"]
+    optimum = max(gains)
+    if (fit["method"] != "top_k_uniform_support/v1" or fit["read_positions"] != positions
+            or not isinstance(winner, list) or not winner or not all(isinstance(m, str) and m in offsets for m in winner)
+            or len(winner) != len(set(winner)) or not matches(gain(winner), optimum)
+            or not isinstance(values, list) or len(values) != len(gains)
+            or any(not matches(v, -peak - g) for v, g in zip(values, gains, strict=True))
+            or not matches(fit["neg_log_evidence"], -peak - evidence_gain)
+            or not matches(fit["posterior_gap"], max(0.0, evidence_gain - optimum))
+            or fit["exact_posterior_in_family"] is not all(v == 0 for v in offsets.values())
+            or (entry["status"], entry["reason"], entry["unit"], entry["scope"]) !=
+            ("qualified", "verified_finite_optimum", "nats", scope) or not matches(entry["value"], -peak - optimum)):
+        raise ValueError("Variational optimum or certificate differs from the frozen joint likelihood")
 
 
 def checked_change_probability(prediction, record):
@@ -404,7 +528,7 @@ def checked_surprise(p, feedback, decision=None):
     layers = (feedback.get("change_comparison") or {}).get("layers") or []
     factor = layers[-1].get("log_bayes_factor") if layers else None
     check("bayes_factor",factor,"log_ratio" if factor is not None else None)
-    check("minimized_free_energy",None,unavailable="unsupported" if p.get("variational_contract") is not None else "inapplicable")
+    checked_variational_fit(p, feedback, catalog)
     if feedback["structure_growth"] != (feedback["mass_status"] == "structural_zero"):
         raise ValueError("A structural refit did not follow the original evidence")
     return True

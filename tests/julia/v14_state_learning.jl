@@ -613,7 +613,8 @@ end
             prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,
                 "before-event-17","c000000018",designs)
             @test prediction.receipt_parameter_conditioning
-            @test prediction.extended_surprise_contract==1
+            @test prediction.extended_surprise_contract==2
+            @test prediction.variational_contract.status=="declared"
             event=Dict("event_id"=>"event-17","before_ref"=>prediction.before_ref,
                 "action"=>item.action,"command_ref"=>prediction.command)
             T.atomic_json(T.store_path(store,"events","event-17.json"),event)
@@ -621,6 +622,8 @@ end
             record_state_sample!(agenda,memory,1,true;attempt=17)
             feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,worker)
             @test feedback["actual"]==[0]
+            @test feedback["surprise"]["variational_fit"]["exact_posterior_in_family"]
+            @test feedback["surprise"]["entries"]["minimized_free_energy"]["value"]≈-feedback["log_probability"]
             @test feedback["postdictive_update"]["prediction"]["kl"]≈0.0 atol=1e-12
             @test feedback["parameter_predictive_update"]["status"]=="supported"
             @test feedback["parameter_predictive_update"]["prediction"]["kl"]>0
