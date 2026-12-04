@@ -95,7 +95,7 @@ function capture(config, public_dir; supervised=false, collect_only=false)
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>1,
                 "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
                 "typed_output_revalidation_version"=>1,"cognitive_closure_version"=>30,
-                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>2,"effect_choice_rechecks_version"=>1))
+                "raw_action_dispatch_version"=>1,"effect_read_dependencies_version"=>3,"effect_choice_rechecks_version"=>1))
         end
         if !isempty(prior.trials)
             prepared = Base.invokelatest(TddESCat.online_learn!,knowledge,config,store,prior.pairs,ROOT)

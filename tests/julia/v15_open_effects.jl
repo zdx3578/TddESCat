@@ -28,6 +28,26 @@ const OpenEffects = TddESCat
     restored=(event="restored",query="again",sequence=7,group="revalidated")
     feedback[key]=merge(later,(event=restored.event,sequence=7,control_validation=restored))
     @test T.surviving_effect_read(feedback,reader;control=true).event==restored.event
+
+    knowledge=T.OnlineKnowledge()
+    knowledge.query_feedback[key]=later
+    knowledge.query_feedback[("parent","binding")]=(status=:refuted,event="current",sequence=7,query="parent-query")
+    alternative=(query="alternative",definition="other-definition",qualification="role",status=:supported,
+        operands=[(definition="other-parent",scope="binding")])
+    independent=(event="independent",query="other-confirmation",sequence=6,group="other-group")
+    knowledge.query_feedback[(alternative.definition,alternative.qualification)]=merge(later,(control_validation=independent,))
+    event=Dict("event_id"=>"current","sequence"=>7,"action"=>Dict("id"=>1),"before_ref"=>"before")
+    scope=(context="context",channel="output",window=:final,phase=-1,binding="role")
+    origin=(kind=:effect_adjudication,event="current",before="before",cutoff=7,action=event["action"],
+        query=reader.query,version="version",scope,uses=[(;kind=:control)],choice=reader,equivalent=[alternative])
+    reads=[(;id="new-control",origin,reads=["before"],watches=[T.effect_dependency_watch("parent","binding")]),
+        (id="new-question",origin=merge(origin,(uses=[(;kind=:question)],)),reads=["before"],
+            watches=[T.effect_dependency_watch("parent","binding")])]
+    same=only(T.apply_effect_read_impacts!(knowledge,(),event;receipt_reads=reads))
+    @test same.source=="new-control" && same.source_event==event["event_id"]
+    @test same.status==:preserved && same.survivor==(query="alternative",event=independent.event)
+    @test isempty(knowledge.dependencies.invalid)
+    @test haskey(knowledge.dependencies.owners,"new-question")
 end
 
 @testset "An open color output reads an executable before-role relation" begin

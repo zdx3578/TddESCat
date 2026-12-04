@@ -54,7 +54,12 @@ def replay_control_sources(packet):
     training = {sample[k] for proof in sources.values() for sample in proof["samples"] for k in ("before", "event")}
     ledger, results = {}, {}
     choice_rechecks = any("effect_choice_context" in r["decision"] for r in packet["traces"])
-    dependency_audits = ([EffectDependencyAudit(track_choices=choice_rechecks)]
+    same_receipt = packet.get("effect_read_dependencies_version") == 3
+
+    def dependencies():
+        return EffectDependencyAudit(track_choices=choice_rechecks, same_receipt=same_receipt)
+
+    dependency_audits = ([dependencies()]
                          if any("effect_reads" in r for r in packet["traces"]) else [])
     corruptions = 0
 
@@ -72,7 +77,7 @@ def replay_control_sources(packet):
         if ref == "scope-independent-support":
             ledger.clear()
             if dependency_audits:
-                dependency_audits.append(EffectDependencyAudit(track_choices=choice_rechecks))
+                dependency_audits.append(dependencies())
         event, response = receipts[ref]
         _, prior = receipts[event["before_ref"]]
         earlier = training | {key for key,(row, _) in receipts.items() if row["sequence"] < event["sequence"]}
@@ -87,42 +92,50 @@ def replay_control_sources(packet):
             )
 
         facts, adopted = audit(check, prediction, ledger)
-        if not facts and ref != "scope-changed-command":
+        switched = ref in ("scope-changed-command", "scope-first-use-switched")
+        if not facts and not switched:
             raise ValueError("No original typed output was read on " + ref)
         if dependency_audits:
-            dependencies = dependency_audits[-1]
+            audit_state = dependency_audits[-1]
             reads = receipt_effect_reads(event,decision,check)
             if reads != trace["effect_reads"]:
                 raise ValueError("Native effect reads disagree with their independently reconstructed binding")
             measured = {row["ref"]:row["status"] for row in facts}
             inputs = dict(prior=prior, history=[prior["action_input"]["id"]])
 
-            def reconstruct(d, c, audit=dependencies):
+            def reconstruct(d, c, audit=audit_state):
                 audit.check(event,d,c,reads,measured,packet["groups"],**inputs)
 
             if check["effect_read_impacts"]:
                 omitted = dict(check,effect_read_impacts=[])
-                copy = deepcopy(dependencies)
+                copy = deepcopy(audit_state)
                 corruptions += expect_rejection(
                     lambda: reconstruct(decision,omitted,copy), "Effect impact ledger")
-            if ref == "scope-changed-command":
+            if ref == "scope-first-use-refuted":
+                own, = check["effect_read_impacts"]
+                reduced = dict(check,effect_read_impacts=[dict(own,causes=own["causes"][:-1])])
+                rebound = dict(check,effect_read_impacts=[dict(own,source_event="scope-independent-support")])
+                for amended in (reduced,rebound):
+                    corruptions += expect_rejection(
+                        lambda: reconstruct(decision,amended,deepcopy(audit_state)), "Effect impact ledger")
+            if switched:
                 recheck, = decision["effect_choice_rechecks"]
                 stale = dict(decision,effect_choice_rechecks=[dict(recheck,basis=recheck["original"])])
                 corruptions += expect_rejection(
-                    lambda: reconstruct(stale,check,deepcopy(dependencies)), "withdrawn proof")
+                    lambda: reconstruct(stale,check,deepcopy(audit_state)), "withdrawn proof")
                 omitted = dict(decision,effect_choice_rechecks=[])
                 corruptions += expect_rejection(
-                    lambda: reconstruct(omitted,check,deepcopy(dependencies)), "omitted an affected candidate")
+                    lambda: reconstruct(omitted,check,deepcopy(audit_state)), "omitted an affected candidate")
                 missing_action = dict(omitted,candidates=[p for p in decision["candidates"] if p["action"]!=recheck["action"]])
                 corruptions += expect_rejection(
-                    lambda: reconstruct(missing_action,check,deepcopy(dependencies)), "lost a legal ranked command")
+                    lambda: reconstruct(missing_action,check,deepcopy(audit_state)), "lost a legal ranked command")
                 other_frame = dict(decision,effect_choice_context=dict(decision["effect_choice_context"],scene="unrelated"))
                 corruptions += expect_rejection(
-                    lambda: reconstruct(other_frame,check,deepcopy(dependencies)), "original before state")
+                    lambda: reconstruct(other_frame,check,deepcopy(audit_state)), "original before state")
                 wrong_winner = deepcopy(decision)
                 wrong_winner["task_arbitration"]["choice"]["action"] = recheck["action"]
                 corruptions += expect_rejection(
-                    lambda: reconstruct(wrong_winner,check,deepcopy(dependencies)), "actual frozen winner")
+                    lambda: reconstruct(wrong_winner,check,deepcopy(audit_state)), "actual frozen winner")
             reconstruct(decision,check)
         gains = check["typed_control_gains"]
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
@@ -144,20 +157,31 @@ def replay_control_sources(packet):
         raise ValueError("Recursive control changed the admission or later use of a frozen proof")
     result = {"receipts":results,"corruptions_rejected":corruptions}
     if dependency_audits:
-        dependencies = dependency_audits[0].result()
-        followup, = dependencies["later_adoptions"]
-        if (dependencies["unverified"] or dependencies["awaiting_later_adoption"]
+        original = dependency_audits[0].result()
+        followup, = original["later_adoptions"]
+        if (original["unverified"] or original["awaiting_later_adoption"]
                 or followup["counterexample"]!="scope-parent-refuted" or followup["event"]!="scope-adopted-again"
                 or followup["outcome"]!="supported"):
             raise ValueError("Parent refutation did not reach a later measured ordinary adoption")
         if choice_rechecks:
-            decision, = dependencies["next_choices"]
-            if (dependencies["awaiting_next_choice"] or decision["counterexample"]!="scope-parent-refuted" or
+            decision, = original["next_choices"]
+            if (original["awaiting_next_choice"] or decision["counterexample"]!="scope-parent-refuted" or
                     decision["event"]!="scope-changed-command" or decision["candidate"]!={"id":1} or
                     decision["actual"]!={"id":2} or not decision["changed_action"] or not decision["blockers"] or
                     decision["surviving_basis"] or decision["adopted"]):
                 raise ValueError("The next confirmed choice lost the rejected old option or its actual winner")
-        result["effect_dependency_audit"] = dependencies
+        result["effect_dependency_audit"] = original
+        if same_receipt:
+            own = dependency_audits[1].result()
+            decision, = own["next_choices"]
+            impact, = own["same_receipt_impacts"]
+            if (own["unverified"] or own["awaiting_next_choice"] or own["awaiting_later_adoption"]!=[impact] or
+                    decision["impact"]!=impact or decision["counterexample"]!="scope-first-use-refuted" or
+                    decision["event"]!="scope-first-use-switched" or decision["candidate"]!={"id":1} or
+                    decision["actual"]!={"id":2} or not decision["changed_action"] or len(decision["blockers"])!=2 or
+                    results["scope-first-use-refuted"]["adopted"]!=1):
+                raise ValueError("The original failed use did not reach a later independently checked choice")
+            result["same_receipt_dependency_audit"] = own
     return result
 
 

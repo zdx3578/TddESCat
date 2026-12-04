@@ -159,6 +159,18 @@ class OriginalGateTests(unittest.TestCase):
         preserved = impact(direct,dict(query="first-alternative",event="first"))
         denied = impact(waiting,None)
         reports = sorted([preserved,denied],key=lambda row:row["source"])
+        combined = deepcopy(audit)
+        combined.same_receipt = True
+        current = command(3,"negative",["original"],adopt=True)
+        reader, = validation.receipt_effect_reads(*current[:3])
+        own = impact(reader,None)
+        amended = dict(current[2],effect_read_impacts=sorted([*reports,own],key=lambda row:row["source"]))
+        consume(combined,(*current[:2],amended,current[3]))
+        result = combined.result()
+        self.assertEqual(result["same_receipt_impacts"],[own["id"]])
+        self.assertEqual(result["independently_read"],3)
+        self.assertEqual(combined.pending,{waiting["id"],reader["id"]})
+
         for altered in ([], reports[:1], sorted([dict(preserved,status="recheck",survivor=None),denied],
                                                key=lambda row:row["source"])):
             with self.assertRaisesRegex(ValueError,"omitted a watched binding|changed its surviving proof"):

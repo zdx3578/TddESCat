@@ -168,7 +168,9 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     revisit=scoped_source("scope-revalidate";marker=6,residual=5)
     after_revalidation=scoped_source("scope-adopted-again";marker=6,residual=5)
     both=scoped_source("scope-independent-support";marker=6,residual=5)
-    samples=[repeated,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both]
+    first_failure=scoped_source("scope-first-use-refuted";marker=6,residual=3)
+    after_failure=scoped_source("scope-first-use-switched";marker=6,residual=5,action_id=2)
+    samples=[repeated,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both,first_failure,after_failure]
     sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
     training=first(only(child.rule.effects).output_relation.sources)
     groups=Dict(repeated.example.event=>training)
@@ -201,15 +203,14 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
         boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
         typed_control_gains=NamedTuple[]
         updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
+        event=merge(r.result.event,Dict("sequence"=>sequences[r.example.event],"action"=>item.action))
+        T.confirm_effect_choice_rechecks!(k.dependencies,rechecks)
         checks=T.settle_effect_queries!(k,compact.forecasts,after,r.trial.effects,T.public_components(after);
             sequence=sequences[r.example.event],boundary,confirmation_groups=groups,typed_control_gains,
             dependency_updates=updates)
-        event=merge(r.result.event,Dict("sequence"=>sequences[r.example.event],"action"=>item.action))
-        T.confirm_effect_choice_rechecks!(k.dependencies,rechecks)
-        effect_read_impacts=T.apply_effect_read_impacts!(k,updates,event)
         compact_claims=Iterators.flatten(f.claims for f in compact.forecasts)
         effect_reads=T.receipt_effect_reads(compact_claims,checks,adopted,(),event)
-        T.register_receipt_effect_reads!(k.dependencies,effect_reads)
+        effect_read_impacts=T.apply_effect_read_impacts!(k,updates,event;receipt_reads=effect_reads)
         refs=Set{String}(ref for q in declarations for ref in q.reads)
         union!(refs,(q.control_validation.event for q in adopted if hasproperty(q,:control_validation)))
         return (;event=r.example.event,decision=wire,effect_reads,
@@ -293,6 +294,27 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     independent.active=[child]
     @test !isnothing(motion_item(decide(independent,both)).chosen)
     @test all(q->isempty(q.output_revalidation),claims(decide(independent,both)))
+    @test isempty(independent.dependencies.watches)
+    failed=settle(independent,first_failure,decide(independent,first_failure))
+    adopted=only(failed.decision.adopted_proofs)
+    own=only(failed.effect_reads)
+    own_impact=only(failed.check.effect_read_impacts)
+    @test adopted.control_validation.event==both.example.event
+    @test own.origin.choice.status==:refuted && own_impact.source==own.id
+    @test own_impact.event==own_impact.source_event==first_failure.example.event
+    @test own_impact.status==:recheck && isnothing(own_impact.survivor)
+    @test Set((c.space[2],only(c.values)) for c in own_impact.causes)==
+        Set([(own.origin.choice.definition,own.origin.choice.qualification),
+            (first(own.origin.choice.operands).definition,first(own.origin.choice.operands).scope)])
+    @test own.id in independent.dependencies.invalid
+    push!(traces,failed)
+    independent=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(independent))))
+    alternative=decide(independent,after_failure;attempts)
+    candidate=only(motion_item(alternative).effect_rechecks)
+    @test candidate.impact==own_impact.id && isnothing(candidate.basis) && candidate.original.holds===true
+    @test first(alternative.ranked).action==after_failure.result.observation.action
+    push!(traces,settle(independent,after_failure,alternative))
+    @test !T.has_pending_effect_choices(independent.dependencies)
 
     if haskey(ENV,"TD_TEST_PREDICTION_REVALIDATION")
         packets=map([p for r in samples for p in (r.origin,r.result)]) do p
@@ -304,7 +326,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
                 frame=[[collect(row) for row in eachrow(f)] for f in o.frames],o.available_actions)
             (;event,response)
         end
-        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,
+        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,effect_read_dependencies_version=3,
             restored=claims(restored),restored_proof=only(values(motion_item(restored).chosen.proofs))))
     end
 end

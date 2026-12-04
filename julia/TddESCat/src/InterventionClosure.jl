@@ -699,11 +699,9 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
                 row.before_ref==reading.before || error("Output observation gain differs from its checked receipt")
         end
     end
-    effect_reads=compact && !frozen && haskey(event,"sequence") ?
-        receipt_effect_reads(claims,check["effect_query_checks"],proofs,contracts,event) : NamedTuple[]
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
-        joint_output_gains,output_observation_gains,effect_reads,learning_primary=compact,learning_changes)
+        joint_output_gains,output_observation_gains,learning_primary=compact,learning_changes)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)

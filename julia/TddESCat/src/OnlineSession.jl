@@ -348,8 +348,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains)
-    effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event)
-    if !isempty(effect_read_impacts)
+    claims = Iterators.flatten(f.claims for f in item.forecasts)
+    effect_reads=compact_fit && !frozen ?
+        receipt_effect_reads(claims,query_checks,decision_record["adopted_proofs"],arbitration.contracts,event) : ()
+    effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event;receipt_reads=effect_reads)
+    if !isempty(effect_read_impacts) || !isempty(effect_reads)
         mark_cognitive_write!(:knowledge)
         mark_cognitive_write!(:relations)
     end
@@ -851,7 +854,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
-    claims = Iterators.flatten(f.claims for f in item.forecasts)
     if !frozen && !isempty(revisions)
         recalculation = stitch_refutation_reads(revisions,claims,query_checks,sample.event_id)
         if !isempty(recalculation)
@@ -864,15 +866,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions,
             scientific_questions=keys(get(arbitration,:scientific_readers,Dict())),learning_changes)
-        effect_trace=if !isempty(results.effect_reads)
-            mark_cognitive_write!(:knowledge)
-            mark_cognitive_write!(:relations)
-            register_receipt_effect_reads!(knowledge.dependencies,results.effect_reads)
-            reads=write_blob(store,codeunits(JSON.json(results.effect_reads)))
-            (;reads,count=length(results.effect_reads))
+        effect_trace=if !isempty(effect_reads)
+            reads=write_blob(store,codeunits(JSON.json(effect_reads)))
+            (;reads,count=length(effect_reads))
         end
         stored_check=compact_fit ? check_digest : write_blob(store,read(check_path))
-        (;Base.structdiff(results,(;effect_reads=nothing))...,effect_trace,check=stored_check,required_open,continuations,
+        (;results...,effect_trace,check=stored_check,required_open,continuations,
             required_program,required_recovered_programs,open_limits=limits)
     end
     knowledge.receipt = after_regions

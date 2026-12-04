@@ -176,36 +176,49 @@ function surviving_effect_read(feedback,reader;control=false)
     return (;reader.query,event=source)
 end
 
-"""Revalidate only actual consumers of the changed definition at this binding."""
-function apply_effect_read_impacts!(knowledge,changes,event)
-    isempty(changes) && return NamedTuple[]
+"""Revalidate prior readers and control uses contradicted on their own receipt."""
+function apply_effect_read_impacts!(knowledge,changes,event;receipt_reads=())
+    isempty(changes) && isempty(receipt_reads) && return NamedTuple[]
     index=knowledge.dependencies
+    feedback=knowledge.query_feedback
+    ref=event["event_id"]
     ordered=sort!(collect(changes);by=c->(first(c),last(c)))
     updates=[(;kind=:range,space,values) for (space,values) in ordered]
-    hits=affected_by(index;updates)
+    hits=Dict(hit.id=>hit.causes for hit in affected_by(index;updates) if hit.origin.kind==:effect_adjudication)
+    register_receipt_effect_reads!(index,receipt_reads)
+    for reader in receipt_reads
+        any(use->use.kind==:control,reader.origin.uses) || continue
+        causes=NamedTuple[]
+        for w in reader.watches
+            row=get(feedback,(w.space[2],only(w.pattern)),nothing)
+            !isnothing(row) && row.event==ref && row.status==:refuted || continue
+            push!(causes,(;w.kind,w.space,values=w.pattern))
+        end
+        isempty(causes) || (hits[reader.id]=sort!(causes;by=c->(c.space,c.values)))
+    end
     reports=NamedTuple[]
-    for hit in hits
-        hit.origin.kind==:effect_adjudication || continue
-        origin=index.owners[hit.id].origin
+    for source in sort!(collect(keys(hits)))
+        origin=index.owners[source].origin
+        causes=hits[source]
         survivor=nothing
         control=any(use->use.kind==:control,origin.uses)
         for reader in (origin.choice,origin.equivalent...)
-            survivor=surviving_effect_read(knowledge.query_feedback,reader;control)
+            survivor=surviving_effect_read(feedback,reader;control)
             isnothing(survivor) || break
         end
         status=if isnothing(survivor)
-            push!(index.invalid,hit.id)
+            push!(index.invalid,source)
             :recheck
         else
-            delete!(index.invalid,hit.id)
+            delete!(index.invalid,source)
             :preserved
         end
-        id=semantic_hash(["effect-impact",event["event_id"],hit.id])
-        read=(kind=:effect_impact,event=event["event_id"],cutoff=event["sequence"],
-            source=hit.id,source_event=origin.event,origin.query,origin.version,origin.scope,status,survivor,causes=hit.causes)
-        counterexample=control && any(c->knowledge.query_feedback[(c.space[2],only(c.values))].status==:refuted,hit.causes)
+        id=semantic_hash(["effect-impact",ref,source])
+        read=(kind=:effect_impact,event=ref,cutoff=event["sequence"],source,
+            source_event=origin.event,origin.query,origin.version,origin.scope,status,survivor,causes)
+        counterexample=control && any(c->feedback[(c.space[2],only(c.values))].status==:refuted,causes)
         watches=counterexample ? (effect_choice_watch(origin.scope.context),) : ()
-        register_consumer!(index,id,read;reads=[hit.id,origin.event,origin.version,event["event_id"]],watches)
+        register_consumer!(index,id,read;reads=[source,origin.event,origin.version,ref],watches)
         push!(reports,(;id,read...))
     end
     return reports
