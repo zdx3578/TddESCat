@@ -1434,19 +1434,21 @@ def checked_effect_projection(p, feedback, actual, member_logs, weights, project
                 positions=column(positions),before=coarse,after=result))
 
 
-def frozen_event_mass_verifier(members, enumerated_members):
+def readable_frozen_mass(member, enumerated_members):
+    forecast = member.get("forecast", {})
+    return member["id"] in enumerated_members and forecast.get("status", "supported") == "supported" and all(
+        not supported or log_mass is not None and math.isfinite(log_mass)
+        for supported, log_mass in zip(forecast.get("structural_support", ()), forecast.get("log_probabilities", ()),
+                                       strict=True))
+
+
+def frozen_event_mass_verifier(members, enumerated_members, *, extended=False):
     eligible = [m for m in members if m["weight_status"] != "excluded"]
     insist(eligible and all(type(m["weight"]) in (int,float) and m["weight"]>=0 for m in eligible)
            and close(math.fsum(m["weight"] for m in eligible),1.0),
            "Unresolved model weights supplied a numeric refinement")
 
-    def readable(member):
-        f = member.get("forecast", {})
-        return member["id"] in enumerated_members and all(
-            not supported or log_mass is not None and math.isfinite(log_mass)
-            for supported,log_mass in zip(f.get("structural_support",()),f.get("log_probabilities",()),strict=True))
-
-    qualified = [m for m in eligible if m["weight"] > 0 and readable(m)]
+    qualified = [m for m in eligible if m["weight"] > 0 and readable_frozen_mass(m, enumerated_members)]
     debt = math.fsum(m["weight"] for m in eligible if m not in qualified)
     exact = not debt
 
@@ -1454,7 +1456,8 @@ def frozen_event_mass_verifier(members, enumerated_members):
         return log_sum(m["log_weight"] + enumerated_members[m["id"]][i] for m in qualified for i in cell)
 
     def same_number(value, expected):
-        return value is None if expected is None else close(value, expected)
+        return value == expected if expected is None or isinstance(expected,str) else (
+            type(value) in (int,float) and close(value, expected))
 
     def check(got, child, parent):
         insist(child <= parent, "Observable projection is not nested within its claimed parent")
@@ -1472,7 +1475,9 @@ def frozen_event_mass_verifier(members, enumerated_members):
                    "Layered bounds used independent uncertainty for linked events")
         else:
             insist(got["conditional"] is None, "A zero-mass parent acquired a conditional probability")
-        expected = max(0., a - b) if exact and math.isfinite(a) and math.isfinite(b) else None
+        expected = None
+        if exact and math.isfinite(a):
+            expected = max(0., a - b) if math.isfinite(b) else "positive_infinity" if extended else None
         status = ("bounded_member_mass" if not exact else "zero_parent" if not math.isfinite(a)
                   else "structural_zero" if not math.isfinite(b)
                   else "numeric_underflow" if math.exp(b) == 0 else "estimate")
@@ -1481,7 +1486,44 @@ def frozen_event_mass_verifier(members, enumerated_members):
     return check
 
 
-def checked_response_refinement(targets, actual, members, enumerated_members, refinement):
+def checked_layered_event_mass(prediction, actual, enumerated_members, mass):
+    targets = prediction["targets"]
+    positions = sorted((i for i, value in enumerate(actual) if value is not None),
+                       key=lambda i: (targets[i]["kind"] != "response", i))
+    if not positions:
+        insist(mass is None, "An unread event acquired a layered mass")
+        return
+    insist(mass is not None, "A read event lost its layered mass disposition")
+    if any(actual[i] not in targets[i]["domain"] for i in positions):
+        insist(mass["status"] == "outside_frozen_output_domain" and not mass["layers"],
+               "A column outside the frozen output domain acquired a mass")
+        return
+    eligible = [m for m in prediction["members"] if m["weight_status"] != "excluded"]
+    weights = [m["weight"] for m in eligible]
+    if (not weights or any(type(w) not in (float,int) or not 0 <= w <= 1 for w in weights)
+            or not math.isclose(math.fsum(weights), 1., rel_tol=0, abs_tol=1e-6)):
+        insist(mass["status"] == "unresolved_design_weights" and mass["positions"] == [i+1 for i in positions]
+               and mass["unresolved_members"] == [m["id"] for m in eligible] and not mass["layers"],
+               "Unknown frozen weights acquired a numerical layered mass")
+        return
+    missing = [dict(id=m["id"], weight=m["weight"]) for m in eligible
+               if m["weight"] > 0 and not readable_frozen_mass(m, enumerated_members)]
+    status = "bounds_on_frozen_member_estimates" if missing else "finite_posterior_estimate"
+    insist(mass["unresolved_members"] == missing and mass["status"] == status,
+           "The layered score changed its unresolved population")
+    verify = frozen_event_mass_verifier(prediction["members"], enumerated_members, extended=True)
+    cells = list(itertools.product(*(t["domain"] for t in targets)))
+    parent = set(range(len(cells)))
+    for depth, (pos, layer) in enumerate(zip(positions, mass["layers"], strict=True), 1):
+        child = {i for i in parent if cells[i][pos] == actual[pos]}
+        insist((layer["positions"], layer["position"], layer["cardinality"]) ==
+               ([i+1 for i in positions[:depth]], pos+1, len(child)),
+               "Layered mass changed the frozen observation columns")
+        verify(layer, child, parent)
+        parent = child
+
+
+def checked_response_refinement(targets, actual, members, enumerated_members, refinement, *, extended=False):
     response, = (i for i, t in enumerate(targets) if t["id"] == "public-action-response"
                  and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3])
     allowed = [2, 3] if actual[response] in (2, 3) else [0, 1]
@@ -1500,7 +1542,7 @@ def checked_response_refinement(targets, actual, members, enumerated_members, re
     effect_cells = {i for i, row in enumerate(rows) if all(row[j] == actual[j] for j in remaining)}
     joint = public_cells & effect_cells
     fine = {i for i in effect_cells if rows[i][response] == actual[response]}
-    verify = frozen_event_mass_verifier(members,enumerated_members)
+    verify = frozen_event_mass_verifier(members,enumerated_members,extended=extended)
     for name, parent, child in (
         ("public_event", root, public_cells), ("effects_event", root, effect_cells),
         ("joint_given_public", public_cells, joint), ("joint_given_effects", effect_cells, joint),
@@ -2483,12 +2525,15 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
 
 
 def checked_confidence_comparison(prediction, job, actual, member_logs, conditioning, excluded_by_random, feedback):
+    from tests.bench.v14_surprise_evidence import extended_surprise, shared_confidence_parameters
+
     references = prediction.get("confidence_references")
     record = feedback.get("confidence_comparison")
     if references is None:
         insist(record is None, "A confidence comparison had no frozen reference")
         return False
     active = [m for m in prediction["members"] if m["id"] not in excluded_by_random]
+    extended = extended_surprise(prediction)
     targets = prediction["targets"]
     support = feedback["mass_status"] != "unresolved"
     cells = [i for i, row in enumerate(itertools.product(*(t["domain"] for t in targets)))
@@ -2518,13 +2563,16 @@ def checked_confidence_comparison(prediction, job, actual, member_logs, conditio
                "Confidence comparison changed references or its observation")
         insist(structure["outside"]==excluded,"Confidence comparison lost excluded original support")
         bayesian = feedback.get("bayesian_update") or {}
-        parameter = bayesian.get("parameter")
+        parameter = None if extended and excluded else bayesian.get("parameter")
         insist((got["conditional_parameter_kl"] is None if parameter is None else
                 close(got["conditional_parameter_kl"],parameter)), "Confidence correction changed the shared parameter law")
         if excluded:
-            insist(got["status"]==structure["status"]=="support_excluded" and structure["kl"] is None
-                   and got["structural_and_parameter_kl"] is None and got["joint_qualification"] is None,
-                   "An excluded original member acquired a finite confidence divergence")
+            infinite = "positive_infinity" if extended else None
+            joint = extended and shared_confidence_parameters(active, reference)
+            insist(got["status"]==structure["status"]=="support_excluded" and structure["kl"]==infinite
+                   and got["structural_and_parameter_kl"] == (infinite if joint else None)
+                   and got["joint_qualification"] == ("marginal_support_excluded" if joint else None),
+                   "Confidence divergence lost the original structural exclusion or parameter scope")
         else:
             expected = max(0.,math.fsum(m["weight"]*(m["log_weight"]-(w-probability))
                                        for m,w in zip(active,posterior,strict=True)))
@@ -2608,6 +2656,9 @@ def checked_mixed_bayesian_update(prediction, feedback):
 
 
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
+    from tests.bench.v14_surprise_evidence import checked_surprise, extended_surprise
+
+    extended = extended_surprise(p)
     event, _ = ledger[eid]
     insist(p["digest"] == digest({k:v for k,v in p.items() if k!="digest"}) and
            (p["before_ref"],p["command"],p["action"],p["digest"],p["weight_version"]) ==
@@ -2931,7 +2982,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         checked_independent_response(p,decision,check,event,actual,enumerated_members)
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
     refined = refinement is not None and checked_response_refinement(
-        p["targets"], actual, p["members"], enumerated_members, refinement)
+        p["targets"], actual, p["members"], enumerated_members, refinement, extended=extended)
+    if extended:
+        checked_layered_event_mass(p, actual, enumerated_members, feedback.get("layered_mass"))
     mass = feedback.get("layered_mass") or {}
     mapped = False
     if p.get("projection_mass_contract") == 1 and mass.get("status") in (
@@ -2941,7 +2994,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             support = {i for m in p["members"] if m["weight_status"]=="supported" and m["weight"]>0
                        for i,lp in enumerate(enumerated_members[m["id"]]) if math.isfinite(lp)}
         mapped = checked_mapped_observation(p,actual,mass.get("mapped"),
-            frozen_event_mass_verifier(p["members"],enumerated_members),support=support,unread=unread)
+            frozen_event_mass_verifier(p["members"],enumerated_members,extended=extended),support=support,unread=unread)
     else:
         insist("mapped" not in mass,"An unqualified output carrier supplied a mapped event calculation")
     updated = feedback["format"] in ("circuit-feedback/v4","circuit-feedback/v5","circuit-feedback/v6") and checked_postdictive_update(
@@ -2956,7 +3009,6 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                                       feedback.get("change_comparison"),unread=unread)
     confidence = checked_confidence_comparison(p,job,actual,enumerated_members,conditioning,excluded_by_random,feedback)
     if feedback["format"] == "circuit-feedback/v6" or "surprise" in feedback:
-        from tests.bench.v14_surprise_evidence import checked_surprise
         checked_surprise(p, feedback, decision)
     return {"event":eid,"model":report["id"],"forecast":p["digest"],"verified":verified,"posterior":posterior_used,
             "random_evidence":bool(p["random"]),"zero_denominator":zero_denominator,"underflow_unknown":weight_unknown,

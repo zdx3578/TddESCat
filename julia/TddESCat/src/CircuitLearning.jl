@@ -3085,7 +3085,7 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         get(design,:effect_abstraction,nothing);query_views,control_views=semantic_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
         output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=3,
-        query_views,query_information,numeric_ports)
+        extended_surprise_contract=1,query_views,query_information,numeric_ports)
     isnothing(control) || (prediction=merge(prediction,(;control_views)))
     isempty(experiment_views) || (prediction=merge(prediction,(;experiment_views)))
     return (;prediction...,digest=response_digest(prediction))
@@ -3169,22 +3169,47 @@ function circuit_change_comparison(p,actual,previous)
     return merge(result,(;mapped=graph))
 end
 
-function circuit_confidence_comparison(references,active,bayesian)
-    isnothing(references) && return nothing
+function circuit_confidence_comparison(references,active,bayesian;extended=true)
+    (isnothing(references) || isempty(active) || !all(o.status in ("scored","structural_conflict") for (_,o) in active)) &&
+        return nothing
     prior = [m["log_weight"] for (m,_) in active]
     function corrected(reference)
         reference["status"]=="declared" || return nothing
-        base = Dict(r["id"]=>r["log_weight"] for r in reference["members"])
-        scores = [updated_circuit_log_score(base[m["id"]],o) for (m,o) in active]
+        basis = Dict(r["id"]=>r for r in reference["members"])
+        ids = [m["id"] for (m,_) in active]
+        length(basis)==length(reference["members"])==length(ids) && allunique(ids) && all(in(keys(basis)),ids) ||
+            error("The confidence reference changed its frozen structure carrier")
+        base = [basis[id]["log_weight"] for id in ids]
+        for weights in (prior,base)
+            all(w->w isa Real && isfinite(w),weights) && abs(circuit_logsumexp(weights))<=1e-6 ||
+                error("Confidence comparison needs normalized frozen structure weights")
+        end
+        scores = [updated_circuit_log_score(w,o) for (w,(_,o)) in zip(base,active)]
+        all(s->isnothing(s) || isfinite(s),scores) || error("Invalid likelihood in the frozen confidence comparison")
         observed = circuit_logsumexp(Float64[x for x in scores if !isnothing(x)])
         isnothing(observed) && return (;status="zero_observation_support")
         after = [isnothing(s) ? nothing : s-observed for s in scores]
         structure = compared_log_distributions(prior,after)
-        parameter = isnothing(bayesian) ? nothing : bayesian.parameter
-        joint = isnothing(structure.kl) || isnothing(parameter) ? nothing : structure.kl+parameter
+        if extended && structure.status=="support_excluded"
+            structure=merge(structure,(kl="positive_infinity",))
+            parameter=nothing
+            # A shared, qualified parameter law makes the joint divergence infinite
+            # from marginal support loss, even when the excluded fibre cannot be conditioned.
+            joint_proven=all(active) do (m,_)
+                posterior=get(m,"posterior_ref",nothing)
+                get(m,"parameter_status",nothing)=="qualified" && posterior isa String && !isempty(posterior) &&
+                    get(basis[m["id"]],"posterior",nothing)==posterior
+            end
+            joint=joint_proven ? "positive_infinity" : nothing
+            qualification=joint_proven ? "marginal_support_excluded" : nothing
+        else
+            parameter = isnothing(bayesian) ? nothing : bayesian.parameter
+            joint = isnothing(structure.kl) || isnothing(parameter) ? nothing : structure.kl+parameter
+            qualification=isnothing(joint) ? nothing : bayesian.status
+        end
         return (;status=structure.status,reference=reference["kind"],log_probability=observed,structure,
             conditional_parameter_kl=parameter,structural_and_parameter_kl=joint,
-            joint_qualification=isnothing(joint) ? nothing : bayesian.status,unit="nats")
+            joint_qualification=qualification,unit="nats")
     end
     return (;uniform=corrected(references["uniform"]),reset=corrected(references["reset"]))
 end
@@ -3195,6 +3220,9 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
     response_digest(p)==checksum && p["format"]=="circuit-prediction/v3" || error("Corrupt frozen circuit prediction")
+    extended_surprise=get(p,"extended_surprise_contract",0)
+    extended_surprise in (0,1) && extended_surprise isa Int ||
+        error("Unsupported extended surprise contract")
     id = event["event_id"]
     p["command"]==event["command_ref"] && p["before_ref"]==event["before_ref"] && p["action"]==event["action"] ||
         error("Circuit prediction does not belong to the confirmed public action")
@@ -3377,7 +3405,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     mapped && isnothing(partitions) && error("Mapped event mass has no frozen output partitions")
     conflict_contract=get(p,"mapped_conflict_contract",nothing)
     layered_mass = nested_circuit_mass(p["members"],p["targets"],actual;partitions=mapped ? partitions : nothing,
-        joint_conflicts=conflict_contract==3,unread)
+        joint_conflicts=conflict_contract==3,unread,extended=extended_surprise==1)
     if !isnothing(layered_mass) && conflict_contract in (1,2,3)
         layered_mass=merge(layered_mass,(mapped_conflict_contract=conflict_contract,))
     end
@@ -3392,7 +3420,8 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     parameter_predictive_update = parameter_conditioning ?
         circuit_parameter_predictive_update(active,p["targets"],postdictive_update,partitions) : nothing
     bayesian_update = circuit_bayesian_update(active,postdictive_update)
-    confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update) : nothing
+    confidence_comparison = closed ? circuit_confidence_comparison(get(p,"confidence_references",nothing),active,bayesian_update;
+        extended=extended_surprise==1) : nothing
     row=(;format="circuit-feedback/v6",snapshot=id,event=id,before=p["before_ref"],command=p["command"],
         prediction=checksum,model_ref=p["model_ref"],scope=p["scope"],stratum=p["stratum"],weight_version=p["weight_version"],
         actual,members=outcomes,log_probability=mixture,mass_status,accuracy,layered_mass,

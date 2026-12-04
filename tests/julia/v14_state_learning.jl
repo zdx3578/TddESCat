@@ -613,6 +613,7 @@ end
             prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,
                 "before-event-17","c000000018",designs)
             @test prediction.receipt_parameter_conditioning
+            @test prediction.extended_surprise_contract==1
             event=Dict("event_id"=>"event-17","before_ref"=>prediction.before_ref,
                 "action"=>item.action,"command_ref"=>prediction.command)
             T.atomic_json(T.store_path(store,"events","event-17.json"),event)
@@ -884,7 +885,7 @@ end
             original_ticket=(;format="circuit-prediction/v3",command="c000000006",before_ref="before-event-5",action,
                 job.schema_digest,model_ref,targets=schema[targets],baseline,posterior_contract,members,
                 scope="original-scope",stratum="original-stratum",weight_version="original-weights",weight_events=String[],
-                provenance="live_decision")
+                provenance="live_decision",extended_surprise_contract=1)
             ticket=(;original_ticket...,digest=T.response_digest(original_ticket))
             event=Dict("event_id"=>"event-5","command_ref"=>ticket.command,"before_ref"=>ticket.before_ref,"action"=>action)
             T.atomic_json(T.store_path(store,"events","event-5.json"),event)
@@ -893,6 +894,7 @@ end
             record_state_sample!(agenda,memory,1,true;attempt=5,declarations,checks)
             feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations,checks)
             @test feedback["mass_status"]=="structural_zero" && feedback["structure_growth"]
+            @test last(feedback["layered_mass"]["layers"])["conditional_surprise"]=="positive_infinity"
             memory.submitted=4
             T.request_response_model!(memory,worker,agenda,"event-5",4;store,policy=(;steps=4,structure_work=1))
             refs=T.response_artifact_refs(memory)

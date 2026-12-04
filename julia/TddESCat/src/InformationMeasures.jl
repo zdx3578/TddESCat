@@ -116,7 +116,12 @@ function frozen_forecast_statistics(weights,forecasts,reference)
     return (;status="comparable_finite_estimates",entropy,cross_entropy=cross,kl=max(0.0,cross-entropy),unit="nats")
 end
 
-function frozen_event_layer(parent,child,log_debt;exact)
+function frozen_event_layer(parent,child,log_debt;exact,extended=true)
+    all(x->isfinite(x) || x==-Inf,(parent,child,log_debt)) ||
+        throw(ArgumentError("Invalid log mass on the frozen event carrier"))
+    if child>parent && (!isfinite(parent) || child-parent>16eps(max(1.0,abs(parent))))
+        throw(ArgumentError("The child event has more mass than its frozen parent"))
+    end
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     # A missing member contributes the same nonnegative mass to both events.
     # Its contribution to the child cannot exceed its contribution to the parent.
@@ -124,7 +129,9 @@ function frozen_event_layer(parent,child,log_debt;exact)
     child_upper=logsum([child,log_debt])
     conditional=isfinite(parent_upper) ?
         (min(1.0,exp(child-parent_upper)),min(1.0,exp(child_upper-parent_upper))) : nothing
-    conditional_surprise=exact && isfinite(parent) && isfinite(child) ? max(0.0,parent-child) : nothing
+    conditional_surprise=if exact && isfinite(parent)
+        isfinite(child) ? max(0.0,parent-child) : extended ? "positive_infinity" : nothing
+    end
     status=!exact ? "bounded_member_mass" : !isfinite(parent) ? "zero_parent" :
         !isfinite(child) ? "structural_zero" : iszero(exp(child)) ? "numeric_underflow" : "estimate"
     return (;status,mass=(min(1.0,exp(child)),min(1.0,exp(child_upper))),conditional,
@@ -185,7 +192,7 @@ function joint_conflict_views(views,cells,support)
     return sort!(keep)
 end
 
-function frozen_joint_output_conflict(qualified,views,cells,log_at,whole_log,fine_log)
+function frozen_joint_output_conflict(qualified,views,cells,log_at,whole_log,fine_log;extended)
     support=BitSet()
     for m in qualified
         union!(support,findall(identity,m.forecast["structural_support"]))
@@ -195,21 +202,23 @@ function frozen_joint_output_conflict(qualified,views,cells,log_at,whole_log,fin
     group(i)=cells[views[i].event]
     joint=intersect(group.(indices)...)
     joint_log=log_at(joint)
-    event=frozen_event_layer(whole_log,joint_log,-Inf;exact=true)
+    score(parent,child)=frozen_event_layer(parent,child,-Inf;exact=true,extended)
+    event=score(whole_log,joint_log)
     event.status=="structural_zero" || error("Joint refutation did not exclude the frozen support")
     parents=map(indices) do omitted
         parent=intersect(group.(filter(!=(omitted),indices))...)
         parent_log=log_at(parent)
         isfinite(parent_log) || error("A retained output view was not necessary for the joint conflict")
-        (;omitted,cardinality=length(parent),event=frozen_event_layer(whole_log,parent_log,-Inf;exact=true),
-            joint_given_parent=frozen_event_layer(parent_log,joint_log,-Inf;exact=true))
+        (;omitted,cardinality=length(parent),event=score(whole_log,parent_log),
+            joint_given_parent=score(parent_log,joint_log))
     end
     return (;views=indices,cardinality=length(joint),event,parents,
-        observed_given_joint=frozen_event_layer(joint_log,fine_log,-Inf;exact=true))
+        observed_given_joint=score(joint_log,fine_log))
 end
 
 """Compile observed coordinates and the declared output maps on the same frozen carrier."""
-function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_conflicts=false,unread=())
+function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_conflicts=false,unread=(),extended=true)
+    length(actual)==length(targets) || throw(ArgumentError("Receipt differs from the frozen output columns"))
     logsum(xs) = something(circuit_logsumexp(filter(isfinite,xs)),-Inf)
     sizes = [length(t["domain"]) for t in targets]
     positions = sort!([i for i in eachindex(actual) if !isnothing(actual[i])];
@@ -252,8 +261,15 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_con
     for (m,w) in zip(active,weights)
         w>0 || continue
         f = m["forecast"]
-        if f["status"]!="supported" || any(i->f["structural_support"][i] &&
-                isnothing(f["log_probabilities"][i]),first(cells))
+        readable = if f["status"]=="supported"
+            support,probabilities=f["structural_support"],f["log_probabilities"]
+            length(support)==length(probabilities)==length(first(cells)) ||
+                throw(ArgumentError("Forecast changed its frozen output carrier"))
+            all(i->!support[i] || probabilities[i] isa Real && isfinite(probabilities[i]),eachindex(support))
+        else
+            false
+        end
+        if !readable
             push!(unresolved,(;id=m["id"],weight=w))
             continue
         end
@@ -263,7 +279,7 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_con
         if m.forecast["structural_support"][i]]) for m in qualified])
     logs=log_at.(cells)
     log_debt = logsum([log(m.weight) for m in unresolved])
-    score(from,to)=frozen_event_layer(logs[from],logs[to],log_debt;exact=isempty(unresolved))
+    score(from,to)=frozen_event_layer(logs[from],logs[to],log_debt;exact=isempty(unresolved),extended)
     layers = NamedTuple[]
     for (i,position) in enumerate(positions)
         push!(layers,(;positions=positions[1:i],position,cardinality=length(cells[i+1]),score(i,i+1)...))
@@ -295,7 +311,7 @@ function nested_circuit_mass(members,targets,actual;partitions=nothing,joint_con
             observed_given_joint=score(joint,fine))
     end
     joint = joint_conflicts && isempty(unresolved) && !isfinite(logs[fine]) && isfinite(first(logs)) ?
-        frozen_joint_output_conflict(qualified,mapped.views,cells,log_at,first(logs),logs[fine]) : nothing
+        frozen_joint_output_conflict(qualified,mapped.views,cells,log_at,first(logs),logs[fine];extended) : nothing
     graph=isnothing(joint) ? (;views,links) : (;views,links,joint_conflict=joint)
     return merge(result,(;mapped=graph))
 end
@@ -645,7 +661,9 @@ function surprise_catalog(ticket,feedback)
         if !isnothing(v)
             save(id,"qualified",field(c,:joint_qualification,"reference_posterior"),v;unit="nats",scope="structure_and_parameters")
         elseif !isnothing(field(field(c,:structure),:kl))
-            save(id,"qualified","structure_marginal",field(c,:structure).kl;unit="nats",scope="structure_only")
+            structure=field(c,:structure)
+            reason=field(structure,:status)=="support_excluded" ? "support_excluded" : "structure_marginal"
+            save(id,"qualified",reason,field(structure,:kl);unit="nats",scope="structure_only")
         else
             save(id,isnothing(field(ticket,:confidence_references)) ? "unsupported" : missing_status,
                 field(c,:status,"missing_qualified_reference_prior"))

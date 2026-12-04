@@ -64,6 +64,57 @@ def checked_numeric_effect_errors(p, actual, ports, weights):
     return result
 
 
+def extended_surprise(prediction):
+    version = prediction.get("extended_surprise_contract", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise ValueError("Unsupported extended surprise contract")
+    return version == 1
+
+
+def shared_confidence_parameters(members, reference):
+    by_id = {m["id"]: m.get("posterior") for m in reference["members"]}
+    return all(m.get("parameter_status") == "qualified" and isinstance(m.get("posterior_ref"), str)
+               and m["posterior_ref"] and by_id.get(m["id"]) == m["posterior_ref"] for m in members)
+
+
+def confidence_surprise_from_receipt(prediction, feedback, label):
+    from tests.bench.v14_computation_process import log_sum
+
+    references = prediction.get("confidence_references") or {}
+    reference = references.get(label, {})
+    if (reference.get("status") != "declared" or
+            feedback["mass_status"] not in ("supported", "numeric_underflow", "structural_zero")):
+        return None, None, "missing_qualified_reference_prior"
+    if any(type(m["weight"]) not in (int, float) or not 0 <= m["weight"] <= 1 for m in prediction["members"]):
+        raise ValueError("Confidence surprise requires resolved structure weights")
+    active = [(m, o) for m, o in zip(prediction["members"], feedback["members"], strict=True) if m["weight"]]
+    weights = {m["id"]: m["log_weight"] for m in reference["members"]}
+    if (len(weights) != len(active) or len(weights) != len(reference["members"])
+            or set(weights) != {m["id"] for m, _ in active}
+            or not active
+            or not all(m["id"] == o["id"] and (o["status"] == "structural_conflict" or o["status"] == "scored"
+                       and type(o["log_probability"]) in (int, float) and math.isfinite(o["log_probability"]))
+                       for m, o in active)):
+        raise ValueError("Confidence surprise changed its original population")
+    before = [m["log_weight"] for m, _ in active]
+    for logs in (before, list(weights.values())):
+        if not all(type(v) in (int, float) and math.isfinite(v) for v in logs) or abs(log_sum(logs)) > 1e-6:
+            raise ValueError("Confidence surprise requires normalized structure weights")
+    posterior = [weights[m["id"]] + o["log_probability"] if o["status"] == "scored" else -math.inf for m, o in active]
+    normalizer = log_sum(posterior)
+    if normalizer == -math.inf:
+        return None, None, "zero_observation_support"
+    if -math.inf in posterior:
+        if shared_confidence_parameters([m for m, _ in active], reference):
+            return "positive_infinity", "structure_and_parameters", "marginal_support_excluded"
+        return "positive_infinity", "structure_only", "support_excluded"
+    value = max(0., math.fsum(math.exp(p) * (p - q + normalizer) for p, q in zip(before, posterior, strict=True)))
+    joint = feedback.get("bayesian_update") or {}
+    if joint.get("parameter") is not None:
+        return value + joint["parameter"], "structure_and_parameters", joint["status"]
+    return value, "structure_only", "structure_marginal"
+
+
 def checked_surprise(p, feedback, decision=None):
     catalog = feedback["surprise"]
     if (catalog["version"] != "surprise-definitions/v1" or catalog["comparison"] != "original_action_conditional_prediction"
@@ -213,10 +264,19 @@ def checked_surprise(p, feedback, decision=None):
                 scope = "structure_and_parameters_on_original_input" if full else "same_input_frozen_parameters"
                 if entries["postdictive."+suffix]["scope"] != scope:
                     raise ValueError("Propagated postdictive comparison misstates the parameter scope")
+    extended = extended_surprise(p)
     for ref in ("uniform","reset"):
-        scores = (feedback.get("confidence_comparison") or {}).get(ref) or {}
-        value = scores.get("structural_and_parameter_kl")
-        check("confidence_corrected."+ref, (scores.get("structure") or {}).get("kl") if value is None else value)
+        key = "confidence_corrected."+ref
+        if extended:
+            value, scope, reason = confidence_surprise_from_receipt(p, feedback, ref)
+            unavailable = ("unsupported" if p.get("confidence_references") is None else incomplete) if value is None else None
+            check(key, value, "nats" if value is not None else None, unavailable)
+            if (entries[key]["scope"], entries[key]["reason"]) != (scope, reason):
+                raise ValueError("Confidence surprise misstates the scope of its original comparison")
+        else:
+            scores = (feedback.get("confidence_comparison") or {}).get(ref) or {}
+            value = scores.get("structural_and_parameter_kl")
+            check(key, (scores.get("structure") or {}).get("kl") if value is None else value)
     layers = (feedback.get("change_comparison") or {}).get("layers") or []
     factor = layers[-1].get("log_bayes_factor") if layers else None
     check("bayes_factor",factor,"log_ratio" if factor is not None else None)

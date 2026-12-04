@@ -573,6 +573,51 @@ class QuestionEvidenceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"same-event likelihood|frozen-member enumeration"):
             checked_mapped_observation(p,[0,None],altered,verify)
 
+    def test_layered_surprise_verifies_zero_support_and_underflow_in_log_space(self):
+        member = dict(id="a", weight=1., weight_status="supported", log_weight=0.)
+        verify = frozen_event_mass_verifier([member], {"a":[0., -math.inf, -1000., -1001.]}, extended=True)
+        zero = dict(status="structural_zero", mass=[0.,0.], conditional=[0.,0.], parent_log_mass=0.,
+                    known_log_mass=None, conditional_surprise="positive_infinity")
+        verify(zero, {1}, {0,1})
+        with self.assertRaisesRegex(ValueError, "same-event"):
+            verify(dict(zero, conditional_surprise=None), {1}, {0,1})
+        no_parent = dict(zero, status="zero_parent", parent_log_mass=None, conditional=None, conditional_surprise=None)
+        verify(no_parent, {1}, {1})
+        with self.assertRaisesRegex(ValueError, "same-event"):
+            verify(dict(no_parent, conditional_surprise="positive_infinity"), {1}, {1})
+        underflow = dict(zero, status="numeric_underflow", conditional=[1/(math.e+1)]*2,
+                         parent_log_mass=-1000+math.log1p(math.exp(-1)), known_log_mass=-1001.,
+                         conditional_surprise=math.log1p(math.e))
+        verify(underflow, {3}, {2,3})
+        with self.assertRaisesRegex(ValueError, "not nested"):
+            verify(zero, {1}, {0})
+
+    def test_confidence_surprise_requires_a_defined_reference_posterior(self):
+        from tests.bench.v14_surprise_evidence import confidence_surprise_from_receipt
+
+        members = [dict(id=i, weight=0.5, log_weight=-math.log(2), posterior_ref=i) for i in ("a","b")]
+        alternatives = {ref: dict(status="declared", members=[dict(id=i, log_weight=math.log(w), posterior=i)
+                                                              for i,w in zip(("a","b"), weights)])
+                        for ref,weights in (("uniform", (0.5,0.5)),("reset", (0.8,0.2)))}
+        prediction = dict(members=members,confidence_references=alternatives)
+        scored = dict(id="a", status="scored", log_probability=0.)
+        conflict = dict(id="b", status="structural_conflict", log_probability=None)
+        feedback = dict(mass_status="supported", members=[scored,conflict])
+        for ref in alternatives:
+            self.assertEqual(confidence_surprise_from_receipt(prediction,feedback,ref),
+                             ("positive_infinity","structure_only","support_excluded"))
+            excluded = dict(feedback, mass_status="structural_zero", members=[dict(conflict,id="a"),conflict])
+            self.assertEqual(confidence_surprise_from_receipt(prediction,excluded,ref),
+                             (None,None,"zero_observation_support"))
+        for member in members:
+            member["parameter_status"] = "qualified"
+        self.assertEqual(confidence_surprise_from_receipt(prediction,feedback,"reset"),
+                         ("positive_infinity","structure_and_parameters","marginal_support_excluded"))
+        malformed = deepcopy(prediction)
+        malformed["confidence_references"]["reset"]["members"][0]["log_weight"] = 0
+        with self.assertRaisesRegex(ValueError, "normalized"):
+            confidence_surprise_from_receipt(malformed, feedback, "reset")
+
     def test_conditional_prediction_requires_every_surviving_parameter_member(self):
         member = {"id":"a","weight_status":"supported","log_weight":0.0}
         prediction = {"targets":[{"id":"typed-output","kind":"effect","domain":[0,1]}],

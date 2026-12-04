@@ -1,6 +1,43 @@
 using Test, TddESCat
 const Layered = TddESCat
 
+@testset "Serialized event mass distinguishes structural zeros and unread outputs" begin
+    T=Layered
+    targets=[Dict("kind"=>"response","domain"=>[0,1]),Dict("kind"=>"effect","domain"=>[0,1])]
+    function member(id,weight,probabilities;forecast_status="supported")
+        support=map(!isnothing,probabilities)
+        forecast=Dict("status"=>forecast_status,"structural_support"=>support,"log_probabilities"=>probabilities)
+        return Dict("id"=>id,"weight"=>weight,"log_weight"=>log(weight),"weight_status"=>"supported","forecast"=>forecast)
+    end
+    closed=[member("a",1.0,[log(0.5),nothing,nothing,log(0.5)])]
+    lost=T.nested_circuit_mass(closed,targets,[1,0])
+    @test lost.layers[2].conditional==(0.0,0.0) && lost.layers[2].conditional_surprise=="positive_infinity"
+    @test lost.layers[2].parent_log_mass≈log(0.5)
+    legacy=T.nested_circuit_mass(closed,targets,[1,0];extended=false)
+    @test isnothing(legacy.layers[2].conditional_surprise)
+    empty=[member("a",1.0,[0.0,nothing,nothing,nothing])]
+    no_parent=T.nested_circuit_mass(empty,targets,[1,0]).layers[2]
+    @test no_parent.status=="zero_parent" && isnothing(no_parent.conditional) && isnothing(no_parent.conditional_surprise)
+    tail=[member("a",1.0,[0.0,nothing,-1001.0,-1000.0+log1p(-exp(-1.0))])]
+    measured=T.nested_circuit_mass(tail,targets,[1,0])
+    @test measured.layers[2].status=="numeric_underflow" && measured.layers[2].known_log_mass==-1001.0
+    @test measured.layers[2].parent_log_mass≈-1000.0 && measured.layers[2].conditional_surprise≈1.0
+    bounded=[member("a",0.5,[0.0,nothing,nothing,nothing]),member("b",0.5,[];forecast_status="unknown")]
+    bounds=T.nested_circuit_mass(bounded,targets,[1,0]).layers[2]
+    @test bounds.status=="bounded_member_mass" && bounds.conditional==(0.0,1.0) && isnothing(bounds.conditional_surprise)
+    @test isnothing(T.nested_circuit_mass(closed,targets,[nothing,nothing]))
+    @test T.nested_circuit_mass(closed,targets,[1,2]).status=="outside_frozen_output_domain"
+    @test_throws ArgumentError T.frozen_event_layer(log(0.5),log(0.75),-Inf;exact=true)
+    @test_throws ArgumentError T.frozen_event_layer(-Inf,-1000.0,-Inf;exact=true)
+    @test_throws ArgumentError T.nested_circuit_mass(closed,targets,[1])
+    if haskey(ENV,"TD_TEST_EXTENDED_EVENT_MASS")
+        material=[(;prediction=(;targets,members),actual,mass=T.nested_circuit_mass(members,targets,actual))
+            for (members,actual) in ((closed,[1,0]),(empty,[1,0]),(tail,[1,0]),(bounded,[1,0]),
+                (closed,[nothing,nothing]),(closed,[1,2]))]
+        T.atomic_json(ENV["TD_TEST_EXTENDED_EVENT_MASS"],material)
+    end
+end
+
 @testset "Frozen event layers keep common unresolved member mass" begin
     targets=[Dict("kind"=>"response","domain"=>[0,1]),Dict("kind"=>"effect","domain"=>[0,1])]
     known=Dict("status"=>"supported","structural_support"=>[true,true,false,true],
@@ -317,9 +354,11 @@ end
     conflict=newer.mapped.joint_conflict
     @test newer.mapped.views[conflict.views] == [only(v for v in newer.mapped.views if v.mapping==q.mapping) for q in queries]
     @test conflict.event.status=="structural_zero" && conflict.cardinality==8
-    @test conflict.observed_given_joint.status=="zero_parent"
+    @test conflict.event.conditional_surprise=="positive_infinity"
+    @test conflict.observed_given_joint.status=="zero_parent" && isnothing(conflict.observed_given_joint.conditional_surprise)
     @test exp.(getproperty.(getproperty.(conflict.parents,:event),:known_log_mass))≈[0.75,0.125,0.125]
-    @test all(w->w.joint_given_parent.status=="structural_zero",conflict.parents)
+    @test all(w->w.joint_given_parent.status=="structural_zero" &&
+        w.joint_given_parent.conditional_surprise=="positive_infinity",conflict.parents)
     prior=T.response_conflict_projection(targets,merge(old,(mapped_conflict_contract=2,)))
     choice=T.response_conflict_projection(targets,merge(newer,(mapped_conflict_contract=3,)))
     @test prior.positions==[1,2,3,4]
@@ -427,7 +466,53 @@ end
     @test !isapprox(measured.uniform.structure.kl,measured.reset.structure.kl)
     excluded=Layered.circuit_confidence_comparison(frozen,[(a,score(0.7)),(b,zero)],nothing)
     @test excluded.reset.status=="support_excluded" && excluded.reset.structure.outside==[2]
+    @test excluded.uniform.structure.kl==excluded.reset.structure.kl=="positive_infinity"
     @test isnothing(excluded.reset.structural_and_parameter_kl)
     @test Layered.circuit_confidence_comparison(frozen,[(a,zero),(b,zero)],nothing).uniform==
           (;status="zero_observation_support")
+end
+
+@testset "Confidence surprise keeps the scope of a normalized reference posterior" begin
+    T=Layered
+    forecast(support) = Dict("status"=>"supported","structural_support"=>support,
+        "log_probabilities"=>[s ? 0.0 : nothing for s in support])
+    members = [Dict("id"=>id,"weight"=>0.5,"log_weight"=>-log(2),"weight_status"=>"supported",
+        "posterior_ref"=>"draws-"*id,"forecast"=>forecast([i==1,i==2,false])) for (i,id) in enumerate(("a","b"))]
+    job = Dict("structures"=>[Dict("identity"=>"a","prior"=>0.8),Dict("identity"=>"b","prior"=>0.2)])
+    refs=T.parse_json(T.JSON.json(T.circuit_confidence_references(job,members,())))
+    targets=[Dict("kind"=>"effect","domain"=>[0,1,2])]
+    scored=(;id="a",status="scored",log_probability=0.0)
+    conflict(id)=(;id,status="structural_conflict",log_probability=nothing)
+    observed=[scored,conflict("b")]
+    unobserved=[conflict("a"),conflict("b")]
+    function evidence(members,outcomes;extended=1)
+        measured=outcomes[1].status=="scored"
+        ticket=Dict("digest"=>"design","before_ref"=>"input","command"=>"c4","model_ref"=>"model","weight_version"=>"prior",
+            "targets"=>targets,"random"=>[],"members"=>members,"confidence_references"=>refs,"extended_surprise_contract"=>extended)
+        comparison=T.circuit_confidence_comparison(refs,collect(zip(members,outcomes)),nothing;extended=extended==1)
+        response=(;actual=[measured ? 0 : 2],prediction=ticket["digest"],log_probability=measured ? -log(2) : nothing,
+            mass_status=measured ? "supported" : "structural_zero",members=outcomes,postdictive_update=nothing,
+            bayesian_update=nothing,confidence_comparison=comparison,change_comparison=nothing,structure_growth=!measured)
+        return (;ticket,feedback=merge(response,(surprise=T.surprise_catalog(ticket,response),)))
+    end
+    scoped=evidence(members,observed)
+    certified=[merge(m,Dict("parameter_status"=>"qualified")) for m in members]
+    joint=evidence(certified,observed)
+    undefined=evidence(certified,unobserved)
+    historical=evidence(certified,observed;extended=0)
+    for reference in ("uniform","reset")
+        key="confidence_corrected."*reference
+        entry(x)=T.parse_json(T.JSON.json(x.feedback.surprise))["entries"][key]
+        @test entry(scoped)==Dict("status"=>"qualified","value"=>"positive_infinity","unit"=>"nats",
+            "reason"=>"support_excluded","scope"=>"structure_only")
+        @test entry(joint)==Dict("status"=>"qualified","value"=>"positive_infinity","unit"=>"nats",
+            "reason"=>"marginal_support_excluded","scope"=>"structure_and_parameters")
+        @test entry(undefined)["value"]===nothing && entry(undefined)["reason"]=="zero_observation_support"
+        @test entry(historical)["value"]===nothing
+    end
+    reverse=T.compared_log_distributions([0.0,nothing],[-log(2),-log(2)])
+    @test reverse.kl≈log(2)
+    if haskey(ENV,"TD_TEST_EXTENDED_CONFIDENCE")
+        T.atomic_json(ENV["TD_TEST_EXTENDED_CONFIDENCE"],(;cases=[scoped,joint,undefined,historical],job))
+    end
 end
