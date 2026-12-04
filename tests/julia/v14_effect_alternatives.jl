@@ -136,6 +136,18 @@ const T = TddESCat
     @test Set(r.survivor.query for r in first_change.impacts)==Set(only.(last(alternatives).ports))
     @test all(r->length(r.survivor.basis.queries)==2,first_change.impacts)
     @test isempty(knowledge.dependencies.invalid)
+    pending=only(values(T.pending_effect_choices(knowledge.dependencies,"scene")))
+    current=map(filter(q->q.definition_version=="other",original.decision.effect_declarations)) do q
+        proof=T.effect_control_support(knowledge.query_feedback[(q.definition,q.qualification)])
+        merge(q,(control_validation=proof,))
+    end
+    selected(proofs)=(;proofs=Dict(q.channel=>q for q in proofs))
+    check_basis(proofs)=only(T.effect_choice_rechecks(knowledge.dependencies,pending,NamedTuple[],selected(proofs);
+        complete_uses=true)).use.basis
+    @test length(check_basis(current))==2
+    split_confirmation=[first(current),merge(last(current),(control_validation=merge(last(current).control_validation,
+        (event="unrelated-confirmation",)),))]
+    @test isnothing(check_basis(split_confirmation))
 
     knowledge=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
     single=step("single-port-use",isolated;used="one-port")
@@ -178,4 +190,120 @@ const T = TddESCat
 
     path=get(ENV,"TD_TEST_EFFECT_ALTERNATIVES",nothing)
     isnothing(path) || T.atomic_json(path,(;rows,groups,effect_read_dependencies_version=5))
+end
+
+@testset "Ordinary re-arbitration reads every port of the affected use" begin
+    action=Dict("id"=>1)
+    previous=Dict("id"=>2)
+    before=zeros(UInt8,7,7)
+    before[2,2:3].=0x01
+    before[5,2:3].=0x03
+    expected=copy(before)
+    expected[2,2:3].=0x05
+    expected[5,2:3].=0x07
+    counter=copy(expected)
+    counter[5,2:3].=0x09
+    roles=Dict(Int(first(role)[3])=>role for role in T.public_components(before))
+    function model(id,outputs)
+        supports=[roles[c] for (c,_) in outputs]
+        parts=[T.EffectModel(:pigment,T.shape_template(roles[c]),T.anchor(roles[c]),[c,target],
+            T.ColorCell[],false) for (c,target) in outputs]
+        anchors=T.anchor.(supports)
+        rule=T.JointMechanism(id,1,parts,String[],"training-"*id,anchors,
+            [p .- first(anchors) for p in anchors],zeros(UInt8,length(parts)),nothing,nothing)
+        guards=T.GuardSearch(T.MotionPredicate[],[rule.training_event],String[],String[],true,true,1)
+        return T.ActiveMechanism(rule,guards,String[],String[])
+    end
+    earlier=model("whole-use",[(1,5),(3,7)])
+    smaller=model("one-output",[(1,5)])
+    revised=model("revised-use",[(1,5),(3,9)])
+    knowledge=T.OnlineKnowledge()
+    traces=NamedTuple[]
+    groups=Dict{String,String}()
+    history=[2]
+    observation(frame,action)=T.PublicObservation("choice","session",[frame],"NOT_FINISHED",0,1,action,[1,2],false)
+    prior=observation(before,previous)
+    function rank(event;complete=true,attempts=Dict())
+        return T.ranked_public_actions(knowledge,prior,history,attempts,0;guard_source="before-"*event,
+            trace_effect_choices=true,complete_effect_choices=complete)
+    end
+    function step(event_id,after;adopt=true,attempts=Dict(),expected_action=action)
+        sequence=2*length(traces)+2
+        before_ref="before-"*event_id
+        ranking=rank(event_id;attempts)
+        item=first(ranking.ranked)
+        arbitration=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,conditional=false,
+            continuing_contact=false,object_probes=false)
+        selected=arbitration.choice
+        @test selected.action==expected_action
+        specs=adopt ? T.adopted_control_proofs(selected,item,before_ref,nothing,nothing) : NamedTuple[]
+        claims=[q for f in item.forecasts for q in f.claims]
+        primary=T.frozen_effect_primary(specs,claims)
+        alternatives=T.frozen_effect_alternatives(specs,claims,knowledge.query_feedback,groups)
+        rechecks=sort!([r for candidate in ranking.ranked for r in candidate.effect_rechecks];by=r->r.impact)
+        decision=(;effect_declarations=claims,adopted_proofs=specs,question_contracts=(),
+            effect_control_primary=primary,effect_control_alternatives=alternatives,
+            effect_choice_context=ranking.effect_choice_context,effect_choice_rechecks=rechecks,
+            candidates=[(;p.action,p.rank) for p in ranking.ranked],task_arbitration=(;choice=selected,
+                arbitration.candidates,arbitration.ready,arbitration.served,arbitration.blocked,arbitration.round,
+                arbitration.service_index,arbitration.history_starts,arbitration.history_continuations))
+        descriptor=Dict("event_id"=>event_id,"before_ref"=>before_ref,"command_ref"=>event_id,
+            "sequence"=>sequence,"action"=>item.action,"completion"=>"confirmed")
+        first_state=(event=Dict("event_id"=>before_ref),observation=prior)
+        second_state=(event=descriptor,observation=observation(after,item.action))
+        effects=T.observed_effects(first_state,second_state)
+        changed=T.confirm_effect_choice_rechecks!(knowledge.dependencies,rechecks)
+        updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
+        checks=T.settle_effect_queries!(knowledge,item.forecasts,after,effects,T.public_components(after);
+            sequence,boundary=T.receipt_query_boundary(prior,second_state.observation),dependency_updates=updates)
+        reads=T.receipt_effect_reads(claims,checks,specs,(),descriptor;primary,alternatives)
+        impacts=T.apply_effect_read_impacts!(knowledge,updates,descriptor;receipt_reads=reads)
+        wire(o)=(;o.game_id,o.guid,o.levels_completed,o.state,o.full_reset,o.available_actions,
+            action_input=o.action,frame=[collect.(eachrow(f)) for f in o.frames])
+        check=(;item.action,effect_query_checks=checks,effect_read_impacts=impacts)
+        push!(traces,(;event=descriptor,decision,check,reads,before=wire(prior),following=wire(second_state.observation)))
+        groups[event_id]=event_id
+        return (;decision,reads,impacts,changed)
+    end
+
+    knowledge.active=[revised]
+    step("validate-replacement",counter;adopt=false)
+    knowledge.active=[earlier]
+    adopted=step("original-whole-use",expected)
+    @test length(adopted.reads)==2
+    failure=step("counterexample-to-second-output",counter;adopt=false)
+    @test length(failure.impacts)==2
+    @test all(row->row.status==:recheck && isnothing(row.survivor),failure.impacts)
+    knowledge=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+    knowledge.active=[smaller]
+    legacy=first(rank("only-one-output";complete=false).ranked)
+    @test count(T.effect_choice_readable,legacy.effect_rechecks)==1
+    partial=step("only-one-output",counter)
+    incomplete=only(partial.decision.effect_choice_rechecks)
+    @test length(partial.decision.adopted_proofs)==1 && length(incomplete.use.impacts)==2
+    @test isnothing(incomplete.use.basis) && !T.effect_choice_readable(incomplete) && !partial.changed
+    @test T.has_pending_effect_choices(knowledge.dependencies)
+
+    # Keep the same binding and both original queries after the checkpoint.
+    knowledge=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+    knowledge.active=[earlier]
+    old=only(r for r in rank("reread-original").ranked if r.action==action)
+    original=only(old.effect_rechecks)
+    @test all(q->q.holds===true,original.use.original)
+    @test isnothing(original.use.basis) && T.effect_choice_readable(original)
+    branch=deepcopy(knowledge)
+    switched=step("later-different-action",before;adopt=false,attempts=Dict(T.action_key(action)=>2),expected_action=previous)
+    @test switched.changed && !T.has_pending_effect_choices(knowledge.dependencies)
+    switched_trace=pop!(traces)
+    knowledge=branch
+
+    knowledge.active=[revised]
+    complete=step("later-complete-use",counter)
+    recheck=only(complete.decision.effect_choice_rechecks)
+    @test complete.changed && !T.has_pending_effect_choices(knowledge.dependencies)
+    @test recheck.use.impacts==sort(getproperty.(failure.impacts,:id))
+    @test Set(q.query_ref for q in recheck.use.basis)==Set(q.query_ref for q in complete.decision.adopted_proofs)
+    @test Set(q.value for q in recheck.use.basis)==Set([5,9])
+    path=get(ENV,"TD_TEST_COMPLETE_EFFECT_CHOICES",nothing)
+    isnothing(path) || T.atomic_json(path,(;traces,groups,history,switched_trace))
 end

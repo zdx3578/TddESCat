@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 from scripts.v14_effect_alternatives import surviving_effect_basis
-from scripts.v14_public_validation import EffectDependencyAudit, receipt_effect_reads
+from scripts.v14_public_validation import EffectDependencyAudit, independently_read_port, receipt_effect_reads
 
 
 def replay(data):
@@ -32,8 +32,86 @@ def replay(data):
     return audit
 
 
+def replay_complete_choices(data):
+    audit = EffectDependencyAudit(track_choices=True, same_receipt=True, alternative_controls=True,
+                                  primary_controls=True, complete_choices=True)
+    pending = {}
+    for trace in data["traces"]:
+        event, decision, check = (trace[k] for k in ("event", "decision", "check"))
+        prior, response = trace["before"], trace["following"]
+        declarations = {q["query_ref"]: q for q in decision["effect_declarations"]}
+        measured = {}
+        for row in check["effect_query_checks"]:
+            q = declarations[row["query_ref"]]
+            if independently_read_port(q, row, prior["frame"][-1], response["frame"][-1]) is None:
+                raise ValueError("The choice receipt lost an original pigment observation")
+            measured[q["query_ref"]] = row["status"]
+        reads = receipt_effect_reads(event, decision, check)
+        if reads != trace["reads"]:
+            raise ValueError("The choice receipt lost the adopted dependencies")
+        audit.check(event, decision, check, reads, measured, data["groups"], prior=prior, history=data["history"])
+        pending[event["event_id"]] = set(audit.awaiting_choices)
+    return audit, pending
+
+
+def check_complete_choices(data):
+    audit, pending = replay_complete_choices(data)
+    refuted = pending["counterexample-to-second-output"]
+    if (len(refuted) != 2 or pending["only-one-output"] != refuted or pending["later-complete-use"]
+            or len(audit.choices) != 2 or {c["impact"] for c in audit.choices} != refuted):
+        raise AssertionError("A partial control use completed joint choice rechecks")
+    if not all(c["event"] == "later-complete-use" and len(c["complete_basis"]) == 2 and c["basis_verified"]
+               and c["comparable_adoptions"][0]["uses_candidate_basis"] for c in audit.choices):
+        raise AssertionError("The complete rechecked proof did not reach actual adoption")
+    if sum(c["comparable_adoptions"][0]["changed_output"] for c in audit.choices) != 1:
+        raise AssertionError("The complete replacement changed the wrong predicted outputs")
+
+    switched, switch_pending = replay_complete_choices(dict(data, traces=[*data["traces"][:-1], data["switched_trace"]]))
+    if (switch_pending["later-different-action"] or len(switched.choices) != 2
+            or any(not c["changed_action"] or c["actual"] != {"id": 2} or c["complete_basis"] is not None
+                   or not c["blockers"] or not all(c["rechecked_queries"]) for c in switched.choices)):
+        raise AssertionError("The changed action lost the complete original query recheck")
+
+    def final(decision):
+        return decision["effect_choice_rechecks"][0]["use"]
+
+    mutations = [
+        (lambda d: d["effect_choice_rechecks"].clear(), "omitted an affected candidate"),
+        (lambda d: final(d)["impacts"].pop(), "changed the complete original use"),
+        (lambda d: final(d)["required"].reverse(), "changed the complete original use"),
+        (lambda d: final(d)["original"].pop(), "omitted a necessary output"),
+        (lambda d: final(d)["basis"].pop(), "omitted a necessary output"),
+        (lambda d: final(d)["basis"][1].update(definition_version="another-version"), "different control versions"),
+        (lambda d: final(d)["basis"].reverse(), "changed its bound query"),
+    ]
+    for mutate, reason in mutations:
+        changed = deepcopy(data)
+        mutate(changed["traces"][-1]["decision"])
+        try:
+            replay_complete_choices(changed)
+        except ValueError as error:
+            if reason in str(error):
+                continue
+            raise
+        raise AssertionError(reason)
+
+    changed = deepcopy(data)
+    trace = changed["traces"][-1]
+    trace["decision"]["adopted_proofs"].pop()
+    trace["decision"]["effect_control_primary"] = None
+    trace["reads"] = receipt_effect_reads(trace["event"], trace["decision"], trace["check"])
+    actual, _ = replay_complete_choices(changed)
+    if not actual.choices or any(p["uses_candidate_basis"] for c in actual.choices for p in c["comparable_adoptions"]):
+        raise AssertionError("A single adopted output was credited as the complete proof")
+    return dict(unresolved_after_partial=len(refuted), completed_choices=len(audit.choices),
+                changed_action_choices=len(switched.choices), rejected_mutations=len(mutations))
+
+
 def main():
     original = json.loads(Path(sys.argv[1]).read_bytes())
+    if "traces" in original:
+        print(json.dumps(check_complete_choices(original), sort_keys=True))
+        return
     audit = replay(original)
     primary = original.get("effect_read_dependencies_version") == 5
     expected = {"original-base-1-both", "original-base-2-both", "use-other-other-1-both", "use-other-other-2-both"}

@@ -590,7 +590,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
-        observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false)
+        observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -654,7 +654,14 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         relation_reads = []
         key=action_key(action)
         pending_choices=isnothing(pending) ? () : get(pending,key,())
-        recheck_scopes=isempty(pending_choices) ? () : Set(impact.scope for impact in pending_choices)
+        recheck_scopes=if isempty(pending_choices)
+            ()
+        elseif complete_effect_choices
+            index=knowledge.dependencies
+            Set(o.scope for impact in pending_choices for o in original_effect_use(index,index.owners[impact.source].origin))
+        else
+            Set(impact.scope for impact in pending_choices)
+        end
         rechecked_queries=isempty(pending_choices) ? () : NamedTuple[]
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
@@ -798,7 +805,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         # All declarations in this ranking share the fixed public context.
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
         effect_rechecks=isempty(pending_choices) ? () :
-            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen)
+            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;complete_uses=complete_effect_choices)
         return (;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,output_observations,

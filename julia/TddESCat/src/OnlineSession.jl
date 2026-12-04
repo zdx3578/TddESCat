@@ -1323,6 +1323,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
+    complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
@@ -1471,7 +1472,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,
-            trace_effect_choices=!frozen,
+            trace_effect_choices=!frozen,complete_effect_choices,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
