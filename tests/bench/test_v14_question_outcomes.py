@@ -1,5 +1,6 @@
 from copy import deepcopy
 import hashlib
+from itertools import combinations
 import json
 import math
 from pathlib import Path
@@ -199,6 +200,79 @@ class QuestionEvidenceTest(unittest.TestCase):
             planned_effect_refinements(p, wrong_scope, None, coordinates=False)
         old = dict(p, effect_projection_contract=5, effect_query_bindings=singles)
         self.assertEqual(len(planned_effect_refinements(old, decision, None, coordinates=False)[4]), 2)
+
+    def test_higher_order_distinction_requires_each_frozen_query_even_when_raw_ports_are_known(self):
+        action = dict(id=1)
+        fields = ("a", "b", "c")
+        targets = [dict(kind="response", id="response", domain=[0]),
+                   *(dict(kind="effect", id=f, domain=["i0;", "i1;"]) for f in fields)]
+        claims = [dict(guard="proven", holds=True, before_ref="before", action=action, window="final", phase=-1,
+                       definition=f, definition_version=f+"-v", semantic_digest=f+"-meaning",
+                       query_ref=f+"-query", channel=f, value=1) for f in fields]
+        single = [dict(version=q["definition_version"], mapping=dict(matches=[dict(position=i, value=1)]),
+                       definitions=[[q["definition"], q["semantic_digest"]]], queries=[q["query_ref"]])
+                  for i, q in enumerate(claims, 2)]
+
+        def joined(parts):
+            sources = [effect_view_identity(b) for b in parts]
+            composed = dict(mapping=dict(parts=[b["mapping"] for b in parts]), version=digest(dict(parts=sources)),
+                            queries=[b["queries"][0] for b in parts], definitions=[b["definitions"][0] for b in parts])
+            if len(parts) == 3:
+                composed["sources"] = sources
+            return composed
+
+        joint = joined(single)
+        structure = math.log(2)
+        p = dict(effect_projection_contract=7, effect_history=[], weight_events=[], effect_abstraction=None,
+                 effect_query_bindings=[*single, *map(joined, combinations(single, 2)), joint], targets=targets,
+                 action=action, before_ref="before", schema_digest="schema", context="context", role=None, conditions=[],
+                 random=[], provenance="live_decision", structure_information=structure, parameter_information=None,
+                 members=[dict(id=k, weight=0.5, weight_status="supported", forecast={}) for k in ("even", "odd")])
+        p["effect_scope"] = effect_evidence_scope(p)
+        decision = dict(effect_declarations=claims)
+        plan = planned_effect_refinements(p, decision, None, coordinates=False)
+        parent, parent_fibres, _, _, candidates, _, _ = plan
+        view, finer, fibres = candidates[-1]
+        self.assertEqual((view, fibres), (joint, tuple((i,) for i in range(8))))
+        logs = {name: [-math.log(4) if i.bit_count()%2==parity else -math.inf for i in range(8)]
+                for parity, name in enumerate(("even", "odd"))}
+        marginals = {name: {fibre: ([math.fsum(math.exp(member[i]) for i in group) for group in fibre], 0.0)
+                            for fibre in (parent_fibres, *(row[2] for row in candidates))}
+                     for name, member in logs.items()}
+
+        def loss(mapping, retained):
+            return dict(partition=mapping, domain=[1, 2, 2, 2], structure_retained=retained,
+                        structure_lost=structure-retained, parameter_retained=None, parameter_lost=None,
+                        joint_lost=None, unit="nats", target="structure_and_finite_posterior_draws")
+
+        p["effect_parent_loss"] = loss(parent, 0.0)
+        candidate = dict(parent=parent, view=joint, refined=loss(finer, structure), structure_gain=structure,
+                         parameter_gain=None, classes=8, gain=structure, information_target="structure",
+                         witnesses=[dict(parent_value=0, values=list(range(8)), log_mass=[-math.log(8)]*8)])
+        p["effect_refinement_tests"] = [candidate]
+        feedback = dict(mass_status="supported", effect_refinement=candidate, event="event", effect_scope=p["effect_scope"])
+        actual = [0, "i0;", "i1;", "i1;"]
+        checks = [dict(query_ref=q["query_ref"], definition=q["definition"], definition_version=q["definition_version"],
+                       semantic_digest=q["semantic_digest"], event="event", raw_value=value, observable=True,
+                       phase=-1, window="final", applicability="applicable", status="supported" if value else "refuted")
+                  for q, value in zip(claims, (0, 1, 1), strict=True)]
+
+        def witnessed(rows):
+            confirmed = set()
+            checked_control_output_reads(p, decision, dict(effect_query_checks=rows), {}, actual, "event", confirmed=confirmed)
+            return confirmed
+
+        verified = checked_refined_effect_partitions(p, feedback, actual, logs, marginals, plan, confirmed=witnessed(checks))
+        self.assertEqual(verified["current"]["after"], 3)
+        for changed in (dict(checks[2], event="foreign"), dict(checks[2], query_ref="other-view-of-c"),
+                        dict(checks[2], semantic_digest="other-definition"), dict(checks[2], phase=0)):
+            with self.assertRaisesRegex(ValueError, "original witnessed distinction"):
+                checked_refined_effect_partitions(p, feedback, actual, logs, marginals, plan,
+                                                confirmed=witnessed([*checks[:2], changed]))
+        with self.assertRaisesRegex(ValueError, "definition absent from the dispatch"):
+            altered = dict(joint, sources=joint["sources"][:2])
+            planned_effect_refinements(dict(p,effect_query_bindings=[*p["effect_query_bindings"][:-1],altered]),
+                                       decision, None, coordinates=False)
 
     def test_ordinary_joint_fit_reconstructs_higher_order_dependence_and_open_support(self):
         channels = ("a", "b", "c", "unrelated")

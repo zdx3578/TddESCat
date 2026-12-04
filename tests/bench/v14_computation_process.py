@@ -274,9 +274,8 @@ def checked_output_revision(public, ledger, blob, job, values):
         if "query_views" in frozen:
             insist(frozen["query_views"]==frozen_effect_query_views(frozen,decision),
                    "A scoped structural repair used an output query absent from the original decision")
-        semantic_outputs=frozen.get("control_views") or frozen.get("experiment_views")
         unread=checked_control_output_reads(frozen,decision,check,feedback,actual,eid,
-            readable=not semantic_outputs or control_output_readable(ledger,event))
+            readable=not output_reads_need_window(frozen) or control_output_readable(ledger,event))
         mapped = mapped_repair_scope(frozen,actual,supported,selected,unread=unread)
         if mapped is not None:
             rejected = mapped
@@ -836,6 +835,16 @@ def effect_view_identity(view):
     return digest(identity)
 
 
+def joint_effect_query_binding(parts, *, record_sources=False):
+    sources = [effect_view_identity(b) for b in parts]
+    definitions = sorted({tuple(d) for b in parts for d in b["definitions"]}, key=lambda d: (d[0], d[1] or ""))
+    binding = dict(mapping=dict(parts=[b["mapping"] for b in parts]), version=digest(dict(parts=sources)),
+                   queries=sorted({q for b in parts for q in b["queries"]}), definitions=[list(d) for d in definitions])
+    if record_sources:
+        binding["sources"] = sources
+    return binding
+
+
 def joint_effect_query_bindings(bindings):
     atoms = [b for b in bindings if "control" not in b and len(b["mapping"].get("matches", ())) == 1]
     joint = []
@@ -844,13 +853,39 @@ def joint_effect_query_bindings(bindings):
             continue
         if left["mapping"]["matches"][0]["position"] == right["mapping"]["matches"][0]["position"]:
             continue
-        parts = [left, right]
-        definitions = sorted({tuple(d) for b in parts for d in b["definitions"]}, key=lambda d: (d[0], d[1] or ""))
-        joint.append(dict(mapping=dict(parts=[b["mapping"] for b in parts]),
-                          version=digest(dict(parts=[effect_view_identity(b) for b in parts])),
-                          queries=sorted({query for b in parts for query in b["queries"]}),
-                          definitions=[list(d) for d in definitions]))
+        joint.append(joint_effect_query_binding([left, right]))
     return joint
+
+
+def higher_order_effect_bindings(bindings, targets):
+    ports = defaultdict(dict)
+    for binding in bindings:
+        matches = binding["mapping"].get("matches", ())
+        if "control" not in binding and len(matches) == 1:
+            atom, = matches
+            ports[atom["position"]].setdefault(atom["value"], binding)
+    representatives = {}
+    for position, atoms in ports.items():
+        values = sorted(atoms)
+        if len(values) == len(targets[position-1]["domain"]):
+            values.pop()
+        representatives[position] = [atoms[v] for v in values]
+    return [joint_effect_query_binding([part for i in group for part in representatives[i]], record_sources=True)
+            for size in range(3, len(ports)+1) for group in itertools.combinations(sorted(ports), size)]
+
+
+def rebind_effect_view(available, view):
+    identity = effect_view_identity(view)
+    current = available.get(identity)
+    if current is None and view.get("sources") and all(id in available for id in view["sources"]):
+        candidate = joint_effect_query_binding([available[id] for id in view["sources"]], record_sources=True)
+        if effect_view_identity(candidate) == identity:
+            current = candidate
+    return current
+
+
+def effect_binding_readable(binding, confirmed):
+    return not binding or not (binding.get("control") or binding.get("sources")) or effect_view_identity(binding) in confirmed
 
 
 def effect_evidence_scope(p):
@@ -920,15 +955,17 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True, experim
             if binding not in bindings:
                 bindings.append(binding)
     contract = p.get("effect_projection_contract")
-    if contract == 6:
+    if contract in (6,7):
         bindings += joint_effect_query_bindings(bindings)
+    if contract == 7:
+        bindings += higher_order_effect_bindings(bindings, p["targets"])
     insist(p["effect_query_bindings"] == bindings,"Output refinement used a definition absent from the dispatch")
     targets = p["targets"]
     effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
     base = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
     parent, stages = base, []
     available = {effect_view_identity(view):view for view in bindings}
-    scoped=contract in (5,6)
+    scoped=contract in (5,6,7)
     if scoped:
         insist(p["effect_scope"]==effect_evidence_scope(p) and p["effect_history"]==sorted(set(p["effect_history"])),
                "Effect history changed its declared semantic input")
@@ -965,7 +1002,7 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True, experim
                 continue
             view = proof["view"]
             if "version" in view:
-                current = available.get(effect_view_identity(view))
+                current = rebind_effect_view(available,view)
                 if current is None:
                     continue
                 binding=current
@@ -1043,7 +1080,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
     else:
         expected_projection = dict(**published,mapping=parent,bindings=reads,
                                    log_probabilities=[x if math.isfinite(x) else None for x in logs])
-        if p.get("effect_projection_contract") in (5,6):
+        if p.get("effect_projection_contract") in (5,6,7):
             expected_projection["lineage"]=lineage
     insist(same(p["effect_abstraction"],expected_projection),"Ordinary prediction did not read its qualified effect partition")
     scored = []
@@ -1090,7 +1127,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         return next((i for i,g in enumerate(groups) if fine and fine.issubset(g)),None)
 
     def readable(binding):
-        return not binding or not binding.get("control") or effect_view_identity(binding) in confirmed
+        return effect_binding_readable(binding, confirmed)
 
     live = p["provenance"]=="live_decision"
     qualified_parent=all(map(readable, reads))
@@ -1111,7 +1148,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         status="structural_zero" if not math.isfinite(logp) else "numeric_underflow" if math.exp(logp)==0 else "finite_posterior_estimate"
         observation=dict(source=published["event"],result=coarse,log_probability=logp if math.isfinite(logp) else None,status=status)
     insist(same(feedback.get("effect_observation"),observation),"The receipt changed the published effect partition's raw observation")
-    if p.get("effect_projection_contract") in (5,6):
+    if p.get("effect_projection_contract") in (5,6,7):
         withdrawal=None
         if live and feedback["mass_status"]=="structural_zero":
             def read(mapping):
@@ -1654,6 +1691,19 @@ def control_output_readable(ledger,event):
         [len(row) for row in prior["frame"][-1]]==[len(row) for row in receipt["frame"][-1]])
 
 
+def output_reads_need_window(prediction):
+    return bool(prediction.get("control_views") or prediction.get("experiment_views") or
+                any(b.get("sources") for b in prediction.get("effect_query_bindings", ())) or
+                any(b.get("sources") for b in (prediction.get("effect_abstraction") or {}).get("bindings", ())))
+
+
+def measured_effect_query(check):
+    if (check.get("status") in ("supported", "refuted") and check.get("applicability") == "applicable"
+            and check.get("observable") is True):
+        return check.get("raw_value")
+    return None
+
+
 def checked_control_output_reads(prediction,decision,check,feedback,actual,event,*,readable=True,confirmed=None):
     views=frozen_semantic_views(prediction,decision)
     rows={r["query_ref"]:r for r in check.get("effect_query_checks",()) if r["event"]==event}
@@ -1662,9 +1712,8 @@ def checked_control_output_reads(prediction,decision,check,feedback,actual,event
         reads=[]
         for p in (v["ports"] if readable else ()):
             r=rows.get(p["query"]) or {}
-            value=r.get("raw_value")
-            if (r.get("status") not in ("supported","refuted") or r.get("applicability")!="applicable" or
-                    r.get("observable") is not True or value is None):
+            value=measured_effect_query(r)
+            if value is None:
                 continue
             if v["owner"]["kind"]=="goal_preparation":
                 typed=r.get("typed_observation") or {}
@@ -1681,16 +1730,37 @@ def checked_control_output_reads(prediction,decision,check,feedback,actual,event
                if b.get("control") and any(r["value"] is not None and b["control"]==v["owner"] and
                   b["mapping"]==v["mapping"] and b["queries"]==sorted({p["query"] for p in v["ports"]})
                   for v,r in zip(views,answers,strict=True))}
+    abstraction=prediction.get("effect_abstraction") or {}
+    if readable:
+        bindings=prediction.get("effect_query_bindings",())
+        available={effect_view_identity(b):b for b in bindings}
+
+        @lru_cache(maxsize=None)
+        def joint_source_readable(source):
+            atom=available.get(source)
+            insist(atom and len(atom["mapping"].get("matches", ()))==1,"Joint distinction lost its original query")
+            position=atom["mapping"]["matches"][0]["position"]
+            for ref in atom["queries"]:
+                read=rows.get(ref,{})
+                value=measured_effect_query(read)
+                if (value is not None and read.get("definition_version")==atom["version"] and
+                        read.get("phase")==-1 and read.get("window")=="final" and
+                        [read.get("definition"),read.get("semantic_digest")] in atom["definitions"] and
+                        wire(value).decode()==actual[position-1]):
+                    return True
+            return False
+
+        witnessed.update(effect_view_identity(b) for b in itertools.chain(bindings,abstraction.get("bindings", ()))
+                         if b.get("sources") and all(map(joint_source_readable,b["sources"])))
     if confirmed is not None:
         confirmed.update(witnessed)
-    if not views:
+    readable_effect=all(effect_binding_readable(b,witnessed) for b in abstraction.get("bindings",()))
+    if not views and readable_effect:
         return ()
     response=next((i for i,t in enumerate(prediction["targets"]) if t["kind"]=="response" and
                    t["id"]=="public-action-response" and t["domain"]==[0,1,2,3]),None)
     quotient=dict(position=response,classes=[0,0,1,1]) if response is not None else None
-    abstraction=prediction.get("effect_abstraction") or {}
-    readable=all(not b.get("control") or effect_view_identity(b) in witnessed for b in abstraction.get("bindings",()))
-    ordinary=frozen_predictive_partitions(prediction,quotient,control=False,learned_effect=readable)
+    ordinary=frozen_predictive_partitions(prediction,quotient,control=False,learned_effect=readable_effect)
     available=[*ordinary,*(v["mapping"] for v,r in zip(views,answers,strict=True) if r["value"] is not None)]
     dimensions=[len(t["domain"]) for t in prediction["targets"]]
     fibres=lambda m:tuple(map(tuple,output_partition_fibres(m,dimensions)))
@@ -2419,9 +2489,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     insist(feedback["actual"] == actual and feedback["event"] == eid and feedback["model_ref"] == p["model_ref"],
            "Forecast feedback differs from raw result")
     confirmed=set()
-    semantic_outputs=p.get("control_views") or p.get("experiment_views")
     unread=checked_control_output_reads(p,decision,check,feedback,actual,eid,confirmed=confirmed,
-        readable=not semantic_outputs or control_output_readable(ledger,event))
+        readable=not output_reads_need_window(p) or control_output_readable(ledger,event))
     observed=any(x is not None for x in actual)
     outside=any(y is not None and y not in t["domain"] for y,t in zip(actual,p["targets"],strict=True))
     partial, w, rows, verified, zero_denominator = False, [], [], [], []
@@ -2446,9 +2515,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     effect_contract=p.get("effect_projection_contract")
     parent,effect_children=effect_projection_columns(p["targets"],effect_contract or 1)
     coordinate_projections=(parent,*effect_children.values()) if effect_contract in (1,2,3) else ()
-    if effect_contract in (5,6):
+    if effect_contract in (5,6,7):
         checked_effect_history(p,ledger,values,cache)
-    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5,6) else None
+    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5,6,7) else None
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
@@ -3052,12 +3121,13 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
             expected=field["domain"].index(role) if role in field["domain"] else None
             insist(design["conditions"][pos]==expected,"Output experiment changed its pre-action object binding")
     p=dict(design,targets=[job["schema"][i] for i in targets],effect_query_bindings=alternative["bindings"])
-    if prediction.get("effect_projection_contract") == 6:
-        insist(alternative.get("effect_projection_contract") == 6 and "effect_history" in alternative,
+    if prediction.get("effect_projection_contract") in (6,7):
+        insist(alternative.get("effect_projection_contract") == prediction["effect_projection_contract"] and
+               "effect_history" in alternative,
                "Output comparison omitted its joint projection contract")
     if "effect_history" in alternative:
         contract=alternative.get("effect_projection_contract",5)
-        insist(contract in (5,6) and contract==prediction.get("effect_projection_contract",5),
+        insist(contract in (5,6,7) and contract==prediction.get("effect_projection_contract",5),
                "Output comparisons changed the dispatch's projection contract")
         p.update(effect_projection_contract=contract,effect_scope=alternative["effect_scope"],
                  effect_history=alternative["effect_history"],schema_digest=job["schema_digest"],

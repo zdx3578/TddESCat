@@ -1497,6 +1497,13 @@ function experiment_control_views(targets,declarations,before,action,sources)
         init=NamedTuple[]))
 end
 
+function measured_effect_query(check)
+    string(response_field(check,:status)) in ("supported","refuted") &&
+        string(response_field(check,:applicability))=="applicable" &&
+        response_field(check,:observable)===true || return nothing
+    return response_field(check,:raw_value)
+end
+
 function control_output_checks(views,checks,actual;readable=true,event=nothing)
     by_query=Dict(response_field(q,:query_ref)=>q for q in checks
         if isnothing(event) || response_field(q,:event)==event)
@@ -1505,10 +1512,8 @@ function control_output_checks(views,checks,actual;readable=true,event=nothing)
         for p in (readable ? v.ports : ())
             check=get(by_query,p.query,nothing)
             isnothing(check) && continue
-            status=string(response_field(check,:status))
-            raw=response_field(check,:raw_value)
-            status in ("supported","refuted") && string(response_field(check,:applicability))=="applicable" &&
-                response_field(check,:observable)===true && !isnothing(raw) || continue
+            raw=measured_effect_query(check)
+            isnothing(raw) && continue
             if v.owner.kind=="goal_preparation"
                 typed=response_field(check,:typed_observation)
                 !isnothing(typed) && response_field(typed,:model)==v.owner.producer &&
@@ -1636,9 +1641,9 @@ function qualified_output_splits(weights,forecasts,targets,coarse,splits;structu
     return tests
 end
 
-function effect_projection_positions(targets,parent;contract=1)
+function effect_projection_positions(targets,parent;contract=1,available=eachindex(targets))
     effects=[i for i in eachindex(targets)
-        if i ∉ parent && targets[i]["kind"]=="effect" && length(targets[i]["domain"])>1]
+        if i in available && i ∉ parent && targets[i]["kind"]=="effect" && length(targets[i]["domain"])>1]
     additions=[[i] for i in effects]
     if contract>=2
         # Keep joint candidates even if every lower marginal has zero gain.
@@ -1713,6 +1718,16 @@ function observed_output_projection(targets,actual,positions)
     return value
 end
 
+function joint_effect_query_binding(parts;record_sources=false)
+    mapping=(;parts=[response_field(b,:mapping) for b in parts])
+    sources=effect_view_identity.(parts)
+    version=response_digest((;parts=sources))
+    queries=sort!(union((response_field(b,:queries) for b in parts)...))
+    definitions=sort!(union((response_field(b,:definitions) for b in parts)...);by=x->(first(x),something(last(x),"")))
+    joint=(;mapping,version,queries,definitions)
+    return record_sources ? merge(joint,(;sources)) : joint
+end
+
 function joint_effect_query_bindings(bindings)
     atoms=filter(b->length(response_field(b.mapping,:matches,()))==1,bindings)
     joint=NamedTuple[]
@@ -1720,16 +1735,36 @@ function joint_effect_query_bindings(bindings)
         right=atoms[j]
         left.version==right.version && continue
         only(left.mapping.matches).position==only(right.mapping.matches).position && continue
-        mapping=(;parts=[left.mapping,right.mapping])
-        version=response_digest((;parts=[effect_view_identity(left),effect_view_identity(right)]))
-        queries=sort!(union(left.queries,right.queries))
-        definitions=sort!(union(left.definitions,right.definitions);by=x->(first(x),something(last(x),"")))
-        push!(joint,(;mapping,version,queries,definitions))
+        push!(joint,joint_effect_query_binding([left,right]))
     end
     return joint
 end
 
-function effect_refinement_bindings(views,declarations,before,action;experiment_views=(),contract=5)
+function higher_order_effect_bindings(bindings,targets)
+    ports=Dict{Int,Dict{Int,NamedTuple}}()
+    for binding in bindings
+        matches=response_field(binding.mapping,:matches,())
+        length(matches)==1 || continue
+        atom=only(matches)
+        get!(get!(Dict{Int,NamedTuple},ports,atom.position),atom.value,binding)
+    end
+    length(ports)>=3 || return NamedTuple[]
+    function parts(positions)
+        result=NamedTuple[]
+        for i in positions
+            values=sort!(collect(keys(ports[i])))
+            # If every value has a predicate, the final one is determined by the rest.
+            length(values)==length(targets[i]["domain"]) && pop!(values)
+            append!(result,(ports[i][value] for value in values))
+        end
+        return result
+    end
+    groups=effect_projection_positions(targets,Int[];contract=3,available=keys(ports))
+    sort!(groups;by=c->(length(c.added),Tuple(c.added)))
+    return [joint_effect_query_binding(parts(c.added);record_sources=true) for c in groups if length(c.added)>=3]
+end
+
+function effect_refinement_bindings(views,declarations,before,action;experiment_views=(),contract=5,targets=())
     definitions=Dict{String,Tuple{String,Union{Nothing,String}}}()
     for claim in frozen_final_effect_claims(declarations,before,action)
         ref,definition=response_field(claim,:query_ref),response_field(claim,:definition)
@@ -1747,8 +1782,9 @@ function effect_refinement_bindings(views,declarations,before,action;experiment_
         meanings=sort!(unique(definitions[r] for r in queries);by=x->(first(x),something(last(x),"")))
         push!(scoped,(;v.mapping,v.owner.version,queries,definitions=meanings,control=v.owner))
     end
-    joint=contract==6 ? joint_effect_query_bindings(result) : NamedTuple[]
-    return [unique(scoped);result;joint]
+    joint=contract>=6 ? joint_effect_query_bindings(result) : NamedTuple[]
+    higher=contract==7 ? higher_order_effect_bindings(result,targets) : NamedTuple[]
+    return [unique(scoped);result;joint;higher]
 end
 
 function refined_effect_mapping(parent,added)
@@ -1769,14 +1805,55 @@ function effect_view_identity(view)
     return response_digest(merge(identity,(;control=owner)))
 end
 
+function rebind_effect_view(available,view)
+    identity=effect_view_identity(view)
+    current=get(available,identity,nothing)
+    isnothing(current) || return current
+    sources=response_field(view,:sources)
+    isnothing(sources) && return nothing
+    parts=[get(available,id,nothing) for id in sources]
+    any(isnothing,parts) && return nothing
+    current=joint_effect_query_binding(parts;record_sources=true)
+    return effect_view_identity(current)==identity ? current : nothing
+end
+
 function confirmed_control_bindings(bindings,views,checks)
-    return Set(effect_view_identity(b) for b in bindings if !isnothing(response_field(b,:control)) && any(
+    return Set{String}(effect_view_identity(b) for b in bindings if !isnothing(response_field(b,:control)) && any(
         !isnothing(c.value) && response_digest(response_field(b,:control))==response_digest(v.owner) &&
         response_digest(response_field(b,:mapping))==response_digest(v.mapping) &&
         response_field(b,:queries)==sort!(unique(getproperty.(v.ports,:query))) for (v,c) in zip(views,checks)))
 end
 
-effect_binding_readable(binding,confirmed) = isnothing(binding) || isnothing(response_field(binding,:control)) ||
+function confirm_joint_effect_bindings!(confirmed,bindings,published,checks,actual;event,readable)
+    readable || return confirmed
+    readouts=Dict(response_field(q,:query_ref)=>q for q in checks if response_field(q,:event)==event)
+    available=Dict(effect_view_identity(b)=>b for b in bindings)
+    function observed(id)
+        atom=available[id]
+        position=response_field(only(response_field(response_field(atom,:mapping),:matches)),:position)
+        for ref in response_field(atom,:queries)
+            q=get(readouts,ref,nothing)
+            isnothing(q) && continue
+            definition=(response_field(q,:definition),response_field(q,:semantic_digest))
+            response_field(q,:definition_version)==response_field(atom,:version) &&
+                response_field(q,:phase)==-1 && string(response_field(q,:window))=="final" &&
+                any(d->Tuple(d)==definition,response_field(atom,:definitions)) || continue
+            raw=measured_effect_query(q)
+            !isnothing(raw) && sprint(compute_wire,parse_json(JSON.json(raw)))==actual[position] && return true
+        end
+        return false
+    end
+    witnessed=Dict{String,Bool}()
+    for binding in Iterators.flatten((bindings,published))
+        sources=response_field(binding,:sources)
+        isnothing(sources) && continue
+        all(s->get!(() -> observed(s),witnessed,s),sources) && push!(confirmed,effect_view_identity(binding))
+    end
+    return confirmed
+end
+
+effect_binding_readable(binding,confirmed) = isnothing(binding) ||
+    (isnothing(response_field(binding,:control)) && isnothing(response_field(binding,:sources))) ||
     effect_view_identity(binding) in confirmed
 
 function effect_evidence_scope(design)
@@ -1838,7 +1915,7 @@ function effect_refinement_parent(memory,events,targets,bindings;scope,stratum,e
             compute_digest(proof["parent"])==response_digest(mapping) || continue
             view=proof["view"]
             if haskey(view,"version")
-                current=get(available,effect_view_identity(view),nothing)
+                current=rebind_effect_view(available,view)
                 isnothing(current) && continue
                 binding=current
             else
@@ -2051,7 +2128,7 @@ end
 
 function confirm_effect_projection(memory,p,actual;mass_status=nothing,confirmed=())
     contract=get(p,"effect_projection_contract",nothing)
-    contract in (4,5,6) && return confirm_refined_effect_partition(memory,p,actual,mass_status;confirmed)
+    contract in (4,5,6,7) && return confirm_refined_effect_partition(memory,p,actual,mass_status;confirmed)
     contract in (1,2,3) && p["provenance"]=="live_decision" ||
         return (;refinement=nothing,observation=nothing)
     active=[m for m in p["members"] if m["weight_status"]!="excluded"]
@@ -2109,7 +2186,7 @@ function circuit_effect_projection_learning(memory,ticket,feedback)
     actual=response_field(feedback,:actual)
     parent=refinement["parent"]
     contract=get(p,"effect_projection_contract",1)
-    if contract in (4,5,6)
+    if contract in (4,5,6,7)
         evidence_scope=get(p,"effect_scope",nothing)
         history=contract>=5 ? p["effect_history"] : p["weight_events"]
         state=effect_refinement_parent(memory,[history;event],targets,p["effect_query_bindings"];
@@ -2813,8 +2890,9 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     experiment_views=experiment_control_views(design.targets,declarations,before_ref,item.action,experiment_sources)
     semantic_views=unique([control_views;experiment_views])
     numeric_ports=frozen_numeric_effect_ports(design.targets,declarations,before_ref,item.action)
-    contract=6
-    bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action;experiment_views,contract)
+    contract=7
+    bindings=effect_refinement_bindings(query_views,declarations,before_ref,item.action;
+        experiment_views,contract,targets=design.targets)
     plan=effect_refinement_plan(memory,design,bindings;preference,contract)
     if !isnothing(preference)
         plan!==nothing && preference.condition==response_digest(output_distinction_condition(design)) ||
@@ -3094,14 +3172,19 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     end
     bindings=()
     contract=get(p,"effect_projection_contract",nothing)
-    if contract in (4,5,6)
-        bindings=effect_refinement_bindings(query_views,declarations,p["before_ref"],p["action"];experiment_views,contract)
+    if contract in (4,5,6,7)
+        bindings=effect_refinement_bindings(query_views,declarations,p["before_ref"],p["action"];
+            experiment_views,contract,targets=p["targets"])
         p["effect_query_bindings"]==parse_json(JSON.json(bindings)) ||
             error("Effect refinement changed its frozen query definitions")
     end
     control_checks=isempty(semantic_views) ? () :
         control_output_checks(semantic_views,checks,actual;readable=control_readable,event=id)
     confirmed=confirmed_control_bindings(bindings,semantic_views,control_checks)
+    if contract==7
+        published=response_field(something(get(p,"effect_abstraction",nothing),(;)),:bindings,())
+        confirm_joint_effect_bindings!(confirmed,bindings,published,checks,actual;event=id,readable=control_readable)
+    end
     unread=()
     if !isnothing(partitions)
         output_effect=get(p,"effect_abstraction",nothing)
@@ -3228,8 +3311,9 @@ function output_distinction_proposals(memory,decision,designs,worker;controls=()
         end
         isempty(sources_at_action) || (sources[key]=unique(sources_at_action))
         experiment_views=experiment_control_views(design.targets,declarations,design.before_ref,item.action,sources_at_action)
-        contract=6
-        bindings=effect_refinement_bindings(views,declarations,design.before_ref,item.action;experiment_views,contract)
+        contract=7
+        bindings=effect_refinement_bindings(views,declarations,design.before_ref,item.action;
+            experiment_views,contract,targets=design.targets)
         plan=effect_refinement_plan(memory,design,bindings;coordinates=false,contract)
         (isnothing(plan) || isempty(plan.candidates)) && continue
         supported=compare_effect_refinements(design,plan).candidates
@@ -4394,7 +4478,7 @@ function restore_circuit_evaluations!(memory,store,agenda,refs)
         frozen=get(decision,"circuit_prediction",nothing)
         !isnothing(frozen) && frozen["digest"]==recovered["prediction"] &&
             frozen["model_ref"]==recovered["model_ref"] || error("Missing frozen source of circuit score")
-        if get(frozen,"effect_projection_contract",nothing) in (5,6)
+        if get(frozen,"effect_projection_contract",nothing) in (5,6,7)
             restore_effect_evidence(prior,memory.observations[event],store,row,decision,recovered)
         end
         prior.evaluations[event]=recovered
@@ -4421,10 +4505,14 @@ function restore_effect_evidence(prior,features,store,row,decision,recovered)
     get(p,"experiment_views",[])==parse_json(JSON.json(experiment_views)) ||
         error("Restored output experiments changed their original prepared control queries")
     bindings=effect_refinement_bindings(views,declarations,p["before_ref"],p["action"];
-        experiment_views,contract=p["effect_projection_contract"])
+        experiment_views,contract=p["effect_projection_contract"],targets=p["targets"])
     parse_json(JSON.json(bindings))==p["effect_query_bindings"] ||
         error("Restored effect evidence changed its original query definitions")
-    confirmed=if !isempty(experiment_views)
+    published=response_field(something(get(p,"effect_abstraction",nothing),(;)),:bindings,())
+    requires_joint(b)=!isnothing(response_field(b,:sources))
+    wants_joint=any(requires_joint,published) || get(recovered,"mass_status",nothing) in ("supported","numeric_underflow") &&
+        any(t->requires_joint(t["view"]),p["effect_refinement_tests"])
+    confirmed=if !isempty(experiment_views) || wants_joint
         event,before=recovered["event"],p["before_ref"]
         entry(ref)=frozen_step_entry(store,ref,read_json(store_path(store,"events",ref*".json"))["response_blob"])
         original,previous=entry(event),entry(before)
@@ -4433,17 +4521,23 @@ function restore_effect_evidence(prior,features,store,row,decision,recovered)
         check["event_ref"]==event || error("Output experiment received another action's check")
         boundary=receipt_query_boundary(previous.observation,original.observation)
         readable=query_window(boundary,:final,-1;global_extent=true).readable
-        choice=decision["task_arbitration"]["choice"]
-        control=(;choice,proofs=get(decision,"adopted_proofs",()),program=get(decision,"program",nothing),
-            preparation=get(choice,"preparation_probe",nothing))
-        adopted=control_output_views(p["targets"],declarations,before,p["action"],control)
-        get(p,"control_views",[])==parse_json(JSON.json(adopted)) ||
-            error("Restored output experiments changed the selected control")
-        semantic_views=unique([adopted;experiment_views])
-        checks=control_output_checks(semantic_views,get(check,"effect_query_checks",()),actual;readable,event)
-        get(recovered,"control_output_checks",[])==parse_json(JSON.json(checks)) ||
-            error("Restored output experiment changed the original receipt reads")
-        confirmed_control_bindings(bindings,semantic_views,checks)
+        raw=get(check,"effect_query_checks",())
+        verified=Set{String}()
+        if !isempty(experiment_views)
+            choice=decision["task_arbitration"]["choice"]
+            control=(;choice,proofs=get(decision,"adopted_proofs",()),program=get(decision,"program",nothing),
+                preparation=get(choice,"preparation_probe",nothing))
+            adopted=control_output_views(p["targets"],declarations,before,p["action"],control)
+            get(p,"control_views",[])==parse_json(JSON.json(adopted)) ||
+                error("Restored output experiments changed the selected control")
+            semantic_views=unique([adopted;experiment_views])
+            checks=control_output_checks(semantic_views,raw,actual;readable,event)
+            get(recovered,"control_output_checks",[])==parse_json(JSON.json(checks)) ||
+                error("Restored output experiment changed the original receipt reads")
+            verified=confirmed_control_bindings(bindings,semantic_views,checks)
+        end
+        wants_joint && confirm_joint_effect_bindings!(verified,bindings,published,raw,actual;event,readable)
+        verified
     else
         ()
     end

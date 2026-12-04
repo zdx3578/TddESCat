@@ -296,9 +296,9 @@ end
     arbitration=select(T.ServiceRound(1,Set([question]),Dict{String,NamedTuple}(),Set{String}()))
     @test arbitration.choice.reason=="test_output_distinction" && !arbitration.choice.control
     compared=only(T.output_distinction_comparison(arbitration,output.compared).alternatives)
-    @test compared.effect_projection_contract==6
+    @test compared.effect_projection_contract==7
     design=only(values(output.prepared))
-    plan=T.effect_refinement_plan(memory,design,compared.bindings;preference,contract=6)
+    plan=T.effect_refinement_plan(memory,design,compared.bindings;preference,contract=7)
     ticket=(;design...,digest="prediction",provenance="live_decision",
         selected_output_distinction=preference,T.effect_refinement_record(design,plan,compared.bindings;preference)...)
     contract=only(T.freeze_question_contracts(arbitration,item,"before",(),nothing;circuit=ticket))
@@ -327,6 +327,132 @@ end
     @test only(next.parent.reads).queries==["later-count","later-meter"]
     missing=T.effect_refinement_plan(memory,later_design,later_bindings[1:1];contract=6)
     @test isnothing(missing.parent.source)
+end
+
+@testset "A higher-order distinction uses the exact executable queries on one receipt" begin
+    T=V15Progress
+    action=Dict("id"=>1)
+    store=T.RunStore(mktempdir())
+    function receipt(sequence,before,command_action)
+        command=T.command_id(sequence)
+        reset=iszero(command_action)
+        payload=(;game_id="joint-fixture",guid="fixture-guid",state="NOT_FINISHED",levels_completed=0,win_levels=1,
+            action_input=(;id=command_action),available_actions=[1],frame=[[[0,0],[0,0]]])
+        raw=Vector{UInt8}(codeunits(T.JSON.json(payload)))
+        request=T.JSON.json((;game_id=payload.game_id,guid=payload.guid))
+        record=Dict("sequence"=>sequence,"command_id"=>command,"before_ref"=>before,"kind"=>(reset ? "reset" : "action"),
+            "path"=>(reset ? T.RESET_ROUTE : "/api/cmd/ACTION1"),"request_body"=>request,
+            "request_sha256"=>T.content_hash(request),"expected_game_id"=>payload.game_id,"expected_guid"=>payload.guid,
+            "http_status"=>200,"response_blob"=>T.write_blob(store,raw),"prediction_ref"=>nothing)
+        return T.finalize_receipt(store,record,T.decode_receipt(record,raw))
+    end
+    before=receipt(1,nothing,0)["event_id"]
+    event=receipt(2,before,1)
+    id=event["event_id"]
+    channels=("a","b","c","unrelated")
+    targets=[Dict("kind"=>"response","id"=>"response","domain"=>[0]);
+        [Dict("kind"=>"effect","id"=>channel,"domain"=>["i0;","i1;"]) for channel in channels]]
+    foreach(t->(t["phase"]="receipt"),targets)
+    function claim(before,channel;alias=false,value=1)
+        definition=(alias ? "0-" : "1-")*channel
+        return (;before_ref=before,action,window=:final,phase=-1,guard="proven",holds=true,
+            channel,definition,definition_version=definition*"-v",query_ref=before*"-"*definition,
+            semantic_digest=definition*"-meaning",value,reads=[before])
+    end
+    declarations(before)=[(;claims=[claim(before,channel) for channel in channels])]
+    sizes=[1,2,2,2,2]
+    weights=[0.5,0.5]
+    probabilities=[[iseven(count_ones(i÷2))==even ? 1/8 : 0.0 for i in 0:15] for even in (true,false)]
+    structure=T.model_information(weights,probabilities)
+    positions=[[1],(c.positions for c in T.effect_projection_positions(targets,[1];contract=3))...]
+    projections=[Dict("partition"=>Dict("classes"=>T.output_partition_classes(sizes,(;positions=pos))),
+        "status"=>"supported","parameter_information"=>0.0) for pos in positions]
+    forecasts=[Dict("status"=>"supported","probabilities"=>p,"structural_support"=>p.>0,
+        "log_probabilities"=>[v>0 ? log(v) : nothing for v in p],"projections"=>projections) for p in probabilities]
+    members=[(;id,weight,forecast,weight_status="supported",log_weight=log(weight),
+        parameters=id*"-point",parameter_checkpoint=id*"-posterior",posterior_ref=id*"-posterior") for
+        (id,weight,forecast) in zip(("even","odd"),weights,forecasts)]
+    job=Dict("format"=>"frozen-response-fit/v4","schema"=>targets,"schema_digest"=>T.response_digest(targets),
+        "targets"=>collect(eachindex(targets)),"baseline"=>fill(1/16,16),"posterior_contract"=>T.response_posterior_contract(targets),
+        "construction_events"=>String[],"structures"=>[Dict("identity"=>m.id,"prior"=>m.weight) for m in members])
+    publication=Dict("id"=>T.response_digest(job),"job"=>job,"members"=>
+        Dict(m.id=>Dict("parameters"=>m.parameters,"posterior"=>m.posterior_ref,"parameter_status"=>"qualified") for m in members))
+    model_ref=T.save_circuit_blob(store,publication)
+    design=(;before_ref=before,action,targets,members,scope="scope",stratum="stratum",context="context",
+        model_ref,schema_digest=job["schema_digest"],weight_version="prior",weight_events=String[],reads=[before],
+        baseline=job["baseline"],posterior_contract=job["posterior_contract"],
+        conditions=Int[],random=Int[],role=nothing,comparison_domain="domain",question_scope="question",
+        covered_members=String[],declared_model_information=structure,structure_information=structure,
+        parameter_information=0.0)
+    memory,agenda=T.ResponseLearning(),T.RelationAgenda()
+    memory.scope=design.scope
+    memory.ensemble=(;job)
+    item=(;action,forecasts=declarations(before),reason="unvisited",rank=(1,0))
+    decision=(;ranked=[item],groups=[])
+    views=T.effect_query_output_views(targets,item.forecasts,before,action)
+    pairs=T.effect_refinement_bindings(views,item.forecasts,before,action;contract=6,targets)
+    old=T.effect_refinement_plan(memory,design,pairs;coordinates=false,contract=6)
+    @test all(t->iszero(t.structure_gain),T.compare_effect_refinements(design,old).candidates)
+    output=T.output_distinction_proposals(memory,decision,Dict(T.action_key(action)=>design),nothing)
+    offer=only(c for c in output.offers if length(c.obligation.output_distinction.view.sources)==3)
+    preference=offer.obligation.output_distinction
+    @test preference.view.queries==[before*"-1-"*c for c in ("a","b","c")] && offer.information≈log(2)
+    @test length(output.offers)==2  # The other offered partition also observes the fourth port.
+    select(service)=T.task_arbitration(item,nothing,nothing,nothing,nothing;circuit=output.offers,
+        service,program=false,continuing_contact=false,conditional=false,object_probes=false)
+    question=only(p.question for p in select(T.ServiceRound()).candidates
+        if p.source==:circuit && p.output_distinction==preference)
+    arbitration=select(T.ServiceRound(1,Set([question]),Dict{String,NamedTuple}(),Set{String}()))
+    @test arbitration.choice.output_distinction==preference && !arbitration.choice.control
+    ticket=T.freeze_circuit_prediction(memory,agenda,"context",decision,item,nothing,before,event["command_ref"],
+        output.prepared;preference)
+    contract=only(T.freeze_question_contracts(arbitration,item,before,(),nothing;circuit=ticket))
+    @test ticket.effect_projection_contract==7 && contract.queries==preference.view.queries
+    p=T.parse_json(T.JSON.json(ticket))
+    actual=[0,"i0;","i1;","i1;",nothing]
+    read(q,value)=(;q.query_ref,q.definition,q.definition_version,q.semantic_digest,q.channel,q.window,q.phase,event=id,
+        actual=value,raw_value=value,applicability=:applicable,observable=true,status=value==q.value ? :supported : :refuted)
+    checks=read.(only(item.forecasts).claims[1:3],[0,1,1])
+    confirmed(rows)=T.confirm_joint_effect_bindings!(Set{String}(),p["effect_query_bindings"],(),rows,actual;
+        event=id,readable=true)
+    for substitute in (merge(checks[3],(;event="foreign")),read(claim(before,"c";alias=true),1),
+            merge(checks[3],(;phase=0)))
+        wrong=[checks[1:2];substitute]
+        @test isnothing(T.confirm_effect_projection(memory,p,actual;mass_status="supported",confirmed=confirmed(wrong)).refinement)
+    end
+    sealed=confirmed(checks)
+    @test T.effect_view_identity(preference.view) in sealed
+    effects=T.PublicEffects(id,before,action,0,1,T.LocalEffect[],T.Pixel[],String[],Dict{String,Any}(),
+        true,0,T.MeterBinding[],String[])
+    push!(agenda.samples,T.RelationSample(effects,0,1,"context","context","response",0,1,
+        "NOT_FINISHED",false,true,[1],nothing,nothing,nothing,NamedTuple[]))
+    feedback=T.settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=item.forecasts,checks)
+    @test feedback["actual"]==actual && feedback["effect_refinement"]==first(p["effect_refinement_tests"])
+    @test T.question_result(contract,Dict(),(;circuit=feedback))==(:resolved,:output_distinction_refined)
+    @test T.circuit_effect_projection_learning(memory,p,feedback).consumer=="published_effect_projection"
+    command=event["command_ref"]
+    T.atomic_json(T.store_path(store,"decisions",command*".json"),(;circuit_prediction=ticket,effect_declarations=item.forecasts))
+    check_path=T.store_path(store,"checks",command*".json")
+    T.atomic_json(check_path,(;event_ref=id,effect_query_checks=checks))
+    restored=T.ResponseLearning()
+    restored.observations[id]=T.frozen_response_features(id,item.forecasts,checks)
+    refs=(;memory.evaluation_refs)
+    T.restore_circuit_evaluations!(restored,store,agenda,refs)
+    @test restored.evaluations[id]==feedback
+    T.atomic_json(check_path,(;event_ref=id,effect_query_checks=[checks[1:2];read(claim(before,"c";alias=true),1)]))
+    @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,refs)
+
+    later=only(declarations("later")).claims
+    aliased=claim("later","c";alias=true)
+    function later_plan(claims)
+        declarations=[(;claims)]
+        views=T.effect_query_output_views(targets,declarations,"later",action)
+        bindings=T.effect_refinement_bindings(views,declarations,"later",action;contract=7,targets)
+        return T.effect_refinement_plan(memory,merge(design,(;before_ref="later")),bindings;contract=7)
+    end
+    next=later_plan([later;aliased])
+    @test next.parent.source.event==id && only(next.parent.reads).queries==["later-1-a","later-1-b","later-1-c"]
+    @test isnothing(later_plan([filter(q->q.channel!="c",later);aliased]).parent.source)
 end
 
 @testset "A later action can refine an already learned output view" begin
