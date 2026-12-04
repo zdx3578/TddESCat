@@ -800,25 +800,29 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
+    role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
     control_answer=if !isnothing(use_contract)
         use=contracts[use_contract].control_use
         result=settle_control_use!(knowledge.dependencies,use,obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;
             effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
             before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,
-            learning_changes,learn=!frozen)
+            role_bindings,learning_changes,learn=!frozen)
         if !isnothing(result.admitted) || !isnothing(result.rejection) || !isnothing(result.withdrawal)
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
         end
         result
     end
+    role_control_withdrawals=frozen ? NamedTuple[] :
+        settle_shared_role_control!(knowledge.dependencies,contracts,role_bindings;changes=learning_changes)
+    isempty(role_control_withdrawals) || mark_cognitive_write!(:knowledge)
     program_refutation=isnothing(required_program) ? nothing :
         (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
-            role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict()),
+            role_bindings,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -857,6 +861,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     isnothing(control_answer) || (check_record["control_qualification"]=control_answer)
+    isempty(role_control_withdrawals) || (check_record["role_control_withdrawals"]=role_control_withdrawals)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
@@ -1299,7 +1304,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
     relation_tasks = !frozen
     session_path=store_path(rec.store,"learning","session.json")
-    typed_control_sources=!frozen && isfile(session_path) && get(read_json(session_path),"cognitive_closure_version",0)>=30
+    session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
+    scoped_role_controls=get(session_contract,"role_binding_version",0)>=2
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -1698,7 +1705,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
-                frontier=exploration_frontier)
+                frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)
@@ -2159,6 +2166,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_questions,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
+                arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)

@@ -63,12 +63,34 @@ function motion_role_state(trials,initial)
 end
 
 function motion_role_validation(agenda,trials,state)
-    state.status==:distinguished && !state.distinct_groups || return nothing
-    return (;origin=only(state.possible),reads=[relation_ref(agenda.samples[r.index]) for r in trials
-        if r.status==:distinguished])
+    state.status==:distinguished || return nothing
+    groups=Set{String}()
+    reads=String[]
+    for row in trials
+        row.status==:distinguished && row.group ∉ groups || continue
+        push!(groups,row.group)
+        push!(reads,relation_ref(agenda.samples[row.index]))
+        length(reads)==2 && break
+    end
+    return (;origin=only(state.possible),reads)
 end
 
-function role_binding_offers(agenda,obs,decision)
+function role_control_target(probe)
+    origin=probe.validation.origin
+    motion=only(c for c in probe.premise.cases if c.origin==origin && c.forecast=="predicted")
+    expected=sort!(push!(setdiff(probe.premise.anchors,[origin]),motion.destination))
+    return (;binding=probe.scope,origin,expected)
+end
+
+function motion_role_control(index,obs,probe)
+    definition=(owner=:relation,context=control_use_context(obs),action=probe.premise.action,
+        target=role_control_target(probe),ports=())
+    use=proposed_control_use(index,definition,[probe.premise.training;probe.validation.reads])
+    haskey(index.owners,use.scope) && isnothing(use.grant) && return nothing
+    return use
+end
+
+function role_binding_offers(agenda,obs,decision;control_index=nothing)
     offers=NamedTuple[]
     for item in decision.ranked
         id=item.action["id"]
@@ -89,9 +111,20 @@ function role_binding_offers(agenda,obs,decision)
             state.status==:unobserved || !isnothing(validation) || continue
             probe=(;design...,validation)
             reads=isnothing(validation) ? design.reads : union(design.reads,validation.reads)
-            intent=isnothing(validation) ? :distinguish_role_bindings : :revalidate_role_binding
-            push!(offers,(;item.action,intent,tests=NamedTuple[],reads,obligation=(;design.scope,
-                producer=key,training=design.premise.training),role_binding_probe=probe,separation=design.separation))
+            control_use=nothing
+            separation=design.separation
+            if state.distinct_groups
+                isnothing(control_index) && continue
+                control_use=motion_role_control(control_index,obs,probe)
+                isnothing(control_use) && continue
+                intent=isnothing(control_use.grant) ? :validate_role_control : :apply_role_control
+                separation=0
+            else
+                intent=isnothing(validation) ? :distinguish_role_bindings : :revalidate_role_binding
+            end
+            offer=(;item.action,intent,tests=NamedTuple[],reads,obligation=(;design.scope,
+                producer=key,training=design.premise.training),role_binding_probe=probe,separation)
+            push!(offers,isnothing(control_use) ? offer : merge(offer,(;control_use)))
         end
     end
     return offers
@@ -142,7 +175,8 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         measured=role_binding_observation(probe,boundary,after_groups)
         ref=after.event["event_id"]
         group=relation_trial_origin(agenda,index)
-        if measured.status!=:unread && !any(r->r.group==group && r.status==measured.status &&
+        known_match=previous.distinct_groups && measured.status==:distinguished && measured.possible==previous.possible
+        if measured.status!=:unread && !known_match && !any(r->r.group==group && r.status==measured.status &&
                 r.possible==measured.possible,trials)
             trials=get!(Vector{NamedTuple},producer.competition_trials,(:motion_role_binding,probe.scope))
             push!(trials,(;index,group,measured.status,measured.possible))
@@ -155,6 +189,28 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         results[contract.question]=answer
     end
     return results
+end
+
+function role_control_result(target,answer)
+    answer.scope==target.binding || error("Role control lost its original comparison")
+    status=!answer.window.readable ? :unread : answer.anchors==target.expected ? :supported : :refuted
+    return (;status,answer.window,answer.anchors)
+end
+
+function settle_shared_role_control!(index,contracts,answers;changes)
+    withdrawals=NamedTuple[]
+    for contract in contracts
+        control=get(contract,:role_control,nothing)
+        (isnothing(control) || control.mode!=:adopt || hasproperty(contract,:control_use)) && continue
+        answer=answers[contract.question]
+        answer.window.readable && contract.role_binding_probe.validation.origin ∉ answer.compatible || continue
+        grant=active_control_grant(index,control.scope)
+        !isnothing(grant) && grant.id==control.grant || error("Shared role observation changed its original qualification")
+        evidence=(;answer.event,control.scope,contract.question,answer)
+        withdrawal=withdraw_control_use!(index,control.scope,contract.question,grant,evidence;changes)
+        push!(withdrawals,(;control.scope,contract.question,withdrawal))
+    end
+    return withdrawals
 end
 
 function role_binding_service(probe,answer)

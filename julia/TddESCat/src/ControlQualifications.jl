@@ -157,9 +157,19 @@ function readable_control_port(row,kind)
         row.agreement in (:established,:refuted) && row.status in (:established,:refuted)
 end
 
+function withdraw_control_use!(index,scope,question,grant,evidence;changes)
+    withdrawal=(;event=evidence.event,grant=grant.id,evidence=response_digest(evidence))
+    entry=index.owners[scope]
+    register_consumer!(index,scope,(;entry.origin.kind,grant,withdrawal);
+        reads=[entry.reads;evidence.event],watches=entry.watches)
+    record_learning_change!(changes,evidence.event,"control_qualification",question,scope,
+        :qualified,:withdrawn,withdrawal)
+    return withdrawal
+end
+
 function settle_control_use!(index,use,before,after,event,prior_sequence,confirmation_groups;
                             effects=(),endpoints=(),before_history=nothing,state_history=nothing,typed_observations=(),
-                            learning_changes=nothing,learn=true)
+                            role_bindings=nothing,learning_changes=nothing,learn=true)
     isnothing(use) && return nothing
     d=use.definition
     ref=event["event_id"]
@@ -169,8 +179,15 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
         event["completion"]=="confirmed" || error("Control qualification requires the original confirmed dispatch")
     live=active_control_grant(index,use.scope)
     use.grant==live || error("Control qualification changed after dispatch")
-    result=d.owner==:spatial ? control_spatial_result(d.target,before,after) :
+    result=if d.owner==:spatial
+        control_spatial_result(d.target,before,after)
+    elseif d.owner==:relation
+        answer=role_bindings[use.question]
+        answer.event==ref || error("Role control received a different intervention")
+        role_control_result(d.target,answer)
+    else
         control_goal_result(d.target,before,after;state_history,typed_observations)
+    end
     ports=control_port_results(use.ports,effects,endpoints)
     statuses=[result.status;[p.status for p in ports]]
     status=:refuted in statuses ? :refuted : all(==(:supported),statuses) ? :supported : :unread
@@ -193,12 +210,7 @@ function settle_control_use!(index,use,before,after,event,prior_sequence,confirm
         owner=(kind=:control_qualification,grant=nothing,withdrawal=rejection)
         register_consumer!(index,use.scope,owner;reads=[ref;use.training])
     elseif learn && !isnothing(live) && status==:refuted
-        withdrawal=(;event=ref,grant=live.id,evidence=response_digest(evidence))
-        entry=index.owners[use.scope]
-        register_consumer!(index,use.scope,(;entry.origin.kind,grant=live,withdrawal);
-            reads=[entry.reads;ref],watches=entry.watches)
-        record_learning_change!(learning_changes,ref,"control_qualification",use.question,use.scope,
-            :qualified,:withdrawn,withdrawal)
+        withdrawal=withdraw_control_use!(index,use.scope,use.question,live,evidence;changes=learning_changes)
     end
     return (;evidence...,use.grant,admitted,rejection,withdrawal)
 end

@@ -7,13 +7,16 @@ from pathlib import Path
 import sys
 
 from scripts.v14_public_validation import checked_question_outcomes, record_learning_change
-from scripts.v14_role_binding import checked_role_bindings
-from tests.bench.v14_program_process import CoverageHistory
+from scripts.v14_control_qualification import checked_control_use
+from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control
+from tests.bench.v14_program_process import CoverageHistory, select_frozen_offer
 
 
-def replay(rows):
+def replay(rows, *, controls=False):
     by_id = {row["event"]["event_id"]: row for row in rows}
     coverage, history, counts = CoverageHistory(), {}, Counter()
+    registry = {} if controls else None
+    groups = {}
     prior = None
 
     def receipt(ref):
@@ -24,9 +27,21 @@ def replay(rows):
             row[key] for key in ("event", "response", "decision", "check", "prediction"))
         if event["action"]["id"]:
             answers = checked_role_bindings(decision, check, event, prior, response, receipt,
-                lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True)
+                lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry)
+            scoped, withdrawals = None, []
+            if controls:
+                ref = event["event_id"]
+                groups[ref] = (decision.get("repeat_confirmation") or {}).get("group", ref)
+                if arbitration := decision.get("task_arbitration"):
+                    choice = select_frozen_offer([p for p in arbitration["candidates"] if p["ready"]],
+                        set(arbitration["ready"]), arbitration["service_index"])
+                    if choice != arbitration["choice"] or choice["action"] != event["action"]:
+                        raise ValueError("The stored ready questions select a different command")
+                scoped = checked_control_use(decision, check, prediction, event, prior, response, (), (),
+                    receipt=receipt, registry=registry, groups=groups, before_typed=(), typed=(), role_bindings=answers)
+                withdrawals = checked_shared_role_control(decision, check, answers, registry)
             outcomes = checked_question_outcomes(decision, check, event, prior, response, (), (),
-                prediction=prediction, role_bindings=answers)
+                prediction=prediction, role_bindings=answers, control_use=scoped)
             counts.update(outcomes[q][1] for q in answers)
             changes = []
             for answer in answers.values():
@@ -34,6 +49,28 @@ def replay(rows):
                     scope = answer["scope"]
                     record_learning_change(changes, event["event_id"], "motion_role_binding", scope, scope,
                         answer["previous"], answer["current"], answer)
+            if controls:
+                output = []
+                if scoped is not None:
+                    verified = scoped["receipt"]
+                    if not scoped["verified"]:
+                        raise ValueError("Control lacks a publicly readable receipt")
+                    if verified["grant"] and verified["status"] == "supported":
+                        output.append(verified["scope"])
+                        counts["verified_role_control_uses"] += 1
+                    if verified["admitted"]:
+                        counts["verified_grants"] += 1
+                        record_learning_change(changes, ref, "control_qualification", verified["question"],
+                            verified["scope"], "unqualified", "qualified", verified["admitted"])
+                    if verified["withdrawal"]:
+                        withdrawals = [dict(scope=verified["scope"], question=verified["question"],
+                                            withdrawal=verified["withdrawal"]), *withdrawals]
+                for row in withdrawals:
+                    counts["verified_withdrawals"] += 1
+                    record_learning_change(changes, ref, "control_qualification", row["question"], row["scope"],
+                        "qualified", "withdrawn", row["withdrawal"])
+                if output != check.get("confirmed_control_outputs", []):
+                    raise ValueError("Control output did not come from a qualified adoption")
             if changes != check.get("role_changes", []):
                 raise ValueError("Independent reader found a different learning change")
             coverage.consume(event, decision, check, prior, response)

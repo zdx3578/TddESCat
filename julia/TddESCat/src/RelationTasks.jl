@@ -1166,9 +1166,10 @@ function separates_current_effects(obligation,tests)
 end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
-                             circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing)
+                             circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
+                             role_control_index=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
-    append!(offers,role_binding_offers(agenda,obs,decision))
+    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index))
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

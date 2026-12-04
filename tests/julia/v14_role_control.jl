@@ -1,0 +1,160 @@
+using Test, TddESCat
+const T = TddESCat
+
+@testset "Role distinction reaches ordinary validation, use and withdrawal" begin
+    scene(origins...) = begin
+        frame = zeros(UInt8,12,14)
+        for (x,y) in origins
+            frame[y+1:y+2,x+1:x+2] .= 0x04
+        end
+        frame
+    end
+    agenda, knowledge, index = T.RelationAgenda(), T.OnlineKnowledge(), T.DependencyIndex()
+    groups = Dict{String,Union{Nothing,String}}()
+    action(id) = Dict("id"=>id)
+    left,right = (2,2),(8,7)
+    initial = scene(left,right)
+    matched = scene((4,2),right)
+    contrary = scene(left,(10,7))
+    rows = NamedTuple[]
+    function entry(ref,pixels;id=0,level=0)
+        command = action(id)
+        observation = T.PublicObservation("roles","one-session",[pixels],"NOT_FINISHED",level,2,command,[1,2],false)
+        event = Dict{String,Any}("event_id"=>ref,"before_ref"=>isempty(rows) ? nothing : last(rows).event["event_id"],
+            "sequence"=>length(rows)+1,"action"=>command,"completion"=>"confirmed","response_blob"=>T.content_hash(ref))
+        return (;event,observation)
+    end
+    function save(entry;decision=(;),check=(;),prediction=(;))
+        obs = entry.observation
+        response = (;obs.game_id,obs.guid,obs.state,obs.levels_completed,obs.available_actions,obs.full_reset,
+            frame=[[collect(row) for row in eachrow(f)] for f in obs.frames])
+        push!(rows,(;entry.event,response,decision,check,prediction))
+    end
+    function begin_attempt(ref,frame)
+        before = entry(ref * "-before",frame)
+        save(before)
+        T.begin_relation_attempt!(agenda,nothing;observation=before.observation)
+        return before
+    end
+    for id in (1,2)
+        before = begin_attempt("train-$id",scene(left))
+        after = entry("train-$id",scene((4,2));id)
+        trained = T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
+        push!(knowledge.rules,agenda.producers[trained.producer.key].rule)
+        groups[after.event["event_id"]] = after.event["event_id"]
+        save(after;check=(public_relation_feedback=trained,))
+    end
+
+    function dispatch(ref,pixels;wanted=nothing,group=nothing,level=0,base=2,service=T.ServiceRound())
+        before = begin_attempt(ref,initial)
+        obs = before.observation
+        ranked = T.ranked_public_actions(knowledge,obs,[0],Dict(),16)
+        offers = [offer for offer in T.relation_experiments(agenda,obs,ranked,nothing,T.relation_context(obs);
+            role_control_index=index) if hasproperty(offer,:role_binding_probe)]
+        item = only(p for p in ranked.ranked if p.action==action(base))
+        arbitrate() = T.task_arbitration(item,nothing,nothing,offers,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,service)
+        requested(p) = wanted[1]=="base" ? p.source==:base :
+            p.reason==wanted[1] && (wanted[2]==0 || p.action==action(wanted[2]))
+        if !isnothing(wanted)
+            open = arbitrate()
+            eligible = [p.question for p in open.candidates if requested(p)]
+            @test !isempty(eligible)
+            # Exercise a service round that already owes these ready questions.
+            union!(service.remaining,eligible)
+        end
+        arb = arbitrate()
+        chosen = arb.choice
+        isnothing(wanted) || @test requested(chosen)
+        item = only(p for p in ranked.ranked if p.action==chosen.action)
+        use = T.freeze_control_use(arb.control_use,chosen,item,before.event["event_id"],before.event["sequence"],nothing)
+        contracts = T.freeze_question_contracts(arb,item,before.event["event_id"],(),nothing;control_use=use)
+        after = entry(ref,pixels;id=item.action["id"],level)
+        group_id = isnothing(group) ? ref : group
+        groups[ref] = group_id
+        changes = NamedTuple[]
+        relation = T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing;
+            confirmation_group=group,role_binding_contracts=[c for c in contracts if hasproperty(c,:role_binding_probe)],
+            learning_changes=changes)
+        answers = get(relation,:role_bindings,Dict())
+        control = T.settle_control_use!(index,use,obs,after.observation,after.event,before.event["sequence"],
+            groups;role_bindings=answers,learning_changes=changes)
+        withdrawals = T.settle_shared_role_control!(index,contracts,answers;changes)
+        public_results = (;event=ref,window=:final,advanced=level>0,after.observation.available_actions,
+            after.observation.state)
+        settlement = T.settle_service!(service,merge(arb,(;contracts)),after.event;
+            observations=(;role_bindings=answers,public=public_results,control_answer=control))
+        reads = String[before.event["event_id"]]
+        for contract in contracts
+            if hasproperty(contract,:role_binding_probe)
+                probe = contract.role_binding_probe
+                union!(reads,probe.reads)
+                isnothing(probe.validation) || union!(reads,probe.validation.reads)
+            end
+        end
+        if !isnothing(use)
+            union!(reads,use.training)
+            isnothing(use.grant) || push!(reads,use.grant.event)
+        end
+        prediction=(event_reads=unique(reads),predicted_values=Dict("question-"*c.question=>c for c in contracts))
+        decision = (task_arbitration=(;arb.choice,arb.candidates,arb.ready,arb.served,arb.service_index,arb.shared_role_controls),
+            question_contracts=contracts,repeat_confirmation=isnothing(group) ? nothing : (;group))
+        check = Dict("public_relation_feedback"=>relation,"coverage"=>(confirmation_group=group,),
+            "question_settlement"=>settlement,"role_changes"=>changes,"role_control_withdrawals"=>withdrawals,
+            "effect_query_checks"=>[])
+        isnothing(control) || (check["control_qualification"]=control)
+        output = T.confirmed_control_outputs(check,(),chosen,())
+        check["confirmed_control_outputs"] = output
+        save(after;decision,check,prediction)
+        return (;chosen,control,withdrawals,output,changes,contracts,offers)
+    end
+    first_grants = Dict{Int,NamedTuple}()
+    for id in (1,2)
+        first = dispatch("first-$id",matched;wanted=("distinguish_role_bindings",id))
+        second = dispatch("second-$id",matched;wanted=("revalidate_role_binding",id))
+        @test isnothing(first.control) && isnothing(second.control)
+        if id==2
+            same_group = dispatch("validate-same-group",matched;
+                wanted=("validate_role_control",id),group="first-2")
+            @test same_group.control.status==:supported && !same_group.control.source_outside
+            @test isnothing(same_group.control.admitted) && isempty(same_group.output)
+            missing = dispatch("validate-unread",matched;wanted=("validate_role_control",id),level=1)
+            @test missing.control.status==:unread && isnothing(missing.control.admitted) && isempty(missing.output)
+        end
+        admitted = dispatch("grant-$id",matched;wanted=("validate_role_control",id))
+        @test admitted.control.status==:supported && !isnothing(admitted.control.admitted)
+        @test !admitted.chosen.control && isempty(admitted.output)
+        @test only(admitted.changes).consumer=="control_qualification"
+        first_grants[id] = admitted.control.admitted
+    end
+
+    agenda,index = T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((agenda,index)))))
+    missing = dispatch("apply-unread",matched;wanted=("apply_role_control",2),level=1)
+    @test missing.chosen.control && missing.control.status==:unread && isempty(missing.output)
+    @test T.active_control_grant(index,first_grants[2].scope)==first_grants[2]
+    applied = dispatch("apply-before-counterexample",matched;wanted=("apply_role_control",2))
+    @test applied.control.grant==first_grants[2] && applied.output==[first_grants[2].scope]
+    @test isempty(applied.changes)
+
+    service = T.ServiceRound()
+    counter = dispatch("refute-selected",contrary;wanted=("apply_role_control",0),service)
+    lost = counter.chosen.action["id"]
+    alternative = 3-lost
+    @test counter.control.withdrawal.grant==first_grants[lost].id && isempty(counter.output)
+    @test T.active_control_grant(index,first_grants[lost].scope)===nothing
+    @test T.active_control_grant(index,first_grants[alternative].scope)==first_grants[alternative]
+    again = dispatch("choose-alternative",matched;service)
+    @test again.chosen.action==action(alternative) && again.control.grant==first_grants[alternative]
+    @test again.output==[first_grants[alternative].scope]
+    @test all(p->p.action!=action(lost),again.offers)
+
+    passive = dispatch("refute-shared",contrary;wanted=("base",0),base=alternative)
+    @test isnothing(passive.control) && isempty(passive.output)
+    @test only(passive.withdrawals).withdrawal.grant==first_grants[alternative].id
+    @test T.active_control_grant(index,first_grants[alternative].scope)===nothing
+    next = dispatch("after-both",initial;wanted=("base",0))
+    @test isempty(next.offers) && isempty(next.output)
+
+    path = get(ENV,"TD_TEST_ROLE_CONTROL",nothing)
+    isnothing(path) || write(path,T.JSON.json(rows))
+end

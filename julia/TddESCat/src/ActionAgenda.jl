@@ -331,11 +331,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         obligation=something(get(task,:obligation,nothing),(;))
         preparation=get(task,:preparation,nothing)
         role_binding=get(task,:role_binding_probe,nothing)
+        scoped=get(task,:control_use,nothing)
         observed_history=get(obligation,:history,nothing)
         continuation=prospective_history_ticket(observed_history)
         history_identity=hasproperty(observed_history,:scope) && hasproperty(observed_history,:state) ?
             (observed_history.scope,observed_history.state) : observed_history
-        domain=if !isnothing(role_binding)
+        domain=if !isnothing(scoped)
+            (task.intent,scoped.scope)
+        elseif !isnothing(role_binding)
             (task.intent,role_binding.scope)
         elseif !isnothing(preparation)
             frontier_preparation_identity(preparation)
@@ -370,11 +373,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
         scientific=isnothing(science_scope) || source!=:relation || task.intent!=:test_concrete_effect ? nothing :
             bound_effect_question(get(task,:obligation,nothing),get(task,:tests,()))
-        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,
-            control=qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation),
+        control=isnothing(scoped) ? qualified && task.intent in (:recover_confirmed_progress,:continue_outcome_relation,:complete_preparation) :
+            !isnothing(scoped.grant)
+        add(source,task.action,string(task.intent),subject;identity=domain,measure,available=ready,scientific,control,
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
-            contrast=get(task,:information,0.0)>0 ||
+            contrast=(!isnothing(scoped) && !control) || get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
+        bind_control_use(scoped)
         isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
         isnothing(role_binding) || (proposals[end]=merge(last(proposals),(role_binding_probe=role_binding,)))
         hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
@@ -497,9 +502,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         program_bindings[p.question]=note
     end
     repair_questions=sort!(unique(p.question for p in group if hasproperty(p,:repair_probe)))
+    shared_role_controls=sort!(unique(p.question for p in group if hasproperty(p,:role_binding_probe) &&
+        get(get(p,:control_use,(;)),:mode,nothing)==:adopt))
     ready = union(round_ready,shared_context_questions,keys(program_bindings),repair_questions)
     # These references describe every proposal served by the one public command.
-    served = sort!(collect(intersect(ready,Set(p.question for p in group))))
+    served = sort!(collect(union(intersect(ready,Set(p.question for p in group)),shared_role_controls)))
     function without_source(source)
         any(p->p.source==source,available) || return choice
         remaining = filter(p->p.source!=source,available)
@@ -571,7 +578,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
-        history_starts=sort!(collect(history_starts)),shared_context_questions,
+        history_starts=sort!(collect(history_starts)),shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
         served,scientific_questions,scientific_readers,
         literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),

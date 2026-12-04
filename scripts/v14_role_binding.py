@@ -5,6 +5,7 @@ from tests.bench.v14_computation_process import digest
 
 
 ROLE_REASONS = ("distinguish_role_bindings", "revalidate_role_binding")
+ROLE_CONTROL_REASONS = ("validate_role_control", "apply_role_control")
 
 
 def template_anchors(frame, template):
@@ -67,15 +68,40 @@ def role_outcome(probe, answer):
     return "pending", "awaiting_distinct_role_confirmation"
 
 
+def role_validation(trials, state):
+    if state["status"] != "distinguished":
+        return None
+    groups, reads = set(), []
+    for row in trials:
+        if row["status"] == "distinguished" and row["group"] not in groups:
+            groups.add(row["group"])
+            reads.append(row["event"])
+        if len(reads) == 2:
+            break
+    return dict(origin=state["possible"][0], reads=reads)
+
+
+def role_control_definition(probe, prior, previous_action):
+    premise, origin = probe["premise"], probe["validation"]["origin"]
+    case, = [c for c in premise["cases"] if c["origin"] == origin and c["forecast"] == "predicted"]
+    expected = sorted([a for a in premise["anchors"] if a != origin] + [case["destination"]])
+    context = dict(game_id=prior["game_id"], guid=prior["guid"], scene=premise["context"],
+                   previous=[previous_action["id"], previous_action.get("x", -1), previous_action.get("y", -1)],
+                   history=None)
+    return dict(owner="relation", context=context, action=premise["action"],
+                target=dict(binding=probe["scope"], origin=origin, expected=expected), ports=[])
+
+
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
-                          enabled=False):
+                          enabled=False, control_grants=None):
     arbitration = decision.get("task_arbitration") or {}
     relation = check.get("public_relation_feedback") or {}
     reported = relation.get("role_bindings", {})
+    reasons = ROLE_REASONS + ROLE_CONTROL_REASONS
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())
-                 if "role_binding_probe" in c or c["reason"] in ROLE_REASONS}
+                 if "role_binding_probe" in c or c["reason"] in reasons}
     candidates = [p for p in arbitration.get("candidates", ())
-                  if "role_binding_probe" in p or p["reason"] in ROLE_REASONS]
+                  if "role_binding_probe" in p or p["reason"] in reasons]
     if not (candidates or contracts or reported):
         return {}
     from scripts.v14_public_validation import receipt_boundary, semantic_digest
@@ -84,8 +110,10 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
     if not enabled or coverage is None or event["completion"] != "confirmed":
         raise ValueError("Motion-role experiment has no confirmed public prefix")
     served = {p["question"]: p for p in candidates if p["question"] in arbitration["served"]}
+    shared = {p["question"] for p in candidates if p["action"] == event["action"] and p["reason"] == "apply_role_control"}
     if (len({p["question"] for p in candidates}) != len(candidates)
-            or set(served) != set(contracts) or set(contracts) != set(reported)):
+            or set(served) != set(contracts) or set(contracts) != set(reported)
+            or set(arbitration.get("shared_role_controls", ())) != shared or not shared <= served.keys()):
         raise ValueError("Motion-role experiment lost a frozen candidate, reader or answer")
     ref, before_ref = event["event_id"], event["before_ref"]
     context = public_context(prior)
@@ -101,8 +129,7 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
         premise = probe["premise"]
         action, key = p["action"], probe["scope"]
         question = p["question"]
-        if (p["source"] != "relation" or p["control"] or not p["ready"] or key != semantic_digest(premise)
-                or question != semantic_digest(["relation", [p["reason"], key]])
+        if (p["source"] != "relation" or not p["ready"] or key != semantic_digest(premise)
                 or action != premise["action"] or action["id"] in (0, 6)
                 or action["id"] not in prior["available_actions"]
                 or (premise["game"], premise["level"], premise["context"], premise["history"])
@@ -144,29 +171,55 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
             cases.append(dict(origin=origin, destination=destination, forecast=forecast))
         predicted = [case for case in cases if case["forecast"] == "predicted"]
         separation = len(predicted) - 1
-        domain = dict(unit="excluded_models", target=[p["reason"], key])
         if (premise["anchors"] != anchors or premise["cases"] != cases or separation <= 0
-                or probe["separation"] != separation or p["separation"] != separation
-                or p["unit"] != domain["unit"] or p["comparison_domain"] != domain
-                or p["comparison_scope"] != digest(domain)):
-            raise ValueError("Motion-role proposal changed the original eligible candidates or comparison")
+                or probe["separation"] != separation):
+            raise ValueError("Motion-role proposal changed the original eligible candidates")
         initial = [c["origin"] for c in cases if c["forecast"] != "outside_entry_scope"]
         trials = history.get(key, [])
         previous = role_state(trials, initial)
-        validation = None
-        if previous["status"] == "distinguished" and not previous["distinct_groups"]:
-            validation = dict(origin=previous["possible"][0],
-                              reads=[r["event"] for r in trials if r["status"] == "distinguished"])
-        reason = ROLE_REASONS[validation is not None]
-        if probe["validation"] != validation or p["reason"] != reason or (
-                previous["status"] != "unobserved" and validation is None):
+        validation = role_validation(trials, previous)
+        if probe["validation"] != validation or (previous["status"] != "unobserved" and validation is None):
             raise ValueError("Motion-role proposal changed the evidence for revalidation")
+        summary, definition, grant = None, None, None
+        if previous["distinct_groups"]:
+            if control_grants is None:
+                raise ValueError("Motion-role control has no scoped qualification registry")
+            definition = role_control_definition(probe, prior, receipt(before_ref)[0]["action"])
+            control_scope = digest(definition)
+            old_control = control_grants.get(control_scope)
+            if old_control is not None and old_control["withdrawn"]:
+                raise ValueError("Motion-role proposal reused a withdrawn qualification")
+            grant = None if old_control is None else old_control["grant"]
+            summary = dict(scope=control_scope, mode="validate" if grant is None else "adopt",
+                           grant=None if grant is None else grant["id"])
+            reason = ROLE_CONTROL_REASONS[grant is not None]
+            separation = 0
+            domain = dict(unit="controlled_contrast" if grant is None else "control", target=[reason, control_scope])
+        else:
+            reason = ROLE_REASONS[validation is not None]
+            domain = dict(unit="excluded_models", target=[reason, key])
+        if (p["reason"] != reason or p.get("control_use") != summary or p["control"] is not (grant is not None)
+                or p["contrast"] is not (summary is not None and grant is None) or p["information"] != 0
+                or p["separation"] != separation or p["unit"] != domain["unit"] or p["comparison_domain"] != domain
+                or p["comparison_scope"] != digest(domain)
+                or question != semantic_digest(["relation", domain["target"]])):
+            raise ValueError("Motion-role proposal changed its original comparison or qualification")
         if question not in served:
             continue
         contract = contracts[question]
         if (contract["role_binding_probe"] != probe or contract["action"] != action or action != event["action"]
-                or contract["reason"] != reason or contract["source"] != "relation" or contract["before_ref"] != before_ref):
+                or contract["reason"] != reason or contract["source"] != "relation" or contract["before_ref"] != before_ref
+                or contract.get("role_control") != summary):
             raise ValueError("Motion-role question changed the selected command or frozen comparison")
+        use = contract.get("control_use")
+        chosen = arbitration["choice"]["question"] == question
+        if definition is not None and chosen:
+            expected_training = sorted({premise["training"], *validation["reads"]})
+            if (use is None or use["definition"] != definition or use["grant"] != grant or
+                    use["training"] != expected_training):
+                raise ValueError("Motion-role control changed its two validation groups or joint output")
+        elif use is not None:
+            raise ValueError("An auxiliary motion-role reader claimed the selected control")
         group = (decision.get("repeat_confirmation") or {}).get("group", ref)
         if relation["confirmation_group"] != group or ((check.get("coverage") or {}).get("confirmation_group") or ref) != group:
             raise ValueError("Motion-role observation changed its confirmation group")
@@ -193,7 +246,8 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
             possible = sorted(compatible + unknown)
             status = "distinguished" if len(compatible) == 1 and not unknown else ("ambiguous" if possible else "refuted")
         row = dict(event=ref, group=group, status=status, possible=possible)
-        new_read = status != "unread" and not any(
+        known_match = previous["distinct_groups"] and status == "distinguished" and possible == previous["possible"]
+        new_read = status != "unread" and not known_match and not any(
             (r["group"], r["status"], r["possible"]) == (group, status, possible) for r in trials)
         current = role_state([*trials, row] if new_read else trials, initial)
         answer = dict(**row, scope=key, window=window, anchors=after, compatible=compatible, refuted=refuted,
@@ -204,3 +258,27 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
             history.setdefault(key, []).append(row)
         answers[question] = answer
     return answers
+
+
+def checked_shared_role_control(decision, check, role_bindings, registry):
+    withdrawals = []
+    for contract in decision.get("question_contracts", ()):
+        control = contract.get("role_control")
+        if control is None or control["mode"] != "adopt" or "control_use" in contract:
+            continue
+        question, scope = contract["question"], control["scope"]
+        answer = role_bindings[question]
+        if not answer["window"]["readable"] or contract["role_binding_probe"]["validation"]["origin"] in answer["compatible"]:
+            continue
+        old = registry[scope]
+        grant = old["grant"]
+        if old["withdrawn"] or grant["id"] != control["grant"]:
+            raise ValueError("Shared role observation changed its original qualification")
+        event = answer["event"]
+        evidence = dict(event=event, scope=scope, question=question, answer=answer)
+        withdrawal = dict(event=event, grant=grant["id"], evidence=digest(evidence))
+        old["withdrawn"] = True
+        withdrawals.append(dict(scope=scope, question=question, withdrawal=withdrawal))
+    if withdrawals != check.get("role_control_withdrawals", []):
+        raise ValueError("Shared role observation lost its own control withdrawal")
+    return withdrawals

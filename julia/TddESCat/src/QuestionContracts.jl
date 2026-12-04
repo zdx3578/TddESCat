@@ -216,6 +216,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         if hasproperty(p,:role_binding_probe)
             p.role_binding_probe.premise.action==item.action || error("Role experiment used a different command")
             record=merge(record,(;p.role_binding_probe))
+            hasproperty(p,:control_use) && (record=merge(record,(role_control=p.control_use,)))
         end
         hasproperty(p,:program_validation) && (record=merge(record,(;p.program_validation)))
         if haskey(bindings,id)

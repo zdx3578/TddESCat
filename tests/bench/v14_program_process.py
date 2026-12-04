@@ -986,6 +986,10 @@ class Fairness:
         shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
         verify(shared==set(arb.get("repair_questions",())), "Selected action omitted an available open revision reading")
         expected.update(shared)
+        readers={p["question"] for p in offers if p.get("role_binding_probe")
+                 and (p.get("control_use") or {}).get("mode")=="adopt" and p["action"]==arb["choice"]["action"]}
+        verify(readers==set(arb.get("shared_role_controls",())) and readers<=set(arb["served"]),
+               "Selected action omitted a valid motion-role reader")
         aliases=[p for p in offers if "scientific_question" in p]
         def vote_domain(p):
             return p["scientific_question"], p["comparison_scope"], offer_merit(p)

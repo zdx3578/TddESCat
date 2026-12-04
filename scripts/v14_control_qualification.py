@@ -186,7 +186,7 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
 
 
 def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
-                        registry, groups, before_typed, typed, frozen=False, required=False):
+                        registry, groups, before_typed, typed, role_bindings=None, frozen=False, required=False):
     from scripts.v14_public_validation import checked_spatial_templates, outside_confirmation_sources
 
     choice=(decision.get("task_arbitration") or {}).get("choice",{})
@@ -253,6 +253,13 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         after_history=history_evidence((check.get("policy") or {}).get("public_goal_feedback",{}).get("history"),
                                        response,ref,receipt)
         result=goal_result(t,event,prior,response,history=after_history,typed=typed)
+    elif d["owner"]=="relation":
+        role=(role_bindings or {}).get(c["question"])
+        if role is None or role["scope"]!=t["binding"] or d["ports"]:
+            raise ValueError("Role control lost its independently measured joint output")
+        status="unread" if not role["window"]["readable"] else (
+            "supported" if role["anchors"]==t["expected"] else "refuted")
+        result=dict(status=status,window=role["window"],anchors=role["anchors"])
     else:
         raise ValueError("Unsupported scoped control owner")
     independently_read=True
