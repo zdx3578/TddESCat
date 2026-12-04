@@ -104,12 +104,16 @@ role_rows=NamedTuple[]
 end
 
 @testset "A learned nonrepresentative click distinguishes and controls a separate moving role" begin
-    function board(trigger,origins...)
+    function board(trigger,origins...;other=nothing)
         frame=zeros(UInt8,17,21)
         x,y=trigger
         frame[y+1:y+2,x+1:x+3].=0x07
         for (x,y) in origins
             frame[y+1:y+2,x+1:x+2].=0x04
+        end
+        if !isnothing(other)
+            x,y=other
+            frame[y+1:y+2,x+1:x+3].=0x07
         end
         return frame
     end
@@ -118,9 +122,10 @@ end
     left,right=(3,8),(11,13)
     source_trigger,live_trigger=(2,2),(13,2)
     source_action,action=T.click_action((4,3)),T.click_action((15,3))
-    initial=board(live_trigger,left,right)
-    matching=board(live_trigger,(5,8),right)
-    opposite=board(live_trigger,left,(13,13))
+    other=(4,2)
+    initial=board(live_trigger,left,right;other)
+    matching=board(live_trigger,(5,8),right;other)
+    opposite=board(live_trigger,left,(13,13);other)
     before=entry(role_rows,"train-before",[board(source_trigger,left)])
     save!(role_rows,before)
     T.begin_relation_attempt!(agenda,nothing;observation=before.observation)
@@ -145,8 +150,9 @@ end
         sites=T.click_binding_view(last(T.receipt_regions(before).frames),ranked.enclosure)
         offers=[p for p in T.relation_experiments(agenda,obs,ranked,nothing,T.relation_context(obs);
             role_control_index=dependencies,click_sites=sites) if hasproperty(p,:role_binding_probe)]
-        offered=only(offers)
-        @test offered.action==action && string(offered.intent)==reason
+        offered=only(p for p in offers if p.action==action)
+        @test any(p->p.action==T.click_action((6,3)),offers)
+        @test string(offered.intent)==reason
         premise=offered.role_binding_probe.premise
         @test premise.trigger.site.point==(15,3) && premise.trigger.source_point==(4,3)
         @test [c.origin for c in premise.cases]==[left,right]
@@ -154,7 +160,7 @@ end
         base=first(ranked.ranked)
         arbitrate()=T.task_arbitration(base,nothing,nothing,offers,nothing;program=false,continuing_contact=false,
             conditional=false,object_probes=false,service)
-        push!(service.remaining,only(p.question for p in arbitrate().candidates if p.reason==reason))
+        push!(service.remaining,only(p.question for p in arbitrate().candidates if p.reason==reason && p.action==action))
         arb=arbitrate()
         @test arb.choice.action==action && arb.choice.reason==reason
         chosen=ranked.evaluate_action(arb.choice.action)

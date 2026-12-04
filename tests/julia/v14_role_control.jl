@@ -1,11 +1,17 @@
 using Test, TddESCat
 const T = TddESCat
 
-@testset "Role distinction reaches ordinary validation, use and withdrawal" begin
-    scene(origins...) = begin
-        frame = zeros(UInt8,12,14)
+@testset "Role distinction reaches ordinary validation, use and withdrawal (joint=$joint)" for joint in (false,true)
+    scene(origins...;secondary=[(x,y+4) for (x,y) in origins]) = begin
+        frame = joint ? zeros(UInt8,18,25) : zeros(UInt8,12,14)
         for (x,y) in origins
             frame[y+1:y+2,x+1:x+2] .= 0x04
+        end
+        if joint
+            for (x,y) in secondary
+                frame[y+1:y+2,x+1:x+2] .= 0x09
+            end
+            frame[3:4,23:24] .= 0x0c
         end
         frame
     end
@@ -14,8 +20,8 @@ const T = TddESCat
     action(id) = Dict("id"=>id)
     left,right = (2,2),(8,7)
     initial = scene(left,right)
-    matched = scene((4,2),right)
-    contrary = scene(left,(10,7))
+    matched = scene((4,2),right;secondary=[(2,8),(8,11)])
+    contrary = joint ? scene((4,2),right;secondary=[(2,6),(8,13)]) : scene(left,(10,7))
     rows = NamedTuple[]
     function entry(ref,pixels;id=0,level=0)
         command = action(id)
@@ -38,19 +44,22 @@ const T = TddESCat
     end
     for id in (1,2)
         before = begin_attempt("train-$id",scene(left))
-        after = entry("train-$id",scene((4,2));id)
-        trained = T.observe_relations!(agenda,before,after,T.observed_effects(before,after),nothing,NamedTuple[],nothing)
-        push!(knowledge.rules,agenda.producers[trained.producer.key].rule)
+        after = entry("train-$id",scene((4,2);secondary=[(2,8)]);id)
+        effects = T.observed_effects(before,after)
+        trained = T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing)
+        rule = agenda.producers[trained.producer.key].rule
+        @test length(rule.effects)==(joint ? 2 : 1)
+        push!(knowledge.rules,rule)
         groups[after.event["event_id"]] = after.event["event_id"]
-        save(after;check=(public_relation_feedback=trained,))
+        save(after;check=(public_relation_feedback=trained,evidence=T.public_effect_record(effects)))
     end
 
-    function dispatch(ref,pixels;wanted=nothing,group=nothing,level=0,base=2,service=T.ServiceRound())
-        before = begin_attempt(ref,initial)
+    function dispatch(ref,pixels;wanted=nothing,group=nothing,level=0,base=2,service=T.ServiceRound(),before_frame=initial)
+        before = begin_attempt(ref,before_frame)
         obs = before.observation
         ranked = T.ranked_public_actions(knowledge,obs,[0],Dict(),16)
         offers = [offer for offer in T.relation_experiments(agenda,obs,ranked,nothing,T.relation_context(obs);
-            role_control_index=index) if hasproperty(offer,:role_binding_probe)]
+            role_control_index=index,joint_roles=joint) if hasproperty(offer,:role_binding_probe)]
         item = only(p for p in ranked.ranked if p.action==action(base))
         arbitrate() = T.task_arbitration(item,nothing,nothing,offers,nothing;program=false,continuing_contact=false,
             conditional=false,object_probes=false,service)
@@ -106,7 +115,7 @@ const T = TddESCat
         output = T.confirmed_control_outputs(check,(),chosen,())
         check["confirmed_control_outputs"] = output
         save(after;decision,check,prediction)
-        return (;chosen,control,withdrawals,output,changes,contracts,offers)
+        return (;chosen,control,withdrawals,output,changes,contracts,offers,answers)
     end
     first_grants = Dict{Int,NamedTuple}()
     for id in (1,2)
@@ -141,6 +150,11 @@ const T = TddESCat
     lost = counter.chosen.action["id"]
     alternative = 3-lost
     @test counter.control.withdrawal.grant==first_grants[lost].id && isempty(counter.output)
+    if joint
+        answer = counter.answers[counter.chosen.question]
+        @test answer.status==:refuted && isempty(answer.compatible)
+        @test answer.refuted==[left,right] && answer.current.status==:conflicted
+    end
     @test T.active_control_grant(index,first_grants[lost].scope)===nothing
     @test T.active_control_grant(index,first_grants[alternative].scope)==first_grants[alternative]
     again = dispatch("choose-alternative",matched;service)
@@ -155,6 +169,15 @@ const T = TddESCat
     next = dispatch("after-both",initial;wanted=("base",0))
     @test isempty(next.offers) && isempty(next.output)
 
-    path = get(ENV,"TD_TEST_ROLE_CONTROL",nothing)
+    if joint
+        edge = (19,12)
+        partial = dispatch("partly-unread",scene((4,2),right,edge;secondary=[(2,8),(8,11),(19,16)]);
+            wanted=("distinguish_role_bindings",2),before_frame=scene(left,right,edge))
+        answer = partial.answers[partial.chosen.question]
+        @test answer.status==:ambiguous && answer.compatible==[left]
+        @test answer.possible==[left,edge] && answer.refuted==[right]
+        @test isnothing(partial.control) && isempty(partial.output)
+    end
+    path = get(ENV,joint ? "TD_TEST_JOINT_ROLE_CONTROL" : "TD_TEST_ROLE_CONTROL",nothing)
     isnothing(path) || write(path,T.JSON.json(rows))
 end

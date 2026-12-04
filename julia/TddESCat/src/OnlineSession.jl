@@ -1315,7 +1315,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
-    scoped_role_controls=get(session_contract,"role_binding_version",0)>=2
+    role_version=get(session_contract,"role_binding_version",0)
+    scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
@@ -1718,7 +1719,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
                 frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
-                click_sites)
+                click_sites,joint_roles=role_version>=3)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)

@@ -13,7 +13,7 @@ from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_
 from tests.bench.v14_program_process import CoverageHistory, select_frozen_offer
 
 
-def replay(rows, *, controls=False, clicks=False):
+def replay(rows, *, controls=False, clicks=False, joint_roles=False):
     by_id = {row["event"]["event_id"]: row for row in rows}
     coverage, history, counts = CoverageHistory(), {}, Counter()
     registry = {} if controls else None
@@ -31,7 +31,7 @@ def replay(rows, *, controls=False, clicks=False):
                 checked_click_binding(decision, check, event, prior, response, required=True)
             answers = checked_role_bindings(decision, check, event, prior, response, receipt,
                 lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry,
-                clicked_roles=clicks)
+                clicked_roles=clicks, joint_roles=joint_roles)
             scoped, withdrawals = None, []
             if controls:
                 ref = event["event_id"]

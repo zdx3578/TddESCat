@@ -1177,9 +1177,9 @@ end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
-                             role_control_index=nothing,click_sites=nothing)
+                             role_control_index=nothing,click_sites=nothing,joint_roles=false)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
-    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites))
+    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites,joint_roles))
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

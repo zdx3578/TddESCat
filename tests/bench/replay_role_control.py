@@ -10,10 +10,13 @@ from tests.bench.replay_role_binding import replay
 
 def main():
     rows = json.loads(Path(sys.argv[1]).read_bytes())
-    counts = replay(rows, controls=True)
+    joint = "--joint" in sys.argv[2:]
+    counts = replay(rows, controls=True, joint_roles=joint)
     expected = dict(role_binding_distinguished=2, role_binding_confirmed=2, control_use_supported=5,
         control_use_unread=2, control_use_refuted=1, role_binding_conflicted=1,
         verified_grants=2, verified_role_control_uses=2, verified_withdrawals=2)
+    if joint:
+        expected["role_binding_ambiguous"] = 1
     if counts != expected:
         raise AssertionError(counts)
     original = {row["event"]["event_id"]: row for row in rows}
@@ -46,16 +49,30 @@ def main():
         arb = row["decision"]["task_arbitration"]
         arb["choice"] = next(p for p in arb["candidates"] if p["source"] == "base")
 
+    def drop_joint_source(row):
+        row["check"]["evidence"]["effects"].pop()
+
+    def replace_mixed_read(row):
+        row["response"]["frame"] = original["apply-before-counterexample"]["response"]["frame"]
+
+    def change_unread_case(row):
+        arb = row["decision"]["task_arbitration"]
+        probe = next(p["role_binding_probe"] for p in arb["candidates"] if "role_binding_probe" in p)
+        next(c for c in probe["premise"]["cases"] if c["forecast"] == "unread")["forecast"] = "predicted"
+
     mutations = (
         ("grant-2", drop_witness), ("apply-before-counterexample", move_grant),
         ("grant-2", omit_holding_role), ("refute-shared", omit_shared_reader),
         ("refute-shared", omit_shared_withdrawal), ("choose-alternative", change_next_winner),
     )
+    if joint:
+        mutations += (("train-2", drop_joint_source), ("refute-selected", replace_mixed_read),
+                      ("partly-unread", change_unread_case))
     for ref, mutate in mutations:
         tampered = deepcopy(rows)
         mutate(next(row for row in tampered if row["event"]["event_id"] == ref))
         try:
-            replay(tampered, controls=True)
+            replay(tampered, controls=True, joint_roles=joint)
         except ValueError:
             continue
         raise AssertionError(f"Accepted altered evidence: {mutate.__name__}")

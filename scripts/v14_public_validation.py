@@ -7119,7 +7119,7 @@ def audit_game(public, game):
     if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1):
         raise ValueError("Unsupported projected distinction version")
     role_binding_version=closure_session.get("role_binding_version",0)
-    if type(role_binding_version) is not int or role_binding_version not in (0,1,2):
+    if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
         raise ValueError("Unsupported motion-role experiment version")
     role_binding_history={}
     click_binding_version=closure_session.get("click_binding_version",0)
@@ -7263,7 +7263,8 @@ def audit_game(public, game):
                 frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
-                control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1)
+                control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
+                joint_roles=role_binding_version>=3)
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
                                 if projected_preparation else None)

@@ -13,10 +13,10 @@ function separate_motion_footprint(frame,shape,delta)
     return true
 end
 
-function fixed_translation(rule)
-    length(rule.effects)==1 || return nothing
-    model=only(rule.effects)
-    return model.family==:translation && !model.enclosed && isnothing(model.output_relation) ? model : nothing
+function fixed_translations(rule)
+    return !isempty(rule.effects) && all(rule.effects) do model
+        model.family==:translation && !model.enclosed && isnothing(model.output_relation)
+    end
 end
 
 function motion_role_source(agenda,producer)
@@ -41,34 +41,43 @@ function motion_role_design(agenda,producer_key,obs,groups,action;click_site=not
     rule=producer.rule
     id=action["id"]
     id==rule.action_id && id!=0 && id in obs.available_actions || return nothing
-    model=fixed_translation(rule)
-    isnothing(model) && return nothing
+    fixed_translations(rule) || return nothing
     training=motion_role_source(agenda,producer)
     isnothing(training) && return nothing
     trigger=id==6 ? click_motion_trigger(rule,training,click_site,action) : nothing
     id==6 && isnothing(trigger) && return nothing
-    template=shape_template(model.template)
-    shapes=sort!([s for s in groups if length(s)==length(template) && shape_template(s)==template];by=anchor)
-    length(shapes)>=2 || return nothing
-    anchors=anchor.(shapes)
-    delta=Tuple(model.values)
     frame=last(obs.frames)
-    cases=map(shapes) do shape
-        origin=anchor(shape)
-        destination=origin .+ delta
-        colors=destination_colors(frame,[(basis=shape,expected=delta)])
-        forecast=isnothing(colors) || !separate_motion_footprint(frame,shape,delta) ? "unread" :
-            colors==rule.entry_colors ? "predicted" : "outside_entry_scope"
-        return (;origin,destination,forecast)
+    geometry=if length(rule.effects)>1
+        length(rule.spacing)==length(rule.anchors)==length(rule.effects) || return nothing
+        result=joint_role_cases(rule,frame,groups)
+        separation=length(Set(semantic_hash(c.changes) for c in result.cases if c.forecast=="predicted"))-1
+        result
+    else
+        model=only(rule.effects)
+        template=shape_template(model.template)
+        shapes=sort!([s for s in groups if length(s)==length(template) && shape_template(s)==template];by=anchor)
+        length(shapes)>=2 || return nothing
+        anchors=anchor.(shapes)
+        delta=Tuple(model.values)
+        cases=map(shapes) do shape
+            origin=anchor(shape)
+            destination=origin .+ delta
+            colors=destination_colors(frame,[(basis=shape,expected=delta)])
+            forecast=isnothing(colors) || !separate_motion_footprint(frame,shape,delta) ? "unread" :
+                colors==rule.entry_colors ? "predicted" : "outside_entry_scope"
+            return (;origin,destination,forecast)
+        end
+        separation=count(c->c.forecast=="predicted",cases)-1
+        (;template,delta,anchors,cases)
     end
-    separation=count(c->c.forecast=="predicted",cases)-1
     separation>0 || return nothing
     context=relation_context(obs)
     cell=public_history_cell(agenda,context,agenda.previous)
     history=(;cell.definition,cell.scope.width,cell.scope.receipts,cell.value)
-    premise=(;game=obs.game_id,level=obs.levels_completed,context,history,action,producer=producer_key,
-        version=rule.id,training=relation_ref(training),training_before=training.effects.before_id,template,
-        delta,entry_colors=rule.entry_colors,anchors,cases)
+    source=(;game=obs.game_id,level=obs.levels_completed,context,history,action,producer=producer_key,
+        version=rule.id,training=relation_ref(training),training_before=training.effects.before_id)
+    premise=hasproperty(geometry,:joint) ? (;source...,entry_colors=rule.entry_colors,geometry...) :
+        (;source...,geometry.template,geometry.delta,entry_colors=rule.entry_colors,geometry.anchors,geometry.cases)
     isnothing(trigger) || (premise=merge(premise,(;trigger)))
     return (;scope=semantic_hash(premise),premise,separation,reads=unique([relation_refs(training);cell.reads]))
 end
@@ -100,9 +109,14 @@ function motion_role_validation(agenda,trials,state)
 end
 
 function role_control_target(probe)
+    premise=probe.premise
     origin=probe.validation.origin
-    motion=only(c for c in probe.premise.cases if c.origin==origin && c.forecast=="predicted")
-    expected=sort!(push!(setdiff(probe.premise.anchors,[origin]),motion.destination))
+    motion=only(c for c in premise.cases if c.origin==origin && c.forecast=="predicted")
+    expected=if hasproperty(premise,:joint)
+        [projected_census(c.anchors,change) for (c,change) in zip(premise.joint.cohorts,motion.changes)]
+    else
+        sort!(push!(setdiff(premise.anchors,[origin]),motion.destination))
+    end
     return (;binding=probe.scope,origin,expected)
 end
 
@@ -114,11 +128,12 @@ function motion_role_control(index,obs,probe)
     return use
 end
 
-function motion_click_actions(agenda,sites)
+function motion_click_actions(agenda,sites,joint_roles)
     offsets=Dict{String,Vector{Pixel}}()
     for producer in values(agenda.producers)
         rule=producer.rule
-        rule.action_id==6 && !isnothing(rule.click) && !isnothing(fixed_translation(rule)) || continue
+        rule.action_id==6 && !isnothing(rule.click) && fixed_translations(rule) &&
+            (joint_roles || length(rule.effects)==1) || continue
         source=motion_role_source(agenda,producer)
         isnothing(source) && continue
         target=get(something(source.binding,(;)),:click_target,nothing)
@@ -139,10 +154,10 @@ function motion_click_actions(agenda,sites)
     return click_action.(sort!(collect(points)))
 end
 
-function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing)
+function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing,joint_roles=false)
     offers=NamedTuple[]
     actions=[item.action for item in decision.ranked]
-    isnothing(click_sites) || append!(actions,motion_click_actions(agenda,click_sites))
+    isnothing(click_sites) || append!(actions,motion_click_actions(agenda,click_sites,joint_roles))
     for action in unique!(action_key,actions)
         id=action["id"]
         id==0 && continue
@@ -159,11 +174,18 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sit
         end
         compared=Set{Tuple}()
         for key in get(agenda.by_action,profile,())
+            joint_roles || length(agenda.producers[key].rule.effects)==1 || continue
             design=motion_role_design(agenda,key,obs,decision.groups,action;click_site=site)
             isnothing(design) && continue
             premise=design.premise
             # Multiple producers can explain the same public comparison.
-            identity=(Tuple(premise.template),premise.delta,Tuple(premise.entry_colors))
+            identity=if hasproperty(premise,:joint)
+                joint=premise.joint
+                (Tuple((Tuple(joint.cohorts[p.cohort].template),p.offset,p.delta) for p in joint.ports),
+                    Tuple(premise.entry_colors))
+            else
+                (Tuple(premise.template),premise.delta,Tuple(premise.entry_colors))
+            end
             identity in compared && continue
             push!(compared,identity)
             trials=motion_role_trials(agenda.producers[key],design.scope)
@@ -200,13 +222,20 @@ function role_binding_observation(probe,boundary,groups)
     if !window.readable
         return (;window,anchors=nothing,status=:unread,compatible=Pixel[],refuted=Pixel[],possible=prior)
     end
-    anchors=sort!([anchor(s) for s in groups if length(s)==length(premise.template) && shape_template(s)==premise.template])
-    removed=setdiff(premise.anchors,anchors)
-    added=setdiff(anchors,premise.anchors)
+    current_anchors(template)=sort!([anchor(s) for s in groups if length(s)==length(template) && shape_template(s)==template])
+    joint=get(premise,:joint,nothing)
+    if isnothing(joint)
+        anchors=current_anchors(premise.template)
+        observed=census_change(premise.anchors,anchors)
+    else
+        anchors=[current_anchors(c.template) for c in joint.cohorts]
+        observed=[census_change(c.anchors,after) for (c,after) in zip(joint.cohorts,anchors)]
+    end
     compatible,refuted=Pixel[],Pixel[]
     for c in premise.cases
         c.forecast=="predicted" || continue
-        if removed==[c.origin] && added==[c.destination]
+        expected=isnothing(joint) ? (removed=[c.origin],added=[c.destination]) : c.changes
+        if observed==expected
             push!(compatible,c.origin)
         else
             push!(refuted,c.origin)

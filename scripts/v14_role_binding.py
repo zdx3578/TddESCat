@@ -3,6 +3,7 @@
 from tests.bench.v14_numeric_process import components, shape
 from tests.bench.v14_computation_process import digest
 from scripts.v14_click_binding import click_partition, click_site
+from scripts.v14_joint_role_binding import checked_joint_cases, joint_census_changes, joint_projected_census
 
 
 ROLE_REASONS = ("distinguish_role_bindings", "revalidate_role_binding")
@@ -36,6 +37,31 @@ def separate_footprint(frame, template, origin, delta):
     cells = (moved | perimeter) - old
     return all(frame[v][u] != template[0][2] for u, v in cells
                if 0 <= v < len(frame) and 0 <= u < len(frame[v]))
+
+
+def checked_single_cases(premise, frame, before, after):
+    template = tuple(map(tuple, premise["template"]))
+    old = set(map(tuple, template_anchors(before, template)))
+    new = set(map(tuple, template_anchors(after, template)))
+    if len(old - new) != 1 or len(new - old) != 1:
+        raise ValueError("Training receipt does not show a single translation of the declared template")
+    x, y = next(iter(old - new))
+    u, v = next(iter(new - old))
+    delta = [u - x, v - y]
+    palette = entry_palette(before, template, (x, y), delta)
+    if palette is None or premise["delta"] != delta or premise["entry_colors"] != palette:
+        raise ValueError("Motion-role proposal changed the training translation or entry colors")
+    anchors = template_anchors(frame, template)
+    if premise["anchors"] != anchors:
+        raise ValueError("Motion-role proposal changed its visible anchors")
+    cases = []
+    for origin in anchors:
+        destination = [x + dx for x, dx in zip(origin, delta, strict=True)]
+        entry = entry_palette(frame, template, origin, delta)
+        forecast = "unread" if entry is None or not separate_footprint(frame, template, origin, delta) else (
+            "predicted" if entry == palette else "outside_entry_scope")
+        cases.append(dict(origin=origin, destination=destination, forecast=forecast))
+    return cases, (template, tuple(delta), tuple(palette))
 
 
 def role_state(trials, initial):
@@ -85,7 +111,10 @@ def role_validation(trials, state):
 def role_control_definition(probe, prior, previous_action):
     premise, origin = probe["premise"], probe["validation"]["origin"]
     case, = [c for c in premise["cases"] if c["origin"] == origin and c["forecast"] == "predicted"]
-    expected = sorted([a for a in premise["anchors"] if a != origin] + [case["destination"]])
+    if "joint" in premise:
+        expected = joint_projected_census(premise["joint"], case)
+    else:
+        expected = sorted([a for a in premise["anchors"] if a != origin] + [case["destination"]])
     context = dict(game_id=prior["game_id"], guid=prior["guid"], scene=premise["context"],
                    previous=[previous_action["id"], previous_action.get("x", -1), previous_action.get("y", -1)],
                    history=None)
@@ -94,7 +123,7 @@ def role_control_definition(probe, prior, previous_action):
 
 
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
-                          enabled=False, control_grants=None, clicked_roles=False):
+                          enabled=False, control_grants=None, clicked_roles=False, joint_roles=False):
     arbitration = decision.get("task_arbitration") or {}
     relation = check.get("public_relation_feedback") or {}
     reported = relation.get("role_bindings", {})
@@ -167,33 +196,22 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
                 raise ValueError("Click-driven experiment lost its original trigger role")
         elif original_action != action or "trigger" in premise:
             raise ValueError("Primitive motion experiment changed its original command")
-        template = tuple(map(tuple, premise["template"]))
-        old = set(map(tuple, template_anchors(source_before["frame"][-1], template)))
-        new = set(map(tuple, template_anchors(source_after["frame"][-1], template)))
-        if len(old - new) != 1 or len(new - old) != 1:
-            raise ValueError("Training receipt does not show a single translation of the declared template")
-        x, y = next(iter(old - new))
-        u, v = next(iter(new - old))
-        delta = [u - x, v - y]
-        palette = entry_palette(source_before["frame"][-1], template, (x, y), delta)
-        if palette is None or premise["delta"] != delta or premise["entry_colors"] != palette:
-            raise ValueError("Motion-role proposal changed the training translation or entry colors")
-        anchors = template_anchors(frame, template)
-        comparison = (action["id"], template, tuple(delta), tuple(palette))
+        training_before, training_after = source_before["frame"][-1], source_after["frame"][-1]
+        joint = premise.get("joint")
+        if "joint" in premise:
+            if not joint_roles or joint is None or {"template", "delta", "anchors"} & premise.keys():
+                raise ValueError("Motion-role proposal used an undeclared joint comparison")
+            cases, identity = checked_joint_cases(premise, frame, training_before, training_after,
+                                                  source_check.get("evidence") or {})
+        else:
+            cases, identity = checked_single_cases(premise, frame, training_before, training_after)
+        comparison = ((action["id"], action.get("x", -1), action.get("y", -1)), identity)
         if comparison in comparisons:
             raise ValueError("Equivalent motion-role comparisons voted more than once")
         comparisons.add(comparison)
-        cases = []
-        for origin in anchors:
-            destination = [x + dx for x, dx in zip(origin, delta, strict=True)]
-            entry = entry_palette(frame, template, origin, delta)
-            forecast = "unread" if entry is None or not separate_footprint(frame, template, origin, delta) else (
-                "predicted" if entry == palette else "outside_entry_scope")
-            cases.append(dict(origin=origin, destination=destination, forecast=forecast))
         predicted = [case for case in cases if case["forecast"] == "predicted"]
-        separation = len(predicted) - 1
-        if (premise["anchors"] != anchors or premise["cases"] != cases or separation <= 0
-                or probe["separation"] != separation):
+        separation = (len(predicted) if joint is None else len({semantic_digest(c["changes"]) for c in predicted})) - 1
+        if premise["cases"] != cases or separation <= 0 or probe["separation"] != separation:
             raise ValueError("Motion-role proposal changed the original eligible candidates")
         initial = [c["origin"] for c in cases if c["forecast"] != "outside_entry_scope"]
         trials = history.get(key, [])
@@ -255,15 +273,23 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
                         else "changed_global_extent")
         readable = boundary == "observed"
         window = dict(readable=readable, reason=boundary, index=len(frames) - 1)
-        after = template_anchors(frames[-1], template) if readable else None
+        after = None
         compatible, refuted = [], []
         possible = initial
         status = "unread"
         if readable:
-            removed = [a for a in anchors if a not in after]
-            added = [a for a in after if a not in anchors]
+            if joint is None:
+                after = template_anchors(frames[-1], identity[0])
+                anchors = premise["anchors"]
+                removed = [a for a in anchors if a not in after]
+                added = [a for a in after if a not in anchors]
+            else:
+                after, observed = joint_census_changes(joint, frames[-1])
             for case in predicted:
-                matched = removed == [case["origin"]] and added == [case["destination"]]
+                if joint is None:
+                    matched = removed == [case["origin"]] and added == [case["destination"]]
+                else:
+                    matched = observed == case["changes"]
                 (compatible if matched else refuted).append(case["origin"])
             unknown = [c["origin"] for c in cases if c["forecast"] == "unread"]
             possible = sorted(compatible + unknown)
