@@ -245,10 +245,14 @@ def grounded_inputs(public,*,original=None):
     return by_event
 
 
-def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None):
+def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
     from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS
     from tests.bench.v16_relation_evidence import guard_registry
 
+    entry = expression["definition"]
+    ops, defs = guard_registry({"signature": expression["signature"], "definition_library": expression["library"]}, entry)
+    body = defs[entry["stable_id"]]["body"]
+    op = ops[body["operator"]]["descriptor"]
     quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
     binding = quantity or "open-role-pair"
     supported = {binding: ("Integer",) if quantity else ("Integer", "Integer", "Integer", "Integer", "Color"),
@@ -256,28 +260,40 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     if not quantity:
         supported["interface-component-count"] = ("Integer", "Integer", "Integer")
     version = proof["version"]
-    if type(version) is not int or (version == 3) != (parent is not None):
+    if (type(version) is not int or (version == 3) != (parent is not None)
+            or (version == 4) != (joint is not None)):
         raise ValueError("Unsupported residual input partition")
     if version == 1:
         attributes = [proof["attribute"]]
     elif version == 2 and len(proof["attributes"]) > 1:
         attributes = proof["attributes"]
-    elif version == 3 and proof["attributes"]:
+    elif version in (3, 4) and proof["attributes"]:
         attributes = proof["attributes"]
     else:
         raise ValueError("Unsupported residual input partition")
     pigment = expression["family"] == "pigment"
+    baseline_ref = parent or binding
+    if parent is not None:
+        supported[parent] = ("Color",) if pigment else ("Integer",) if quantity else ("Integer", "Integer")
+    if joint is not None:
+        operands, measurements = joint
+        baseline_ref = proof["baseline"]
+        if baseline_ref not in operands or defs[baseline_ref]["result_sort"] != entry["definition"]["result_sort"]:
+            raise ValueError("A joint residual changed its baseline output type")
+        headers = {s["id"]: s.get("descriptor", {}).get("columns") for s in expression["signature"]["sorts"]}
+        supported = {name: tuple(col[0] for col in headers[defs[name]["result_sort"]]) for name in operands}
+
     columns = []
     for a in attributes:
-        if parent is not None and set(a) == {"definition", "column", "sort"} and a["definition"] == parent:
-            source = parent
-        elif set(a) == {"atom", "column", "sort"} and a["atom"] in supported:
+        if (set(a) == {"definition", "column", "sort"} and
+                (parent is not None and a["definition"] == parent or
+                 joint is not None and a["definition"] in operands and a["definition"] != baseline_ref)):
+            source = a["definition"]
+        elif joint is None and set(a) == {"atom", "column", "sort"} and a["atom"] in supported:
             source = a["atom"]
         else:
             raise ValueError("Residual partition does not read an original input")
         columns.append((source, a["column"], a["sort"]))
-    if parent is not None:
-        supported[parent] = ("Color",) if pigment else ("Integer",) if quantity else ("Integer", "Integer")
     declared = [(name, column, sort) for name, sorts in supported.items() for column, sort in enumerate(sorts)]
     if any(type(column) is not int for _, column, _ in columns) or columns != [c for c in declared if c in columns]:
         raise ValueError("Residual partition does not read a declared before column")
@@ -292,16 +308,15 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
             data[parent] = forecasts[sample["event"]]
         return data
 
-    inputs = [readings(s) for s in samples]
-    shared = [p for p in supported if all(p in row for row in inputs)]
+    inputs = ([readings(s) for s in samples] if joint is None else
+              [dict(zip(operands, row["rows"], strict=True)) for row in measurements])
+    shared = [p for p in supported if (joint is None or p != baseline_ref) and all(p in row for row in inputs)]
     if any(name not in shared for name, _, _ in columns):
         raise ValueError("Residual partition omitted an unread input")
     rows, cases = [], {}
     for sample, data in zip(samples, inputs, strict=True):
-        if parent is not None:
-            baseline = data[parent]
-        elif quantity:
-            baseline = data[binding]
+        if parent is not None or quantity or joint is not None:
+            baseline = data[baseline_ref]
         else:
             x, y, other_x, other_y, color = data["open-role-pair"]
             baseline = (color,) if pigment else (other_x-x, other_y-y)
@@ -319,7 +334,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
-    if version in (2, 3):
+    if version in (2, 3, 4):
         for removed in range(len(columns)):
             coarser = {}
             if all(coarser.setdefault(key[:removed]+key[removed+1:], residual) == residual
@@ -340,17 +355,15 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                 not isclose(float(proof["information"][k]), v, abs_tol=1e-10) for k, v in scores.items())):
         raise ValueError("Residual information changed its original comparison population")
 
-    entry = expression["definition"]
-    ops, defs = guard_registry({"signature": expression["signature"], "definition_library": expression["library"]}, entry)
-    body = defs[entry["stable_id"]]["body"]
-    op = ops[body["operator"]]["descriptor"]
-    operands = list(dict.fromkeys([parent or binding, *(name for name, _, _ in columns)]))
+    if joint is None:
+        operands = list(dict.fromkeys([baseline_ref, *(name for name, _, _ in columns)]))
+
     def expected_operand(arg, name):
         operator = arg.get("operator")
         if arg.get("args") != [dict(kind="Param",index=0)]:
             return False
-        if name == parent:
-            return operator == parent
+        if joint is not None or name == parent:
+            return operator == name
         return ops.get(operator, {}).get("descriptor") == dict(kind="Atom",layout=dict(name=name,phase="before"))
     if (op["kind"] != "ExpectedRows" or len(body["args"]) != len(operands) or any(
             not expected_operand(arg, p)
@@ -383,8 +396,9 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     constraint = tests[0]
     for match in tests[1:]:
         constraint = ("or", constraint, match)
-    if parent is not None:
-        base = [("parameter", i) for i in range(len(supported[parent]))]
+    if parent is not None or joint is not None:
+        offset = offsets[baseline_ref]
+        base = [("parameter", offset+i) for i in range(len(supported[baseline_ref]))]
     elif quantity:
         base = [("parameter", 0)]
     else:
@@ -472,7 +486,9 @@ def verified_typed_source(public, proof, events, ref):
         raise ValueError("Joint output did not call distinct published predictions on the same binding")
     if joint and root_op["inputs"] != [defs[ref]["result_sort"] for ref in predictor_refs]:
         raise ValueError("Joint output changed the typed order of its published predictions")
-    if (len(predictor_refs) > 1 and not joint or joint and "input_partition" in proof
+    partition=proof.get("input_partition")
+    if (len(predictor_refs) > 1 and not joint or
+            partition is not None and (partition["version"] == 4) != joint
             or joint and "prediction_parent" in proof or not joint and "prediction_parents" in proof
             or not joint and any(defs[ref]["result_sort"] != entry["definition"]["result_sort"]
                                  for ref in predictor_refs)):
@@ -571,8 +587,9 @@ def verified_typed_source(public, proof, events, ref):
                     window["read"]!=digest):
                 raise ValueError("Typed evidence differs from the original public window or address domain")
             old=new
-    if "input_partition" in proof:
-        verified_residual_partition(expression, samples, proof["input_partition"], parent=parent, forecasts=forecasts)
+    if partition is not None:
+        verified_residual_partition(expression, samples, partition, parent=parent, forecasts=forecasts,
+                                    joint=(predictor_refs, readings) if joint else None)
     if joint:
         distinctions = []
         for port, ref in enumerate(predictor_refs):

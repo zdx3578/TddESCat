@@ -347,36 +347,65 @@ function joint_prediction_evidence(image,parents,samples)
     return (;definitions=parents,readings=[(;event,rows=r) for (event,r) in zip(events,rows)],distinctions)
 end
 
-function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
-    registry,_=registry_from(image.signature,image.library)
-    output=query_columns(image.signature,registry[parent]["output"])
-    sources=[(event=s["event"],rows=Tuple.(s["rows"]),expected=Tuple(s["expected"]),
+residual_proof_sources(samples) = [(event=s["event"],rows=Tuple.(s["rows"]),expected=Tuple(s["expected"]),
         command=s["command"],previous_action=s["previous_action"],interface_rows=s["interface_rows"],
         numeric_scope=get(s,"numeric_scope",nothing)) for s in samples]
-    attributes=residual_source_attributes(sources,output;parent,forecasts)
+
+function verified_residual_partition(sources,attributes,residuals,partition)
     possible=[parse_json(JSON.json(a.attribute)) for a in attributes]
     selected=[findfirst(==(a),possible) for a in partition["attributes"]]
     !isempty(selected) && all(!isnothing,selected) && issorted(selected) && allunique(selected) ||
-        error("A parent residual partition must use distinct readable columns")
+        error("A residual partition must use distinct readable columns")
     columns=Int[selected...]
     fine=residual_input_rows(attributes,length(sources))
-    residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
     (;cells,conflict)=scan_residual_cells(fine,residuals,columns)
     isnothing(conflict) && all(i->!isnothing(scan_residual_cells(fine,residuals,
         [j for j in columns if j!=i]).conflict),columns) ||
-        error("A parent residual partition is conflicting or redundant")
+        error("A residual partition is conflicting or redundant")
     measured=measured_residual_partition(sources,attributes,fine,residuals,columns,cells)
-    isnothing(measured) && error("A parent residual partition has no shared measured correction")
-    probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
-    rebuilt=residual_output_image(probe,output,measured.attributes,measured.cases,measured.information)
+    isnothing(measured) && error("A residual partition has no shared measured correction")
+    return measured
+end
+
+function verify_residual_image(image,partition,rebuilt)
     evidence=parse_json(JSON.json(rebuilt.input_partition))
     scores=partition["information"]
     rebuilt.program==image.program && partition["cases"]==evidence["cases"] &&
         Set(keys(scores))==Set(keys(evidence["information"])) &&
         all(k->scores[k] isa AbstractString &&
             isapprox(parse(Float64,scores[k]),parse(Float64,evidence["information"][k]);atol=1e-10),keys(scores)) ||
-        error("A parent residual image changed its measured classes, information or constraint")
+        error("A residual image changed its measured classes, information or constraint")
     return true
+end
+
+function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
+    registry,_=registry_from(image.signature,image.library)
+    output=query_columns(image.signature,registry[parent]["output"])
+    sources=residual_proof_sources(samples)
+    attributes=residual_source_attributes(sources,output;parent,forecasts)
+    residuals=[output_row_residual(output,forecasts[s.event],s.expected) for s in sources]
+    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    probe=merge(image,(;program=wire_text(wire_call(parent,[wire_slot(0)])),prediction_probe=parent))
+    rebuilt=residual_output_image(probe,output,measured.attributes,measured.cases,measured.information)
+    return verify_residual_image(image,partition,rebuilt)
+end
+
+function verify_joint_residual_partition(image,parents,partition,samples,readings)
+    baseline=findfirst(==(partition["baseline"]),parents)
+    isnothing(baseline) && error("A joint residual must retain its original baseline")
+    registry,_=registry_from(image.signature,image.library)
+    body=decode_program(image.program,registry)
+    output=query_columns(image.signature,registry[body["operator"]]["output"])
+    sorts=[registry[p]["output"] for p in parents]
+    headers=[query_columns(image.signature,s) for s in sorts]
+    headers[baseline]==output || error("A joint residual changed its baseline output type")
+    sources=residual_proof_sources(samples)
+    inputs=getproperty.(readings,:rows)
+    (;attributes,residuals)=joint_residual_inputs(headers,parents,inputs,getproperty.(sources,:expected),baseline)
+    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    operands=[(term=registered_pattern(arg),sort=sort) for (arg,sort) in zip(body["args"],sorts)]
+    rebuilt=joint_residual_image(image.signature,image.library,operands,output,headers,parents,baseline,measured)
+    return verify_residual_image(image,partition,rebuilt)
 end
 
 function verify_joint_effect_sources(row,evidence,signature,entries,registry,defs,published_outputs)
@@ -462,15 +491,16 @@ function verify_constructed_sources(rows,signature,entries)
             partition=get(proof,"input_partition",nothing)
             if length(parents)>1
                 all(in(published_outputs),parents) || error("Joint output lacks a parent's source evidence")
-                isnothing(partition) && !haskey(proof,"prediction_parent") ||
-                    error("A joint output claimed an unrelated single-parent proof")
+                (isnothing(partition) || partition["version"]==4) && !haskey(proof,"prediction_parent") ||
+                    error("A joint output claimed an unrelated residual proof")
                 evidence=joint_prediction_evidence(image,parents,proof["samples"])
                 !isnothing(evidence) && get(proof,"prediction_parents",nothing)==parse_json(JSON.json(evidence)) ||
                     error("Joint output must reproduce the measured distinction of each parent")
+                isnothing(partition) || verify_joint_residual_partition(image,parents,partition,proof["samples"],evidence.readings)
             elseif isempty(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
-                (isnothing(partition) || partition["version"]!=3) || error("A parent residual partition has no parent")
+                (isnothing(partition) || partition["version"] in (1,2)) || error("A parent residual partition has no parent")
             else
                 parent=only(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")

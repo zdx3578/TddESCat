@@ -1407,6 +1407,12 @@ end
 
 const RESIDUAL_OUTPUT_SEED_VERSION=2
 
+function queue_output_seeds!(task,seeds)
+    isempty(seeds) && return
+    pending=Set(s.program for s in task.seeds)
+    prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
+end
+
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
@@ -1420,13 +1426,12 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         if get(task,:prediction_catalog_version,0)!=OUTPUT_PREDICTION_CATALOG_VERSION && !haskey(bank.evaluations,key)
             isnothing(library) && (library=current_learning_library(directory))
             reopen_prediction_catalog!(knowledge,task,library)
+            queue_output_seeds!(task,joint_prediction_seeds(task.front))
             task=bank.tasks[key]=merge(task,(;prediction_catalog_version=OUTPUT_PREDICTION_CATALOG_VERSION))
         end
         if get(task,:residual_seeded,0)!=RESIDUAL_OUTPUT_SEED_VERSION &&
                 isempty(task.inherited) && !haskey(bank.evaluations,key)
-            candidates=residual_output_seeds(task.front,task.family)
-            pending=Set(s.program for s in task.seeds)
-            prepend!(task.seeds,[c for c in candidates if c.program ∉ pending && !haskey(task.front.tested,c.program)])
+            queue_output_seeds!(task,residual_output_seeds(task.front,task.family))
             task=bank.tasks[key]=merge(task,(;residual_seeded=RESIDUAL_OUTPUT_SEED_VERSION))
         end
         image=if haskey(bank.evaluations,key)
@@ -1446,11 +1451,9 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         end
         isnothing(candidate) && continue
         if !isnothing(candidate.forecasts)
-            seeds=joint_prediction_seeds(task.front,image,candidate.forecasts)
+            seeds=joint_prediction_seeds(task.front;required=image.prediction_probe)
             append!(seeds,corrected_prediction_seeds(task.front,image,candidate.forecasts))
-            isempty(seeds) && continue
-            pending=Set(s.program for s in task.seeds)
-            prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
+            queue_output_seeds!(task,seeds)
             continue
         end
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)

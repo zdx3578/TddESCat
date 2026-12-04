@@ -475,6 +475,140 @@ function check_recursive_residual_refinement(dir,limits,ancestor,parent,earlier_
     end
 end
 
+function check_joint_residual_parents()
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    offset(marker)=marker==4 ? 1 : 2
+    distance(marker,base)=base-offset(marker)
+    displacement=[motion_source("parent-distance-$m-$base",distance(m,base);marker=m,residual=offset(m))
+        for m in (4,6) for base in (6,8)]
+    color=[motion_source("parent-color-$m-$a-$d",d;marker=m,previous_action=a,paint=m==4 ? 7 : 8)
+        for m in (4,6) for a in (2,3) for d in (3,5)]
+    history=[motion_source("parent-history-$m-$a-$d",d;marker=m,previous_action=a,paint=a==2 ? 9 : 10)
+        for m in (4,6) for a in (2,3) for d in (3,5)]
+    sample(name,m,a,base,correction)=motion_source(name,distance(m,base);marker=m,previous_action=a,
+        residual=offset(m)+correction)
+    sources=[sample("joint-residual-$m-$a-$base",m,a,base,correction)
+        for (m,a,correction) in ((4,2,2),(4,3,5),(6,2,7)) for base in (6,8)]
+    held=sample("joint-residual-held",6,2,9,7)
+    unseen=sample("joint-residual-missing",6,3,9,9)
+    for (i,s) in enumerate([displacement;color;sources;history;held;unseen])
+        s.origin.event["sequence"]=2i-1
+        s.result.event["sequence"]=2i
+    end
+    start=first(sources).example
+    groups=T.public_components(start.before)
+    marker_group=only(g for g in groups if length(g)==3 && first(g)[3]==0x04)
+    selector=T.open_role_geometry(marker_group)
+    function task(examples,label,library)
+        k=T.OnlineKnowledge()
+        append!(k.trials,getproperty.(examples,:trial))
+        T.register_output_construction!(k,(;ref=label),getproperty.(examples,:example),
+            first(examples).model,library;new_roles=[selector])
+        return k,only(k.constructions.queue)
+    end
+    return mktempdir() do dir
+        initial=T.current_learning_library(dir)
+        function teacher(examples,label,atom)
+            teacher_knowledge,teacher_key=task(examples,label,initial)
+            T.advance_output_constructions!(teacher_knowledge,6,dir,limits;query_work=256)
+            return only(filter(T.current_learning_library(dir).evidence) do e
+                proof=get(e,"typed_evidence",Dict())
+                partition=get(proof,"input_partition",Dict())
+                get(proof,"question",nothing)==teacher_key && get(partition,"version",nothing)==1 &&
+                    partition["attribute"]["atom"]==atom
+            end)
+        end
+        distance_parent=teacher(displacement,"unrefined-displacement","open-role-pair")
+        color_parent=teacher(color,"color-response","open-role-pair")
+        earlier=T.current_learning_library(dir)
+        k,original=task(sources,"partially-explained-displacement",earlier)
+        parents=[distance_parent["stable_id"],color_parent["stable_id"]]
+        program(id)=T.wire_text(T.wire_call(id,[T.wire_slot(0)]))
+        measured(front,id)=length(get(get(front.tested,program(id),(;)),:forecasts,()))==length(sources)
+        for _ in 1:28
+            T.advance_output_constructions!(k,1,dir,limits;query_work=256)
+            all(id->measured(k.constructions.tasks[original].front,id),parents) && break
+        end
+        @test all(id->measured(k.constructions.tasks[original].front,id),parents)
+        @test isempty(T.joint_prediction_seeds(k.constructions.tasks[original].front))
+
+        history_parent=teacher(history,"history-dependent-color-response","before-public-action")
+        history_id=history_parent["stable_id"]
+        push!(parents,history_id)
+        sort!(parents)
+        T.stage_relation_reinterpretations!(k,dir,Set([history_id]))
+        staged=only(key for key in k.constructions.queue if history_id in k.constructions.tasks[key].inherited)
+        T.advance_output_constructions!(k,length(k.constructions.queue),dir,limits;query_work=1)
+        @test k.constructions.evaluations[staged].image.prediction_probe==history_id
+        k=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        for _ in 1:20
+            T.advance_output_constructions!(k,1,dir,limits;query_work=128)
+            measured(k.constructions.tasks[staged].front,history_id) && break
+        end
+        owner=k.constructions.tasks[staged]
+        @test all(id->measured(owner.front,id),parents)
+        candidate=first(T.joint_prediction_seeds(owner.front;required=history_id))
+        @test candidate.input_partition.version==4
+        @test parse(Float64,candidate.input_partition.information.recovered)≈log(3)
+        @test iszero(parse(Float64,candidate.input_partition.information.after))
+
+        # A checkpoint from the pair-only catalog already has all the parent readings.
+        filter!(s->get(get(s,:input_partition,(;)),:version,0)!=4,owner.seeds)
+        k.constructions.tasks[staged]=merge(owner,(;prediction_catalog_version=2))
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        learned=T.advance_output_constructions!(restored,24length(restored.constructions.queue),dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        child=only(filter(release.evidence) do e
+            proof=get(e,"typed_evidence",Dict())
+            get(proof,"question",nothing)==original &&
+                get(get(proof,"prediction_parents",Dict()),"definitions",nothing)==parents
+        end)
+        proof=child["typed_evidence"]
+        @test proof["input_partition"]["baseline"]==distance_parent["stable_id"]
+        @test Set(a["definition"] for a in proof["input_partition"]["attributes"])==
+            Set([color_parent["stable_id"],history_id])
+        @test [r["definition"] for r in proof["prediction_parents"]["distinctions"]]==parents
+        @test parse(Float64,proof["input_partition"]["information"]["recovered"])≈log(3)
+        gain=only(c for c in learned if c.definition==child["stable_id"] && c.question==original)
+        model=only(m for m in restored.active if m.rule.id==gain.model)
+        item=only(T.ranked_public_actions(restored,held.origin.observation,[2],Dict(),0;
+            guard_source=held.example.before_ref).ranked)
+        forecast=only(f for f in item.forecasts if f.choice.model.id==model.rule.id)
+        @test only(forecast.choice.fragments).expected==(16,0)
+        @test any(q->Set(r.definition for r in q.output_reads)==Set([child["stable_id"];parents]),forecast.claims)
+        frame=last(held.result.observation.frames)
+        boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation)
+        checks=T.settle_effect_queries!(restored,[forecast],frame,held.trial.effects,T.public_components(frame);boundary)
+        @test any(r->r.status==:supported && r.raw_value==(16,0),checks)
+        missing=only(T.ranked_public_actions(restored,unseen.origin.observation,[3],Dict(),0;
+            guard_source=unseen.example.before_ref).ranked)
+        @test !any(f->f.choice.model.id==model.rule.id &&
+            any(q->q.guard=="proven" && q.holds===true,f.claims),missing.forecasts)
+
+        altered=deepcopy(child)
+        altered["typed_evidence"]["input_partition"]["information"]["recovered"]="0.1"
+        parents_source=[distance_parent,color_parent,history_parent]
+        @test_throws ErrorException T.verify_constructed_sources([parents_source;altered],release.signature,release.snapshot.entries)
+        if haskey(ENV,"TD_TEST_JOINT_RESIDUAL_PARENTS")
+            packets=map([p for r in [displacement;color;history;sources;held;unseen] for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            frozen=T.freeze_effect_values!(Dict{String,Any}(),[forecast])
+            T.atomic_json(ENV["TD_TEST_JOINT_RESIDUAL_PARENTS"],(;child,parents=parents_source,publication,packets,
+                held=held.example.event,unseen=unseen.example.event,claims=forecast.claims,checks,frozen))
+        end
+    end
+end
+
+@testset "Three published predictions are necessary for a shared residual" begin
+    check_joint_residual_parents()
+end
+
 @testset "Joint before attributes separate residuals without filling an unobserved combination" begin
     # Each complete input has two original receipts. Neither role color nor
     # preceding command alone determines its displacement correction.

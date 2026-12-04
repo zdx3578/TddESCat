@@ -1442,7 +1442,7 @@ function evaluate_relation_predicate(predicate::RelationPredicate,frame,binding,
 end
 
 
-const OUTPUT_PREDICTION_CATALOG_VERSION=2
+const OUTPUT_PREDICTION_CATALOG_VERSION=3
 
 """Freeze the pre-action algebra shared by the open scalar and relational generators."""
 function output_construction_language(family,library;access=nothing)
@@ -1743,9 +1743,11 @@ function corrected_prediction_seeds(front,image,forecasts)
     return constant_residual_seeds(image,operand,front.output,baseline,first(residuals))
 end
 
-function joint_integer_head!(signature,left,right,rows,answers,port)
-    for (operation,calculate) in (("add",Base.Checked.checked_add),("subtract",Base.Checked.checked_sub),
-            ("multiply",Base.Checked.checked_mul)), a in left, b in right, (i,j) in ((a,b),(b,a))
+function joint_integer_head!(signature,groups,rows,answers,port)
+    operations=(("add",Base.Checked.checked_add),("subtract",Base.Checked.checked_sub),
+        ("multiply",Base.Checked.checked_mul))
+    for (operation,calculate) in operations, a in eachindex(groups), b in a+1:length(groups),
+            left in groups[a], right in groups[b], (i,j) in ((left,right),(right,left))
         matched=try
             all(calculate(r[i],r[j])==answer[port] for (r,answer) in zip(rows,answers))
         catch ex
@@ -1760,17 +1762,16 @@ function joint_integer_head!(signature,left,right,rows,answers,port)
 end
 
 function measured_joint_prediction_head!(signature,output,headers,inputs,answers)
-    left_sorts,right_sorts=first.(headers[1]),first.(headers[2])
-    rows=[(a...,b...) for (a,b) in inputs]
+    offsets=cumsum([0;length.(headers)])
+    rows=[Tuple(v for row in values for v in row) for values in inputs]
     head=Dict{String,Any}[]
     for (port,(sort,_)) in enumerate(output)
-        left=findall(==(sort),left_sorts)
-        right=findall(==(sort),right_sorts) .+ length(left_sorts)
-        matching=[left;right]
+        groups=[findall(c->first(c)==sort,header) .+ offsets[i] for (i,header) in pairs(headers)]
+        matching=reduce(vcat,groups)
         matched=findfirst(j->all(r[j]==y[port] for (r,y) in zip(rows,answers)),matching)
         if isnothing(matched)
             sort=="Integer" || return nothing
-            term=joint_integer_head!(signature,left,right,rows,answers,port)
+            term=joint_integer_head!(signature,groups,rows,answers,port)
             isnothing(term) && return nothing
             push!(head,term)
         else
@@ -1780,52 +1781,78 @@ function measured_joint_prediction_head!(signature,output,headers,inputs,answers
     return head
 end
 
+function joint_residual_inputs(headers,parents,inputs,answers,baseline)
+    attributes=NamedTuple[]
+    for (i,header) in pairs(headers)
+        i==baseline && continue
+        for (k,(sort,_)) in pairs(header)
+            attribute=(;definition=parents[i],column=k-1,sort)
+            push!(attributes,(;attribute,values=[rows[i][k] for rows in inputs]))
+        end
+    end
+    residuals=[output_row_residual(headers[baseline],rows[baseline],answer)
+        for (rows,answer) in zip(inputs,answers)]
+    return (;attributes,residuals)
+end
+
+function joint_residual_image(signature,library,operands,output,headers,parents,baseline,partition)
+    sig=deepcopy(signature)
+    offsets=cumsum([0;length.(headers)])
+    head_base=wire_parameter.(offsets[baseline] .+ (0:length(output)-1))
+    positions=Dict(p=>offsets[i] for (i,p) in pairs(parents))
+    ports=[(;column=positions[a.definition]+a.column,a.sort) for a in partition.attributes]
+    (;head,constraint)=residual_class_expressions!(sig,output,head_base,ports,partition.cases)
+    image=expected_rows_operator!(sig,operands,output,head,constraint;library,joint=true)
+    info=partition.information
+    scores=(;before=string(info.before),after=string(info.after),recovered=string(info.recovered))
+    input_partition=(;version=4,baseline=parents[baseline],partition.attributes,partition.cases,information=scores)
+    return (;signature=sig,library,program=render_term(image.term),input_partition)
+end
+
 function joint_residual_images(signature,library,operands,output,headers,parents,inputs,sources)
     images=NamedTuple[]
-    offsets=(0,length(first(headers)))
+    answers=getproperty.(sources,:expected)
     for i in eachindex(headers)
         headers[i]==output || continue
-        j=3-i
-        residuals=try
-            [output_row_residual(output,rows[i],source.expected) for (rows,source) in zip(inputs,sources)]
+        residual=try
+            joint_residual_inputs(headers,parents,inputs,answers,i)
         catch ex
             ex isa OverflowError || rethrow()
             continue
         end
-        attributes=[(;attribute=(;definition=parents[j],column=k-1,sort),values=[rows[j][k] for rows in inputs])
-            for (k,(sort,_)) in enumerate(headers[j])]
-        baseline=wire_parameter.(offsets[i] .+ (0:length(output)-1))
-        for partition in measured_residual_partitions(sources,attributes,residuals)
-            sig=deepcopy(signature)
-            ports=[(;column=offsets[j]+a.column,a.sort) for a in partition.attributes]
-            (;head,constraint)=residual_class_expressions!(sig,output,baseline,ports,partition.cases)
-            image=expected_rows_operator!(sig,operands,output,head,constraint;library,joint=true)
-            push!(images,(;signature=sig,library,program=render_term(image.term)))
+        for partition in measured_residual_partitions(sources,residual.attributes,residual.residuals)
+            push!(images,joint_residual_image(signature,library,operands,output,headers,parents,i,partition))
         end
     end
     return images
 end
 
-function joint_prediction_seeds(front,image,forecasts)
+function joint_prediction_seeds(front;required=nothing)
     sources=front.sources
-    length(forecasts)==length(sources) && residual_sources_readable(sources) || return NamedTuple[]
-    ref=image.prediction_probe
+    residual_sources_readable(sources) || return NamedTuple[]
     events=getproperty.(sources,:event)
     answers=getproperty.(sources,:expected)
-    own=[forecasts[e] for e in events]
     call(id)=wire_call(id,[wire_slot(0)])
+    available=Dict{String,Vector{Tuple}}()
+    for entry in front.library
+        id=entry["stable_id"]
+        entry["definition"]["parameter_sorts"]==["SceneBefore"] || continue
+        tested=get(front.tested,wire_text(call(id)),(;))
+        readings=get(tested,:forecasts,nothing)
+        isnothing(readings) && continue
+        all(in(keys(readings)),events) || continue
+        available[id]=Tuple[readings[e] for e in events]
+    end
+    length(available)>=2 && (isnothing(required) || haskey(available,required)) || return NamedTuple[]
+    names=sort!(collect(keys(available)))
+    fine=[Tuple(available[name][i] for name in names) for i in eachindex(events)]
     definitions=Dict(e["stable_id"]=>e["definition"] for e in front.library)
     seeds=NamedTuple[]
-    for entry in front.library
-        peer=entry["stable_id"]
-        peer!=ref || continue
-        tested=get(front.tested,wire_text(call(peer)),nothing)
-        isnothing(tested) && continue
-        readings=get(tested,:forecasts,Dict())
-        length(readings)==length(sources) || continue
-        other=[readings[e] for e in events]
-        parents=sort([ref,peer])
-        inputs=ref==parents[1] ? collect(zip(own,other)) : collect(zip(other,own))
+    for (;columns) in residual_input_partitions(fine,answers)
+        length(columns)>=2 || continue
+        parents=names[collect(columns)]
+        isnothing(required) || required in parents || continue
+        inputs=[Tuple(row[i] for i in columns) for row in fine]
         isnothing(joint_prediction_distinctions(parents,events,inputs,answers)) && continue
         roots=call.(parents)
         (;signature,library)=construction_vocabulary(front.signature,front.library,roots)
