@@ -31,18 +31,19 @@ const T=TddESCat
     @test any(x->!isempty(x.observation.refuted),full)
 end
 
-function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0,paint=nothing)
+function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0,paint=nothing,
+                       row=5,rise=0)
     before=zeros(UInt8,20,24)
     x=3+offset
-    before[5,x:x+1].=0x01
-    before[5:7,x+distance].=UInt8(marker)
+    before[row,x:x+1].=0x01
+    before[row+rise:row+rise+2,x+distance].=UInt8(marker)
     after=copy(before)
     if isnothing(paint)
-        after[5,x:x+1].=0
+        after[row,x:x+1].=0
         target=x+distance+residual
-        after[5,target:target+1].=0x01
+        after[row+rise,target:target+1].=0x01
     else
-        after[5,x:x+1].=UInt8(paint)
+        after[row,x:x+1].=UInt8(paint)
     end
     action=Dict("id"=>1)
     origin=(event=Dict{String,Any}("event_id"=>id*"-before","before_ref"=>nothing),
@@ -51,7 +52,7 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
     frames=[after]
     if intermediate
         stage=copy(before)
-        stage[5,x]=7
+        stage[row,x]=7
         frames=[stage,before,after]
     end
     result=(event=Dict("event_id"=>id,"before_ref"=>origin.event["event_id"],"sequence"=>2),
@@ -475,6 +476,36 @@ function check_recursive_residual_refinement(dir,limits,ancestor,parent,earlier_
     end
 end
 
+function measure_visual_class(knowledge,service,example,definition,directory)
+    prior,result=example.origin,example.result
+    before=prior.event["event_id"]
+    out=T.observed_effects(prior,result)
+    boundary=T.receipt_query_boundary(prior.observation,result.observation)
+    ranked=T.ranked_public_actions(knowledge,prior.observation,[example.example.previous_action],Dict(),0;guard_source=before)
+    item=only(ranked.ranked)
+    options=[q for q in T.open_effect_questions(ranked,knowledge.query_feedback)
+        if q.reason=="observe_unseen_output_class" && q.definition==definition]
+    @test length(options)==1
+    ar=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=false,object_probes=false,open_questions=options,service)
+    @test ar.choice.action==item.action && !ar.choice.control
+    contracts=T.freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
+    c=only(c for c in contracts if hasproperty(c,:output_observation))
+    @test isempty(c.queries)
+    push!(knowledge.trials,T.PublicTrial(example.trial.sample,c.action,out))
+    compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+    gains=NamedTuple[]
+    readings=T.settle_output_observations!(knowledge,compact,contracts,prior,result,out,
+        T.public_components(last(result.observation.frames)),boundary,directory;gains)
+    settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=readings))
+    answer=only(q for q in settlement.questions if q.question==c.question)
+    decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
+    values=Dict("question-"*t.question=>t for t in contracts)
+    prediction=(;predicted_values=values,event_reads=unique([before;c.output_observation.reads]))
+    return (;probe=c.output_observation,answer,decision,prediction,
+        check=(;question_settlement=settlement,output_observation_gains=gains))
+end
+
 function check_new_output_class(knowledge,definition,sample,directory,limits,last_sequence)
     unread=sample("output-class-ambiguous",6,3,9,9)
     last(unread.result.observation.frames)[11,3:4].=0x01
@@ -494,35 +525,7 @@ function check_new_output_class(knowledge,definition,sample,directory,limits,las
     disabled=T.ranked_public_actions(knowledge,unread.origin.observation,[3],Dict(),0;
         guard_source=unread.example.before_ref,observe_unseen_outputs=false)
     @test isempty(only(disabled.ranked).output_observations)
-    function measure(knowledge,service,example)
-        prior,result=example.origin,example.result
-        before=prior.event["event_id"]
-        out=T.observed_effects(prior,result)
-        boundary=T.receipt_query_boundary(prior.observation,result.observation)
-        ranked=T.ranked_public_actions(knowledge,prior.observation,[3],Dict(),0;guard_source=before)
-        item=only(ranked.ranked)
-        options=[q for q in T.open_effect_questions(ranked,knowledge.query_feedback)
-            if q.reason=="observe_unseen_output_class" && q.definition==definition]
-        @test length(options)==1
-        ar=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
-            conditional=false,object_probes=false,open_questions=options,service)
-        @test ar.choice.action==item.action && !ar.choice.control
-        contracts=T.freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
-        c=only(c for c in contracts if hasproperty(c,:output_observation))
-        @test isempty(c.queries)
-        push!(knowledge.trials,T.PublicTrial(example.trial.sample,c.action,out))
-        compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
-        gains=NamedTuple[]
-        readings=T.settle_output_observations!(knowledge,compact,contracts,prior,result,out,
-            T.public_components(last(result.observation.frames)),boundary,directory;gains)
-        settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=readings))
-        answer=only(q for q in settlement.questions if q.question==c.question)
-        decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
-        values=Dict("question-"*t.question=>t for t in contracts)
-        prediction=(;predicted_values=values,event_reads=unique([before;c.output_observation.reads]))
-        return (;probe=c.output_observation,answer,decision,prediction,
-            check=(;question_settlement=settlement,output_observation_gains=gains))
-    end
+    measure(k,s,e)=measure_visual_class(k,s,e,definition,directory)
 
     missing=measure(knowledge,service,unread)
     @test missing.decision.task_arbitration.choice.question==missing.answer.question
@@ -713,6 +716,109 @@ end
 
 @testset "Three published predictions are necessary for a shared residual" begin
     check_joint_residual_parents()
+end
+
+@testset "Relative role order explains residuals across translated bindings" begin
+    function relation_source(id,x,other;row=5,rise=0)
+        correction=other<x ? 2 : other>x ? 3 : 5
+        return motion_source(id,other-x;residual=correction,offset=x-3,row,rise)
+    end
+    pairs=[(7,3),(11,7),(15,11),(3,7),(7,11),(11,15)]
+    training=[relation_source("order-source-$i",x,y) for (i,(x,y)) in enumerate(pairs)]
+    held=[relation_source("order-held-left",13,8;row=8),relation_source("order-held-right",5,12;row=7)]
+    observed=[relation_source("order-observed-one",8,8;rise=4),relation_source("order-observed-two",11,11;row=6,rise=7)]
+    equal_held=relation_source("order-held-equal",14,14;row=9,rise=6)
+    examples=[training;held;observed;equal_held]
+    for (i,r) in enumerate(examples)
+        r.origin.event["sequence"]=2i-1
+        r.result.event["sequence"]=2i
+        r.result.event["action"]=r.result.observation.action
+        r.result.event["command_ref"]="order-command-$i"
+        r.result.event["completion"]="confirmed"
+    end
+    k=T.OnlineKnowledge()
+    append!(k.trials,getproperty.(training,:trial))
+    example=first(training).example
+    marker=only(g for g in T.public_components(example.before) if first(g)[3]==0x04)
+    selector=T.open_role_geometry(marker)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        library=T.current_learning_library(dir)
+        T.register_output_construction!(k,(;ref="relative-order-source"),getproperty.(training,:example),
+            first(training).model,library;new_roles=[selector])
+        key=only(k.constructions.queue)
+        task=k.constructions.tasks[key]
+        seed=only(T.residual_output_seeds(task.front,task.family))
+        partition=seed.input_partition
+        @test partition.version==5
+        @test partition.attributes==[(atom="before-role-order",column=0,sort="Integer")]
+        @test partition.cases==[(values=(-1,),residual=(2,0)),(values=(1,),residual=(3,0))]
+        @test parse(Float64,partition.information.recovered)≈log(2)
+        @test !any(op->get(get(get(op,"descriptor",Dict()),"layout",Dict()),"name",nothing)=="before-role-order",
+            task.front.signature["operators"])
+        k.constructions.tasks[key]=merge(task,(;residual_seeded=2))
+        T.advance_output_constructions!(k,1,dir,limits;query_work=1)
+        @test k.constructions.tasks[key].residual_seeded==T.RESIDUAL_OUTPUT_SEED_VERSION
+        @test k.constructions.evaluations[key].image.program==seed.program
+        learner=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        activated=T.advance_output_constructions!(learner,4,dir,limits;query_work=256)
+        accepted=only(a for a in activated if a.question==key)
+        first_release=T.current_learning_library(dir)
+        original=only(e for e in first_release.evidence if e["stable_id"]==accepted.definition)
+        @test Set(accepted.evidence.supported)==Set(r.example.event for r in training)
+        altered=deepcopy(original)
+        altered["typed_evidence"]["input_partition"]["attributes"][1]["column"]=1
+        @test_throws ErrorException T.verify_constructed_sources([altered],first_release.signature,first_release.snapshot.entries)
+        ambiguous=T.evaluate_relation_effect(seed,[(7,5,3,5,4),(7,5,11,5,4)],"ambiguous")
+        @test !ambiguous.domain_complete && isempty(ambiguous.rows)
+
+        function predict(knowledge,candidate,r,value)
+            item=only(T.ranked_public_actions(knowledge,r.origin.observation,[0],Dict(),0;
+                guard_source=r.example.before_ref).ranked)
+            forecast=only(f for f in item.forecasts if f.choice.model.id==candidate.model)
+            @test only(forecast.choice.fragments).expected==value
+            @test any(q->any(d->d.definition==candidate.definition,q.output_reads),forecast.claims)
+            after=last(r.result.observation.frames)
+            boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+            checks=T.settle_effect_queries!(knowledge,[forecast],after,r.trial.effects,T.public_components(after);boundary)
+            @test any(c->c.status==:supported && c.raw_value==value,checks)
+            frozen=T.freeze_effect_values!(Dict{String,Any}(),[forecast])
+            return (;event=r.example.event,claims=forecast.claims,checks,frozen,value)
+        end
+        predictions=[predict(learner,accepted,r,value) for (r,value) in zip(held,[(-3,0),(10,0)])]
+        service=T.ServiceRound()
+        a=measure_visual_class(learner,service,first(observed),accepted.definition,dir)
+        @test a.answer.status==:resolved && a.answer.output_answer.value==(5,4)
+        @test a.probe.cell.values==[0] && isempty(a.probe.previous)
+        recovered=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;learner,service)))))
+        learned=recovered.learner
+        b=measure_visual_class(learned,recovered.service,last(observed),accepted.definition,dir)
+        @test b.answer.status==:resolved && b.answer.output_answer.value==(5,7)
+        @test a.probe.scope==b.probe.scope && a.probe.operand!=b.probe.operand
+        @test b.probe.previous==[first(observed).example.event]
+        @test only(a.check.output_observation_gains).consumer.question==b.answer.question
+        extension=only(b.check.output_observation_gains).consumer.task
+        added=T.advance_output_constructions!(learned,8length(learned.constructions.queue),dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        child=only(e for e in release.evidence if
+            get(get(e,"typed_evidence",Dict()),"question",nothing)==extension &&
+            get(get(e["typed_evidence"],"input_partition",Dict()),"version",nothing)==5)
+        candidate=only(a for a in added if a.definition==child["stable_id"] && a.question==extension)
+        @test child["events"]==[r.example.event for r in [training;observed]]
+        @test child["typed_evidence"]["input_partition"]["cases"][2]==Dict("values"=>[0],"residual"=>[5,0])
+        push!(predictions,predict(learned,candidate,equal_held,(5,6)))
+        if haskey(ENV,"TD_TEST_ROLE_ORDER_RESIDUAL")
+            packets=map([p for r in examples for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            T.atomic_json(ENV["TD_TEST_ROLE_ORDER_RESIDUAL"],(;publication,original,child,packets,predictions,attempts=[a,b]))
+        end
+    end
 end
 
 @testset "Joint before attributes separate residuals without filling an unobserved combination" begin

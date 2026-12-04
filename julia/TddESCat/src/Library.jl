@@ -370,12 +370,23 @@ end
 function verify_residual_image(image,partition,rebuilt)
     evidence=parse_json(JSON.json(rebuilt.input_partition))
     scores=partition["information"]
-    rebuilt.program==image.program && partition["cases"]==evidence["cases"] &&
+    rebuilt.program==image.program && partition["version"]==evidence["version"] && partition["cases"]==evidence["cases"] &&
         Set(keys(scores))==Set(keys(evidence["information"])) &&
         all(k->scores[k] isa AbstractString &&
             isapprox(parse(Float64,scores[k]),parse(Float64,evidence["information"][k]);atol=1e-10),keys(scores)) ||
         error("A residual image changed its measured classes, information or constraint")
     return true
+end
+
+function verify_base_role_residual_partition(image,family,partition,samples)
+    sources=residual_proof_sources(samples)
+    all(s->length(s.rows)==1,sources) || error("A role residual requires unambiguous source bindings")
+    columns=output_columns(family)
+    (;base,residuals)=base_output_residuals(family,columns,sources)
+    attributes=residual_source_attributes(sources,columns)
+    measured=verified_residual_partition(sources,attributes,residuals,partition)
+    rebuilt=residual_output_image(base,columns,measured.attributes,measured.cases,measured.information)
+    return verify_residual_image(image,partition,rebuilt)
 end
 
 function verify_parent_residual_partition(image,parent,partition,samples,forecasts)
@@ -500,12 +511,15 @@ function verify_constructed_sources(rows,signature,entries)
             elseif isempty(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 !haskey(proof,"prediction_parent") || error("Output claimed a prediction it did not call")
-                (isnothing(partition) || partition["version"] in (1,2)) || error("A parent residual partition has no parent")
+                (isnothing(partition) || partition["version"] in (1,2,5)) || error("A parent residual partition has no parent")
+                if !isnothing(partition) && partition["version"]==5
+                    verify_base_role_residual_partition(image,Symbol(expr["family"]),partition,proof["samples"])
+                end
             else
                 parent=only(parents)
                 !haskey(proof,"prediction_parents") || error("Output claimed a joint prediction it did not call")
                 parent in published_outputs || error("Composed output lacks its parent's source evidence")
-                (isnothing(partition) || partition["version"]==3) || error("A composed residual partition changed its baseline")
+                (isnothing(partition) || partition["version"] in (3,5)) || error("A composed residual partition changed its baseline")
                 forecasts=isnothing(partition) ? nothing : Dict{String,Tuple}()
                 evidence=prediction_parent_evidence(image,parent,proof["samples"];forecasts)
                 !isempty(evidence.changed) &&

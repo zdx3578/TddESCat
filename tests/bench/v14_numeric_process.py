@@ -246,7 +246,7 @@ def grounded_inputs(public,*,original=None):
 
 
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
-    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS
+    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS, role_pair_order
     from tests.bench.v16_relation_evidence import guard_registry
 
     entry = expression["definition"]
@@ -260,14 +260,14 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     if not quantity:
         supported["interface-component-count"] = ("Integer", "Integer", "Integer")
     version = proof["version"]
-    if (type(version) is not int or (version == 3) != (parent is not None)
-            or (version == 4) != (joint is not None)):
+    if (type(version) is not int or (version == 4) != (joint is not None)
+            or (version != 5 and (version == 3) != (parent is not None))):
         raise ValueError("Unsupported residual input partition")
     if version == 1:
         attributes = [proof["attribute"]]
     elif version == 2 and len(proof["attributes"]) > 1:
         attributes = proof["attributes"]
-    elif version in (3, 4) and proof["attributes"]:
+    elif version in (3, 4, 5) and proof["attributes"]:
         attributes = proof["attributes"]
     else:
         raise ValueError("Unsupported residual input partition")
@@ -275,6 +275,10 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     baseline_ref = parent or binding
     if parent is not None:
         supported[parent] = ("Color",) if pigment else ("Integer",) if quantity else ("Integer", "Integer")
+    if version == 5:
+        if quantity or not any(a.get("atom") == "before-role-order" for a in attributes):
+            raise ValueError("A relative-role partition omitted its original order relation")
+        supported["before-role-order"] = ("Integer", "Integer")
     if joint is not None:
         operands, measurements = joint
         baseline_ref = proof["baseline"]
@@ -306,6 +310,8 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
             data["interface-component-count"] = tuple(sample["interface_rows"][0])
         if parent is not None:
             data[parent] = forecasts[sample["event"]]
+        if version == 5:
+            data["before-role-order"] = role_pair_order(role)
         return data
 
     inputs = ([readings(s) for s in samples] if joint is None else
@@ -334,7 +340,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
-    if version in (2, 3, 4):
+    if version in (2, 3, 4, 5):
         for removed in range(len(columns)):
             coarser = {}
             if all(coarser.setdefault(key[:removed]+key[removed+1:], residual) == residual

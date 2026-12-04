@@ -1,6 +1,8 @@
 quantity_output_atom(family) = family==:count ? "before-count-value" : "before-meter-value"
 quantity_output(family) = family in (:count,:measurement)
-const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count")
+const BEFORE_ROLE_ORDER = "before-role-order"
+const ROLE_ORDER_COLUMNS = [("Integer","before"),("Integer","before")]
+const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count",BEFORE_ROLE_ORDER)
 
 output_atoms(family) = quantity_output(family) ? (quantity_output_atom(family),"before-public-action") : OUTPUT_ATOMS
 primary_output_atom(family) = first(output_atoms(family))
@@ -63,20 +65,37 @@ function typed_output_read_plan(structure)
     end
 end
 
-function bound_output_reads(plan,rows,domain,action,operand)
-    bindings=sort!(unique(rows.bindings))
-    counts=sort!(unique(rows.counts))
-    history=isnothing(rows.previous_action) ? Tuple[] : [(rows.previous_action,)]
-    tables=Dict(get(rows,:name,"open-role-pair")=>bindings,"interface-component-count"=>counts,"before-public-action"=>history)
-    binding=operand isa NamedTuple ? operand : sort(operand)
-    return [(;definition=p.definition,scope=semantic_hash([domain,action,binding,
-        [(atom,tables[atom]) for atom in p.atoms]])) for p in plan]
+role_pair_order(row) = (cmp(row[3],row[1]),cmp(row[4],row[2]))
+
+function output_before_tables(name,bindings,counts,previous_action;complete=true,
+                              counts_complete=!isnothing(counts),role_order=false)
+    rows=sort!(unique(bindings))
+    counts=isnothing(counts) ? Tuple[] : sort!(unique(counts))
+    history=isnothing(previous_action) ? Tuple[] : [(previous_action,)]
+    tables=Dict{String,NamedTuple}(name=>(;rows,complete),
+        "interface-component-count"=>(;rows=counts,complete=counts_complete),
+        "before-public-action"=>(;rows=history,complete=!isempty(history)))
+    if role_order && name=="open-role-pair"
+        # An independent order table must identify the same unique pair as the absolute binding.
+        order=length(rows)==1 ? [role_pair_order(only(rows))] : Tuple[]
+        tables[BEFORE_ROLE_ORDER]=(rows=order,complete=complete && length(rows)<=1)
+    end
+    return tables
 end
 
+function bound_output_reads(plan,rows,domain,action,operand)
+    tables=output_before_tables(get(rows,:name,"open-role-pair"),rows.bindings,rows.counts,rows.previous_action;
+        role_order=any(p->BEFORE_ROLE_ORDER in p.atoms,plan))
+    binding=operand isa NamedTuple ? operand : sort(operand)
+    return [(;definition=p.definition,scope=semantic_hash([domain,action,binding,
+        [(atom,tables[atom].rows) for atom in p.atoms]])) for p in plan]
+end
+
+output_provider_names(image) = Set(op["descriptor"]["layout"]["name"] for op in image.signature["operators"]
+    if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom")
+
 function relation_effect_inputs(image,bindings,before_ref;name=nothing,cases=nothing,complete=true,
-        previous_action=nothing,interface_rows=nothing)
-    providers=Set(op["descriptor"]["layout"]["name"] for op in image.signature["operators"]
-        if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom")
+        previous_action=nothing,interface_rows=nothing,providers=output_provider_names(image))
     if isnothing(name)
         primary=intersect(providers,("open-role-pair","before-count-value","before-meter-value"))
         name=isempty(primary) ? "open-role-pair" : only(primary)
@@ -86,14 +105,11 @@ function relation_effect_inputs(image,bindings,before_ref;name=nothing,cases=not
     scope=RelationScope(hypothetical ? "hypothetical-frame" : "visible-frame",scene,
         "components-exact",name,"before")
     evaluation=RelationEvaluation(scope,hypothetical ? Dict{String,Int}() : Dict(scene=>0),1)
-    name in providers && bind_prediction_input!(evaluation,image,name,bindings;public_ref=before_ref,complete)
-    if "before-public-action" in providers
-        bind_prediction_input!(evaluation,image,"before-public-action",isnothing(previous_action) ? Tuple[] : [(previous_action,)];
-            public_ref=before_ref,complete=!isnothing(previous_action))
-    end
-    if "interface-component-count" in providers
-        bind_prediction_input!(evaluation,image,"interface-component-count",isnothing(interface_rows) ? Tuple[] : interface_rows;
-            public_ref=before_ref,complete=!isnothing(interface_rows))
+    tables=output_before_tables(name,bindings,interface_rows,previous_action;complete,
+        role_order=BEFORE_ROLE_ORDER in providers)
+    for atom in intersect(providers,keys(tables))
+        input=tables[atom]
+        bind_prediction_input!(evaluation,image,atom,input.rows;public_ref=before_ref,complete=input.complete)
     end
     isnothing(cases) || bind_prediction_input!(evaluation,image,"color-cases",cases)
     return evaluation
@@ -159,11 +175,10 @@ function joint_input_tables(models,fragments,image)
     for (i,(model,part)) in enumerate(zip(models,fragments))
         isnothing(part) && return nothing
         inputs=part.output_inputs
-        history=isnothing(inputs.previous_action) ? Tuple[] : [(inputs.previous_action,)]
-        available=Dict(inputs.name=>(;rows=sort!(unique(inputs.bindings)),complete=true),
-            "interface-component-count"=>(;rows=sort!(unique(inputs.counts)),complete=!isempty(inputs.counts)),
-            "before-public-action"=>(;rows=history,complete=!isempty(history)))
-        for atom in model.output_relation.structure.input_atoms
+        atoms=model.output_relation.structure.input_atoms
+        available=output_before_tables(inputs.name,inputs.bindings,inputs.counts,inputs.previous_action;
+            counts_complete=!isempty(inputs.counts),role_order=BEFORE_ROLE_ORDER in atoms)
+        for atom in atoms
             input=available[atom]
             if atom=="before-public-action"
                 isnothing(shared_history) || shared_history==input || return nothing
@@ -2007,8 +2022,13 @@ function residual_output_image(base,columns,attributes,cases,information)
     end
     for atom in unique(residual_attribute_source(a) for a in attributes)
         haskey(offsets,atom) && continue
-        header=atom=="open-role-pair" ? output_input_columns(:translation) :
+        header=if atom=="open-role-pair"
+            output_input_columns(:translation)
+        elseif atom==BEFORE_ROLE_ORDER
+            ROLE_ORDER_COLUMNS
+        else
             fill(("Integer","before"),atom=="interface-component-count" ? 3 : 1)
+        end
         push!(operands,relation_atom!(signature,atom,header))
         offsets[atom]=width
         width+=length(header)
@@ -2017,7 +2037,9 @@ function residual_output_image(base,columns,attributes,cases,information)
     (;head,constraint)=residual_class_expressions!(signature,columns,baseline,ports,cases)
     image=expected_rows_operator!(signature,operands,columns,head,constraint;library)
     scores=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
-    partition=if !isnothing(parent)
+    partition=if any(a->get(a,:atom,nothing)==BEFORE_ROLE_ORDER,attributes)
+        (;version=5,attributes,cases,information=scores)
+    elseif !isnothing(parent)
         (;version=3,attributes,cases,information=scores)
     elseif length(attributes)==1
         (;version=1,attribute=only(attributes),cases=[(;value=only(c.values),c.residual) for c in cases],information=scores)
@@ -2085,6 +2107,10 @@ function residual_source_attributes(sources,output;parent=nothing,forecasts=noth
     if !isnothing(parent)
         append!(attributes,source_columns((;definition=parent),[forecasts[s.event] for s in sources],first.(output)))
     end
+    if !quantity_output(family)
+        orders=[role_pair_order(only(s.rows)) for s in sources]
+        append!(attributes,source_columns((;atom=BEFORE_ROLE_ORDER),orders,first.(ROLE_ORDER_COLUMNS)))
+    end
     return attributes
 end
 
@@ -2120,26 +2146,30 @@ function conditioned_residual_outputs(front,base,residuals;forecasts=nothing)
         for c in measured_residual_partitions(sources,attributes,residuals)]
 end
 
-"""Propose a typed output whose existing expression has a shared residual within each observed input class."""
-function residual_output_seeds(front,family)
-    sources=front.sources
-    # A comparison uses the full original source population. The existing
-    # grammar can still evaluate candidates when some sources have open reads.
-    residual_sources_readable(sources) || return NamedTuple[]
-    bindings=only.(getproperty.(sources,:rows))
+function base_output_residuals(family,columns,sources)
     base=compile_relation_effect(family)
     registry,definitions=registry_from(base.signature,[])
     body=decode_program(base.program,registry)
     op=registry[body["operator"]]
-    layout=op["descriptor"]["layout"]
-    residuals=map(sources,bindings) do s,row
-        baseline=[evaluate_pure_scalar_wire(wire,row,registry,definitions) for wire in layout["head"]]
-        output_row_residual(front.output,baseline,s.expected)
+    head=op["descriptor"]["layout"]["head"]
+    residuals=map(sources) do s
+        row=only(s.rows)
+        baseline=[evaluate_pure_scalar_wire(wire,row,registry,definitions) for wire in head]
+        output_row_residual(columns,baseline,s.expected)
     end
+    operand=(term=registered_pattern(only(body["args"])),sort=only(op["inputs"]))
+    return (;base,operand,head,residuals)
+end
+
+"""Propose a typed output whose existing expression has a shared residual within each observed input class."""
+function residual_output_seeds(front,family)
+    # A comparison uses the full original source population. The existing
+    # grammar can still evaluate candidates when some sources have open reads.
+    residual_sources_readable(front.sources) || return NamedTuple[]
+    (;base,operand,head,residuals)=base_output_residuals(family,front.output,front.sources)
     if allequal(residuals)
         quantity_output(family) || return NamedTuple[]
-        operand=(term=registered_pattern(only(body["args"])),sort=only(op["inputs"]))
-        return constant_residual_seeds(base,operand,front.output,layout["head"],first(residuals))
+        return constant_residual_seeds(base,operand,front.output,head,first(residuals))
     end
     return conditioned_residual_outputs(front,base,residuals)
 end

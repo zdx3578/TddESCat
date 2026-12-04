@@ -1366,12 +1366,13 @@ function advance_output_judgment!(bank,key,task,image,work)
             work-=1
         else
             if isnothing(state.run)
+                providers=output_provider_names(state.image)
                 bindings=[source.before,source.rows,get(source,:interface_rows,nothing),get(source,:previous_action,nothing)]
                 quantity=get(source,:numeric_scope,nothing)
                 isnothing(quantity) || push!(bindings,(quantity.family,quantity.instance))
-                scene=semantic_hash(bindings)
+                scene=semantic_hash([bindings,sort!(collect(providers))])
                 evaluation=get!(bank.scenes,scene) do
-                    relation_effect_inputs(task.front,source.rows,source.before;
+                    relation_effect_inputs(state.image,source.rows,source.before;providers,name=primary_output_atom(task.family),
                         previous_action=get(source,:previous_action,nothing),interface_rows=get(source,:interface_rows,nothing))
                 end
                 run=relation_execution(state.image.program,evaluation,state.image.signature;
@@ -1406,7 +1407,7 @@ function advance_output_judgment!(bank,key,task,image,work)
     return (;state.image,state.observation,forecasts)
 end
 
-const RESIDUAL_OUTPUT_SEED_VERSION=2
+const RESIDUAL_OUTPUT_SEED_VERSION=3
 
 function queue_output_seeds!(task,seeds)
     isempty(seeds) && return

@@ -362,6 +362,11 @@ def quantity_operand(scope, frame, groups):
                 support=sorted([x, y, frame[y][x]] for cells in members for x, y in cells)), members
 
 
+def role_pair_order(row):
+    x, y, other_x, other_y, _ = row
+    return ((other_x > x) - (other_x < x), (other_y > y) - (other_y < y))
+
+
 def typed_before_value(expression, tables, cache, *, inspect_empty=False):
     from tests.bench.v16_relation_evidence import guard_operand_rows, term_text
 
@@ -375,6 +380,11 @@ def typed_before_value(expression, tables, cache, *, inspect_empty=False):
         tables["before-public-action"] = {(cache["previous_action"],)}
     used = {op["descriptor"]["layout"]["name"] for op in expression["signature"]["operators"]
             if op.get("descriptor", {}).get("kind") == "Atom"}
+    if "before-role-order" in used:
+        pairs = tables.get("open-role-pair", ())
+        if len(pairs) != 1:
+            raise ValueError("Relative role order requires the original unique before pair")
+        tables["before-role-order"] = {role_pair_order(next(iter(pairs)))}
     if used != set(expression.get("input_atoms", used)) or used - tables.keys():
         raise ValueError("Typed prediction used an unavailable before-action interface")
     cache["selected_relation_tables"] = tables
