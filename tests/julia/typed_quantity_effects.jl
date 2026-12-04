@@ -38,7 +38,7 @@ function source_packet(entry)
     return (;entry.event,response)
 end
 
-function quantity_trace(knowledge,model,pair,context)
+function quantity_trace(knowledge,model,pair,context;ranked=false)
     prior,result=pair
     before=last(prior.observation.frames)
     after=last(result.observation.frames)
@@ -52,8 +52,16 @@ function quantity_trace(knowledge,model,pair,context)
     queries=T.frozen_effect_queries(model,predicted,before,history,T.relation_context(prior.observation),
         knowledge.query_feedback;source=prior.event["event_id"],transients=nothing,
         components=T.color_components(before),action,output_domain=T.trial_domain(prior.observation))
+    forecasts=if ranked
+        ranking=T.ranked_public_actions(knowledge,prior.observation,history,Dict(),0;
+            meters,guard_source=prior.event["event_id"])
+        item=only(r for r in ranking.ranked if r.action==action)
+        filter(g->g.choice.model.id==model.rule.id,item.forecasts)
+    else
+        [(;choice=(;model=model.rule,fragments=predicted.fragments),claims=queries)]
+    end
+    queries=only(forecasts).claims
     @test !isempty(queries)
-    forecasts=[(;choice=(;model=model.rule,fragments=predicted.fragments),claims=queries)]
     boundary=T.receipt_query_boundary(prior.observation,result.observation)
     checks=T.settle_effect_queries!(knowledge,forecasts,after,output,T.public_components(after);
         boundary,sequence=result.event["sequence"])
@@ -149,5 +157,80 @@ end
     display=check_quantity_output(:measurement,meter_frame;calibration=(full,calibrated))
     if haskey(ENV,"TD_TEST_TYPED_QUANTITIES")
         T.atomic_json(ENV["TD_TEST_TYPED_QUANTITIES"],(;count,display))
+    end
+end
+
+function joint_quantity_frame(count,meter)
+    frame=meter_frame(meter)
+    for (x,y) in ((2,7),(6,7),(10,7),(2,10),(6,10))[1:count]
+        frame[y+1,x+1]=3
+    end
+    return frame
+end
+
+@testset "A compound action needs both learned quantities on the same receipt" begin
+    game="joint-quantities"
+    full=quantity_snapshot(game,0,0,joint_quantity_frame(1,8))
+    calibrated=quantity_snapshot(game,1,5,joint_quantity_frame(1,6);previous=full.event["event_id"])
+    context=T.MeterContext()
+    T.observed_effects(full,calibrated;meters=context)
+    sources=[quantity_pair(game,i,previous,joint_quantity_frame(n,5+n),joint_quantity_frame(n+delta,5+n-delta))
+        for (i,(previous,delta,n)) in enumerate(((2,1,1),(2,1,2),(3,-1,1),(3,-1,2)))]
+    knowledge=T.OnlineKnowledge()
+    outputs=Dict{String,T.PublicEffects}()
+    for (prior,result) in sources
+        output=T.observed_effects(prior,result;meters=context)
+        @test output.complete && Set(e.family for e in output.effects)==Set([:count,:measurement])
+        outputs[output.event_id]=output
+        sample=T.motion_example(prior,result;history=[prior.observation.action["id"]])
+        push!(knowledge.trials,T.PublicTrial(sample,output.action,output))
+    end
+    merge!(knowledge.observations,outputs)
+    corpus=T.relation_corpus(sources;observations=outputs)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        base=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library=base)
+        @test length(knowledge.constructions.joint_problems)==1
+        @test !any(r->any(e->!isnothing(T.typed_joint_proof(e)),r.effects),knowledge.rules)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        T.advance_output_constructions!(restored,3length(restored.constructions.queue),dir,limits;query_work=256)
+        release=T.current_learning_library(dir)
+        compound=first(m for m in restored.active if any(e->!isnothing(T.typed_joint_proof(e)),m.rule.effects))
+        composition=T.typed_joint_proof(first(compound.rule.effects))
+        certificate=T.read_json(joinpath(dir,"joint-compositions",composition.certificate*".json"))
+        @test composition.definitions==Tuple(T.typed_output_interface.(compound.rule.effects))
+        @test length(composition.sources)==2
+        @test Set(composition.definitions) <= Set(e["stable_id"] for e in release.evidence if haskey(e,"typed_evidence"))
+        @test all(s->length(s["output"])==2,certificate["sources"])
+
+        dirty=joint_quantity_frame(2,5)
+        dirty[3,3]=13
+        partial=quantity_pair(game,7,2,joint_quantity_frame(1,6),dirty)
+        held=quantity_pair(game,8,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        next=quantity_pair(game,9,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        unread=quantity_trace(restored,compound,partial,context;ranked=true)
+        @test all(r->r.joint_status==:unresolved,unread.check.effect_query_checks)
+        @test all(q->!haskey(restored.query_feedback,(q.definition,q.qualification)),unread.decision.effect_declarations)
+        confirmed=quantity_trace(restored,compound,held,context;ranked=true)
+        @test all(r->r.joint_status==:established,confirmed.check.effect_query_checks)
+        @test Set(r.channel for r in confirmed.check.effect_query_checks if r.status==:supported)==Set(T.scope_key.(confirmed.predicted))
+        @test Dict(p.family=>p.expected for p in confirmed.predicted)==Dict(:measurement=>5,:count=>2)
+        prior=first(next)
+        # Leave the original compound model in the normal action ranking with all its qualifications.
+        item=only(r for r in T.ranked_public_actions(restored,prior.observation,[2],Dict(),0;
+            meters=collect(values(context.bindings)),guard_source=prior.event["event_id"]).ranked if r.action["id"]==1)
+        eligible=only(s for s in item.effect_sources if s.model.rule.id==compound.rule.id)
+        @test Set(keys(eligible.proofs))==Set(T.scope_key.(confirmed.predicted))
+        @test all(q->confirmed.event in q.reads,values(eligible.proofs))
+        used=quantity_trace(restored,compound,next,context;ranked=true)
+        if haskey(ENV,"TD_TEST_TYPED_JOINT")
+            records=[source_packet(x) for x in [[full,calibrated];[p for pair in [sources;[partial,held,next]] for p in pair]]]
+            published=[e for e in release.evidence if get(e,"stable_id",nothing) in composition.definitions]
+            qualified=[q.query_ref for q in values(eligible.proofs)]
+            selected=isnothing(item.chosen) ? nothing : item.chosen.model.rule.id
+            T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,published,packets=records,
+                traces=[unread,confirmed,used],qualified,selected))
+        end
     end
 end

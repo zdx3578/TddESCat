@@ -425,6 +425,46 @@ class QuestionEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "disagrees"):
                 checked_source_epoch(deduplicated, event, ground.read_bytes()+b" ")
 
+    def test_frozen_prefix_retains_only_used_joint_certificates(self):
+        from scripts.v14_public_prefix import freeze_prefix, joint_composition_path
+
+        with TemporaryDirectory() as directory:
+            public = Path(directory) / "public"
+
+            def write(name, data):
+                path = public / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(data))
+
+            for name in ("supervision.json", "native-access.json", "agent.toml", "arc-source.json", "supervisor.lock"):
+                write(name, {})
+            response = hashlib.sha256(b"{}").hexdigest()
+            write("blobs/" + response, {})
+            selected = []
+            for seq, action in enumerate((0, 1), 1):
+                cmd = f"c{seq:09d}"
+                ref = "e-0000000000000000-" + cmd
+                event = dict(event_id=ref, command_ref=cmd, sequence=seq, action=dict(id=action),
+                             before_ref=selected[-1]["event_id"] if selected else None,
+                             request_sha256=response, response_blob=response)
+                write(f"events/{ref}.json", event)
+                write(f"commands/{cmd}.json", dict(event, request_body="{}", completion="confirmed"))
+                write(f"predictions/{cmd}.json", {})
+                selected.append(event)
+            cert = joint_composition_path(response)
+            other = joint_composition_path("a" * 64)
+            write(cert, {})
+            write(other, {"unused": True})
+            write(f"decisions/{cmd}.json", {"effect_declarations": [
+                {"expression": {"joint_output": {"certificate": response}}}
+            ]})
+            write(f"checks/{cmd}.json", {})
+            write(f"learning/cognitive-journal/{event['before_ref']}-dispatch.json", {"manifest": response})
+            copied = Path(directory) / "frozen"
+            freeze_prefix(public, copied, selected)
+            self.assertEqual((copied / cert).read_bytes(), (public / cert).read_bytes())
+            self.assertFalse((copied / other).exists())
+
     def test_endpoint_support_experiment_checks_origin_selection_and_control(self):
         from scripts.v14_public_validation import checked_endpoint_support_experiments
         request=dict(kind="supporting_endpoint_response",scope="owner",event="negative",before_ref="previous",

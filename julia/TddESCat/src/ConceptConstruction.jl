@@ -228,6 +228,164 @@ function bind_open_joint(model,plan)
     return (replace_open_outputs(model,effects),)
 end
 
+function typed_joint_port_key(effect)
+    family=effect.family
+    role=if family==:count
+        count_domain_ref(effect.count_domain,effect.template)
+    elseif family==:measurement
+        meter_identity(effect.measurement)
+    else
+        (effect.template,effect.position,effect.enclosed)
+    end
+    return (string(family),role)
+end
+
+"""Remember jointly observed two-port actions until their typed predictors are available."""
+function register_typed_joint_sources!(bank,compiled,events)
+    for row in compiled
+        output=row.output
+        length(output.effects)==2 && output.complete && isempty(output.residual) || continue
+        families=getproperty.(output.effects,:family)
+        allunique(families) && any(quantity_output,families) &&
+            all(f->quantity_output(f) || f in (:translation,:pigment),families) || continue
+        pattern=output.pattern
+        !isnothing(pattern) && pattern.boundary==:continuous &&
+            all(w->w.alignment==:aligned,pattern.windows) || continue
+        # The compiled ports already carry the original same-event role join.
+        before,after=events[output.event_id]
+        model=observed_joint_model(output,last(before.observation.frames),last(after.observation.frames))
+        ports=Tuple(typed_joint_port_key(e) for e in model.effects)
+        domain=trial_domain(before.observation)
+        key=semantic_hash([domain,output.action,ports])
+        owner=get!(bank.joint_problems,key) do
+            (;model,domain,action=output.action,ports,sources=Dict{String,NTuple{2,String}}(),
+                order=String[],tried=Set{Tuple{String,String}}(),dirty=false)
+        end
+        haskey(owner.sources,output.event_id) && continue
+        owner.sources[output.event_id]=Tuple(local_effect_key.(output.effects))
+        push!(owner.order,output.event_id)
+        empty!(owner.tried)
+        bank.joint_problems[key]=merge(owner,(;dirty=true))
+    end
+end
+
+function typed_joint_source(rule,trial,ports,action)
+    sample=trial.sample
+    result=trial.effects
+    trial.action==action && !isnothing(result) && result.action==action &&
+        result.event_id==sample.event_id && result.before_id==sample.before_id || return nothing
+    groups=public_components(sample.before)
+    eval=evaluate_joint_rule(rule,sample.before,groups,enclosure_pairs(groups),trial.action;
+        meters=trial_meters(result),history=sample.previous_actions,before_ref=sample.before_id)
+    eval.truth==proven && allunique(scope_key.(eval.fragments)) || return nothing
+    actual=measure_joint((;model=rule,eval.fragments),sample.after;effects=result)
+    joint_query_truth(actual.assessments)==proven || return nothing
+    output=NamedTuple[]
+    for (slot,(key,part)) in enumerate(zip(ports,eval.fragments))
+        index=findfirst(e->local_effect_key(e)==key,result.effects)
+        isnothing(index) && return nothing
+        effect=result.effects[index]
+        operand=program_input(part)
+        bound=observed_port(effect,false)
+        if part.family==:count
+            bound=merge(bound,(;support=sort(bound.support)))
+        elseif !quantity_output(part.family)
+            bound=sort(bound)
+            operand=sort(operand)
+        end
+        operand==bound || return nothing
+        value=actual.actual[scope_key(part)]
+        value==local_query_observation(result,effect) || return nothing
+        model=rule.effects[slot]
+        scope=quantity_output(part.family) ? numeric_read_contract(model,part;value_only=true) : nothing
+        push!(output,(;port=slot,definition=typed_output_interface(model),operand,value,numeric_scope=scope))
+    end
+    return (;event=sample.event_id,before=sample.before_id,output)
+end
+
+typed_joint_proof(model) = !hasproperty(model,:output_relation) || isnothing(model.output_relation) ? nothing :
+    get(model.output_relation.structure,:joint_output,nothing)
+
+function advance_typed_joint_sources!(knowledge,directory,limits,work;published=false)
+    problems=knowledge.constructions.joint_problems
+    isempty(problems) && return
+    published || any(p->p.dirty,values(problems)) || return
+    candidates=Dict{Any,Vector{NamedTuple}}()
+    seen=Set()
+    for rule in knowledge.rules
+        length(rule.effects)==1 || continue
+        effect=only(rule.effects)
+        definition=typed_output_interface(effect)
+        isnothing(definition) && continue
+        key=(rule.action_id,typed_joint_port_key(effect))
+        relation=effect.output_relation
+        binding=semantic_hash([definition,relation.structure.selectors,relation.structure.role_layout])
+        (key,binding) in seen && continue
+        push!(seen,(key,binding))
+        push!(get!(Vector{NamedTuple},candidates,key),(;definition,binding,relation))
+    end
+    by_domain=Dict()
+    installed=Set(getproperty.(knowledge.rules,:id))
+    for key in sort!(collect(keys(problems)))
+        owner=problems[key]
+        owner.dirty || published || continue
+        if work==0
+            problems[key]=merge(owner,(;dirty=true))
+            continue
+        end
+        problems[key]=merge(owner,(;dirty=false))
+        trials=get!(by_domain,owner.domain) do
+            rows=isnothing(knowledge.trial_scope) || owner.domain==knowledge.trial_scope ?
+                knowledge.trials : get(knowledge.trial_archive,owner.domain,PublicTrial[])
+            Dict(t.sample.event_id=>t for t in rows)
+        end
+        events=filter(in(keys(trials)),owner.order)
+        length(events)>=2 || continue
+        model=owner.model
+        choices=[get(candidates,(model.action_id,port),()) for port in owner.ports]
+        for parents in Iterators.product(choices...)
+            ids=Tuple(p.binding for p in parents)
+            ids in owner.tried && continue
+            id="constructed-joint-"*semantic_hash([key,ids])
+            id in installed && continue
+            if work==0
+                problems[key]=merge(owner,(;dirty=true))
+                break
+            end
+            push!(owner.tried,ids)
+            work-=1
+            effects=[bind_open_output(m,p.relation) for (m,p) in zip(model.effects,parents)]
+            draft=replace_open_outputs(model,effects)
+            sources=NamedTuple[]
+            for event in events
+                source=typed_joint_source(draft,trials[event],owner.sources[event],owner.action)
+                isnothing(source) || push!(sources,source)
+                length(sources)==2 && break
+            end
+            length(sources)>=2 || continue
+            definitions=Tuple(p.definition for p in parents)
+            proof=(;version=1,owner=id,owner.domain,owner.action,definitions,sources,
+                expressions=[e.output_relation.structure for e in effects])
+            certificate=semantic_hash(parse_json(JSON.json(proof)))
+            reference=(;version=1,owner=id,certificate,definitions,sources=[(;s.event,s.before) for s in sources])
+            effects=map(effects) do effect
+                relation=effect.output_relation
+                structure=merge(relation.structure,(;joint_output=reference))
+                reads=union(relation.reads,[ref for source in sources for ref in (source.before,source.event)])
+                bind_open_output(effect,merge(relation,(;structure,reads)))
+            end
+            rule=JointMechanism(id,model.action_id,effects,collect(definitions),model.training_event,model.anchors,
+                model.spacing,model.entry_colors,model.parent,nothing,model.click)
+            active=fit_joint_condition(rule,knowledge.trials,limits;knowledge)
+            path=joinpath(directory,"joint-compositions",certificate*".json")
+            isfile(path) || atomic_json(path,proof)
+            push!(knowledge.rules,rule)
+            push!(knowledge.active,active)
+            push!(installed,id)
+        end
+    end
+end
+
 function support_relation_roles(row,view,language)
     edits=get(row,:edits,nothing)
     changed = if isnothing(edits)

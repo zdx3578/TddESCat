@@ -497,6 +497,11 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         end
         incomplete=any(==("unknown"),values(assessments))
         joint=any(==("refuted"),values(assessments)) ? :refuted : incomplete ? :unresolved : :established
+        composed=any(e->!isnothing(typed_joint_proof(e)),group.choice.model.effects)
+        if composed && joint==:established
+            ports=Set(q.port for q in group.claims if q.guard=="proven" && q.holds===true)
+            length(ports)==length(group.choice.model.effects) || (joint=:unresolved)
+        end
         for q in group.claims
             reread=get(original_program_outputs,get(q,:query_ref,nothing),nothing)
             actual = get(measured.actual,q.channel,nothing)
@@ -544,9 +549,11 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 end
             end
             push!(checks,row)
-            if learn && status in (:supported,:refuted)
+            joint_support=joint==:established && q.guard=="proven" && q.holds===true
+            if learn && status in (:supported,:refuted) && (!composed || status==:refuted || joint_support)
                 evidence=(;status,event=effects.event_id)
                 hasproperty(q,:output_reads) && (evidence=merge(evidence,(;sequence)))
+                composed && status==:supported && (evidence=merge(evidence,(;joint=true)))
                 knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))]=evidence
             end
         end
@@ -844,6 +851,7 @@ end
 
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=nothing)
     events=Dict(b.event["event_id"]=>(a,b) for (a,b) in pairs)
+    register_typed_joint_sources!(knowledge.constructions,corpus.compiled,events)
     observed=Dict(o.event_id=>o for o in corpus.observed)
     compiled=Dict(x.output.event_id=>x for x in corpus.compiled)
     owners=Set(r.id for r in knowledge.rules)
@@ -1399,5 +1407,6 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         adopted=accept_constructed_output!(knowledge,task,candidate,directory,limits)
         isnothing(adopted) || push!(activated,adopted)
     end
+    advance_typed_joint_sources!(knowledge,directory,limits,work;published=!isempty(activated))
     return activated
 end

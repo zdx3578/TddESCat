@@ -64,6 +64,12 @@ def public_blob(public, digest):
     return data
 
 
+def joint_composition_path(ref):
+    if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{64}", ref):
+        raise ValueError("Invalid typed joint certificate reference")
+    return Path("publication/joint-compositions") / (ref + ".json")
+
+
 def check_event_names(event):
     command = event["command_ref"]
     if not re.fullmatch(r"c[0-9]{9,}",command) or not re.fullmatch(r"e-[a-f0-9]{16}-" + command, event["event_id"]):
@@ -319,6 +325,7 @@ def freeze_prefix(public, destination, selected):
         assert hashlib.sha256(tx["request_body"].encode()).hexdigest()==tx["request_sha256"]
         walk(tx.get("response_blob"))
     grouped=[]
+    joint_compositions = set()
     receipt_roots = set()
     journal_roots = set()
     for e in selected:
@@ -346,7 +353,14 @@ def freeze_prefix(public, destination, selected):
             journal_roots.add(pointer["manifest"])
             receipt_roots.add(pointer["manifest"])
         for sub in ("checks","decisions"):
-            transfer(Path(sub)/cmd)
+            result = transfer(Path(sub)/cmd)
+            if sub == "decisions":
+                for query in json.loads(result.read_bytes()).get("effect_declarations", ()):
+                    expression = query.get("expression")
+                    joint = expression.get("joint_output") if isinstance(expression,dict) else None
+                    if joint and joint["certificate"] not in joint_compositions:
+                        transfer(joint_composition_path(joint["certificate"]))
+                        joint_compositions.add(joint["certificate"])
         ptr=Path("learning/cognitive-journal")/(e["before_ref"]+"-dispatch.json")
         dispatch = json.loads(transfer(ptr).read_bytes())
         walk(dispatch)

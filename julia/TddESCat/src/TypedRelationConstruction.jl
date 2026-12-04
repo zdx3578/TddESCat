@@ -241,8 +241,9 @@ mutable struct RelationConstructionBank
     role_problems::Dict{String,NamedTuple}
     evaluations::Dict{String,NamedTuple}
     scenes::Dict{String,RelationEvaluation}
+    joint_problems::Dict{String,NamedTuple}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""
@@ -302,7 +303,9 @@ function construction_release(bank)
             partition=copy(f.partition),arguments=copy(f.arguments),seed_next=f.seed_next,seeds=length(task.seeds),
             derived=length(f.terms),tested=length(f.tested),accepted=sort!(collect(task.accepted)))
     end
-    return (;cursors,role_problems=sort!(collect(keys(bank.role_problems))))
+    release=(;cursors,role_problems=sort!(collect(keys(bank.role_problems))))
+    return isempty(bank.joint_problems) ? release :
+        merge(release,(;joint_problems=sort!(collect(keys(bank.joint_problems)))))
 end
 
 function construction_scalar_head(wire,columns)

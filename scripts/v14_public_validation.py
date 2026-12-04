@@ -23,7 +23,10 @@ if __name__ == "__main__":
 
 from scripts.evaluate_public25 import prepare_cases, evaluate_game, official_bundle, sha256_file
 from scripts.check_v13_process import audit_case, check_profile, check_command_binding, public_response
-from scripts.v14_public_prefix import checked_source_epoch, public_blob, read_public_file, tracks_cognitive_closure, tracks_source_semantics
+from scripts.v14_public_prefix import (
+    checked_source_epoch, joint_composition_path, public_blob, read_public_file, tracks_cognitive_closure,
+    tracks_source_semantics,
+)
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
 from tddesc_tools.public_run import compute_paths
@@ -559,6 +562,127 @@ def check_joint_open_reads(queries):
                 raise ValueError("Joint open effect changed a shared role binding")
 
 
+def typed_joint_certificate_reader(public, receipt):
+    from tests.bench.v14_numeric_process import checked_quantity_calibration, components, scoped_read
+
+    calibration = {}
+
+    @lru_cache(maxsize=64)
+    def read(ref):
+        proof = json.loads(read_public_file(public, joint_composition_path(ref))[0])
+        if semantic_digest(proof) != ref:
+            raise ValueError("Typed joint certificate digest changed")
+        definitions, expressions, sources = (proof[k] for k in ("definitions", "expressions", "sources"))
+        if (proof["version"] != 1 or len(definitions) != 2 or len(expressions) != 2
+                or len(sources) < 2 or len({s["event"] for s in sources}) != len(sources)
+                or definitions != [e["definition"]["stable_id"] for e in expressions]):
+            raise ValueError("Typed joint certificate lost its published port definitions or distinct receipts")
+        for source in sources:
+            old, prior = receipt(source["before"])
+            event, response = receipt(source["event"])
+            before, after = prior["frame"][-1], response["frame"][-1]
+            if (event["action"] != proof["action"] or event["before_ref"] != old["event_id"]
+                    or event["completion"] != "confirmed" or old["completion"] != "confirmed"
+                    or old["sequence"] >= event["sequence"] or receipt_boundary(event, prior, response) != "continuous"
+                    or proof["domain"] != [prior["game_id"], prior["levels_completed"], [len(before), len(before[0])]]):
+                raise ValueError("Typed joint source changed its original before binding or action")
+            cache = dict(previous_action=prior["action_input"]["id"], groups=components(before))
+            post = components(after)
+            if [r["port"] for r in source["output"]] != [1, 2]:
+                raise ValueError("Both typed ports must be read from one original receipt")
+            for row, expression, definition in zip(source["output"], expressions, definitions, strict=True):
+                family = expression["family"]
+                scope, operand, value = (row[k] for k in ("numeric_scope", "operand", "value"))
+                if row["definition"] != definition:
+                    raise ValueError("Typed joint source changed its port definition")
+                actual = read_open_effect_value(expression, operand, before, cache, numeric_scope=scope)
+                if actual != value:
+                    raise ValueError("Typed joint expression fails on its original before binding")
+                if family in QUANTITY_OUTPUT_ATOMS:
+                    checked_quantity_calibration(public, scope, event, prior, calibration)
+                    raw, _ = scoped_read(scope, after, post)
+                    if raw is None or raw != value:
+                        raise ValueError("Typed joint quantity did not come from its original receipt")
+                else:
+                    q = dict(channel=family + "-port", operand=operand, value=value, holds=True)
+                    result = dict(raw_value=value, observable=True, status="supported")
+                    if scope is not None or not independently_read_port(q, result, before, after):
+                        raise ValueError("Typed joint visual output did not come from its original receipt")
+        return proof
+
+    return read
+
+
+def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, ledger, *, read_certificate=None):
+    groups = defaultdict(list)
+    for q in queries.values():
+        expr = q.get("expression")
+        if not isinstance(expr,dict):
+            continue
+        marker = expr.get("joint_output")
+        if marker is None:
+            if (q.get("open_owner") or "").startswith("constructed-joint-") and expr:
+                raise ValueError("Bound joint output is missing its composition evidence")
+            continue
+        if (expr["kind"] != "typed_before_rows" or q.get("open_owner") != marker["owner"]
+                or marker["version"] != 1 or q["port"] not in (1, 2)
+                or len(marker["definitions"]) != 2 or marker["definitions"][q["port"]-1] != expr["definition"]["stable_id"]):
+            raise ValueError("Typed joint query changed one of its original ports")
+        groups[q["open_owner"], q["definition_version"]].append(q)
+    if not groups:
+        return set()
+    supported = {r["ref"] for r in facts if r["status"] == "supported"}
+    rows = {r["query_ref"]: r for r in contracts}
+    complete = set()
+    for claims in groups.values():
+        marker = claims[0]["expression"]["joint_output"]
+        source_events = {s["event"] for s in marker["sources"]}
+        source_reads = source_events | {s["before"] for s in marker["sources"]}
+        if (len(source_events) < 2 or not source_reads <= earlier or
+                any(q["expression"]["joint_output"] != marker or not source_reads <= set(q["reads"]) for q in claims)):
+            raise ValueError("Typed joint declaration changed its common source receipts")
+        if read_certificate is not None:
+            proof = read_certificate(marker["certificate"])
+            expected = [{k: row[k] for k in ("event", "before")} for row in proof["sources"]]
+            if (expected != marker["sources"] or proof["owner"] != marker["owner"]
+                    or proof["definitions"] != marker["definitions"]):
+                raise ValueError("Typed joint declaration changed its published composition")
+            for q in claims:
+                expr = {k: v for k, v in q["expression"].items() if k != "joint_output"}
+                if expr != proof["expressions"][q["port"]-1]:
+                    raise ValueError("Typed joint declaration substituted a port definition or its binding")
+        positive = [q for q in claims if q["holds"] is True and q["guard"] == "proven"]
+        verified = set()
+        for q in positive:
+            ref = q["query_ref"]
+            if ref in supported:
+                row = rows[ref]
+                if (row["agreement"] != "supported" or row["observable"] is not True
+                        or row["raw_effect"] is not True or row["raw_value"] != q["value"]):
+                    raise ValueError("Typed joint support contradicts its original raw port reading")
+                verified.add(q["port"])
+        established = verified == {1, 2}
+        if any(q["query_ref"] not in rows or
+               (rows[q["query_ref"]]["joint_status"] == "established") != established for q in positive):
+            raise ValueError("Typed joint settlement did not confirm both original ports on one receipt")
+        if established:
+            complete.update(q["query_ref"] for q in positive)
+        used = [q for q in positive if q["query_ref"] in adopted]
+        if used and ledger is not None:
+            used_ports = {q["port"] for q in used}
+            confirmations = [set(), set()]
+            for q in positive:
+                if q["port"] in used_ports and q["query_ref"] not in adopted:
+                    continue
+                support = ledger.get((q["definition"], q["qualification"]))
+                if (support and support["status"] == "supported" and support.get("joint") is True
+                        and support["event"] in q["reads"] and support["event"] not in source_events):
+                    confirmations[q["port"]-1].add(support["event"])
+            if not confirmations[0] & confirmations[1]:
+                raise ValueError("Typed joint control lacks one earlier receipt confirming all its ports")
+    return complete
+
+
 def check_base_model_service(arbitration, contract, declarations, event, *, required=False):
     if contract["source"] != "base" or contract.get("reason") != "published_joint_effects":
         return
@@ -617,7 +741,7 @@ def checked_original_program_output(q,row,decision,check,prediction,event,prior,
 
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
-                            require_typed_output_reads=False, learn_typed_outputs=True):
+                            require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -700,7 +824,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             required_outputs = outputs
         if not required_outputs <= {row["query_ref"] for row in contracts}:
             raise ValueError("A typed output lacks its original receipt query")
-    typed_updates = {}
+    typed_updates, joint_updates = {}, {}
     numeric_scopes = {}
     component_views = {}
     def numeric_groups(index):
@@ -770,7 +894,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             if row["event"] != event["event_id"] or row["applicability"] != "applicable":
                 raise ValueError("Typed output feedback moved to a different confirmed scope")
             update = dict(status=row["status"], event=event["event_id"], sequence=event["sequence"])
-            typed_updates[q["definition"], q["qualification"]] = update
+            if isinstance(expression,dict) and expression.get("joint_output") and row["status"] == "supported":
+                joint_updates[ref] = ((q["definition"], q["qualification"]), dict(update, joint=True))
+            else:
+                typed_updates[q["definition"], q["qualification"]] = update
             if row["status"] == "refuted" and q["semantics"] == "sufficient":
                 key = head["definition"], head["scope"]
                 if ref > typed_updates.get(key, {}).get("query", ""):
@@ -781,7 +908,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                                   port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
             if question_effects is not None and row.get("independent") is True:
                 question_effects[ref] = row["status"]
+    joint = checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, typed_output_feedback,
+                                        read_certificate=read_joint_certificate)
     if typed_output_feedback is not None:
+        typed_updates.update(joint_updates[ref] for ref in joint if ref in joint_updates)
         typed_output_feedback.update(typed_updates)
     return facts, sorted(adopted)
 
@@ -5128,6 +5258,7 @@ def audit_game(public, game):
     def receipt(ref):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
+    joint_certificate=typed_joint_certificate_reader(public,receipt)
     @lru_cache(maxsize=32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
@@ -5284,7 +5415,7 @@ def audit_game(public, game):
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
-                learn_typed_outputs=not closure_session.get("frozen",False))
+                learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}

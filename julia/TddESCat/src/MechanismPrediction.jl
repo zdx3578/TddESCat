@@ -90,6 +90,12 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences)
                 query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
             end
+            if hasproperty(outcome.expression,:joint_output)
+                confirmation=get(feedback,(definition,qualification),nothing)
+                if !isnothing(confirmation) && confirmation.status==:supported && get(confirmation,:joint,false)
+                    query=merge(query,(;reads=union(query.reads,[confirmation.event])))
+                end
+            end
             if revoked
                 push!(retired,(;query,cause))
             else
@@ -726,6 +732,7 @@ function open_joint_bindings_agree(rule,fragments)
 end
 
 function open_outputs_confirmed(rule,fragments,proofs,feedback)
+    joint_event=nothing
     for (m,part) in zip(rule.effects,fragments)
         relation = m.output_relation
         isnothing(relation) && continue
@@ -734,6 +741,11 @@ function open_outputs_confirmed(rule,fragments,proofs,feedback)
         isempty(get(claim,:output_revalidation,())) || return false
         row = get(feedback,(claim.definition,claim.qualification),nothing)
         !isnothing(row) && row.status==:supported && row.event ∉ relation.sources || return false
+        composition=typed_joint_proof(m)
+        isnothing(composition) && continue
+        get(row,:joint,false) && row.event in claim.reads && all(s->s.event!=row.event,composition.sources) || return false
+        isnothing(joint_event) || row.event==joint_event || return false
+        joint_event=row.event
     end
     return true
 end
