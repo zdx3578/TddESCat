@@ -470,8 +470,16 @@ function effect_query_interface(q)
     return isnothing(definition) ? nothing : response_field(definition,:stable_id)
 end
 
+function record_typed_output_refutation!(feedback,head,event,query,sequence)
+    key=(head.definition,head.scope)
+    previous=get(feedback,key,nothing)
+    if isnothing(previous) || (previous.sequence,previous.query) < (sequence,query)
+        feedback[key]=(;status=:refuted,event,query,sequence)
+    end
+end
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
-                                original_program_outputs=Dict())
+                                original_program_outputs=Dict(),sequence=0)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -514,7 +522,8 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
-                row=merge(row,(prior_evidence=get(knowledge.query_feedback,(row.definition,row.qualification),nothing),))
+                prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)
+                row=merge(row,(prior_evidence=isnothing(prior) ? nothing : (;prior.status,prior.event),))
             end
             if get(q,:open_owner,nothing)!==nothing && q.holds===true && status in (:supported,:refuted)
                 head=typed_output_interface(group.choice.model.effects[q.port])
@@ -526,12 +535,19 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                         observed=get!(Vector{NamedTuple},knowledge.access.output_events,effects.event_id)
                         any(r->(r.model,r.port,r.interface,r.operand,r.value)==
                             (reading.model,reading.port,head,reading.operand,actual),observed) || push!(observed,reading)
+                        reads=get(q,:output_reads,())
+                        if status==:refuted && q.semantics==:sufficient && !isempty(reads)
+                            first(reads).definition==head || error("A typed counterexample changed its output definition")
+                            record_typed_output_refutation!(knowledge.query_feedback,first(reads),effects.event_id,q.query_ref,sequence)
+                        end
                     end
                 end
             end
             push!(checks,row)
             if learn && status in (:supported,:refuted)
-                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))] = (;status,event=effects.event_id)
+                evidence=(;status,event=effects.event_id)
+                hasproperty(q,:output_reads) && (evidence=merge(evidence,(;sequence)))
+                knowledge.query_feedback[(q.definition,get(q,:qualification,q.context))]=evidence
             end
         end
     end

@@ -41,6 +41,30 @@ end
 
 const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count")
 
+"""Resolve the before inputs actually read by each callable prediction in the frozen body."""
+function typed_output_read_plan(structure)
+    root=structure.definition
+    output=root["definition"]["result_sort"]
+    library=[structure.library;[root]]
+    used=construction_vocabulary(structure.signature,library,[root["definition"]["body"]]).library
+    parents=sort!(filter(e->scene_prediction_definition(e["definition"],output),used);by=e->e["stable_id"])
+    return map([root;parents]) do e
+        vocabulary=construction_vocabulary(structure.signature,library,[e["definition"]["body"]])
+        atoms=sort!([op["descriptor"]["layout"]["name"] for op in vocabulary.signature["operators"]
+            if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
+        (;definition=e["stable_id"],atoms)
+    end
+end
+
+function bound_output_reads(plan,rows,domain,action,operand)
+    bindings=sort!(unique(rows.bindings))
+    counts=sort!(unique(rows.counts))
+    history=isnothing(rows.previous_action) ? Tuple[] : [(rows.previous_action,)]
+    tables=Dict("open-role-pair"=>bindings,"interface-component-count"=>counts,"before-public-action"=>history)
+    return [(;definition=p.definition,scope=semantic_hash([domain,action,sort(operand),
+        [(atom,tables[atom]) for atom in p.atoms]])) for p in plan]
+end
+
 function relation_effect_inputs(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true,
         previous_action=nothing,interface_rows=nothing)
     hypothetical=isnothing(before_ref)

@@ -671,7 +671,9 @@ function freeze_effect_values!(values,forecasts)
             record=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,
                 q.definition_version,q.semantic_digest,q.qualification,q.port,q.before_ref,q.window,q.phase,
                 q.numeric_scope,q.expression,q.definition_reads,relation_reads=get(q,:relation_reads,()))
-            values["claim-"*q.query_ref]=hasproperty(q,:open_owner) ? merge(record,(;q.open_owner)) : record
+            hasproperty(q,:open_owner) && (record=merge(record,(;q.open_owner)))
+            hasproperty(q,:output_reads) && (record=merge(record,(;q.output_reads,q.output_revalidation)))
+            values["claim-"*q.query_ref]=record
         end
     end
     return values

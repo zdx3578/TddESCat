@@ -93,7 +93,8 @@ function capture(config, public_dir; supervised=false, collect_only=false)
             TddESCat.atomic_json(TddESCat.store_path(store,"learning","session.json"),Dict(
                 "frozen"=>frozen,"native_online_precompile"=>TddESCat.PRECOMPILE_ONLINE,
                 "source_semantics_version"=>1,"indexed_residual_version"=>1,"history_input_carrier_version"=>1,
-                "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,"cognitive_closure_version"=>25))
+                "knowledge_release_version"=>1,"relation_image_version"=>1,"base_model_service_version"=>1,
+                "typed_output_revalidation_version"=>1,"cognitive_closure_version"=>25))
         end
         if !isempty(prior.trials)
             prepared = Base.invokelatest(TddESCat.online_learn!,knowledge,config,store,prior.pairs,ROOT)

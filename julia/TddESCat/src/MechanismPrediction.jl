@@ -41,6 +41,25 @@ function effect_qualification_withdrawal(feedback,definition,qualification)
     return !isnothing(previous) && previous.status==:refuted ? previous.event : nothing
 end
 
+function typed_output_revalidation(feedback,definition,qualification,reads,sequences)
+    support=get(feedback,(definition,qualification),nothing)
+    cutoff(e)=isnothing(sequences) ? get(e,:sequence,0) : get(sequences,e.event,get(e,:sequence,0))
+    pending=NamedTuple[]
+    events=String[]
+    for dependency in Iterators.drop(reads,1)
+        refutation=get(feedback,(dependency.definition,dependency.scope),nothing)
+        isnothing(refutation) && continue
+        push!(events,refutation.event)
+        if !isnothing(support) && support.status==:supported &&
+                (support.event==refutation.event || cutoff(support)>=cutoff(refutation)>0)
+            push!(events,support.event)
+            continue
+        end
+        push!(pending,(;dependency...,refutation.event,refutation.query))
+    end
+    return (;pending,events)
+end
+
 function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_bytes,predicate,truth,
                                     relation_reads,scope)
     (;version,digest,context,before_ref,action,qualification_prefix) = scope
@@ -67,6 +86,10 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
                 value=outcome.value,reads=all_reads,port=p.slot,source_slice=p.slice,binding=p.witness,p.numeric_scope,
                 expression=outcome.expression,relation_reads,definition_reads=outcome.definitions)
             isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
+            if !isempty(p.output_reads)
+                validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences)
+                query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
+            end
             if revoked
                 push!(retired,(;query,cause))
             else
@@ -80,7 +103,8 @@ end
 # abstains, while a total rule with the same guard predicts absence of this effect.
 function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
-                               retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active))
+                               retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
+                               output_domain=nothing,output_plans=Dict(),sequences=nothing)
     parts, rule = selected.fragments, active.rule
     active.condition.feasible && length(parts)==length(rule.effects) || return NamedTuple[]
     partial = selected.reason=="incomplete_effect_binding"
@@ -102,7 +126,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     before_ref = source isa GuardQueryFrame ? source.event : source isa AbstractString ? source : nothing
     queries = NamedTuple[]
     history_cell = history_read_binding(state_history)
-    scope=(;version,digest,context,before_ref,action,
+    scope=(;version,digest,context,before_ref,action,sequences,
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
     ports=map(eachindex(parts)) do slot
@@ -121,7 +145,15 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                 definitions=union(rule.references,get(outcome,:definitions,())))
         end
         operand=operands[slot]
-        return (;slot,channel,slice,witness,scoped,operand,alternatives,
+        output_reads=NamedTuple[]
+        if !isnothing(output_domain) && !isnothing(action) && hasproperty(part,:output_inputs) &&
+                hasproperty(expression,:definition)
+            plan=get!(output_plans,expression.definition["stable_id"]) do
+                typed_output_read_plan(expression)
+            end
+            output_reads=bound_output_reads(plan,part.output_inputs,output_domain,action,operand)
+        end
+        return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel]),
             reads=isnothing(part) ? String[] : get(part,:reads,String[]),
@@ -416,6 +448,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     frame_regions = isnothing(regions) ? nothing : last(regions.frames)
     no_models = ActiveMechanism[]
     slice_cache = Dict{String,Any}()
+    output_plans = Dict{String,Any}()
+    output_domain = hasproperty(observation,:game_id) && hasproperty(observation,:levels_completed) ? trial_domain(observation) : nothing
     source_frames = Ref{Union{Nothing,Dict}}(nothing)
     function source_frame(rule,selected)
         (length(rule.effects)>1 || selected.reason=="incomplete_effect_binding") && any(!isnothing,selected.fragments) || return nothing
@@ -451,7 +485,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 source=guard_source,transients,components=guard_components,
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
-                version=version(model),digest=digest(model))
+                version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = with_history.(claims)
@@ -640,9 +674,10 @@ function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothin
     end
     if hasproperty(relation,:image)
         relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
+        previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
         table=try
             evaluate_relation_effect(relation.image,bindings,before_ref;interface_rows=interfaces,
-                previous_action=isnothing(history) || isempty(history) ? nothing : last(history))
+                previous_action)
         catch ex
             ex isa OverflowError || rethrow()
             return nothing
@@ -651,7 +686,11 @@ function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothin
         complete && length(table.rows)==1 || return nothing
         rows=collect(keys(table.rows))
         value=relation.family==:pigment ? only(only(rows)) : only(rows)
-        return (;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
+        result=(;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
+        if hasproperty(relation.structure,:definition)
+            result=merge(result,(;output_inputs=(;bindings,counts=interfaces,previous_action)))
+        end
+        return result
     end
     return isnothing(value) ? nothing : (;value,expression=relation.structure)
 end
@@ -687,6 +726,7 @@ function open_outputs_confirmed(rule,fragments,proofs,feedback)
         isnothing(relation) && continue
         claim = get(proofs,scope_key(part),nothing)
         isnothing(claim) && return false
+        isempty(get(claim,:output_revalidation,())) || return false
         row = get(feedback,(claim.definition,claim.qualification),nothing)
         !isnothing(row) && row.status==:supported && row.event ∉ relation.sources || return false
     end

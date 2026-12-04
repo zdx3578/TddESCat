@@ -477,10 +477,13 @@ function open_effect_questions(decision,feedback)
         output = forecast.choice.model.effects[q.port].output_relation
         isnothing(output) && continue
         q.semantics==:sufficient && q.holds===true && q.guard=="proven" || continue
-        haskey(feedback,(q.definition,q.qualification)) && continue
+        prior=get(feedback,(q.definition,q.qualification),nothing)
+        pending=get(q,:output_revalidation,())
+        !isnothing(prior) && (prior.status==:refuted || isempty(pending)) && continue
         # A real binding already visited under another vocabulary remains
         # eligible for this prospectively frozen output question.
-        identity=(q.definition,q.qualification)
+        identity=isempty(pending) ? (q.definition,q.qualification) :
+            (q.definition,q.qualification,[(r.definition,r.scope,r.event) for r in pending])
         push!(questions,(;row.action,definition=q.definition,identity))
     end
     return unique!(questions)

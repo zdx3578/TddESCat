@@ -187,8 +187,9 @@ function receipt_action_item(item)
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))
-            return isnothing(get(q,:open_owner,nothing)) ? compact :
-                merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
+            isnothing(get(q,:open_owner,nothing)) && return compact
+            open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
+            return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
         (;group.choice,group.qualification,claims)
     end
@@ -331,7 +332,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         Dict{String,NamedTuple}()
     end
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
-        learn=!frozen,boundary,original_program_outputs)
+        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"])
     required_open=frozen ? NamedTuple[] : required_open_effect_repairs(knowledge,item.forecasts,query_checks,
         decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
     continuations=NamedTuple[]

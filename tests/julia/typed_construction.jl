@@ -58,6 +58,87 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
     return (;example,trial,model,origin,result)
 end
 
+function check_scoped_prediction_revalidation(parent,child)
+    supporting=motion_source("scope-support",7;marker=6,previous_action=2,residual=5)
+    other=motion_source("scope-other",7;marker=4,previous_action=2,residual=3)
+    contrary=motion_source("scope-parent-refuted",7;marker=6,previous_action=2,residual=3)
+    revisit=motion_source("scope-revalidate",7;marker=6,previous_action=2,residual=5)
+    both=motion_source("scope-independent-support",7;marker=6,previous_action=2,residual=5)
+    samples=[supporting,other,contrary,revisit,both]
+    sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
+    function decide(k,r;live=true)
+        return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],Dict(),1;
+            guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing)
+    end
+    function claims(decision)
+        return [q for f in only(decision.ranked).forecasts for q in f.claims if q.semantics==:sufficient && q.holds===true]
+    end
+    function settle(k,r,decision)
+        item=only(decision.ranked)
+        choice=(;source=:base,control=!isnothing(item.chosen),item.action,item.reason,question="scoped-output")
+        adopted=T.adopted_control_proofs(choice,item,r.example.before_ref,nothing,nothing)
+        declarations=[q for f in item.forecasts for q in f.claims]
+        values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
+        foreach(q->(values["control-proof-"*q.query_ref]=q),adopted)
+        wire=(;effect_declarations=declarations,adopted_proofs=adopted,task_arbitration=(;choice))
+        compact=T.receipt_action_item(item)
+        after=last(r.result.observation.frames)
+        boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+        checks=T.settle_effect_queries!(k,compact.forecasts,after,r.trial.effects,T.public_components(after);
+            sequence=sequences[r.example.event],boundary)
+        return (;event=r.example.event,decision=wire,check=(;effect_query_checks=checks),
+            prediction=(;predicted_values=values))
+    end
+
+    k=T.OnlineKnowledge()
+    k.active=[child]
+    traces=[settle(k,supporting,decide(k,supporting)),settle(k,other,decide(k,other))]
+    @test !isnothing(only(decide(k,supporting).ranked).chosen)
+    @test !isnothing(only(decide(k,other).ranked).chosen)
+
+    k.active=[parent]
+    parent_decision=decide(k,contrary)
+    root=first(first(claims(parent_decision)).output_reads)
+    push!(traces,settle(k,contrary,parent_decision))
+    @test k.query_feedback[(root.definition,root.scope)].event==contrary.example.event
+    k.active=[child]
+    resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+    blocked=decide(resumed,revisit)
+    q=first(claims(blocked))
+    @test length(q.output_reads)==2 && last(q.output_reads)==root
+    @test only(q.output_revalidation).event==contrary.example.event && contrary.example.event in q.reads
+    @test isnothing(only(blocked.ranked).chosen)
+    @test !isnothing(only(decide(resumed,other).ranked).chosen)
+    @test any(r->r.definition==q.definition,T.open_effect_questions(blocked,resumed.query_feedback))
+
+    push!(traces,settle(resumed,revisit,blocked))
+    restored=decide(resumed,revisit)
+    @test !isnothing(only(restored.ranked).chosen)
+    @test !isnothing(only(decide(resumed,revisit;live=false).ranked).chosen)
+    q=first(claims(restored))
+    @test isempty(q.output_revalidation) && all(in(q.reads),[contrary.example.event,revisit.example.event])
+
+    independent=T.OnlineKnowledge()
+    independent.active=[parent,child]
+    push!(traces,settle(independent,both,decide(independent,both)))
+    independent.active=[child]
+    @test !isnothing(only(decide(independent,both).ranked).chosen)
+    @test all(q->isempty(q.output_revalidation),claims(decide(independent,both)))
+
+    if haskey(ENV,"TD_TEST_PREDICTION_REVALIDATION")
+        packets=map([p for r in samples for p in (r.origin,r.result)]) do p
+            o=p.observation
+            id=p.event["event_id"]
+            sequence=get(sequences,id,0)
+            event=merge(p.event,Dict("sequence"=>sequence,"action"=>o.action,"completion"=>"confirmed"))
+            response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+            (;event,response)
+        end
+        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,restored=claims(restored)))
+    end
+end
+
 @testset "Shared before classes construct a guarded residual on the original typed output" begin
     examples=[motion_source("residual-$marker-$d",d;marker,residual=marker-2) for marker in (4,6) for d in (3,5)]
     held=motion_source("residual-held",7;marker=6,residual=4)
@@ -273,6 +354,7 @@ end
         boundary=T.receipt_query_boundary(composed_held.origin.observation,composed_held.result.observation)
         checks=T.settle_effect_queries!(later,[group],after,composed_held.trial.effects,T.public_components(after);boundary)
         @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
+        check_scoped_prediction_revalidation(active,model)
 
         if haskey(ENV,"TD_TEST_COMPOSED_PREDICTION")
             packets=map([p for r in [examples;revised;composed_held;absent] for p in (r.origin,r.result)]) do p

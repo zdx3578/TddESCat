@@ -295,6 +295,17 @@ def support_row_image(operation):
                                     scalar_heads)
 
 
+def open_effect_registry(expression, cache):
+    from tests.bench.v16_relation_evidence import guard_registry
+
+    entry = expression["definition"]
+    packet = {"signature": expression["signature"], "definition_library": expression["library"]}
+    key = ("row_registry", semantic_digest(packet), entry["stable_id"])
+    if key not in cache:
+        cache[key] = guard_registry(packet, entry)
+    return cache[key]
+
+
 def read_open_effect_value(expression,operand,before,cache):
     from tests.bench.v14_numeric_process import components
 
@@ -370,13 +381,9 @@ def read_open_effect_value(expression,operand,before,cache):
     if not values:
         raise ValueError("Open output has no executable input role")
     if typed:
-        from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, term_text
+        from tests.bench.v16_relation_evidence import guard_operand_rows, term_text
         entry = expression["definition"]
-        packet = {"signature": expression["signature"], "definition_library": expression["library"]}
-        index_key = ("row_registry", semantic_digest(packet), entry["stable_id"])
-        if index_key not in cache:
-            cache[index_key] = guard_registry(packet, entry)
-        ops, defs = cache[index_key]
+        ops, defs = open_effect_registry(expression, cache)
         body = defs[entry["stable_id"]]["body"]
         if term_text(body, ["$0"]) != expression["row_program"]:
             raise ValueError("Typed prediction differs from its published row program")
@@ -413,6 +420,75 @@ def check_open_effect_value(query,before,cache,*,require_image=False):
         raise ValueError("Open output omitted its frozen before-row program")
     if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
         raise ValueError("Open output does not follow from the frozen before-frame relation")
+
+def typed_output_read_scopes(query, prior, cache):
+    expression = query["expression"]
+    ops, defs = open_effect_registry(expression, cache)
+    root = expression["definition"]["stable_id"]
+    key = ("typed_read_plan", root)
+    if key not in cache:
+        @lru_cache(maxsize=None)
+        def definition_reads(ref):
+            ancestors, atoms = set(), set()
+
+            def visit(node):
+                if node["kind"] != "Call":
+                    return
+                name = node["operator"]
+                if name in defs:
+                    inherited, inputs = definition_reads(name)
+                    ancestors.update(inherited | {name})
+                    atoms.update(inputs)
+                else:
+                    desc = ops[name].get("descriptor", {})
+                    if desc.get("kind") == "Atom":
+                        atoms.add(desc["layout"]["name"])
+                for arg in node["args"]:
+                    visit(arg)
+
+            visit(defs[ref]["body"])
+            return ancestors, atoms
+
+        parents = sorted(ref for ref in definition_reads(root)[0]
+                         if defs[ref]["result_sort"] == defs[root]["result_sort"]
+                         and defs[ref]["parameter_sorts"] == ["SceneBefore"])
+        cache[key] = [(ref, sorted(definition_reads(ref)[1])) for ref in (root, *parents)]
+    frame = prior["frame"][-1]
+    domain = [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]
+    tables = {"open-role-pair": sorted(set(cache["selected_role_rows"])),
+              "interface-component-count": sorted(set(cache["selected_count_rows"])),
+              "before-public-action": [(cache["previous_action"],)]}
+    carrier = [domain, query["action"], sorted(query["operand"])]
+    return [dict(definition=ref, scope=semantic_digest([*carrier, [(atom, tables[atom]) for atom in atoms]]))
+            for ref, atoms in cache[key]]
+
+
+def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required):
+    fields = ("output_reads", "output_revalidation")
+    expression = query.get("expression")
+    if not isinstance(expression, dict) or expression.get("kind") != "typed_before_rows":
+        if any(k in query or k in frozen for k in fields):
+            raise ValueError("A non-typed output claims typed dependency evidence")
+        return None
+    reads = typed_output_read_scopes(query, prior, cache)
+    if required or any(k in query or k in frozen for k in fields):
+        support = ledger.get((query["definition"], query["qualification"]))
+        pending, used = [], set()
+        for dep in reads[1:]:
+            rejection = ledger.get((dep["definition"], dep["scope"]))
+            if rejection is None:
+                continue
+            used.add(rejection["event"])
+            if support and support["status"] == "supported" and support["sequence"] >= rejection["sequence"]:
+                used.add(support["event"])
+            else:
+                pending.append(dict(dep, event=rejection["event"], query=rejection["query"]))
+        if (query.get("output_reads") != reads or query.get("output_revalidation") != pending
+                or any(query[k] != frozen.get(k) for k in fields) or not used <= set(query["reads"])):
+            raise ValueError("Typed output changed the scoped dependency or its original revalidation evidence")
+        if adopted and pending:
+            raise ValueError("Control used a typed output with an outstanding ancestor revalidation")
+    return reads[0]
 
 
 def check_joint_open_reads(queries):
@@ -504,7 +580,8 @@ def checked_original_program_output(q,row,decision,check,prediction,event,prior,
 
 
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
-                            require_image=False, require_base_outputs=False):
+                            require_image=False, require_base_outputs=False, typed_output_feedback=None,
+                            require_typed_output_reads=False, learn_typed_outputs=True):
     if "adopted_proofs" not in decision:
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
@@ -573,6 +650,21 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 raise ValueError("Scientific question lost its pre-dispatch model prediction")
     facts = []
     open_reads = {"previous_action":(prior or {}).get("action_input",{}).get("id")}
+    contracts=check.get("effect_query_checks", [])
+    if typed_output_feedback is not None:
+        def typed(q):
+            expression = q.get("expression")
+            return isinstance(expression, dict) and expression.get("kind") == "typed_before_rows"
+        outputs = {ref for ref, q in queries.items() if typed(q)}
+        required_outputs = outputs & adopted
+        if require_typed_output_reads:
+            frozen_outputs = {k[6:] for k, q in frozen.items() if k.startswith("claim-") and typed(q)}
+            if frozen_outputs != outputs:
+                raise ValueError("Typed declarations differ from their original forecast")
+            required_outputs = outputs
+        if not required_outputs <= {row["query_ref"] for row in contracts}:
+            raise ValueError("A typed output lacks its original receipt query")
+    typed_updates = {}
     numeric_scopes = {}
     component_views = {}
     def numeric_groups(index):
@@ -580,7 +672,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if index not in component_views:
             component_views[index]=components(prior["frame"][-1] if index==-1 else response["frame"][index])
         return component_views[index]
-    for row in check.get("effect_query_checks", []):
+    for row in contracts:
         q = queries[row["query_ref"]]
         ref = semantic_digest(dict(definition_version=q["definition_version"], obligation={"definition":q["definition"],"port":q["port"]},
             binding=q["operand"],before_ref=event["before_ref"],action=event["action"],context=q["context"],window=q["window"],phase=q["phase"]))
@@ -594,8 +686,13 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                 pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
             raise ValueError("Open output changed its original condition owner or expression")
         check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image)
+        head = None if typed_output_feedback is None else checked_typed_output_revalidation(
+            q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
+            required=require_typed_output_reads)
+        original_output = False
         if row.get("observation_reason")=="original_program_output":
             observed=checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted)
+            original_output = True
             if question_effects is not None:
                 question_effects[ref]=observed
         if (question_effects is not None and q.get("numeric_scope") and q["window"]=="final" and
@@ -619,12 +716,24 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if negative_total and any(pre.get(k) != q[k] for k in ("guard","semantics")):
             raise ValueError("Negative total forecast changed its frozen qualification")
         role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
+        if head is not None and learn_typed_outputs and positive_guard and q["holds"] is True and (
+                role or original_output) and q["reads"] and set(q["reads"]) <= earlier:
+            if row["event"] != event["event_id"] or row["applicability"] != "applicable":
+                raise ValueError("Typed output feedback moved to a different confirmed scope")
+            update = dict(status=row["status"], event=event["event_id"], sequence=event["sequence"])
+            typed_updates[q["definition"], q["qualification"]] = update
+            if row["status"] == "refuted" and q["semantics"] == "sufficient":
+                key = head["definition"], head["scope"]
+                if ref > typed_updates.get(key, {}).get("query", ""):
+                    typed_updates[key] = dict(update, query=ref)
         if role and q["reads"] and set(q["reads"]) <= earlier:
             if positive_guard:
                 facts.append(dict(role,ref=ref,version=q["definition_version"],semantics=q["semantic_digest"],
                                   port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
             if question_effects is not None and row.get("independent") is True:
                 question_effects[ref] = row["status"]
+    if typed_output_feedback is not None:
+        typed_output_feedback.update(typed_updates)
     return facts, sorted(adopted)
 
 
@@ -4938,6 +5047,7 @@ def audit_game(public, game):
     support_prediction_uses = []
     endpoint_waiting = {}
     qualifications = {}
+    typed_output_feedback = {}
     open_waiting = {}
     preceding_pending = None
     ledger_events = {}
@@ -4953,6 +5063,9 @@ def audit_game(public, game):
     base_version=closure_session.get("base_model_service_version",0)
     if type(base_version) is not int or base_version not in (0,1):
         raise ValueError("Unsupported base model service version")
+    typed_outputs_version=closure_session.get("typed_output_revalidation_version",0)
+    if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
+        raise ValueError("Unsupported typed output revalidation version")
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     final_progress = None
     if closure_tracked:
@@ -5127,7 +5240,9 @@ def audit_game(public, game):
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
-                                                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1)
+                question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
+                typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
+                learn_typed_outputs=not closure_session.get("frozen",False))
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}
