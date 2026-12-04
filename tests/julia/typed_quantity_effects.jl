@@ -96,6 +96,81 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
         decision,prediction=(;predicted_values=frozen),check)
 end
 
+function check_new_quantity_class(knowledge,entry,frame,context,directory,limits,game)
+    malformed=game=="count" ? copy(frame(3)[1:end-1,:]) : copy(frame(3))
+    game=="measurement" && (malformed[3,3]=13)
+    missing=quantity_pair(game,9,4,frame(1),malformed)
+    observed=quantity_pair(game,10,4,frame(1),frame(3))
+    repeated=quantity_pair(game,11,4,frame(2),frame(4))
+    held=quantity_pair(game,12,4,frame(3),frame(5))
+    pairs=[missing,observed,repeated,held]
+    original=Set(keys(knowledge.constructions.tasks))
+    meters=collect(values(context.bindings))
+    function measure(k,service,pair)
+        prior,result=pair
+        before=prior.event["event_id"]
+        result.event["command_ref"]="observe-quantity-"*result.event["event_id"]
+        ranked=T.ranked_public_actions(k,prior.observation,[4],Dict(),0;guard_source=before,meters)
+        item=only(r for r in ranked.ranked if r.action==result.observation.action)
+        offers=[q for q in T.open_effect_questions(ranked,k.query_feedback)
+            if get(q,:reason,nothing)=="observe_unseen_output_class" && q.definition==entry["stable_id"] &&
+                q.output_observation.evidence==entry["typed_evidence"]["evidence_ref"]]
+        @test length(offers)==1 && hasproperty(only(offers).output_observation,:numeric_scope)
+        ar=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,
+            continuing_contact=false,conditional=false,object_probes=false,open_questions=offers,service)
+        contracts=T.freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
+        c=only(c for c in contracts if hasproperty(c,:output_observation))
+        @test c.question in ar.served && any(p->p.question==c.question && p.ready && !p.control,ar.candidates)
+        out=T.observed_effects(prior,result;meters=deepcopy(context))
+        sample=T.motion_example(prior,result;history=[4])
+        push!(k.trials,T.PublicTrial(sample,out.action,out))
+        boundary=T.receipt_query_boundary(prior.observation,result.observation)
+        compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+        answers=T.settle_output_observations!(k,compact,contracts,prior,result,out,
+            T.public_components(last(result.observation.frames)),boundary,directory)
+        settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=answers))
+        answer=only(q for q in settlement.questions if q.question==c.question)
+        decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
+        prediction=(;predicted_values=Dict("question-"*r.question=>r for r in contracts),
+            event_reads=unique([before;c.output_observation.reads]))
+        return (;probe=c.output_observation,answer,decision,prediction,check=(;question_settlement=settlement))
+    end
+    service=T.ServiceRound()
+    none=measure(knowledge,service,missing)
+    @test none.answer.status==:pending && isnothing(none.answer.output_answer.value)
+    @test isempty(knowledge.constructions.output_observations)
+    first=measure(knowledge,service,observed)
+    @test first.answer.status==:resolved && first.answer.output_answer.value==3
+    @test none.probe.scope==first.probe.scope && Set(keys(knowledge.constructions.tasks))==original
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;knowledge,service)))))
+    second=measure(restored.knowledge,restored.service,repeated)
+    @test second.answer.status==:resolved && second.answer.output_answer.value==4
+    @test first.probe.scope==second.probe.scope && second.probe.previous==[first.answer.event]
+    if game=="count"
+        zero=frame(0)
+        scope=first.probe.numeric_scope
+        source=merge(scope.source,(visibility=T.ColorCell[],))
+        probe=merge(first.probe,(numeric_scope=merge(scope,(before=0,source=source)),))
+        reading=T.read_output_observation(probe,zero,zero,T.public_components(zero))
+        @test reading.value==0 && length(reading.points)==length(zero)
+    end
+    learned=restored.knowledge
+    extended=only(setdiff(Set(keys(learned.constructions.tasks)),original))
+    task=learned.constructions.tasks[extended]
+    @test task.extended_sources[end-1:end]==[first.answer.event,second.answer.event]
+    added=T.advance_output_constructions!(learned,6length(learned.constructions.queue),directory,limits;query_work=256)
+    candidate=Base.first(c for c in added if c.question==extended)
+    model=only(m for m in learned.active if m.rule.id==candidate.model)
+    trace=quantity_trace(learned,model,held,context;ranked=true)
+    @test only(trace.predicted).expected==5
+    @test any(c->c.status==:supported && c.raw_value==5,trace.check.effect_query_checks)
+    release=T.current_learning_library(directory)
+    proof=only(e for e in release.evidence if e["stable_id"]==candidate.definition && e["typed_evidence"]["question"]==extended)
+    publication=(;schema_version=1,release.signature,entries=release.snapshot.entries,release.evidence)
+    packets=[source_packet(p) for pair in pairs for p in pair]
+    return (;proof,publication,packets,attempts=[none,first,second],trace)
+end
+
 function check_quantity_output(family,frame;calibration=())
     game=String(family)
     sources=[quantity_pair(game,i,previous,frame(n),frame(n+delta))
@@ -156,8 +231,9 @@ function check_quantity_output(family,frame;calibration=())
         meters=collect(values(context.bindings))
         @test isnothing(T.result_model(only(model.rule.effects),frame_before,groups,T.enclosure_pairs(groups),
             observation.action;meters,history=[4],before_ref=first(held).event["event_id"]))
+        refined=check_new_quantity_class(restored,entry,frame,context,dir,limits,game)
         records=[source_packet(x) for x in [collect(calibration);[p for pair in [sources;[held,missing]] for p in pair]]]
-        return (;entry,packets=records,traces=[confirmed,unread])
+        return (;entry,packets=records,traces=[confirmed,unread],refined)
     end
 end
 

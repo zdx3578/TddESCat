@@ -11,7 +11,7 @@ from scripts.v14_public_validation import (
     checked_program_condition, checked_program_interface_confirmation,
     checked_program_interface_use, checked_query_contracts, checked_question_outcomes, read_public_program_input,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
-    receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
+    output_observation_proofs, receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_construction_process import checked_guard_input_information
@@ -32,6 +32,16 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_output_observation_replays_its_own_construction_question(self):
+        first = dict(evidence_ref="same-witnesses", question="first-question")
+        second = dict(first, question="second-question")
+        rows = [dict(stable_id="same-definition", typed_evidence=proof) for proof in (first, second)]
+        lookup = output_observation_proofs(None, evidence=rows)
+        self.assertEqual(lookup("same-definition", "same-witnesses", "first-question"), first)
+        self.assertEqual(lookup("same-definition", "same-witnesses", "second-question"), second)
+        with self.assertRaisesRegex(ValueError, "original published proof"):
+            lookup("same-definition", "same-witnesses", "substituted-question")
+
     def test_guard_information_is_recomputed_with_the_complete_original_action(self):
         ids = ["p1","p2","n1","n2"]
         events = {eid:dict(before_ref="before-"+eid,action=dict(id=6,x=4,y=5)) for eid in ids}

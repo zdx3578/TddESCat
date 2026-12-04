@@ -12,6 +12,34 @@ function read_open_repair(knowledge,contract,fragments,event,effects,after,group
         event=event["event_id"],before=probe.before,scope=probe.scope,prior=probe.prior,truth,outputs)
 end
 
+function read_output_observation(probe,before,after,groups)
+    if probe.family==:count
+        scope=probe.numeric_scope
+        pre=frozen_count_members(scope,before,public_components(before))
+        post=frozen_count_members(scope,after,groups)
+        (isnothing(pre) || length(pre)!=scope.before || isnothing(post)) && return nothing
+        return (;value=length(post),points=quantity_source_points(scope,pre,post,before))
+    elseif probe.family==:measurement
+        scope=probe.numeric_scope
+        frozen_numeric_value(scope,before,nothing)==scope.before || return nothing
+        value=frozen_numeric_value(scope,after,nothing)
+        isnothing(value) && return nothing
+        x,y,width,height=meter_window(scope.source.binding.face.box)
+        return (;value,points=Set((u,v) for u in x:x+width-1 for v in y:y+height-1))
+    end
+    value=read_scoped_joint_visual((;probe.family,basis=probe.operand),groups)
+    isnothing(value) && return nothing
+    points=effect_points(probe.operand)
+    if probe.family==:translation
+        dx,dy=value
+        for (x,y,_) in probe.operand
+            u,v=x+dx,y+dy
+            before[v+1,u+1]!=after[v+1,u+1] && push!(points,(u,v))
+        end
+    end
+    return (;value,points)
+end
+
 function settle_output_observations!(knowledge,item,contracts,prior,result,effects,groups,boundary,directory;learn=true)
     answers=Dict{String,NamedTuple}()
     for c in contracts
@@ -25,7 +53,8 @@ function settle_output_observations!(knowledge,item,contracts,prior,result,effec
         pattern=effects.pattern
         window=query_window(boundary,:final,-1;global_extent=true)
         complete=window.readable && !isnothing(pattern) && all(w->w.alignment==:aligned,pattern.windows)
-        value=complete ? read_scoped_joint_visual((;probe.family,basis=probe.operand),groups) : nothing
+        reading=complete ? read_output_observation(probe,last(prior.observation.frames),last(result.observation.frames),groups) : nothing
+        value=get(something(reading,(;)),:value,nothing)
         answer=(;c.question,probe.scope,event=event["event_id"],before=probe.before,value)
         answers[c.question]=answer
         learn && !isnothing(value) || continue
@@ -33,21 +62,13 @@ function settle_output_observations!(knowledge,item,contracts,prior,result,effec
         any(s->s.event==answer.event,sources) && continue
         probe.previous==getproperty.(sources,:event) && length(sources)<2 ||
             error("Output observation changed the original evidence cutoff")
-        points=Set(effect_points(probe.operand))
         expected=value isa Tuple ? value : (value,)
-        if probe.family==:translation
-            old,after=last(prior.observation.frames),last(result.observation.frames)
-            dx,dy=expected
-            for (x,y,_) in probe.operand
-                u,v=x+dx,y+dy
-                old[v+1,u+1]!=after[v+1,u+1] && push!(points,(u,v))
-            end
-        end
-        observed_windows=construction_windows((;effect=nothing,pattern,prior,result);points)
+        observed_windows=construction_windows((;effect=nothing,pattern,prior,result);reading.points)
         source=(;answer.event,answer.before,role=semantic_hash(probe.operand),probe.operand,
             rows=frozen.inputs.bindings,frozen.interface_rows,expected,readable=true,pattern,phase=:final,
             command=probe.action,observed_windows,residual_sources=(),frozen.inputs.previous_action,
             cutoff=event["sequence"],output_observation=(;c.question,probe.scope))
+        hasproperty(probe,:numeric_scope) && (source=merge(source,(;probe.numeric_scope)))
         push!(sources,source)
         length(sources)==2 && extend_output_construction!(knowledge,probe,sources,directory)
     end

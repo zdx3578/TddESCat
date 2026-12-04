@@ -871,10 +871,8 @@ function register_quantity_output!(knowledge,schema,model,seeds,observed,events,
         links=Any[]
         if !isnothing(expected)
             after_binding=numeric_operand(effect,after,post,meters)
-            supports=[binding.members;isnothing(after_binding) ? MotionShape[] : after_binding.members]
-            pixels=[(x,y) for support in supports for (x,y,_) in support]
-            family==:count && append!(pixels,[(x,y) for (x,y,_) in binding.visibility])
-            points=sort!(unique!(pixels))
+            after_members=isnothing(after_binding) ? MotionShape[] : after_binding.members
+            points=quantity_source_points(numeric_scope,binding.members,after_members,before)
             phase_proofs=get(get(corpus,:residual_proofs,Dict()),key,())
             windows=construction_windows((;effect=nothing,pattern=out.pattern,prior,result,phase_proofs);points)
             for proof in get(schema,:residual_sources,())

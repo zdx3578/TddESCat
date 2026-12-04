@@ -431,17 +431,21 @@ def quantity_scope_bindings(scope):
     return (*scope["source"]["exclusions"], *scope["meters"])
 
 
-def checked_quantity_calibration(public, scope, event, prior, checked):
+def checked_quantity_calibration(public, scope, event, prior, checked, *, receipt=None):
     from scripts.v14_public_validation import receipt_boundary
 
+    def archived(ref):
+        packet = load(public / "events" / (ref + ".json"))
+        return packet, public_response(public, packet)
+
+    read = receipt or archived
     for binding in quantity_scope_bindings(scope):
         key = digest(binding)
         if key not in checked:
             face = binding["face"]
-            source = load(public / "events" / (face["source"] + ".json"))
-            calibration = load(public / "events" / (binding["calibrated_at"] + ".json"))
-            before = load(public / "events" / (calibration["before_ref"] + ".json"))
-            start, pre, measured = [public_response(public, q) for q in (source, before, calibration)]
+            source, start = read(face["source"])
+            calibration, measured = read(binding["calibrated_at"])
+            before, pre = read(calibration["before_ref"])
             box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
             profiles = [meter.read_colors(frame,box,face["rim"]) for frame in [pre["frame"][-1],*measured["frame"]]]
             directions = [end for end in (False, True)
@@ -501,6 +505,11 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
     checked = {}
     observed_classes = defaultdict(list)
     quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
+
+    def receipt(ref):
+        packet = load(public / "events" / (ref + ".json"))
+        return packet, public_response(public, packet)
+
     for sample in samples:
         event=load(public/"events"/(sample["event"]+".json"))
         before=load(public/"events"/(event["before_ref"]+".json"))
@@ -537,12 +546,12 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
             contract, = [c for c in decision["question_contracts"] if c["question"] == link["question"]]
             answer, = [r for r in check["question_settlement"]["questions"] if r["question"] == link["question"]]
             probe = contract["output_observation"]
-            if (probe["scope"] != link["scope"] or probe["operand"] != operand or
+            if (probe["scope"] != link["scope"] or probe["operand"] != operand or probe.get("numeric_scope") != scope or
                     answer["output_answer"]["value"] != value or
                     checked_output_observation(contract, answer, decision, event, prior, response, prediction,
-                                               output_proofs, observed_classes) != ("resolved", "output_class_observed")):
+                                               output_proofs, observed_classes, receipt=receipt) != ("resolved", "output_class_observed")):
                 raise ValueError("Typed construction used a different output observation")
-            original = output_proofs(probe["definition"], probe["evidence"])
+            original = output_proofs(probe["definition"], probe["evidence"], probe["origin"])
             if not {s["event"] for s in original["samples"]} <= set(events):
                 raise ValueError("Typed refinement discarded its original training domain")
         if predictor_refs:
@@ -570,6 +579,8 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
                 raise ValueError("Typed quantity differs from its original response")
             points={p for group in [*before_members,*after_members] for p in group}
             points.update((x,y) for x,y,_ in scope["source"].get("visibility",()))
+            if not points:
+                points={(x,y) for y,row in enumerate(frame) for x in range(len(row))}
         else:
             points={(x,y) for x,y,_ in operand}
         if expression["family"]=="translation":
@@ -652,6 +663,8 @@ def construction_publication(public):
 
 
 def construction_sources(public,*,original=None):
+    from scripts.v14_public_validation import output_observation_proofs
+
     record = construction_publication(public)
     if record is None:
         return {}, {}
@@ -665,11 +678,7 @@ def construction_sources(public,*,original=None):
     sources = defaultdict(list)
     paths = grounded_inputs(public,original=original)
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
-    def output_proofs(ref, key):
-        row = tables.get((ref, key))
-        if row is None:
-            raise ValueError("Output observation lacks its original published proof")
-        return row["typed_evidence"]
+    output_proofs = output_observation_proofs(public, evidence=record["evidence"])
     typed_ids = {ref for ref, _ in tables}
     joint_reader = None
     checked=set()

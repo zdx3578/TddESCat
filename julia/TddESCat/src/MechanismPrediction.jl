@@ -473,7 +473,8 @@ function output_observation(knowledge,rule,selected,frame,groups,enclosure,actio
                             meters,observed_click,trained_click,role_index)
     selected.reason=="incomplete_effect_binding" && length(rule.effects)==1 || return nothing
     effect=only(rule.effects)
-    effect.family in (:translation,:pigment) || return nothing
+    quantity=quantity_output(effect.family)
+    (quantity || effect.family in (:translation,:pigment)) || return nothing
     relation=effect.output_relation
     (isnothing(relation) || !hasproperty(relation,:certificate)) && return nothing
     origin=relation.certificate.question
@@ -491,18 +492,34 @@ function output_observation(knowledge,rule,selected,frame,groups,enclosure,actio
     effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return nothing
     cell=unobserved_output_cell(relation,part.output_inputs,before)
     isnothing(cell) && return nothing
-    other=selected_before_role(only(relation.structure.selectors),part.basis,groups,role_index;
-        layout=get(relation.structure,:role_layout,nothing))
-    isnothing(other) && return nothing
     definition=relation.structure.definition["stable_id"]
-    scope=semantic_hash([definition,relation.certificate.evidence_ref,domain,action,cell])
+    scope_fields=Any[definition,relation.certificate.evidence_ref,domain,action,cell]
+    reads=copy(relation.reads)
+    numeric_scope=nothing
+    interface_rows=nothing
+    if quantity
+        numeric_scope=numeric_read_contract(effect,part;value_only=true)
+        same_source(s)=!isnothing(s) && s.instance==numeric_scope.instance && s.unit==numeric_scope.unit &&
+            s.capacity==numeric_scope.capacity && s.source==numeric_scope.source
+        any(s->s.event in relation.sources && same_source(get(s,:numeric_scope,nothing)),task.front.sources) || return nothing
+        push!(scope_fields,numeric_scope.instance)
+        union!(reads,quantity_scope_reads(numeric_scope))
+    else
+        other=selected_before_role(only(relation.structure.selectors),part.basis,groups,role_index;
+            layout=get(relation.structure,:role_layout,nothing))
+        isnothing(other) && return nothing
+        interface_rows=[interface_component_count(other,groups)]
+    end
+    scope=semantic_hash(scope_fields)
     earlier=get(knowledge.constructions.output_observations,scope,())
     length(earlier)>=2 && return nothing
     previous=getproperty.(earlier,:event)
-    reads=unique([relation.reads;[r.before for r in earlier];collect(previous)])
+    union!(reads,[r.before for r in earlier],previous)
+    operand=quantity ? program_input(part) : sort(part.basis)
     probe=(;rule=rule.id,definition,evidence=relation.certificate.evidence_ref,origin,domain,scope,cell,
-        before,action,operand=sort(part.basis),family=effect.family,previous=collect(previous),reads)
-    return (;probe,inputs=part.output_inputs,interface_rows=[interface_component_count(other,groups)])
+        before,action,operand,family=effect.family,previous=collect(previous),reads)
+    isnothing(numeric_scope) || (probe=merge(probe,(;numeric_scope)))
+    return (;probe,inputs=part.output_inputs,interface_rows)
 end
 
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;

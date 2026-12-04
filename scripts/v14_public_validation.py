@@ -425,7 +425,10 @@ def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None,
         value = bound["count"] if family == "count" else bound["value"]
         if value is None or numeric_scope["before"] != value or bound != operand:
             raise ValueError("Typed quantity changed its original before binding")
-        predicted = typed_before_value(expression, {QUANTITY_OUTPUT_ATOMS[family]: {(value,)}}, cache)
+        predicted = typed_before_value(expression, {QUANTITY_OUTPUT_ATOMS[family]: {(value,)}}, cache,
+                                       inspect_empty=inspect_empty)
+        if inspect_empty:
+            return predicted
         if numeric_scope["capacity"] is not None and predicted > numeric_scope["capacity"]:
             raise ValueError("Typed quantity is outside its frozen capacity")
         return predicted
@@ -3267,17 +3270,17 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
     return "pending","rebound_window_unresolved"
 
 
-def output_observation_proofs(public):
+def output_observation_proofs(public, *, evidence=None):
     from tests.bench.v14_numeric_process import construction_publication
 
     @lru_cache(maxsize=1)
     def records():
-        release = construction_publication(public) or {}
-        return {(r["stable_id"], r["typed_evidence"]["evidence_ref"]): r["typed_evidence"]
-                for r in release.get("evidence", ()) if "typed_evidence" in r}
+        rows = (construction_publication(public) or {}).get("evidence", ()) if evidence is None else evidence
+        return {(r["stable_id"], proof["evidence_ref"], proof["question"]): proof
+                for r in rows if (proof := r.get("typed_evidence"))}
 
-    def lookup(ref, evidence):
-        proof = records().get((ref, evidence))
+    def lookup(ref, digest, origin):
+        proof = records().get((ref, digest, origin))
         if proof is None:
             raise ValueError("Output observation lacks its original published proof")
         return proof
@@ -3285,8 +3288,8 @@ def output_observation_proofs(public):
     return lookup
 
 
-def checked_output_observation(c, row, decision, event, prior, response, prediction, proofs, observations):
-    from tests.bench.v14_numeric_process import components
+def checked_output_observation(c, row, decision, event, prior, response, prediction, proofs, observations, *, receipt=None):
+    from tests.bench.v14_numeric_process import checked_quantity_calibration, components, quantity_scope_bindings, scoped_read
 
     probe = c["output_observation"]
     action = event["action"]
@@ -3305,7 +3308,7 @@ def checked_output_observation(c, row, decision, event, prior, response, predict
             or row["before_ref"] != probe["before"] or row["action"] != action
             or row.get("attempted") is not True or row["source"] != c["source"] or row["queries"] != c["queries"]
             or c["subject"] != identity or c["question"] != semantic_digest([c["source"], identity])
-            or probe["domain"] != domain or probe["family"] not in ("translation", "pigment")
+            or probe["domain"] != domain or probe["family"] not in ("translation", "pigment", *QUANTITY_OUTPUT_ATOMS)
             or action["id"] not in prior["available_actions"]
             or action["id"] == 6 and not (0 <= action["x"] < 64 and 0 <= action["y"] < 64)
             or not any(p["question"] == c["question"] and p["source"] == c["source"] and p["action"] == action
@@ -3314,7 +3317,7 @@ def checked_output_observation(c, row, decision, event, prior, response, predict
             or prediction["predicted_values"].get("question-" + c["question"]) != c
             or not set(probe["reads"]) <= set(prediction["event_reads"])):
         raise ValueError("Output observation changed its frozen question or before scope")
-    proof = proofs(probe["definition"], probe["evidence"])
+    proof = proofs(probe["definition"], probe["evidence"], probe["origin"])
     expression = proof["structure"]
     original = {r[k] for r in proof["samples"] for k in ("before", "event")}
     if (probe["origin"] != proof["question"] or probe["family"] != expression["family"]
@@ -3322,9 +3325,27 @@ def checked_output_observation(c, row, decision, event, prior, response, predict
             or probe["evidence"] != semantic_digest(proof["samples"])
             or not (original | set(probe["previous"])) <= set(probe["reads"]) or set(probe["previous"]) & original):
         raise ValueError("Output observation substituted its source definition")
-    cell = read_open_effect_value(expression, probe["operand"], before,
-                                  dict(previous_action=prior["action_input"]["id"]), inspect_empty=True)
-    scope = semantic_digest([probe["definition"], probe["evidence"], domain, action, cell])
+    numeric_scope = probe.get("numeric_scope")
+    quantity = probe["family"] in QUANTITY_OUTPUT_ATOMS
+    if quantity:
+        fields = ("family", "instance", "source", "unit", "capacity")
+        if receipt is None or not numeric_scope or not any(
+                all(sample["numeric_scope"][k] == numeric_scope[k] for k in fields) for sample in proof["samples"]):
+            raise ValueError("Output observation substituted its original quantity binding")
+        reads = {ref for b in quantity_scope_bindings(numeric_scope)
+                 for ref in (b["face"]["source"], b["calibrated_at"])}
+        if not reads <= set(probe["reads"]):
+            raise ValueError("Output observation omitted its quantity calibration")
+        checked_quantity_calibration(None, numeric_scope, event, prior, {}, receipt=receipt)
+    elif numeric_scope is not None:
+        raise ValueError("Visual observation substituted a quantity binding")
+    cache = dict(previous_action=prior["action_input"]["id"])
+    cell = read_open_effect_value(expression, probe["operand"], before, cache,
+                                  numeric_scope=numeric_scope, inspect_empty=True)
+    scope_fields = [probe["definition"], probe["evidence"], domain, action, cell]
+    if quantity:
+        scope_fields.append(numeric_scope["instance"])
+    scope = semantic_digest(scope_fields)
     if semantic_digest(probe["cell"]) != semantic_digest(cell) or scope != probe["scope"]:
         raise ValueError("Output observation changed its closed input class")
     earlier = observations.get(scope, [])
@@ -3333,8 +3354,13 @@ def checked_output_observation(c, row, decision, event, prior, response, predict
     query = dict(expression=expression, operand=probe["operand"], window="final", phase=-1)
     aligned = all(len(frame) == len(before) and all(len(a) == len(b) for a, b in zip(frame, before))
                   for frame in response["frame"])
-    value = scoped_visual_value(query, event, prior, response,
-                               lambda i: components(before if i == -1 else response["frame"][i]), aligned=aligned)
+    if quantity:
+        after = response["frame"][-1]
+        value = scoped_read(numeric_scope, after, components(after))[0] if (
+            aligned and receipt_boundary(event, prior, response) == "continuous") else None
+    else:
+        value = scoped_visual_value(query, event, prior, response,
+                                   lambda i: components(before if i == -1 else response["frame"][i]), aligned=aligned)
     expected = dict(question=c["question"], scope=scope, event=event["event_id"], before=probe["before"], value=value)
     if semantic_digest(row.get("output_answer")) != semantic_digest(expected):
         raise ValueError("Output-class observation disagrees with the original receipt")
@@ -3375,7 +3401,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected=checked_repair_answer(c,row,event,prior,response,open_waiting or {})
         elif c.get("output_observation"):
             expected=checked_output_observation(c,row,decision,event,prior,response,prediction,output_proofs,
-                                               {} if output_observations is None else output_observations)
+                                               {} if output_observations is None else output_observations,receipt=receipt)
         elif evidence := c.get("evidence"):
             outputs=evidence["outputs"]
             refs={p["query_ref"] for p in outputs}

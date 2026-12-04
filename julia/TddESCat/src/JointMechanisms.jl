@@ -382,14 +382,26 @@ function quantity_scope_reads(scope)
     return unique(String[ref for b in bindings for ref in (b.face.source,b.calibrated_at)])
 end
 
-function frozen_numeric_value(scope,frame,groups)
-    scope.family=="measurement" && return read_meter(frame,scope.source.binding)
+function frozen_count_members(scope,frame,groups)
     scope.family=="count" || error("Unsupported numeric observation family")
     source=scope.source
     visible_support(frame,source.visibility) || return nothing
     domain=CountDomain(source.exclusions,source.include_displays)
-    members=discrete_members(domain,source.template,frame,groups,scope.meters)
+    return discrete_members(domain,source.template,frame,groups,scope.meters)
+end
+
+function frozen_numeric_value(scope,frame,groups)
+    scope.family=="measurement" && return read_meter(frame,scope.source.binding)
+    members=frozen_count_members(scope,frame,groups)
     return isnothing(members) ? nothing : length(members)
+end
+
+function quantity_source_points(scope,before_members,after_members,frame)
+    points=Set((x,y) for members in (before_members,after_members) for support in members for (x,y,_) in support)
+    scope.family=="count" && union!(points,effect_points(scope.source.visibility))
+    # A zero-to-zero count without a visible anchor covers the complete frame.
+    isempty(points) && union!(points,((p[2]-1,p[1]-1) for p in CartesianIndices(frame)))
+    return points
 end
 
 function numeric_training_row(model,trial;language=model.numeric.role_language,scope_witness=false)
