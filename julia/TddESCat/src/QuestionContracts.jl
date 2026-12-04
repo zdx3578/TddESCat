@@ -206,6 +206,11 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
+        if hasproperty(p,:frontier_preparation)
+            first(p.frontier_preparation.steps).action==item.action ||
+                error("Frontier preparation belongs to a different command")
+            record=merge(record,(;p.frontier_preparation))
+        end
         hasproperty(p,:program_validation) && (record=merge(record,(;p.program_validation)))
         if haskey(bindings,id)
             note=bindings[id]
@@ -614,6 +619,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
+        preparation=hasproperty(c,:frontier_preparation) ? observations.frontier_preparations[c.question] : nothing
         bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
         control=get(c,:control_use,nothing)
         status,reason = if !isnothing(control)
@@ -629,6 +635,8 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
                 (:pending,answer.truth==disproven ? :observed_contrary_joint_response : :awaiting_readable_joint_response)
         elseif !isnothing(output_answer)
             isnothing(output_answer.value) ? (:pending,:output_class_unobserved) : (:resolved,:output_class_observed)
+        elseif !isnothing(preparation)
+            (:resolved,preparation.matched ? :frontier_step_observed : :frontier_step_refuted)
         elseif !isnothing(measured)
             measured.status,measured.reason
         elseif !isnothing(public_answer)
@@ -643,6 +651,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         hasproperty(c,:scientific_question) && (last_result=merge(last_result,(;c.scientific_question)))
         isnothing(answer) || (last_result=merge(last_result,(repair_answer=answer,)))
         isnothing(output_answer) || (last_result=merge(last_result,(;output_answer)))
+        isnothing(preparation) || (last_result=merge(last_result,(frontier_preparation_answer=preparation,)))
         if hasproperty(c,:evidence)
             last_result=merge(last_result,(;c.evidence))
             isempty(c.evidence.roles) || (last_result=merge(last_result,

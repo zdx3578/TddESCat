@@ -14,6 +14,7 @@ end
     left, right = zeros(UInt8,4,4), zeros(UInt8,4,4)
     left[1,1],right[1,2] = 0x04,0x04
     current = recorded("reset",nothing,left,0,[1])
+    entries=[current]
     function observe!(after,available,action;state="NOT_FINISHED")
         scene = TC.relation_context(current.observation)
         ranked = [(action=Dict("id"=>id),) for id in current.observation.available_actions]
@@ -24,6 +25,7 @@ end
             nothing,NamedTuple[],nothing)
         TC.frontier_observe!(search,agenda)
         current = next
+        push!(entries,next)
     end
     observe!(right,[2,3],1)
     observe!(left,[1],2)
@@ -39,8 +41,70 @@ end
     @test plan.obligation.future_experiment == Dict("id"=>3)
     @test plan.obligation.path == ["action-3"]
     @test isnothing(search.route)
+    @test plan.preparation.successor_scope==:open
+    @test plan.preparation.question.action==Dict("id"=>3)
+    @test only(plan.preparation.steps).event=="action-3"
+    wrong_suffix=TC.FrontierRoute([3,3],1,plan.route.target,plan.route.experiment)
+    @test isnothing(TC.frontier_route_step(search,agenda,current.observation,decision,plan.preparation.source,
+        wrong_suffix,plan.action,String[]))
+
+    item=(;action=plan.action,reason="uncovered")
+    frontier=(;search,agenda,observation=current.observation,decision,context=left_context)
+    service=TC.ServiceRound()
+    select()=TC.task_arbitration(item,nothing,nothing,nothing,nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=false,frontier,service)
+    initial_pick=select()
+    initial_pick.choice.source==:base || push!(service.receipts,"previous-service")
+    picked=select()
+    @test picked.choice.source==:base && picked.frontier_task.preparation==plan.preparation
+    contracts=TC.freeze_question_contracts(picked,item,current.event["event_id"],(),nothing)
+    contract=only(c for c in contracts if hasproperty(c,:frontier_preparation))
+    @test contract.question in picked.served && contract.source==:frontier
+    @test contract.frontier_preparation==plan.preparation
+    ticket=merge(picked,(;contracts))
+    frozen=(;question_contracts=contracts,task_arbitration=(;picked.choice,picked.candidates,picked.served))
+    used=[ref for step in plan.preparation.steps for ref in (step.before,step.event)]
+    prediction=(;event_reads=used)
+    prefix=copy(entries)
+
+    function settled(search,agenda,service,row)
+        event=merge(row.event,Dict("action"=>row.observation.action,"completion"=>"confirmed"))
+        frontier_preparations=TC.settle_frontier_preparations(agenda,contracts,event)
+        public=(;event=event["event_id"],window=:final,row.observation.state,row.observation.available_actions,advanced=false)
+        result=TC.settle_service!(service,ticket,event;observations=(;frontier_preparations,public))
+        answer=only(r for r in result.questions if r.question==contract.question)
+        @test answer.status==:resolved && !(contract.question in keys(service.pending))
+        follow=TC.confirm_frontier_route!(search,agenda,picked.frontier_task)
+        return (;question_settlement=result),answer,follow
+    end
+
+    diverging,other=deepcopy(search),deepcopy(agenda)
+    rejected=recorded("different-after",current.event["event_id"],left,1,[1];state="GAME_OVER")
+    TC.observe_relations!(other,current,rejected,TC.observed_effects(current,rejected),
+        nothing,NamedTuple[],nothing)
+    TC.frontier_observe!(diverging,other)
+    rejection,answer,withdrawal=settled(diverging,other,deepcopy(service),rejected)
+    @test answer.reason==:frontier_step_refuted && !answer.frontier_preparation_answer.matched
+    @test withdrawal.status==:withdrawn && isnothing(diverging.route)
+
     observe!(right,[2,3],1)
-    @test TC.confirm_frontier_route!(search,agenda,plan) == (status=:confirmed,step=1,next=2)
+    observed,answer,progress=settled(search,agenda,service,current)
+    @test answer.reason==:frontier_step_observed && answer.frontier_preparation_answer.matched
+    @test progress == (status=:confirmed,step=1,next=2)
+    if haskey(ENV,"TD_TEST_FRONTIER_PREPARATION")
+        function packet(rows,check)
+            raw=map(enumerate(rows)) do pair
+                sequence,row=pair
+                o=row.observation
+                event=merge(row.event,Dict("sequence"=>sequence,"action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,
+                    action_input=o.action,frame=[[collect(line) for line in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            return (;raw,decision=frozen,check,prediction,question=contract.question)
+        end
+        TC.atomic_json(ENV["TD_TEST_FRONTIER_PREPARATION"],[packet([prefix;current],observed),packet([prefix;rejected],rejection)])
+    end
     decision = (ranked=[(action=Dict("id"=>id),) for id in [2,3]],)
     next = TC.frontier_choice(search,agenda,current.observation,decision,nothing,Dict("id"=>3))
     @test next.action == Dict("id"=>3)

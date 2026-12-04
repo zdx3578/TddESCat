@@ -310,11 +310,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         subject = (task.intent,action_key(task.action),ids,sort!(unique(t.key for t in get(task,:tests,()) if hasproperty(t,:key))),
             get(task,:obligation,nothing))
         obligation=something(get(task,:obligation,nothing),(;))
+        preparation=get(task,:preparation,nothing)
         observed_history=get(obligation,:history,nothing)
         continuation=prospective_history_ticket(observed_history)
         history_identity=hasproperty(observed_history,:scope) && hasproperty(observed_history,:state) ?
             (observed_history.scope,observed_history.state) : observed_history
-        domain=if !isnothing(continuation)
+        domain=if !isnothing(preparation)
+            frontier_preparation_identity(preparation)
+        elseif !isnothing(continuation)
             (:future_sequence,continuation)
         elseif task.intent==:prepare_history_response
             (task.intent,obligation.model_ref,obligation.column,obligation.prefix,obligation.step)
@@ -350,6 +353,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             separation=max(get(task,:separation,0),get(task,:intent,nothing) == :distinguish_response_model ? 1 : 0),
             contrast=get(task,:information,0.0)>0 ||
                 any(t->get(t,:contrast,false),get(task,:transitions,())))
+        isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
         hasproperty(task,:endpoint_ready) && (proposals[end]=merge(last(proposals),(;task.endpoint_ready)))
         relation_tickets[(last(proposals).question,action_key(task.action))] = task
     end
@@ -373,9 +377,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     if !isnothing(frontier)
         for task in frontier_offers(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action)
             scope=task.obligation
-            add(:frontier,task.action,string(task.intent),(task.intent,action_key(task.action),get(scope,:context,frontier.context),
-                get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing));
-                unvisited=task.intent==:distinguish_public_frontier)
+            preparation=get(task,:preparation,nothing)
+            subject=(task.intent,action_key(task.action),get(scope,:context,frontier.context),
+                get(scope,:target,nothing),get(scope,:future_experiment,nothing),get(scope,:purpose,nothing))
+            identity=isnothing(preparation) ? subject : frontier_preparation_identity(preparation)
+            if !isnothing(preparation)
+                duplicate=any(proposals) do p
+                    prior=get(p,:frontier_preparation,nothing)
+                    !isnothing(prior) && frontier_preparation_identity(prior)==identity
+                end
+                duplicate && continue
+            end
+            add(:frontier,task.action,string(task.intent),subject;identity,unvisited=task.intent==:distinguish_public_frontier)
+            isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
             frontier_tickets[ticket_key(last(proposals))]=task
         end
     end

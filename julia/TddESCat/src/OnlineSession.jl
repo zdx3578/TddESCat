@@ -405,7 +405,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                     observation = merge(observation,(confirmation_history=proof,))
                 end
             end
-            route = confirm_frontier_route!(exploration_frontier,relations,relation_proposal)
+            shared=get(ticket,:frontier_preparation_proposal,nothing)
+            route = confirm_frontier_route!(exploration_frontier,relations,isnothing(shared) ? relation_proposal : shared)
             isnothing(route) || (observation = merge(observation,(frontier_continuation=route,)))
         end
         if !isempty(historical)
@@ -786,6 +787,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     reading_checks=endpoint_reading_checks(contracts,obs,resulting.observation,event["event_id"];
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
+    frontier_preparations=settle_frontier_preparations(relations,contracts,event)
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
@@ -806,7 +808,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
-            history_routes,scientific=scientific.responses,
+            history_routes,frontier_preparations,scientific=scientific.responses,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -1809,6 +1811,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
+        frontier_preparation_proposal=!hasproperty(relation_proposal,:route) && hasproperty(arbitration.frontier_task,:route) ?
+            arbitration.frontier_task : nothing
         checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
         role_proof,resource_proof = checked.role,checked.resource
         relation_task = isnothing(relation_proposal) ? nothing : relation_task_record(relation_proposal)
@@ -2076,6 +2080,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     isnothing(use.grant) || union!(prediction.payload["event_reads"],[use.grant.event])
                 end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
+                if hasproperty(c,:frontier_preparation)
+                    for step in c.frontier_preparation.steps
+                        union!(prediction.payload["event_reads"],[step.before,step.event])
+                    end
+                    omission=c.frontier_preparation.question.omission
+                    isnothing(omission) || union!(prediction.payload["event_reads"],[omission.writer,omission.consumer])
+                end
                 public_query=get(c,:public_query,nothing)
                 if !isnothing(public_query) && public_query.kind==:delayed_response
                     public_query.prefix==rec.before_ref || error("Follow-up question changed its original prefix")
@@ -2196,7 +2207,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
-        relation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
+        relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
         conditional_response,effect_history,receipt.read_events,task,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)

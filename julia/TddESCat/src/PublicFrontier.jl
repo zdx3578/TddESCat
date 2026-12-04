@@ -469,6 +469,44 @@ function frontier_path(search,agenda,start;include_configurations=false,seek_omi
     return merge(best,(;route))
 end
 
+"""Freeze a witnessed path for one experiment, with open successor support."""
+function frontier_preparation(search,agenda,route,node)
+    source=node
+    steps=NamedTuple[]
+    for index in @view(route.steps[route.cursor:end])
+        row=agenda.samples[index]
+        action=row.effects.action
+        frontier_state(agenda,row.context,row.preceding)==node && action["id"] in row.available || return nothing
+        observed=get(get(search.outcomes,node,Dict()),action_key(action),nothing)
+        isnothing(observed) && return nothing
+        successor=frontier_state(agenda,row.next_context,index)
+        frontier_successor(agenda,observed)==successor || return nothing
+        reads=relation_ref.(agenda.samples[observed])
+        push!(steps,(;event=relation_ref(row),before=row.effects.before_id,action,from=node,to=successor,
+            observed=length(reads),observations=semantic_hash(reads)))
+        node=successor
+    end
+    isempty(steps) && return nothing
+    node==route.target || return nothing
+    final=agenda.samples[last(route.steps)]
+    delta=get(final.effects.public_delta,"available_actions",nothing)
+    available=isnothing(delta) ? final.available : delta["after"]
+    first(route.experiment) in available || return nothing
+    question=(;target=route.target,action=concrete_action(route.experiment),
+        omission=isnothing(route.omission) ? nothing :
+            (;writer=relation_ref(agenda.samples[route.omission.writer]),
+              consumer=relation_ref(agenda.samples[route.omission.consumer])))
+    successor_history=history_scope(agenda,first(first(steps).to))
+    return (;source,question,steps,successor_scope=:open,successor_history)
+end
+
+function frontier_preparation_identity(proof)
+    goal=proof.question
+    omission=isnothing(goal.omission) ? nothing : (goal.omission.writer,goal.omission.consumer)
+    return (:observed_frontier_preparation,proof.source,action_key(first(proof.steps).action),
+        (goal.target,action_key(goal.action),omission))
+end
+
 function frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
     path = relation_ref.(agenda.samples[route.steps])
     plan_refs = unique([ref for index in route.steps for ref in relation_refs(agenda.samples[index])])
@@ -493,23 +531,18 @@ function frontier_route_step(search,agenda,obs,decision,node,route,preferred,his
         obligation = (;target,source="reachable_frontier_obligation",path,baseline=preferred)
         return (;action=experiment,intent=:distinguish_public_frontier,tests=NamedTuple[],reads,obligation)
     end
-    index = route.steps[route.cursor]
-    edge = agenda.samples[index]
-    action = edge.effects.action
-    frontier_state(agenda,edge.context,edge.preceding) == node && action["id"] in obs.available_actions ||
-        return nothing
-    observed = get(get(search.outcomes,node,Dict()),action_key(action),nothing)
-    isnothing(observed) && return nothing
-    expected = frontier_state(agenda,edge.next_context,index)
-    frontier_successor(agenda,observed) == expected || return nothing
-    obligation = (;expected=edge.next_context,advanced=false,target,future_experiment=experiment,
+    preparation=frontier_preparation(search,agenda,route,node)
+    isnothing(preparation) && return nothing
+    step=first(preparation.steps)
+    step.action["id"] in obs.available_actions || return nothing
+    obligation = (;expected=first(step.to),advanced=false,target,future_experiment=experiment,
         path,step=route.cursor,baseline=preferred)
     if !isnothing(route.omission)
         obligation = merge(obligation,(;purpose=:test_preparation_omission,
             writer=relation_ref(agenda.samples[route.omission.writer]),
             consumer=relation_ref(agenda.samples[route.omission.consumer])))
     end
-    return (;action,intent=:explore_observed_frontier_path,tests=NamedTuple[],reads,obligation,route)
+    return (;step.action,intent=:explore_observed_frontier_path,tests=NamedTuple[],reads,obligation,route,preparation)
 end
 
 function frontier_omission_route(search,agenda,obs,decision,preferred,node,history_reads)
@@ -551,6 +584,27 @@ function confirm_frontier_route!(search,agenda,proposal)
     matches || return (;status=:withdrawn,step=route.cursor)
     search.route = FrontierRoute(route.steps,route.cursor+1,route.target,route.experiment,route.omission)
     return (;status=:confirmed,step=route.cursor,next=search.route.cursor)
+end
+
+function settle_frontier_preparations(agenda,contracts,event)
+    answers=Dict{String,NamedTuple}()
+    for contract in contracts
+        hasproperty(contract,:frontier_preparation) || continue
+        proof=contract.frontier_preparation
+        index=length(agenda.samples)
+        row=agenda.samples[index]
+        relation_ref(row)==event["event_id"] && row.effects.before_id==contract.before_ref==event["before_ref"] &&
+            contract.action==row.effects.action==first(proof.steps).action ||
+            error("Frontier preparation lost its original confirmed command")
+        context,state,advanced=frontier_outcome(row)
+        # The response may refine the history domain. Score this step on
+        # the vocabulary frozen before dispatch.
+        scope=proof.successor_history
+        history=relation_history_key(agenda,context,index;scope)
+        matched=state=="NOT_FINISHED" && !advanced && (context,history)==first(proof.steps).to
+        answers[contract.question]=(;event=event["event_id"],outcome=(;context,state,advanced),matched)
+    end
+    return answers
 end
 
 function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow_coverage=true)

@@ -3784,12 +3784,111 @@ def checked_bound_effect_responses(registry, contracts, settled, event, prior, r
     return checked
 
 
+def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_program_process import public_context, public_receipt
+
+    result = {}
+    current = public_context(prior)
+    default_scope = {"width": 1, "receipts": False}
+    proofs = (decision.get("task_arbitration") or {}).get("candidates", ())
+
+    def legal(action, raw):
+        return (raw["state"] == "NOT_FINISHED" and action["id"] in raw["available_actions"]
+                and (action["id"] != 6 or all(type(action.get(k)) is int and 0<=action[k]<64 for k in ("x","y"))))
+
+    def node(context, ref):
+        return [context, coverage.suffix(ref, scopes.get(context,default_scope))[0]]
+
+    def previous(ref):
+        if ref not in coverage.rows:
+            raise ValueError("Frontier preparation lost an earlier ordinary observation")
+        descriptor, after = receipt(ref)
+        if descriptor["sequence"] >= event["sequence"]:
+            raise ValueError("Frontier preparation read a future observation")
+        return descriptor, after
+
+    for contract in decision.get("question_contracts", ()):
+        purpose = contract["source"] in ("relation","frontier") and contract["reason"]=="explore_observed_frontier_path"
+        proof = contract.get("frontier_preparation")
+        if proof is None:
+            if required and purpose:
+                raise ValueError("Ready frontier preparation lost its frozen path")
+            continue
+        if (not purpose or coverage is None or proof["successor_scope"] != "open" or not proof["steps"]
+                or contract["before_ref"] != event["before_ref"] or contract["action"] != event["action"]
+                or not any(p["question"] == contract["question"] and p["action"] == event["action"] and
+                           p.get("ready",True) and p.get("frontier_preparation") == proof for p in proofs)):
+            raise ValueError("Frontier preparation changed the frozen public question")
+        expected = node(current, coverage.previous)
+        if proof["source"] != expected or proof["steps"][0]["action"] != event["action"] or not legal(event["action"],prior):
+            raise ValueError("Frontier preparation escaped the current public history")
+        for step in proof["steps"]:
+            witness, after = previous(step["event"])
+            _, before = receipt(witness["before_ref"])
+            from_context,to_context = public_context(before),public_context(after)
+            parent = coverage.rows[step["event"]][0]
+            target = node(to_context, step["event"])
+            if (step["from"] != expected or step["from"] != node(from_context,parent) or step["to"] != target
+                    or step["before"] != witness["before_ref"] or step["action"] != witness["action"]
+                    or not legal(step["action"],before) or after["state"] != "NOT_FINISHED"
+                    or not transition_condition_continuous(witness,before,after)):
+                raise ValueError("Frontier path lost its lawful witnessed successor")
+            observed = []
+            for ref in coverage.contexts[from_context]:
+                parent,command,_ = coverage.rows[ref]
+                if command != action_key(step["action"]) or node(from_context,parent) != expected:
+                    continue
+                candidate, raw = previous(ref)
+                old_before = receipt(candidate["before_ref"])[1]
+                if (raw["state"] != "NOT_FINISHED" or not transition_condition_continuous(candidate,old_before,raw)
+                        or node(public_context(raw),ref) != target):
+                    raise ValueError("Frontier preparation omitted a witnessed alternative successor")
+                observed.append(ref)
+            if (step["observed"] != len(observed) or step["observations"] != semantic_digest(observed)
+                    or step["event"] not in observed):
+                raise ValueError("Frontier preparation changed the original observation group")
+            expected = target
+        goal = proof["question"]
+        if goal["target"] != expected or not legal(goal["action"],after):
+            raise ValueError("Prepared frontier question is unavailable at its witnessed target")
+        omission = goal["omission"]
+        omitted = None if omission is None else [omission["writer"],omission["consumer"]]
+        identity = ["observed_frontier_preparation",proof["source"],action_key(event["action"]),
+                    [goal["target"],action_key(goal["action"]),omitted]]
+        if contract["question"] != semantic_digest([contract["source"],identity]):
+            raise ValueError("Frontier preparation changed its original experiment identity")
+        if omission is not None:
+            writer,_ = previous(omission["writer"])
+            user,_ = previous(omission["consumer"])
+            before_writer = receipt(writer["before_ref"])[1]
+            scope = scopes.get(expected[0],default_scope)
+            if (writer["sequence"] >= user["sequence"] or user["action"] != goal["action"]
+                    or public_context(before_writer) != expected[0] or
+                    ((scope["width"]>1 or scope["receipts"]) and node(expected[0],coverage.rows[omission["writer"]][0])!=expected)):
+                raise ValueError("Prepared omission changed the original producer or consumer")
+        first_target = proof["steps"][0]["to"]
+        scope = scopes.get(first_target[0],default_scope)
+        if proof["successor_history"] != scope:
+            raise ValueError("Frontier preparation changed its frozen successor history")
+        outcome = dict(context=public_context(response), state=response["state"],
+                       advanced=response["levels_completed"]>prior["levels_completed"])
+        history = coverage.suffix(coverage.previous,scope)[0]
+        command = action_key(event["action"])
+        observed = [command,public_receipt(response)] if scope["receipts"] else command
+        after_history = [*history,observed][-scope["width"]:] if scope["width"] else []
+        matched = (outcome["state"]=="NOT_FINISHED" and not outcome["advanced"] and
+                   [outcome["context"],after_history]==first_target)
+        result[contract["question"]] = dict(event=event["event_id"],outcome=outcome,matched=matched)
+    return result
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
-                              control_use=None):
+                              control_use=None, frontier_preparations=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3812,7 +3911,18 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if c.get("control_use"):
+        if c.get("frontier_preparation"):
+            answer = (frontier_preparations or {}).get(c["question"])
+            proof = c["frontier_preparation"]
+            refs = {r for step in proof["steps"] for r in (step["before"],step["event"])}
+            omission = proof["question"]["omission"]
+            if omission is not None:
+                refs.update((omission["writer"],omission["consumer"]))
+            if (answer is None or row.get("frontier_preparation_answer") != answer or
+                    not refs <= set((prediction or {}).get("event_reads", ()))):
+                raise ValueError("Frontier preparation did not settle its own frozen receipt")
+            expected = ("resolved", "frontier_step_observed" if answer["matched"] else "frontier_step_refuted")
+        elif c.get("control_use"):
             if not control_use or control_use["receipt"]["question"]!=c["question"]:
                 raise ValueError("Selected control question has no original scoped receipt")
             if c.get("spatial_probe"):
@@ -6892,6 +7002,9 @@ def audit_game(public, game):
                          if effect_dependencies in (2,3) and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
+    frontier_preparation_version=closure_session.get("frontier_preparation_version",0)
+    if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
+        raise ValueError("Unsupported frontier preparation version")
     final_progress = None
     if closure_tracked:
         head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
@@ -7014,6 +7127,8 @@ def audit_game(public, game):
             relation = check.get("public_relation_feedback") or {}
             raw_context = response_context(prior)
             binding_gain=None
+            frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
+                frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 frozen_coverage=decision.get("context_coverage")
@@ -7169,7 +7284,7 @@ def audit_game(public, game):
                     interface_confirmation=interface_confirmation,program_refutation=program_refutation,
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
-                    control_use=scoped_control)
+                    control_use=scoped_control,frontier_preparations=frontier_preparations)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
