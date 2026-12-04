@@ -194,6 +194,249 @@ def frame_digest(frame):
     return sha256(bytes(row[x] for x in range(len(frame[0])) for row in frame)).hexdigest()
 
 
+def preparation_history_version(raw, coverage, scopes):
+    from tests.bench.v14_program_process import public_context
+    context = public_context(raw)
+    scope = scopes.get(context)
+    if scope is None or coverage is None:
+        return None
+    definition = semantic_digest(["public_pre_action_suffix", context, scope["width"], scope["receipts"]])
+    return semantic_digest([definition, coverage.suffix(coverage.previous, scope)[0]])
+
+
+def projected_public_history(ref, width, receipt):
+    history = []
+    while ref and len(history) < width:
+        row, _ = receipt(ref)
+        history.append(row["action"]["id"])
+        ref = row["before_ref"] if row["action"]["id"] else None
+    return history[::-1]
+
+
+def projected_state_observed(state, ref, raw, receipt):
+    frame = raw["frame"][-1]
+    return (state["frame"] == frame_digest(frame) and state["shape"] == [len(frame), len(frame[0])]
+            and state["actions"] == sorted(raw["available_actions"])
+            and state["history"] == projected_public_history(ref, len(state["history"]), receipt))
+
+
+def projected_command_legal(state, command):
+    verb, x, y = command
+    return (verb in state["actions"] and
+            (0 <= x < 64 and 0 <= y < 64 if verb == 6 else x == y == -1))
+
+
+def checked_experiment_policy(proof, note, event, prior, receipt):
+    from scripts.v14_public_validation import transition_condition_continuous
+    states = {s["id"]: s for s in proof["states"]}
+    nodes = {n["id"]: n for n in proof["nodes"]}
+    root, target = proof["root"], proof["target"]
+    comparison = (note.get("comparisons") or [note])[0]
+    if (proof["scope"] != "declared_projected_model" or proof["level"] != prior["levels_completed"]
+            or len(states) != len(proof["states"]) or list(nodes) != list(range(1, len(proof["nodes"]) + 1))
+            or root != 1 or nodes[root]["belief"] != [1] or nodes[root]["rank"] <= 0
+            or states[target]["frame"] != comparison["before"] or states[target]["history"] != comparison["history"]
+            or not projected_command_legal(states[target], note["command"])):
+        raise ValueError("Distinction policy lost the original target, input or public command")
+    pending = [root]
+    visited, sources, used_states = set(), set(), set()
+    while pending:
+        index = pending.pop()
+        if index in visited:
+            continue
+        visited.add(index)
+        node = nodes[index]
+        belief = set(node["belief"])
+        used_states.update(belief)
+        if node["action"] is None:
+            if belief != {target} or node["rank"] or node["scopes"] or node["branches"]:
+                raise ValueError("Distinction policy has an unfulfilled leaf")
+            continue
+        command = node["action"]
+        scopes = {r["state"]: r for r in node["scopes"]}
+        if not belief or belief != scopes.keys() or len(scopes) != len(node["scopes"]):
+            raise ValueError("Preparation did not enumerate the input belief")
+        expected = defaultdict(set)
+        for s, scope in scopes.items():
+            if not projected_command_legal(states[s], command) or not scope["targets"]:
+                raise ValueError("Preparation is illegal or has an empty successor scope")
+            supported = set()
+            for ref, version in scope["versions"].items():
+                if ref != version:
+                    continue
+                witness, after = receipt(ref)
+                if witness["sequence"] >= event["sequence"]:
+                    raise ValueError("Distinction read a future event")
+                sources.add(ref)
+                if not witness["before_ref"]:
+                    continue
+                _, before = receipt(witness["before_ref"])
+                action = witness["action"]
+                key = [action["id"], action.get("x", -1), action.get("y", -1)]
+                if (key != command or
+                        before["levels_completed"] != proof["level"] or before["game_id"] != prior["game_id"]
+                        or after["state"] != "NOT_FINISHED" or not transition_condition_continuous(witness, before, after)
+                        or not projected_state_observed(states[s], witness["before_ref"], before, receipt)):
+                    continue
+                supported.update(t for t in scope["targets"] if projected_state_observed(states[t], ref, after, receipt))
+            if supported != set(scope["targets"]):
+                raise ValueError("Frozen successor lacks a corresponding public witness")
+            for t in scope["targets"]:
+                for label in states[t]["labels"]:
+                    expected[label].add(t)
+        branches = {r["label"]: r["next"] for r in node["branches"]}
+        if (not branches or len(branches) != len(node["branches"]) or branches.keys() != expected.keys()
+                or any(set(nodes[n]["belief"]) != expected[label] for label, n in branches.items())
+                or node["rank"] != 1 + max(nodes[n]["rank"] for n in branches.values())):
+            raise ValueError("Frozen policy omitted a successor branch or changed its decreasing rank")
+        pending.extend(branches.values())
+    if visited != nodes.keys() or used_states != states.keys():
+        raise ValueError("Preparation proof contains unused nodes or states")
+    if note["operation"] == "test_control_abstraction":
+        left, right = note["comparisons"]
+        a, b = set(left["frames"]), set(right["frames"])
+        if (not all(r["domain"] == "proven" and r["frames"] for r in (left,right)) or
+                not (left["complete"] and b-a or right["complete"] and a-b) or
+                note["question"] != semantic_digest([note["goal"]["definition"], note["command"], note["comparisons"]])):
+            raise ValueError("Prepared experiment lacks a frozen distinguishable prediction")
+        for row in (left, right):
+            observed = set()
+            for ref, version in row["versions"].items():
+                if ref != version:
+                    continue
+                witness, after = receipt(ref)
+                if witness["sequence"] >= event["sequence"]:
+                    raise ValueError("Distinction read a future prediction source")
+                sources.add(ref)
+                if not witness["before_ref"]:
+                    continue
+                _, before = receipt(witness["before_ref"])
+                action = witness["action"]
+                if ([action["id"], action.get("x", -1), action.get("y", -1)] == note["command"]
+                        and frame_digest(before["frame"][-1]) == row["before"]
+                        and before["game_id"] == prior["game_id"] and before["levels_completed"] == proof["level"]
+                        and projected_public_history(witness["before_ref"], len(row["history"]), receipt) == row["history"]
+                        and transition_condition_continuous(witness, before, after)):
+                    observed.add(frame_digest(after["frame"][-1]))
+            if not set(row["frames"]) <= observed:
+                raise ValueError("Distinction changed the support of a competing prediction")
+    elif note["operation"] == "test_joint_interface":
+        x, y = note["point"]
+        height, width = states[target]["shape"]
+        source, _ = receipt(note["source"])
+        sources.add(note["source"])
+        if (not 0 <= x < width or not 0 <= y < height or len(set(note["competing_values"])) < 2 or
+                source["sequence"] >= event["sequence"] or note["question"] != semantic_digest([
+                    note["rule"], note["version"], note["source"], note["command"], note["before"],
+                    note["point"], note["competing_values"]])):
+            raise ValueError("Distinction changed the targeted conflicting pixel")
+    else:
+        raise ValueError("Unknown prepared scientific experiment")
+    return states, nodes, sources
+
+
+def checked_projected_distinction(decision, check, prediction, event, prior, response, receipt, prepared, *,
+                                  before_version=None, after_version=None, required=False):
+    from scripts.v14_public_validation import transition_condition_continuous
+    note = decision.get("policy") or {}
+    contracts = [c for c in decision.get("question_contracts", ()) if c.get("projected_distinction")]
+    if not contracts:
+        if required and ("preparation_sha256" in note or
+                         note.get("operation") in ("test_joint_interface", "test_control_abstraction")
+                         and note.get("phase") == "preparation"):
+            raise ValueError("Preparation lost its frozen service question")
+        return {}
+    contract, = contracts
+    mark = contract["projected_distinction"]
+    origin, previous = mark["origin"], mark["previous"]
+    action = event["action"]
+    command = [action["id"], action.get("x", -1), action.get("y", -1)]
+    use = [note["goal"]["definition"], note["operation"], command]
+    identity = [use, mark["question"], mark["phase"], mark["digest"], mark["node"]]
+    arb = decision["task_arbitration"]
+    if (contract["source"] != "public_goal" or contract["subject"] != use or
+            contract["question"] != semantic_digest(["public_goal", identity]) or
+            contract["action"] != action or contract["before_ref"] != event["before_ref"] or
+            mark != dict(question=note["question"], phase=note["phase"], node=note["preparation_node"],
+                         digest=note["preparation_sha256"], origin=note.get("preparation_origin"),
+                         previous=note.get("preparation_previous")) or not any(
+                             p["question"] == contract["question"] and p["action"] == action and p["ready"]
+                             and p.get("projected_distinction") == mark for p in arb["candidates"])):
+        raise ValueError("Distinction changed its own frozen question or actual command")
+    if origin is None:
+        proof = note["preparation"]
+        if previous is not None or mark["phase"] != "preparation" or mark["node"] != proof["root"]:
+            raise ValueError("Invalid origin for preparation policy")
+        states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt)
+        origin = event["event_id"]
+        original = note
+    else:
+        proof, states, nodes, refs, original, _ = prepared[origin]
+        if (previous != event["before_ref"] or previous not in prepared or
+                prepared[previous][-1] != mark["node"] or prepared[previous][0] is not proof or
+                "preparation" in note or not {"command", "question", "operation", "goal"} <= original.keys() or
+                any(v != note.get(k) for k, v in original.items()
+                    if k not in ("preparation", "phase", "event_reads", "preparation_node"))):
+            raise ValueError("Distinction did not continue its own confirmed preparation")
+        refs = refs | {origin, previous}
+    if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):
+        raise ValueError("Distinction changed its frozen preparation or original event reads")
+    node = nodes[mark["node"]]
+
+    def measured(s, ref, raw, version):
+        if not projected_state_observed(states[s], ref, raw, receipt):
+            return False
+        frozen = states[s]["history_version"]
+        return True if frozen is None else None if version is None else version == frozen
+
+    inputs = [s for s in node["belief"] if measured(s, event["before_ref"], prior, before_version) is True]
+    if prior["state"] != "NOT_FINISHED" or prior["levels_completed"] != proof["level"] or not inputs:
+        raise ValueError("Prepared action escaped its frozen before-state")
+    live = transition_condition_continuous(event, prior, response)
+    found = check.get("abstraction_feedback")
+    frame = response["frame"][-1]
+    if mark["phase"] == "preparation":
+        if command != node["action"]:
+            raise ValueError("Preparation changed its selected command")
+        answers = {b["next"]: [measured(s, event["event_id"], response, after_version)
+                                for s in nodes[b["next"]]["belief"]] for b in node["branches"]
+                   } if live and response["state"] == "NOT_FINISHED" else {}
+        matches = [i for i, answers_ in answers.items() if True in answers_]
+        unknown = any(None in answers_ for answers_ in answers.values())
+        successor = matches[0] if len(matches) == 1 and not unknown else None
+        status = "confirmed" if successor is not None else "unread" if unknown or matches else "refuted"
+        expected = dict(event=event["event_id"], before_ref=event["before_ref"], question=mark["question"],
+                        preparation_sha256=mark["digest"], node=mark["node"], inputs=inputs, next_node=successor,
+                        frame=frame_digest(frame), actions=sorted(response["available_actions"]), status=status)
+        if found != expected:
+            raise ValueError("Preparation feedback disagrees with the confirmed public successor")
+        prepared[event["event_id"]] = (proof, states, nodes, refs, original, successor)
+        outcome = ("pending" if status == "unread" else "resolved", "experiment_preparation_" + status)
+    else:
+        if mark["phase"] != "intervention" or node["action"] is not None or command != note["command"]:
+            raise ValueError("Prepared experiment ran before reaching its original target")
+        actual = frame_digest(frame)
+        if note["operation"] == "test_control_abstraction":
+            verdicts = ["unknown" if r["domain"] != "proven" else "compatible" if actual in r["frames"]
+                        else "counterexample" if r["complete"] else "unknown" for r in note["comparisons"]]
+        elif note["operation"] == "test_joint_interface":
+            x, y = note["point"]
+            raw = frame[y][x] if live and 0 <= y < len(frame) and 0 <= x < len(frame[y]) else None
+            verdicts = ["unknown" if raw is None else "compatible" if raw == v else "counterexample"
+                        for v in note["competing_values"]]
+        else:
+            raise ValueError("Unknown prepared scientific experiment")
+        resolved = (live and "unknown" not in verdicts and
+                    ("counterexample" in verdicts or note["operation"] == "test_joint_interface"))
+        if (live and (not found or found["question"] != mark["question"] or found["after"] != actual
+                      or found["event"] != event["event_id"] or found["command"] != command
+                      or found["verdicts"] != verdicts
+                      or (found["status"] == "resolved") != resolved)) or (not live and found is not None):
+            raise ValueError("Prepared experiment verdict disagrees with the public observation")
+        outcome = ("resolved", "prepared_distinction_observed") if resolved else ("pending", "prepared_distinction_unread")
+    return {contract["question"]: outcome}
+
+
 def check_task_mapping(plan, before, sequence, cutoff):
     """Enumerate both sides of the exact state and action square on its declared scope."""
     from tests.bench.v14_program_process import verify

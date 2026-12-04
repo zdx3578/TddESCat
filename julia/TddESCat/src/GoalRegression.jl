@@ -300,6 +300,7 @@ end
 function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;before_ref=nothing)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
+    can_plan=nothing
     for goal in goals
         state_history=get(decision,:state_history,nothing)
         facts = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
@@ -335,10 +336,15 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
             push!(offers,(item=merge(it,(reason=operation,)),note,cursor=nothing))
         end
         direct && continue
-        any(it->!isnothing(it.projection),decision.ranked) || continue
+        if isnothing(can_plan)
+            prefix=last(history,min(length(history),width))
+            can_plan=any(it->projection_allowed(live_distinction_projection(knowledge,it,obs,prefix);
+                require_actions=true),decision.ranked)
+        end
+        can_plan || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;
             meters,state_history,history_agenda=agenda)
-        witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs)
+        witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs,remaining)
         isnothing(witness) || push!(offers,witness)
         isnothing(result.cursor) && continue
         trace = projected_trace(result.cursor)

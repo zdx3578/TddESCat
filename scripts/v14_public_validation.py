@@ -3888,7 +3888,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
-                              control_use=None, frontier_preparations=None):
+                              control_use=None, frontier_preparations=None, projected_distinctions=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3911,7 +3911,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if c.get("frontier_preparation"):
+        if c.get("projected_distinction"):
+            expected = (projected_distinctions or {}).get(c["question"])
+            if expected is None:
+                raise ValueError("Projected distinction lacks its independently verified receipt")
+        elif c.get("frontier_preparation"):
             answer = (frontier_preparations or {}).get(c["question"])
             proof = c["frontier_preparation"]
             refs = {r for step in proof["steps"] for r in (step["before"],step["event"])}
@@ -6931,6 +6935,7 @@ def audit_game(public, game):
         circuit_question_verifier, frontier_information_observation, history_question_verifier, response_context,
     )
     from tests.bench.v14_program_process import CoverageHistory
+    from tests.bench.v14_policy_evidence import checked_projected_distinction, preparation_history_version
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
     if not paths:
@@ -7005,6 +7010,10 @@ def audit_game(public, game):
     frontier_preparation_version=closure_session.get("frontier_preparation_version",0)
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
+    projected_distinction_version=closure_session.get("projected_distinction_version",0)
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1):
+        raise ValueError("Unsupported projected distinction version")
+    prepared_experiments={}
     final_progress = None
     if closure_tracked:
         head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
@@ -7129,6 +7138,9 @@ def audit_game(public, game):
             binding_gain=None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
                 frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
+            projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
+            preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
+                                if projected_preparation else None)
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 frozen_coverage=decision.get("context_coverage")
@@ -7251,6 +7263,13 @@ def audit_game(public, game):
                 program_refutation=required_program_condition(public,event,decision,check,allow_readable_waiting=False)
             context_gain = None
             scoped_control = None
+            projected_distinctions=checked_projected_distinction(decision,check,prediction,event,prior,response,receipt,
+                prepared_experiments,before_version=preparation_before,
+                after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
+                               if projected_preparation else None),
+                required=projected_distinction_version==1)
+            if projected_distinctions and not check.get("question_settlement"):
+                raise ValueError("A prepared distinction lost its question settlement")
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
@@ -7284,7 +7303,8 @@ def audit_game(public, game):
                     interface_confirmation=interface_confirmation,program_refutation=program_refutation,
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
-                    control_use=scoped_control,frontier_preparations=frontier_preparations)
+                    control_use=scoped_control,frontier_preparations=frontier_preparations,
+                    projected_distinctions=projected_distinctions)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

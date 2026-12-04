@@ -247,6 +247,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         binding=get(g.note,"command_role_query",nothing)
         scope=isnothing(binding) ? nothing : get(binding,:scope,nothing)
         identity=isnothing(scope) ? use : (use,scope)
+        distinction=projected_distinction_marker(g.note)
+        isnothing(distinction) || (identity=(use,distinction.question,distinction.phase,distinction.digest,distinction.node))
         isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
         scoped=get(g,:control_use,nothing)
         control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
@@ -255,6 +257,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental")
         bind_control_use(scoped)
+        isnothing(distinction) || (proposals[end]=merge(last(proposals),(projected_distinction=distinction,)))
         isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
         if haskey(g.note,"preparation_query")
             probe=(goal=g.note["goal"],preimage=g.note["preparation_query"],operation=g.note["operation"])

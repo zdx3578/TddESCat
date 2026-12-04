@@ -206,6 +206,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
+        hasproperty(p,:projected_distinction) && (record=merge(record,(;p.projected_distinction)))
         if hasproperty(p,:frontier_preparation)
             first(p.frontier_preparation.steps).action==item.action ||
                 error("Frontier preparation belongs to a different command")
@@ -620,6 +621,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         preparation=hasproperty(c,:frontier_preparation) ? observations.frontier_preparations[c.question] : nothing
+        projected=hasproperty(c,:projected_distinction) ? c.projected_distinction : nothing
         bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
         control=get(c,:control_use,nothing)
         status,reason = if !isnothing(control)
@@ -637,6 +639,19 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
             isnothing(output_answer.value) ? (:pending,:output_class_unobserved) : (:resolved,:output_class_observed)
         elseif !isnothing(preparation)
             (:resolved,preparation.matched ? :frontier_step_observed : :frontier_step_refuted)
+        elseif !isnothing(projected)
+            outcome=get(observations,:abstraction,nothing)
+            if projected.phase=="preparation"
+                !isnothing(outcome) && outcome["question"]==projected.question &&
+                    outcome["preparation_sha256"]==projected.digest && outcome["node"]==projected.node ||
+                    error("Experiment preparation lost its own receipt")
+                value=outcome["status"]
+                value=="confirmed" ? (:resolved,:experiment_preparation_confirmed) :
+                    value=="refuted" ? (:resolved,:experiment_preparation_refuted) : (:pending,:experiment_preparation_unread)
+            else
+                !isnothing(outcome) && outcome["question"]==projected.question && outcome["status"]=="resolved" ?
+                    (:resolved,:prepared_distinction_observed) : (:pending,:prepared_distinction_unread)
+            end
         elseif !isnothing(measured)
             measured.status,measured.reason
         elseif !isnothing(public_answer)

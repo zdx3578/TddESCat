@@ -498,8 +498,16 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         push!(program_binding_observations,(;binding.question,receipt=settled["command_role_receipt"],
             result=settled["public_goal_feedback"]))
     end
-    abstraction_feedback = observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
-        sample.event_id,obs,resulting.observation,history)
+    abstraction = findfirst(c->hasproperty(c,:projected_distinction),arbitration.contracts)
+    marker=isnothing(abstraction) ? nothing : arbitration.contracts[abstraction].projected_distinction
+    abstraction_feedback = if !isnothing(marker) && marker.phase=="preparation"
+        settle_experiment_preparation!(knowledge.projections,policy_note,marker,event,obs,resulting.observation,history;
+            before_history=get(decision,:state_history,nothing),after_history=resulting_history)
+    elseif isnothing(marker) || boundary.reason==:continuous
+        observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
+            sample.event_id,obs,resulting.observation,history)
+    end
+    isnothing(abstraction_feedback) || mark_cognitive_write!(:knowledge)
     projection_feedback = if !isnothing(projected)
         local_feedback = projection_choice === item.chosen ? assessment :
             measure_joint((model=projection_choice.model.rule,fragments=projection_choice.fragments),sample.after;
@@ -808,7 +816,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
-            history_routes,frontier_preparations,scientific=scientific.responses,
+            history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -1501,6 +1509,13 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
+        if !frozen
+            followup=abstraction_followup(knowledge,decision,obs,history,rec.before_ref;remaining)
+            if !isnothing(followup)
+                filter!(g->get(g.note,"question",nothing)!=followup.note["question"],goal_offers)
+                pushfirst!(goal_offers,followup)
+            end
+        end
         if !isnothing(contact_pending)
             verified_contact = planned_contact_step(contact_domain,contact_pending,obs,rec.before_ref)
             if !isnothing(verified_contact)
@@ -1778,7 +1793,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         if !isnothing(spatial_choice) && selected.action != Dict("id"=>spatial_choice.id)
             spatial_choice = nothing
         end
-        if !goal_selected && :base ∉ arbitration.sources
+        if !goal_selected && (:base ∉ arbitration.sources || !isnothing(projected_distinction_marker(policy_note)))
             policy_note = nothing
             goal_cursor = nothing
         end
@@ -1962,7 +1977,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         id = command_id(rec.next_sequence)
         plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected ||
-            !isnothing(arbitration.control_use) ||
+            !isnothing(arbitration.control_use) || !isnothing(projected_distinction_marker(policy_note)) ||
             isnothing(config.planning) || isnothing(item.follow) ? nothing :
             propose_condition_plan(item,id)
         if !isnothing(plan)
@@ -2200,7 +2215,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         if isnothing(cognitive_independence) && !isempty(intervention_closure.unfinished)
             resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
         end
-        decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
+        decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked],state_history=live_history)
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
             arbitration.program_binding_offers,arbitration.scientific_readers,contracts)

@@ -30,6 +30,129 @@ const M = TddESCat
     @test !(4 in M.safe_precondition(sequence,Set([4]),states,states,states))
 end
 
+@testset "A prepared distinction follows the confirmed branch and keeps its original question" begin
+    key(a)=(a,-1,-1)
+    frames=[fill(UInt8(i),3,4) for i in 1:9]
+    available=[[1],[2],[3],[4],[4],[5],Int[],Int[],[5]]
+    histories=[[0],[1],[1],[2],[3],[4],[5],[5],[3]]
+    states=[M.ProjectedState(frames[i],available[i],histories[i]) for i in eachindex(frames)]
+    enabled=Dict(i=>Set(key.(available[i])) for i in eachindex(states))
+    labels=Dict(i=>Set([M.frame_key(f)]) for (i,f) in pairs(frames))
+    effect(targets,refs;complete=true)=M.SuccessorScope(Set(targets),M.proven,complete,Set(refs))
+    effects=Dict((1,key(1))=>effect([2,3],["ra1","rb1","root-rule"]),
+        (2,key(2))=>effect([4],["ra2"]),(3,key(3))=>effect([5],["rb2"]),
+        (4,key(4))=>effect([6],["ra3"]),(5,key(4))=>effect([6],["rb3"]),
+        (6,key(5))=>effect([7],["ra4"]),(9,key(5))=>effect([8],["peer"]))
+    versions=Dict(r=>r for s in values(effects) for r in s.dependencies)
+    versions["root-rule"]="version-1"
+    gap=(state=6,action=key(5),reason="abstract_intervention_disagreement",other=9)
+    projection(e=effects)=M.GoalProjection(M.PlanningModel(Set(eachindex(states)),enabled,e,labels,versions),
+        states,Dict(),Set([6]),[gap],0,0)
+    sem=M.ObservedGoal(0x01,[(0,0)],[(2,2,0x07)],nothing,0)
+    function raw(i,command;state="NOT_FINISHED")
+        return (game_id="fixture",guid="one-session",levels_completed=0,full_reset=command==0,
+            frames=[frames[i]],available_actions=available[i],state,action=Dict("id"=>command))
+    end
+    function decision(i)
+        ranked=map(available[i]) do a
+            scope=get(effects,(i,key(a)),nothing)
+            contract=isnothing(scope) ? nothing : (status="witnessed_base",frame=frames[first(sort!(collect(scope.states)))],
+                coverage=(frame_complete=true,action_complete=true,next_actions=available[first(sort!(collect(scope.states)))]))
+            (action=Dict("id"=>a),reason="ordinary",projection_contract=contract)
+        end
+        return (;ranked)
+    end
+    observations=NamedTuple[]
+    offer=M.abstraction_experiment(projection(),decision(1),sem;obs=raw(1,0),reachability=observations)
+    @test only(observations).status=="policy"
+    proof=offer.note["preparation"]
+    @test offer.item.action==Dict("id"=>1) && offer.note["command"]==key(5)
+    @test first(proof["nodes"])["rank"]==3 && length(first(proof["nodes"])["branches"])==2
+    open=merge(effects,Dict((3,key(3))=>effect([5],["rb2"];complete=false)))
+    @test M.experiment_reachability(projection(open),6).status=="incomplete"
+    loopy=merge(effects,Dict((3,key(3))=>effect([3],["rb2"])))
+    @test M.experiment_reachability(projection(loopy),6).status=="no_guaranteed_policy"
+    @test M.experiment_reachability(projection(),6;depth=2).status=="depth_limit"
+    @test M.experiment_reachability(projection(),9).status=="unreachable_in_declared_model"
+    @test M.experiment_reachability(projection(),1).status=="achieved"
+    @test isnothing(M.abstraction_experiment(projection(),decision(1),sem;remaining=3))
+
+    function event(ref,before,command,sequence)
+        Dict{String,Any}("event_id"=>ref,"before_ref"=>before,"action"=>Dict("id"=>command),
+            "sequence"=>sequence,"completion"=>"confirmed")
+    end
+    function packet(ref,before,i,a,sequence)
+        o=raw(i,a)
+        response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,
+            action_input=o.action,frame=[[collect(line) for line in eachrow(f)] for f in o.frames])
+        return (;event=event(ref,before,a,sequence),response)
+    end
+    prefix=[packet("r0",nothing,1,0,1),packet("ra1","r0",2,1,2),packet("ra2","ra1",4,2,3),
+        packet("ra3","ra2",6,4,4),packet("ra4","ra3",7,5,5),packet("r1","ra4",1,0,6),
+        packet("rb1","r1",3,1,7),packet("rb2","rb1",5,3,8),packet("rb3","rb2",6,4,9),
+        packet("rb4","rb3",9,3,10),packet("peer","rb4",8,5,11),packet("r2","peer",1,0,12)]
+
+    function confirm!(memory,service,proposal,row,previous,history)
+        item=proposal.item
+        picked=M.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,goal_offers=[proposal],service)
+        @test picked.goal_offer===proposal
+        e=row.event
+        contracts=M.freeze_question_contracts(picked,item,e["before_ref"],(),nothing)
+        c=only(x for x in contracts if hasproperty(x,:projected_distinction))
+        p=row.response
+        after=merge(raw(1,0),(frames=[reduce(vcat,permutedims.(f)) for f in p.frame],
+            action=e["action"],available_actions=p.available_actions,full_reset=false))
+        marker=c.projected_distinction
+        feedback=if marker.phase=="preparation"
+            M.settle_experiment_preparation!(memory,proposal.note,marker,e,previous,after,history)
+        else
+            M.observe_abstraction_trial!(memory,proposal.note,item.action,e["event_id"],previous,after,history)
+        end
+        public=(;event=e["event_id"],window=:final,after.state,after.available_actions,advanced=false)
+        result=M.settle_service!(service,merge(picked,(;contracts)),e;observations=(;abstraction=feedback,public))
+        answer=only(x for x in result.questions if x.question==c.question)
+        @test answer.status==:resolved
+        d=(;policy=proposal.note,question_contracts=contracts,task_arbitration=(;picked.choice,picked.candidates,picked.served))
+        return (;decision=d,check=(;abstraction_feedback=feedback,question_settlement=result),
+            prediction=(event_reads=proposal.note["event_reads"],),question=c.question),answer
+    end
+    knowledge=M.OnlineKnowledge()
+    service=M.ServiceRound()
+    run=[packet("prepared-1","r2",2,1,13),packet("prepared-2","prepared-1",4,2,14),
+        packet("prepared-3","prepared-2",6,4,15),packet("experiment","prepared-3",7,5,16)]
+    first_step,answer=confirm!(knowledge.projections,service,offer,run[1],raw(1,0),[0])
+    @test answer.reason==:experiment_preparation_confirmed
+    knowledge.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(knowledge.projections))))
+    later=M.abstraction_followup(knowledge,decision(2),raw(2,1),[0,1],"prepared-1")
+    @test later.item.action==Dict("id"=>2) && !haskey(later.note,"preparation")
+    @test later.note["preparation_origin"]=="prepared-1" && later.note["question"]==offer.note["question"]
+    second_step,_=confirm!(knowledge.projections,service,later,run[2],raw(2,1),[0,1])
+    suffix=M.abstraction_followup(knowledge,decision(4),raw(4,2),[0,1,2],"prepared-2")
+    third_step,_=confirm!(knowledge.projections,service,suffix,run[3],raw(4,2),[0,1,2])
+    experiment=M.abstraction_followup(knowledge,decision(6),raw(6,4),[0,1,2,4],"prepared-3")
+    @test experiment.note["phase"]=="intervention" && experiment.item.action==Dict("id"=>5)
+    final,answer=confirm!(knowledge.projections,service,experiment,run[4],raw(6,4),[0,1,2,4])
+    @test answer.reason==:prepared_distinction_observed
+    @test final.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
+
+    other=M.OnlineKnowledge()
+    rejected=packet("prepare-refuted","r2",9,1,13)
+    refuted,answer=confirm!(other.projections,M.ServiceRound(),offer,rejected,raw(1,0),[0])
+    @test answer.reason==:experiment_preparation_refuted
+    @test isnothing(M.abstraction_followup(other,decision(9),raw(9,1),[0,1],"prepare-refuted"))
+    @test M.disproved_projection(other.projections,raw(1,0),states[1],key(1),"root-rule","version-1",frames[2])=="prepare-refuted"
+    @test isnothing(M.disproved_projection(other.projections,raw(1,0),states[1],key(1),"root-rule","version-2",frames[2]))
+    right=packet("prepare-right","r2",3,1,13)
+    confirm!(other.projections,M.ServiceRound(),offer,right,raw(1,0),[0])
+    @test M.abstraction_followup(other,decision(3),raw(3,1),[0,1],"prepare-right").item.action==Dict("id"=>3)
+    if haskey(ENV,"TD_TEST_PROJECTED_DISTINCTION")
+        M.atomic_json(ENV["TD_TEST_PROJECTED_DISTINCTION"],
+            [(raw=[prefix;run],steps=[first_step,second_step,third_step,final]),
+             (raw=[prefix;[rejected]],steps=[refuted])])
+    end
+end
+
 @testset "Global bindings check independent ternary enumeration and scoped guards" begin
     pairs(name,l,r,allowed;complete=true) = (;ref=name,rows=[Dict(l=>x,r=>y) for (x,y) in allowed],complete)
     eq = [(0,0),(1,1)]
