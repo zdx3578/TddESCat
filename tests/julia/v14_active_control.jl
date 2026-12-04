@@ -100,6 +100,95 @@ end
     end
 end
 
+@testset "Bound questions settle their own ports on one confirmed response" begin
+    a,b=T.ColorCell[(2,2,0x01)],T.ColorCell[(4,4,0x02),(5,4,0x02)]
+    before_frame=zeros(UInt8,9,9)
+    after_frame=copy(before_frame)
+    partial_frame=copy(before_frame)
+    for (x,y,c) in [a;b]
+        before_frame[y+1,x+1]=c
+        after_frame[y+2,x+1]=c
+        c==0x01 && (partial_frame[y+2,x+1]=c)
+    end
+    action=Dict("id"=>2)
+    function entry(ref,parent,sequence,action,frame)
+        event=Dict("event_id"=>ref,"before_ref"=>parent,"sequence"=>sequence,"action"=>action,
+            "completion"=>"confirmed","response_blob"=>ref * "-bytes")
+        observation=T.PublicObservation("bound-questions","session",[frame],"NOT_FINISHED",0,1,action,[1,2],false)
+        return (;event,observation)
+    end
+    before=entry("before",nothing,3,Dict("id"=>1),before_frame)
+    function hypothesis(key,observations)
+        fragments=[(;family=:translation,basis,value=T.anchor(basis),expected,joint_prediction=(;scope=:declared))
+            for (basis,expected) in observations]
+        models=[T.EffectModel(:translation,T.shape_template(basis),nothing,collect(expected),T.ColorCell[],false)
+            for (basis,expected) in observations]
+        rule=T.JointMechanism(key,2,models,["before"],"before",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+        return (;key,rule,fragments,expected=T.plan_channels(fragments),scope=:bound,relations=["move"],reads=["before"])
+    end
+    correct=hypothesis("first",[(a,(0,1))])
+    rival=hypothesis("rival",[(a,(1,0))])
+    extra=hypothesis("first",[(a,(0,1)),(b,(0,1))])
+    purpose=(;comparison=:distinguish_concrete_effects,producers=["first","rival"])
+    relation(tests)=(;action,intent=:test_concrete_effect,tests,obligation=purpose,reads=String[])
+    object=(;action,goal=nothing,reason="extend_observed_object_effect",tests=[rival,correct],effect_experiment=purpose)
+    scope=(before_ref="before",cutoff=3,context=T.relation_context(before.observation))
+    base=(action=Dict("id"=>1),reason="coverage")
+    choose(service)=T.task_arbitration(base,nothing,object,[relation([correct,rival]),relation([rival,extra])],nothing;
+        program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope=scope)
+    state=T.ServiceRound()
+    union!(state.remaining,[p.question for p in choose(state).candidates if hasproperty(p,:scientific_question)])
+    arb=choose(state)
+    @test arb.choice.action==action && length(arb.served)==3 && length(arb.scientific_readers)==2
+    contracts=T.freeze_question_contracts(arb,(;action),"before",(),nothing)
+    common=only(k for k in keys(arb.scientific_readers) if count(c->c.scientific_question==k,contracts)==2)
+    expanded=only(setdiff(keys(arb.scientific_readers),[common]))
+    ticket=(;arb.choice,arb.round,arb.ready,arb.served,arb.blocked,arb.scientific_readers,contracts)
+    function settle(frame,ref)
+        after=entry(ref,"before",4,action,frame)
+        effects=T.observed_effects(before,after)
+        groups=T.public_components(frame)
+        boundary=T.receipt_query_boundary(before.observation,after.observation)
+        read(t,e=after.event)=T.read_scientific_questions(t,before,e,effects,frame;groups,boundary)
+        wire=T.parse_json(T.JSON.json(T.pack_cognition(ticket)))
+        resumed=T.unpack_cognition(wire)
+        observed=read(resumed)
+        @test observed.responses==read(ticket).responses && length(observed.measurements)==3
+        @test_throws ErrorException read(ticket,merge(after.event,Dict("sequence"=>3)))
+        @test_throws ErrorException read(ticket,merge(after.event,Dict("before_ref"=>"other")))
+        still=deepcopy(state)
+        result=T.settle_service!(still,resumed,after.event;observations=(;scientific=observed.responses))
+        @test length(result.questions)==3 && length(result.scientific_responses)==2
+        ids=keys(resumed.scientific_readers)
+        @test T.check_receipt_contracts((),(),result,contracts,after.event;scientific_questions=ids).pending==result.after
+        incomplete=merge(result,(scientific_responses=Dict(common=>result.scientific_responses[common]),))
+        @test_throws ErrorException T.check_receipt_contracts((),(),incomplete,contracts,after.event;scientific_questions=ids)
+        @test all(r->r.status==:resolved && r.reason==:bound_effects_distinguished,
+            filter(r->r.scientific_question==common,result.questions))
+        @test isempty(T.settle_service!(still,resumed,after.event).questions) && length(still.receipts)==1
+        agenda=T.RelationAgenda()
+        T.observe_relations!(agenda,before,after,effects,nothing,NamedTuple[],nothing;after_groups=groups,scientific=observed)
+        @test length(agenda.samples)==1 && length(agenda.checked_effects)==length(observed.checked)
+        return (;after,result,observed)
+    end
+    full=settle(after_frame,"observed")
+    @test full.result.scientific_responses[expanded].status==:resolved && length(full.observed.checked)==3
+    missing=settle(partial_frame,"missing")
+    @test missing.result.scientific_responses[expanded].reason==:unread_bound_effect_ports && length(missing.observed.checked)==2
+    @test missing.result.after==[only(c.question for c in contracts if c.scientific_question==expanded)]
+    if haskey(ENV,"TD_TEST_BOUND_EFFECT_RESPONSES")
+        function public_response(entry)
+            obs=entry.observation
+            return (;obs.game_id,obs.guid,obs.state,obs.levels_completed,obs.available_actions,
+                frame=[[collect(row) for row in eachrow(f)] for f in obs.frames])
+        end
+        dispatch=(question_contracts=contracts,task_arbitration=(;arb.choice,arb.candidates,arb.scientific_questions),
+            public_relation_task=T.relation_task_record(arb.relation_offer))
+        cases=[(;event=s.after.event,response=public_response(s.after),question_settlement=s.result) for s in (full,missing)]
+        T.atomic_json(ENV["TD_TEST_BOUND_EFFECT_RESPONSES"],(;dispatch,prior=public_response(before),cases,common,expanded))
+    end
+end
+
 @testset "A co-served base forecast freezes all its own ports without control credit" begin
     action=Dict("id"=>2)
     parts=[(;family=:translation,value=(x,2),expected=(0,1)) for x in (3,5)]

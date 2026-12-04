@@ -290,16 +290,26 @@ function index_observed_rule!(agenda,sample,output,rule)
     return (;key,relations,scope=evidence_scope)
 end
 
-function relation_checks(proposal,after,effects;groups=nothing,boundary=nothing)
+function relation_test_check(test,after,effects;groups,boundary)
+    verdict = measure_joint((model=test.rule,fragments=test.fragments),after;effects,groups,boundary)
+    truth = joint_query_truth(verdict.assessments)
+    status = truth == disproven ? :refuted : truth == proven ? :established : :unresolved
+    return (;producer=test.key,test.scope,status,test.expected,actual=verdict.actual,judgments=verdict.assessments)
+end
+
+function scientific_hypothesis_ref(test,measurements)
+    (isempty(measurements) || any(isnothing,test.fragments)) && return nothing
+    return response_digest(bound_effect_hypothesis(test))
+end
+
+function relation_checks(proposal,after,effects;groups=nothing,boundary=nothing,measurements=Dict())
     isnothing(proposal) && return nothing
     isnothing(groups) && !isempty(proposal.tests) && (groups = public_components(after))
     results = NamedTuple[]
     for test in proposal.tests
-        verdict = measure_joint((model=test.rule,fragments=test.fragments),after;effects,groups,boundary)
-        truth = joint_query_truth(verdict.assessments)
-        status = truth == disproven ? :refuted : truth == proven ? :established : :unresolved
-        push!(results,(producer=test.key,scope=test.scope,status,expected=test.expected,
-            actual=verdict.actual,judgments=verdict.assessments))
+        stamp=scientific_hypothesis_ref(test,measurements)
+        row=get(measurements,stamp,nothing)
+        push!(results,isnothing(row) ? relation_test_check(test,after,effects;groups,boundary) : row)
     end
     result = if !isempty(results)
         any(row->row.status == :established,results) ? :established :
@@ -310,6 +320,63 @@ function relation_checks(proposal,after,effects;groups=nothing,boundary=nothing)
         :unresolved
     end
     return (;intent=proposal.intent,result,tests=results)
+end
+
+function bound_effect_result(request,rows)
+    readings=[Dict(port.channel=>port for port in row.ports) for row in rows]
+    all(p->!isnothing(p.value) && p.judgment in ("supported","refuted"),Iterators.flatten(values.(readings))) ||
+        return (:pending,:unread_bound_effect_ports)
+    request.premise.comparison==:effect_at_bound_condition && return (:resolved,:bound_effect_observed)
+    all_refuted=all(r->any(p->p.judgment=="refuted",values(r)),readings)
+    hypotheses=request.hypotheses
+    for i in eachindex(hypotheses), j in i+1:length(hypotheses)
+        a,b=hypotheses[i],hypotheses[j]
+        for p in a.ports, q in b.ports
+            p.channel==q.channel && p.operand==q.operand && a.expected[p.channel]!=b.expected[q.channel] || continue
+            x,y=readings[i][p.channel],readings[j][q.channel]
+            x.value==y.value || continue
+            all_refuted && return (:resolved,:bound_hypotheses_refuted)
+            x.judgment!=y.judgment && return (:resolved,:bound_effects_distinguished)
+        end
+    end
+    return (:pending,:indistinguishable_bound_effects)
+end
+
+"""Evaluate the selected bound queries on their original response, once per hypothesis."""
+function read_scientific_questions(ticket,before,event,effects,after;groups,boundary)
+    responses=Dict{String,NamedTuple}()
+    measurements=Dict{String,NamedTuple}()
+    checked=Dict{String,NamedTuple}()
+    readers=get(ticket,:scientific_readers,Dict())
+    isempty(readers) && return (;responses,measurements,checked)
+    context=relation_context(before.observation)
+    for (id, reader) in sort!(collect(readers);by=first)
+        (;record,tests)=reader
+        request=record.request
+        response_digest(record)==id && record.before_ref==before.event["event_id"]==effects.before_id==event["before_ref"] &&
+            record.cutoff==before.event["sequence"]<event["sequence"] && record.context==context &&
+            record.action==effects.action==event["action"] && effects.event_id==event["event_id"] &&
+            request.window==:final && request.phase==-1 && length(request.hypotheses)==length(tests) ||
+            error("Scientific reader changed its original prefix, action or window")
+        rows=map(request.hypotheses,tests) do h,test
+            hypothesis=response_digest(h)
+            response_digest(bound_effect_hypothesis(test))==hypothesis ||
+                error("Scientific reader changed a frozen hypothesis")
+            row=get!(measurements,hypothesis) do
+                relation_test_check(test,after,effects;groups,boundary)
+            end
+            ports=[(;p.channel,value=get(row.actual,p.channel,nothing),judgment=row.judgments[p.channel]) for p in h.ports]
+            return (;hypothesis,ports)
+        end
+        status,reason=bound_effect_result(request,rows)
+        if status==:resolved
+            for (row,test) in zip(rows,tests)
+                checked[row.hypothesis]=test
+            end
+        end
+        responses[id]=(;event=effects.event_id,response_blob=event["response_blob"],hypotheses=rows,status,reason)
+    end
+    return (;responses,measurements,checked)
 end
 
 # Only record continuity of the publicly observed colored support. Treat a
@@ -380,7 +447,7 @@ end
 
 function observe_relations!(agenda,before,after,effects,contact,site_changes,proposal;
                             groups=nothing,after_groups=nothing,after_regions=nothing,
-                            context_obligation=nothing,
+                            context_obligation=nothing,scientific=nothing,
                             confirmation_group::Union{Nothing,String}=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
@@ -423,7 +490,9 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
     comparison = if !isnothing(context_obligation) && !isnothing(binding)
         confirm_changed_context!(agenda,sample,binding,context_obligation,index)
     end
-    feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups,boundary=receipt_query_boundary(prev,next))
+    measurements=isnothing(scientific) ? Dict() : scientific.measurements
+    feedback = relation_checks(proposal,last(next.frames),effects;groups=after_groups,
+        boundary=receipt_query_boundary(prev,next),measurements)
     if !isnothing(proposal) && proposal.intent in
             (:recover_confirmed_progress,:restore_failure_experiment_context,:explore_observed_frontier_path)
         observed = sample.next_context == proposal.obligation.expected &&
@@ -475,9 +544,17 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
                 push!(trials,(;index,origin=part.value,layout=part.rival_layout,click_role,row.status))
             end
             if !isnothing(history) && row.status in (:established,:refuted)
-                scope = effect_experiment_scope(sample.level,action,history,test)
-                push!(agenda.checked_effects,scope)
+                stamp=scientific_hypothesis_ref(test,measurements)
+                if !haskey(measurements,stamp) || haskey(scientific.checked,stamp)
+                    push!(agenda.checked_effects,effect_experiment_scope(sample.level,action,history,test))
+                end
             end
+        end
+    end
+    if !isnothing(scientific) && !isempty(scientific.checked)
+        history=relation_history_key(agenda,sample.context,sample.preceding)
+        for test in values(scientific.checked)
+            push!(agenda.checked_effects,effect_experiment_scope(sample.level,action,history,test))
         end
     end
     residual_questions=[sequence_residual_queries(before,after,effects);transient_residual_queries(before,after,effects)]

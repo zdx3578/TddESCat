@@ -292,7 +292,7 @@ function minimum_pattern_identity(action,source)
         before=source["public_before"],after=source["public_after"]))
 end
 
-function check_receipt_contracts(checks,claims,settlement,contracts,event;compact=false)
+function check_receipt_contracts(checks,claims,settlement,contracts,event;compact=false,scientific_questions=())
     declarations = Dict{String,String}()
     for claim in claims
         ref = response_field(claim,:query_ref)
@@ -316,12 +316,26 @@ function check_receipt_contracts(checks,claims,settlement,contracts,event;compac
         Set(keys(by_question))==Set(response_field(q,:question) for q in questions) &&
         length(questions)==length(by_question)==length(contracts) ||
         error("Some frozen questions did not reach the original service owner")
+    scientific=response_field(settlement,:scientific_responses,Dict())
+    length(scientific)==length(scientific_questions) && all(id->haskey(scientific,id),scientific_questions) ||
+        error("Required work lost a frozen scientific response")
+    for answer in values(scientific)
+        response_field(answer,:event)==event["event_id"] && response_field(answer,:response_blob)==event["response_blob"] ||
+            error("A frozen scientific question was answered by a different receipt")
+    end
     for row in questions
         contract = by_question[response_field(row,:question)]
         response_field(row,:event)==event["event_id"] && response_field(row,:before_ref)==event["before_ref"] &&
             response_field(row,:action)==event["action"] && response_field(row,:queries)==response_field(contract,:queries) &&
             string(response_field(row,:status)) in ("resolved","pending") ||
             error("Question feedback does not belong to its frozen declaration")
+        key=response_field(contract,:scientific_question)
+        response_field(row,:scientific_question)==key || error("Question feedback changed its scientific scope")
+        if haskey(scientific,key)
+            answer=scientific[key]
+            all(k->string(response_field(row,k))==string(response_field(answer,k)),(:status,:reason)) ||
+                error("Question feedback disagrees with the original scientific response")
+        end
     end
     ids = sort!(collect(seen))
     effects = compact ? (;count=length(ids),sha256=content_hash(join(ids,'\n'))) : ids
@@ -600,10 +614,11 @@ function changed_context_gain(settlement,comparison,event)
     return nothing
 end
 
-function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing)
+function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing,scientific_questions=())
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
-    roots = check_receipt_contracts(check["effect_query_checks"],claims,check["question_settlement"],contracts,event;compact)
+    roots = check_receipt_contracts(check["effect_query_checks"],claims,check["question_settlement"],contracts,event;
+        compact,scientific_questions)
     relation = get(check,"public_relation_feedback",nothing)
     feedback = isnothing(relation) ? nothing : response_field(relation,:feedback)
     endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
@@ -644,9 +659,13 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     check_bytes = read(store_path(store,"checks",command))
     check = parse_json(String(copy(check_bytes)))
     decision = read_json(store_path(store,"decisions",command))
-    choice = get(get(decision,"task_arbitration",Dict()),"choice",Dict())
+    arbitration=get(decision,"task_arbitration",Dict())
+    choice=get(arbitration,"choice",Dict())
+    registry=get(arbitration,"scientific_questions",Dict())
+    scientific_questions=Set(c["scientific_question"] for c in decision["question_contracts"]
+        if haskey(c,"scientific_question") && haskey(registry[c["scientific_question"]]["request"],"window"))
     fit = intervention_fit(check,get(decision,"effect_declarations",()),get(decision,"adopted_proofs",()),
-        choice,decision["question_contracts"],event;work.frozen,compact=false,transitions)
+        choice,decision["question_contracts"],event;work.frozen,compact=false,transitions,scientific_questions)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 

@@ -356,12 +356,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         repair_readings[c.question]=answer
         push!(continuations,(;answer,fragments))
     end
+    scientific=read_scientific_questions(arbitration,entry,event,effects,sample.after;groups=after_groups,boundary)
     relation_feedback = if relation_tasks
         context_contract = findfirst(c->hasproperty(c,:public_query) && c.public_query.kind==:changed_context_response,
             arbitration.contracts)
         context_obligation = isnothing(context_contract) ? nothing : last(arbitration.contracts[context_contract].subject)
         observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
-            relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,
+            relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin)
         paused=Set(key for work in values(state.intervention_closure.unfinished)
             for key in get(work,:required_endpoints,()))
@@ -780,7 +781,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,
-            history_routes,
+            history_routes,scientific=scientific.responses,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -838,7 +839,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     fit = if compact_fit || !isempty(required_recovered_programs)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
-            arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions)
+            arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions,
+            scientific_questions=keys(get(arbitration,:scientific_readers,Dict())))
         effect_trace=if !isempty(results.effect_reads)
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)
@@ -2005,6 +2007,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             if !isnothing(frozen_circuit)
                 union!(prediction.payload["event_reads"],get(frozen_circuit,:effect_history,()))
             end
+            for id in sort!(collect(keys(arbitration.scientific_readers)))
+                union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)
+            end
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:repair_probe)
@@ -2132,7 +2137,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked])
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
-            arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,arbitration.program_binding_offers,contracts)
+            arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
+            arbitration.program_binding_offers,arbitration.scientific_readers,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,

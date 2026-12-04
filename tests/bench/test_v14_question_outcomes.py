@@ -37,6 +37,72 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_bound_effect_receipt_cannot_supply_another_questions_required_port(self):
+        before = [[0]*6 for _ in range(6)]
+        before[1][1], before[3][3] = 1, 2
+        after = [[0]*6 for _ in range(6)]
+        after[2][1] = 1
+        scene = dict(game_id="bound", guid="session", levels_completed=0,
+                     state="NOT_FINISHED", available_actions=[2])
+        prior, response = dict(scene, frame=[before]), dict(scene, frame=[after])
+        action = dict(id=2)
+        event = dict(event_id="receipt", before_ref="original", sequence=4, action=action, response_blob="bytes")
+
+        def port(index, x, y, color):
+            return dict(port=index, channel=f"translation-{x}-{y}", family="translation", operand=[[x,y,color]],
+                        reader=dict(visual=True, expected_rows=None, complete=True))
+
+        first, extra = port(1,1,1,1), port(2,3,3,2)
+        registry, contracts, answers, settled = {}, [], {}, []
+        for label, ports, sources in (("shared", [first], ("intervention", "relation")),
+                                      ("expanded", [first, extra], ("relation",))):
+            case = dict(ports=ports, expected={p["channel"]: [0,1] for p in ports})
+            request = dict(kind="bound_effect_response", window="final", phase=-1,
+                           premise=dict(comparison="effect_at_bound_condition"), hypotheses=[case])
+            record = dict(before_ref=event["before_ref"], cutoff=3, context=response_context(prior), action=action,
+                          request=request)
+            key = digest(record)
+            registry[key] = record
+            observed = [dict(channel=first["channel"], value=[0,1], judgment="supported")]
+            outcome = ("resolved", "bound_effect_observed")
+            if label == "expanded":
+                observed.append(dict(channel=extra["channel"], value=None, judgment="unknown"))
+                outcome = ("pending", "unread_bound_effect_ports")
+            answers[key] = dict(event=event["event_id"], response_blob="bytes",
+                                hypotheses=[dict(hypothesis=digest(case), ports=observed)],
+                                status=outcome[0], reason=outcome[1])
+            for source in sources:
+                c = dict(question=f"{label}-{source}", source=source, subject=[], before_ref=event["before_ref"],
+                         action=action, queries=[], scientific_question=key)
+                contracts.append(c)
+                settled.append(dict(c, event=event["event_id"], attempted=True, status=outcome[0], reason=outcome[1]))
+        decision = dict(task_arbitration=dict(scientific_questions=registry), question_contracts=contracts)
+        check = dict(question_settlement=dict(scientific_responses=answers, questions=settled))
+
+        def audit(material):
+            return checked_question_outcomes(decision,material,event,prior,response,(),())
+
+        self.assertEqual({**{f"shared-{s}": ("resolved", "bound_effect_observed") for s in ("intervention", "relation")},
+                          "expanded-relation": ("pending", "unread_bound_effect_ports")}, audit(check))
+        shared, expanded = (r["scientific_question"] for r in (contracts[0], contracts[-1]))
+        for change in ("missing", "copied", "another_receipt", "wrong_port", "invented_value"):
+            with self.subTest(change=change):
+                altered = deepcopy(check)
+                responses = altered["question_settlement"]["scientific_responses"]
+                result = responses[expanded]
+                if change == "missing":
+                    del responses[expanded]
+                elif change == "copied":
+                    responses[expanded] = responses[shared]
+                elif change == "another_receipt":
+                    result["response_blob"] = "different"
+                elif change == "wrong_port":
+                    result["hypotheses"][0]["ports"][1] = result["hypotheses"][0]["ports"][0]
+                else:
+                    result["hypotheses"][0]["ports"][1].update(value=[0,1], judgment="supported")
+                with self.assertRaises(ValueError):
+                    audit(altered)
+
     def test_output_observation_replays_its_own_construction_question(self):
         first = dict(evidence_ref="same-witnesses", question="first-question")
         second = dict(first, question="second-question")

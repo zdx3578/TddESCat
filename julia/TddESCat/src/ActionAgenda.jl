@@ -30,6 +30,28 @@ output_observation_identity(scope,events)=(scope,events)
 
 question_vote(proposal)=get(proposal,:scientific_question,proposal.question)
 
+function bound_effect_hypothesis(test)
+    rule=get(test,:rule,nothing)
+    ports=map(eachindex(test.fragments)) do i
+        part=test.fragments[i]
+        port=(;port=i,channel=scope_key(part),family=part.family,operand=program_input(part),layout=get(part,:rival_layout,()))
+        isnothing(rule) && return port
+        model=rule.effects[i]
+        numeric=part.family in (:count,:measurement) ? numeric_read_contract(model,part;value_only=true) : nothing
+        translation=if part.family==:translation
+            (;model.template,model.enclosed,relative=get(part,:relative,false),
+                contrast_binding=get(part,:contrast_binding,false))
+        end
+        reader=(;visual=scoped_joint_visual(part),translation,numeric,expected_rows=get(part,:expected_rows,nothing),
+            complete=get(part,:output_complete,true))
+        return (;port...,reader)
+    end
+    mechanism=isnothing(rule) ? test.key : rule.id
+    return (;definition=test.key,mechanism,test.scope,test.expected,ports,relations=test.relations,
+        conditions=get(test,:conditions,()),comparisons=get(test,:comparisons,()),
+        projection=get(test,:projection_scope,:not_requested))
+end
+
 function bound_effect_question(obligation,tests)
     isnothing(obligation) && return nothing
     comparison=get(obligation,:comparison,nothing)
@@ -37,19 +59,27 @@ function bound_effect_question(obligation,tests)
     (isnothing(tests) || isempty(tests) || !hasproperty(obligation,:producers)) && return nothing
     all(t->hasproperty(t,:fragments) && !isempty(t.fragments) && all(!isnothing,t.fragments) &&
         plan_channels(t.fragments)==t.expected,tests) || return nothing
-    hypotheses=map(collect(tests)) do t
-        ports=[(;port=i,channel=scope_key(f),family=f.family,operand=program_input(f),layout=get(f,:rival_layout,()))
-            for (i,f) in enumerate(t.fragments)]
-        rule=get(t,:rule,nothing)
-        mechanism=isnothing(rule) ? t.key : rule.id
-        (;definition=t.key,mechanism,t.scope,t.expected,ports,relations=t.relations,
-            conditions=get(t,:conditions,()),comparisons=get(t,:comparisons,()),
-            projection=get(t,:projection_scope,:not_requested))
+    cases=Dict{String,NamedTuple}()
+    hypotheses=Dict{String,NamedTuple}()
+    for test in tests
+        hypothesis=bound_effect_hypothesis(test)
+        key=response_digest(hypothesis)
+        hypotheses[key]=hypothesis
+        cases[key]=test
     end
-    sort!(hypotheses;by=response_digest)
-    unique!(hypotheses)
+    keys_in_order=sort!(collect(keys(hypotheses)))
     premise=merge(obligation,(producers=sort!(unique(collect(obligation.producers))),))
-    return (;kind=:bound_effect_response,premise,hypotheses)
+    request=(;kind=:bound_effect_response,premise,hypotheses=[hypotheses[k] for k in keys_in_order])
+    # All production tests carry the typed rule and can be reread at the agreed window.
+    if all(t->!isnothing(get(t,:rule,nothing)),tests)
+        request=merge(request,(window=:final,phase=-1))
+        reads=Set{String}(ref for test in tests for ref in get(test,:reads,()))
+        for hypothesis in request.hypotheses, port in hypothesis.ports
+            isnothing(port.reader.numeric) || union!(reads,quantity_scope_reads(port.reader.numeric))
+        end
+        return (;request,tests=[cases[k] for k in keys_in_order],reads)
+    end
+    return (;request,tests=())
 end
 
 function task_arbitration(item,spatial,intervention,relation,experiment;
@@ -62,16 +92,23 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           science_scope=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
+    scientific_tests = Dict{String,Vector{NamedTuple}}()
+    scientific_sources = Dict{String,Set{String}}()
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
                  measure=nothing,identity=question,available=true,scientific=nothing)
         vote=nothing
         if !isnothing(scientific)
-            digest=response_digest(scientific)
-            record=(;science_scope...,action,request=scientific)
+            request=scientific.request
+            digest=response_digest(request)
+            record=(;science_scope...,action,request)
             vote=response_digest(record)
             scientific_questions[vote]=record
+            if !isempty(scientific.tests)
+                get!(scientific_tests,vote,scientific.tests)
+                union!(get!(Set{String},scientific_sources,vote),scientific.reads)
+            end
             identity=(action_key(action),digest)
-            measure=(;scientific.kind,target=digest)
+            measure=(;request.kind,target=digest)
         end
         q = service_question_key(source,identity)
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
@@ -470,12 +507,16 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
     repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
         if haskey(repair_tickets,(q,action_key(choice.action))))
+    scientific_readers=Dict(p.scientific_question=>(;record=scientific_questions[p.scientific_question],
+            tests=scientific_tests[p.scientific_question],reads=sort!(collect(scientific_sources[p.scientific_question])))
+        for p in group
+        if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
-        served,scientific_questions,without_comparison=without_source(:effect_comparison),
+        served,scientific_questions,scientific_readers,without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 

@@ -553,6 +553,11 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     before = sort!(collect(keys(state.pending)))
     event["event_id"] in state.receipts && return (;event=event["event_id"],before,after=before,questions=NamedTuple[])
     state.number <= ticket.round <= state.number + 1 || error("Stale service round")
+    scientific=get(observations,:scientific,Dict())
+    keys(scientific)==keys(get(ticket,:scientific_readers,Dict())) ||
+        error("Scientific settlement changed the readers frozen for this command")
+    all(r->r.event==event["event_id"] && r.response_blob==event["response_blob"],values(scientific)) ||
+        error("Scientific settlement requires its original response")
     recovered=NamedTuple[]
     for validation in recovered_validations
         (;question,proof)=validation
@@ -605,7 +610,10 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         spatial_answer=isnothing(spatial_probe) ? nothing : observations.spatial_probes[c.question]
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
-        status,reason = if !isnothing(answer)
+        bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
+        status,reason = if !isnothing(bound_answer)
+            bound_answer.status,bound_answer.reason
+        elseif !isnothing(answer)
             answer.truth==proven ? (:resolved,:observed_supporting_joint_response) :
                 (:pending,answer.truth==disproven ? :observed_contrary_joint_response : :awaiting_readable_joint_response)
         elseif !isnothing(output_answer)
@@ -645,6 +653,7 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     end
     push!(state.receipts,event["event_id"])
     settlement=(;event=event["event_id"],before,after=sort!(collect(keys(state.pending))),questions=results)
+    isempty(scientific) || (settlement=merge(settlement,(scientific_responses=scientific,)))
     return isempty(recovered) ? settlement : merge(settlement,(;recovered))
 end
 

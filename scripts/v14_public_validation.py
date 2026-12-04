@@ -3552,6 +3552,169 @@ def checked_output_observation_gain(contract, row, history, proofs, joint_certif
     return dict(event=event, question=contract["question"], scope=scope, observations=observations, consumer=consumer)
 
 
+UNVERIFIED_BOUND_PORT = object()
+
+
+def bound_enclosure_targets(groups):
+    targets = []
+    for _, surround in groups:
+        left, right = min(x for x, _ in surround), max(x for x, _ in surround)
+        top, bottom = min(y for _, y in surround), max(y for _, y in surround)
+        center = (left + right) // 2
+        band = next((y-top for y in range(top, bottom+1) if (center,y) not in surround), 0)
+        if not 0 < 2*band < min(right-left+1, bottom-top+1):
+            continue
+        ring = {(x,y) for x in range(left,right+1) for y in range(top,bottom+1)
+                if min(x-left,right-x,y-top,bottom-y) < band}
+        if surround == ring:
+            targets.extend(cells for _, cells in groups if all(
+                left+band <= x <= right-band and top+band <= y <= bottom-band for x,y in cells))
+    return targets
+
+
+def bound_effect_port_value(port, event, prior, response, before_groups, after_groups):
+    from tests.bench.v14_numeric_process import scoped_read, shape
+
+    family, operand, reader = port["family"], port["operand"], port["reader"]
+    if receipt_boundary(event, prior, response) != "continuous":
+        return None
+    before, after = prior["frame"][-1], response["frame"][-1]
+    extent = len(before) == len(after) and all(len(a) == len(b) for a, b in zip(before, after))
+    if not extent and (reader["visual"] or family in ("translation", "count", "selection")):
+        return None
+    if family in ("count", "measurement"):
+        scope = reader["numeric"]
+        previous, members = scoped_read(scope, before, before_groups)
+        expected = (dict(instance=scope["instance"], value=previous) if family == "measurement" else
+                    dict(instance=scope["instance"], count=previous,
+                         support=[list(cell) for cell in sorted(
+                             (x, y, before[y][x]) for cells in members for x, y in cells)]))
+        if scope["family"] != family or (previous is not None and operand != expected):
+            raise ValueError("Bound quantity read changed its original operand")
+        if previous is None:
+            return UNVERIFIED_BOUND_PORT
+        value, _ = scoped_read(scope, after, after_groups)
+        return value
+    if family == "selection":
+        targets = bound_enclosure_targets(after_groups)
+        return [min(x for x,_ in targets[0]), min(y for _,y in targets[0])] if len(targets) == 1 else None
+    if family not in ("translation", "pigment"):
+        return UNVERIFIED_BOUND_PORT
+    old = {tuple(cell) for cell in operand}
+    if not has_public_component(before, old):
+        # Some executable roles are bound to a proper subset of a component.
+        return UNVERIFIED_BOUND_PORT
+    x0, y0 = min(x for x, _, _ in old), min(y for _, y, _ in old)
+    if family == "pigment":
+        footprint = {(x, y) for x, y, _ in old}
+        reads = [color for color, cells in after_groups if cells == footprint]
+        return reads[0] if len(reads) == 1 else None
+    template = tuple(sorted((x-x0, y-y0, color) for x, y, color in old))
+    if sum(shape(color, cells) == template for color, cells in before_groups) != 1:
+        return UNVERIFIED_BOUND_PORT
+    new = [cells for color, cells in after_groups if shape(color, cells) == template]
+    if len(new) != 1:
+        return None if reader["visual"] else UNVERIFIED_BOUND_PORT
+    dx, dy = min(x for x, _ in new[0])-x0, min(y for _, y in new[0])-y0
+    if not reader["visual"]:
+        scope = reader["translation"]
+        if scope["enclosed"] or sorted(map(tuple, scope["template"])) != list(template):
+            return UNVERIFIED_BOUND_PORT
+        shifted = {(x+dx, y+dy, color) for x, y, color in old}
+        if shifted != old and has_public_component(before, shifted):
+            return UNVERIFIED_BOUND_PORT
+    return [dx, dy]
+
+
+def bound_effect_outcome(request, hypotheses):
+    readings = [{port["channel"]: port for port in row["ports"]} for row in hypotheses]
+    if any(p["judgment"] == "unknown" for rows in readings for p in rows.values()):
+        return "pending", "unread_bound_effect_ports"
+    if request["premise"]["comparison"] == "effect_at_bound_condition":
+        return "resolved", "bound_effect_observed"
+    all_refuted = all(any(p["judgment"] == "refuted" for p in rows.values()) for rows in readings)
+    for i, first in enumerate(request["hypotheses"]):
+        for j, second in enumerate(request["hypotheses"][i+1:], i+1):
+            for p in first["ports"]:
+                for q in second["ports"]:
+                    channel = p["channel"]
+                    if (channel != q["channel"] or p["operand"] != q["operand"] or
+                            first["expected"][channel] == second["expected"][channel]):
+                        continue
+                    x, y = readings[i][channel], readings[j][channel]
+                    if x["value"] == y["value"]:
+                        if all_refuted:
+                            return "resolved", "bound_hypotheses_refuted"
+                        if x["judgment"] != y["judgment"]:
+                            return "resolved", "bound_effects_distinguished"
+    return "pending", "indistinguishable_bound_effects"
+
+
+def checked_bound_effect_responses(registry, contracts, settled, event, prior, response):
+    from tests.bench.v14_computation_process import digest
+    from tests.bench.v14_numeric_process import components
+
+    requests = {key: registry[key] for c in contracts.values()
+                if (key := c.get("scientific_question")) in registry and "window" in registry[key]["request"]}
+    responses = settled.get("scientific_responses", {})
+    if set(responses) != set(requests):
+        raise ValueError("Scientific settlement omitted or added a frozen response")
+    if not responses:
+        return {}
+    before_groups, after_groups = components(prior["frame"][-1]), components(response["frame"][-1])
+    checked = {}
+    by_hypothesis = {}
+    for key, record in requests.items():
+        request, result = record["request"], responses[key]
+        if (digest(record) != key or record["before_ref"] != event["before_ref"] or record["action"] != event["action"]
+                or record["context"] != response_context(prior) or not 0 <= record["cutoff"] < event["sequence"]
+                or request["window"] != "final" or request["phase"] != -1
+                or result["response_blob"] != event["response_blob"] or result["event"] != event["event_id"]):
+            raise ValueError("Scientific answer changed its frozen prefix, action or original response window")
+        cases = request["hypotheses"]
+        rows = result["hypotheses"]
+        if not cases or [digest(h) for h in cases] != [r["hypothesis"] for r in rows]:
+            raise ValueError("Scientific answer used a different frozen hypothesis")
+        verified = True
+        for case, row in zip(cases, rows):
+            stamp = row["hypothesis"]
+            if stamp in by_hypothesis:
+                original, qualified = by_hypothesis[stamp]
+                if row != original:
+                    raise ValueError("One frozen hypothesis received different values from the same response")
+                verified = verified and qualified
+                continue
+            if [p["channel"] for p in case["ports"]] != [p["channel"] for p in row["ports"]]:
+                raise ValueError("Scientific answer changed its ordered required ports")
+            qualified = True
+            for port, reading in zip(case["ports"], row["ports"]):
+                value = reading["value"]
+                cells = value if isinstance(value, list) else [value]
+                family, reader = port["family"], port["reader"]
+                if value is not None and (any(type(v) is not int for v in cells) or
+                        (family in ("translation", "selection") and (not isinstance(value, list) or len(value) != 2))
+                        or (family in ("pigment", "count", "measurement") and type(value) is not int)):
+                    raise ValueError("Scientific port value does not fit its frozen type")
+                expected = case["expected"][port["channel"]]
+                expected_rows = reader["expected_rows"]
+                judgment = "unknown" if value is None or expected_rows is not None and not reader["complete"] else (
+                    "supported" if (value == expected if expected_rows is None else cells in expected_rows) else "refuted")
+                if judgment != reading["judgment"]:
+                    raise ValueError("Scientific port judgment disagrees with its original prediction")
+                actual = bound_effect_port_value(port, event, prior, response, before_groups, after_groups)
+                if actual is UNVERIFIED_BOUND_PORT or (actual is not None and value is None):
+                    qualified = False
+                elif value != actual:
+                    raise ValueError("Scientific port value contradicts the original public response")
+            by_hypothesis[stamp] = row, qualified
+            verified = verified and qualified
+        outcome = bound_effect_outcome(request, rows)
+        if outcome != (result["status"], result["reason"]):
+            raise ValueError("Scientific response was settled without its required readings")
+        checked[key] = outcome, verified
+    return checked
+
+
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
@@ -3568,6 +3731,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     public_key = [action["id"], action.get("x", -1), action.get("y", -1)]
     legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
             0 <= action["x"] < 64 and 0 <= action["y"] < 64)
+    registry = (decision.get("task_arbitration") or {}).get("scientific_questions", {})
+    scientific = checked_bound_effect_responses(registry, contracts, settled, event, prior, response)
     verified = {}
     for row in settled.get("questions", ()):
         c = contracts[row["question"]]
@@ -3577,7 +3742,13 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if c.get("repair_probe"):
+        if c.get("scientific_question") in scientific:
+            outcome, qualified = scientific[c["scientific_question"]]
+            if not legal or row.get("scientific_question") != c["scientific_question"] or (
+                    row["status"], row["reason"]) != outcome:
+                raise ValueError("Scientific question did not use its own confirmed response")
+            expected = outcome if qualified else None
+        elif c.get("repair_probe"):
             expected=checked_repair_answer(c,row,event,prior,response,open_waiting or {})
         elif c.get("output_observation"):
             expected=checked_output_observation(c,row,decision,event,prior,response,prediction,output_proofs,
@@ -3895,8 +4066,9 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
         original = [dict(producer=h["definition"], scope=h["scope"], expected=h["expected"], relations=h["relations"],
                          roles=[dict(family=p["family"],port=p["operand"]) for p in h["ports"]],
                          conditions=h["conditions"], projection_scope=h["projection"]) for h in request["hypotheses"]]
+        actual = [{k: v for k, v in c.items() if k != "reads"} for c in relation_task["contracts"]]
         if (request["premise"] != dict(premise,producers=sorted(set(premise["producers"])))
-                or {digest(c) for c in relation_task["contracts"]} != {digest(c) for c in original}):
+                or {digest(c) for c in actual} != {digest(c) for c in original}):
             raise ValueError("Selected scientific vote changed the role or model read by its relation task")
 
 
@@ -3908,7 +4080,11 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     data = check["coverage"]
     domain = data["domain"]
     ready = decision["task_arbitration"]
-    checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=decision.get("relation_task"))
+    relation_task = decision.get("public_relation_task")
+    old_task = decision.get("relation_task") or {}
+    if relation_task is None and "contracts" in old_task:
+        relation_task = old_task
+    checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=relation_task)
     frozen = {c["question"]:c for c in decision["question_contracts"]}
     outcomes = {r["question"]:r for r in settled["questions"]}
     pending = set(settled["before"])
