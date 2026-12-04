@@ -730,6 +730,23 @@ def effect_view_identity(view):
     return digest(identity)
 
 
+def joint_effect_query_bindings(bindings):
+    atoms = [b for b in bindings if "control" not in b and len(b["mapping"].get("matches", ())) == 1]
+    joint = []
+    for left, right in itertools.combinations(atoms, 2):
+        if left["version"] == right["version"]:
+            continue
+        if left["mapping"]["matches"][0]["position"] == right["mapping"]["matches"][0]["position"]:
+            continue
+        parts = [left, right]
+        definitions = sorted({tuple(d) for b in parts for d in b["definitions"]}, key=lambda d: (d[0], d[1] or ""))
+        joint.append(dict(mapping=dict(parts=[b["mapping"] for b in parts]),
+                          version=digest(dict(parts=[effect_view_identity(b) for b in parts])),
+                          queries=sorted({query for b in parts for query in b["queries"]}),
+                          definitions=[list(d) for d in definitions]))
+    return joint
+
+
 def effect_evidence_scope(p):
     return digest({k:p[k] for k in ("schema_digest","context","action","role","conditions","random","targets")})
 
@@ -796,13 +813,16 @@ def planned_effect_refinements(p, decision, values, *, coordinates=True, experim
             binding=dict(query,definitions=[list(d) for d in meanings])
             if binding not in bindings:
                 bindings.append(binding)
+    contract = p.get("effect_projection_contract")
+    if contract == 6:
+        bindings += joint_effect_query_bindings(bindings)
     insist(p["effect_query_bindings"] == bindings,"Output refinement used a definition absent from the dispatch")
     targets = p["targets"]
     effects = [i for i,t in enumerate(targets,1) if t["kind"]=="effect" and len(t["domain"])>1]
     base = dict(positions=[i for i,t in enumerate(targets,1) if t["kind"]=="response"])
     parent, stages = base, []
     available = {effect_view_identity(view):view for view in bindings}
-    scoped=p.get("effect_projection_contract")==5
+    scoped=contract in (5,6)
     if scoped:
         insist(p["effect_scope"]==effect_evidence_scope(p) and p["effect_history"]==sorted(set(p["effect_history"])),
                "Effect history changed its declared semantic input")
@@ -917,7 +937,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
     else:
         expected_projection = dict(**published,mapping=parent,bindings=reads,
                                    log_probabilities=[x if math.isfinite(x) else None for x in logs])
-        if p.get("effect_projection_contract")==5:
+        if p.get("effect_projection_contract") in (5,6):
             expected_projection["lineage"]=lineage
     insist(same(p["effect_abstraction"],expected_projection),"Ordinary prediction did not read its qualified effect partition")
     scored = []
@@ -985,7 +1005,7 @@ def checked_refined_effect_partitions(p,feedback,actual,member_logs,marginals,pl
         status="structural_zero" if not math.isfinite(logp) else "numeric_underflow" if math.exp(logp)==0 else "finite_posterior_estimate"
         observation=dict(source=published["event"],result=coarse,log_probability=logp if math.isfinite(logp) else None,status=status)
     insist(same(feedback.get("effect_observation"),observation),"The receipt changed the published effect partition's raw observation")
-    if p.get("effect_projection_contract")==5:
+    if p.get("effect_projection_contract") in (5,6):
         withdrawal=None
         if live and feedback["mass_status"]=="structural_zero":
             def read(mapping):
@@ -2320,9 +2340,9 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     effect_contract=p.get("effect_projection_contract")
     parent,effect_children=effect_projection_columns(p["targets"],effect_contract or 1)
     coordinate_projections=(parent,*effect_children.values()) if effect_contract in (1,2,3) else ()
-    if effect_contract==5:
+    if effect_contract in (5,6):
         checked_effect_history(p,ledger,values,cache)
-    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5) else None
+    effect_plan=planned_effect_refinements(p,decision,values) if effect_contract in (4,5,6) else None
     dimensions=[len(t["domain"]) for t in p["targets"]]
     query_fibres=tuple(dict.fromkeys(
         tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
@@ -2926,8 +2946,14 @@ def compared_output_distinction(alternative,preferred,prediction,blob,cache,valu
             expected=field["domain"].index(role) if role in field["domain"] else None
             insist(design["conditions"][pos]==expected,"Output experiment changed its pre-action object binding")
     p=dict(design,targets=[job["schema"][i] for i in targets],effect_query_bindings=alternative["bindings"])
+    if prediction.get("effect_projection_contract") == 6:
+        insist(alternative.get("effect_projection_contract") == 6 and "effect_history" in alternative,
+               "Output comparison omitted its joint projection contract")
     if "effect_history" in alternative:
-        p.update(effect_projection_contract=5,effect_scope=alternative["effect_scope"],
+        contract=alternative.get("effect_projection_contract",5)
+        insist(contract in (5,6) and contract==prediction.get("effect_projection_contract",5),
+               "Output comparisons changed the dispatch's projection contract")
+        p.update(effect_projection_contract=contract,effect_scope=alternative["effect_scope"],
                  effect_history=alternative["effect_history"],schema_digest=job["schema_digest"],
                  context=prediction["context"],role=alternative["role"])
         if ledger is not None:

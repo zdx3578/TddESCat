@@ -22,7 +22,8 @@ from tests.bench.v14_computation_process import (
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
-    checked_query_output_information, checked_receipt_predictive_change, digest, effect_view_identity,
+    checked_query_output_information, checked_receipt_predictive_change, checked_refined_effect_partitions,
+    digest, effect_evidence_scope, effect_view_identity, planned_effect_refinements,
     frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
     frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, response_context,
@@ -138,6 +139,65 @@ class QuestionEvidenceTest(unittest.TestCase):
         for key in ("parameter_retained","parameter_lost","joint_lost"):
             loss[key]=None
         self.assertTrue(checked_query_output_information(p,decision,logs,marginals))
+
+    def test_joint_distinction_replays_two_original_output_definitions_and_requires_both_reads(self):
+        action = dict(id=1)
+        fields = ("count", "meter")
+        targets = [dict(kind="response", id="response", domain=[0]),
+                   *(dict(kind="effect", id=f, domain=["i0;", "i1;"]) for f in fields)]
+        claims = [dict(guard="proven", holds=True, before_ref="before", action=action, window="final", phase=-1,
+                       definition=field, definition_version=field+"-v", semantic_digest=field+"-meaning",
+                       query_ref=field+"-query", channel=field, value=1) for field in fields]
+        singles = [dict(mapping=dict(matches=[dict(position=i, value=1)]), version=q["definition_version"],
+                        definitions=[[q["definition"], q["semantic_digest"]]], queries=[q["query_ref"]])
+                   for i, q in enumerate(claims, 2)]
+        joint = dict(mapping=dict(parts=[b["mapping"] for b in singles]),
+                     version=digest(dict(parts=[effect_view_identity(b) for b in singles])),
+                     queries=[q["query_ref"] for q in claims], definitions=[b["definitions"][0] for b in singles])
+        structure = math.log(2)
+        p = dict(effect_projection_contract=6, effect_history=[], weight_events=[], effect_abstraction=None,
+                 effect_query_bindings=[*singles, joint], targets=targets, action=action, before_ref="before",
+                 schema_digest="schema", context="context", role=None, conditions=[], random=[],
+                 provenance="live_decision", structure_information=structure, parameter_information=None,
+                 members=[dict(id=k, weight=0.5, weight_status="supported", forecast={}) for k in ("equal", "different")])
+        p["effect_scope"] = effect_evidence_scope(p)
+        decision = dict(effect_declarations=claims)
+        plan = planned_effect_refinements(p, decision, None, coordinates=False)
+        parent, groups, _, _, candidates, _, _ = plan
+        self.assertEqual(groups, ((0, 1, 2, 3),))
+        joint_view, finer, fibres = candidates[-1]
+        self.assertEqual((joint_view, fibres), (joint, ((0,), (1,), (2,), (3,))))
+        logs = dict(equal=[-structure, -math.inf, -math.inf, -structure],
+                    different=[-math.inf, -structure, -structure, -math.inf])
+        marginals = {name: {fibre: ([sum(math.exp(member[i]) for i in group) for group in fibre], 0.0)
+                            for fibre in (groups, *(row[2] for row in candidates))}
+                     for name, member in logs.items()}
+
+        def loss(mapping, retained):
+            return dict(partition=mapping, domain=[1, 2, 2], structure_retained=retained,
+                        structure_lost=structure-retained, parameter_retained=None, parameter_lost=None, joint_lost=None,
+                        unit="nats", target="structure_and_finite_posterior_draws")
+        p["effect_parent_loss"] = loss(parent, 0.0)
+        candidate = dict(parent=parent, view=joint, refined=loss(finer, structure), structure_gain=structure,
+                         parameter_gain=None, classes=4, gain=structure, information_target="structure",
+                         witnesses=[dict(parent_value=0, values=[0, 1, 2, 3], log_mass=[-2*structure]*4)])
+        p["effect_refinement_tests"] = [candidate]
+        feedback = dict(mass_status="supported", effect_refinement=candidate, event="event", effect_scope=p["effect_scope"])
+        qualified = checked_refined_effect_partitions(p, feedback, [0, "i0;", "i1;"], logs, marginals, plan)
+        self.assertEqual(qualified["current"]["after"], 1)
+        self.assertIsNone(checked_refined_effect_partitions(p, dict(mass_status="supported"),
+                          [0, "i0;", None], logs, marginals, plan))
+        with self.assertRaisesRegex(ValueError, "original witnessed distinction"):
+            checked_refined_effect_partitions(p, feedback, [0, None, "i1;"], logs, marginals, plan)
+        for changed in (dict(p, effect_query_bindings=singles),
+                        dict(p, effect_query_bindings=[*singles, dict(joint, queries=["count-query"])])):
+            with self.assertRaisesRegex(ValueError, "definition absent from the dispatch"):
+                planned_effect_refinements(changed, decision, None, coordinates=False)
+        with self.assertRaisesRegex(ValueError, "definition absent from the dispatch"):
+            wrong_scope = dict(effect_declarations=[claims[0], dict(claims[1], before_ref="other")])
+            planned_effect_refinements(p, wrong_scope, None, coordinates=False)
+        old = dict(p, effect_projection_contract=5, effect_query_bindings=singles)
+        self.assertEqual(len(planned_effect_refinements(old, decision, None, coordinates=False)[4]), 2)
 
     def test_control_output_partition_retains_its_program_or_goal_and_exact_required_reads(self):
         action=dict(id=2)

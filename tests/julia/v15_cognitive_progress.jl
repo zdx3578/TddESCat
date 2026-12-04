@@ -253,6 +253,82 @@ end
     @test observed.result==6 && observed.source=="confirmed" && exp(observed.log_probability)≈0.125
 end
 
+@testset "Independent executable output queries can select a joint distinction" begin
+    T=V15Progress
+    action=Dict("id"=>1)
+    targets=[Dict("kind"=>"response","id"=>"response","domain"=>[0]),
+        Dict("kind"=>"effect","id"=>"count","domain"=>["i0;","i1;"]),
+        Dict("kind"=>"effect","id"=>"meter","domain"=>["i0;","i1;"])]
+    declarations(before)=[(;claims=[(;before_ref=before,action,window=:final,phase=-1,guard="proven",holds=true,
+        channel,definition=channel,definition_version=channel*"-v",query_ref=before*"-"*channel,
+        semantic_digest=channel*"-meaning",value=1,reads=[before]) for channel in ("count","meter")])]
+    sizes=[1,2,2]
+    weights=[0.5,0.5]
+    probabilities=[[0.5,0.0,0.0,0.5],[0.0,0.5,0.5,0.0]]
+    structure=T.model_information(weights,probabilities)
+    projections=[Dict("partition"=>Dict("classes"=>c),"status"=>"supported","parameter_information"=>0.0)
+        for c in ([0,0,0,0],[0,0,1,1],[0,1,0,1],[0,1,2,3])]
+    forecasts=[Dict("probabilities"=>p,"structural_support"=>p.>0,
+        "log_probabilities"=>[v>0 ? log(v) : nothing for v in p],"projections"=>projections) for p in probabilities]
+    members=[(;id,weight,forecast,weight_status="supported") for (id,weight,forecast) in zip(("equal","different"),weights,forecasts)]
+    design=(;before_ref="before",action,targets,members,scope="scope",stratum="stratum",context="context",
+        model_ref="model",schema_digest="schema",weight_version="prior",weight_events=String[],reads=String[],
+        conditions=Int[],random=Int[],role=nothing,comparison_domain="domain",question_scope="question",
+        covered_members=String[],declared_model_information=structure,structure_information=structure,parameter_information=0.0)
+    state=T.ResponseLearning()
+    memory=(;state.evaluations,state.effect_evidence,ensemble=(;job=Dict("schema"=>targets)))
+    item=(;action,forecasts=declarations(design.before_ref),reason="unvisited",rank=(1,0))
+    views=T.effect_query_output_views(targets,item.forecasts,design.before_ref,action)
+    bindings=T.effect_refinement_bindings(views,item.forecasts,design.before_ref,action)
+    old=T.effect_refinement_plan(memory,design,bindings;coordinates=false,contract=5)
+    @test all(t->iszero(t.structure_gain),T.compare_effect_refinements(design,old).candidates)
+    decision=(;ranked=[item])
+    output=T.output_distinction_proposals(memory,decision,Dict(T.action_key(action)=>design),nothing)
+    offer=only(output.offers)
+    preference=offer.obligation.output_distinction
+    @test offer.information≈log(2)
+    @test preference.view.queries==["before-count","before-meter"] && preference.view.mapping.parts==getproperty.(views,:mapping)
+    @test T.output_partition_classes(sizes,preference.mapping)==[0,1,2,3]
+
+    select(service)=T.task_arbitration(item,nothing,nothing,nothing,nothing;circuit=output.offers,
+        service,program=false,continuing_contact=false,conditional=false,object_probes=false)
+    question=only(p.question for p in select(T.ServiceRound()).candidates if p.source==:circuit)
+    arbitration=select(T.ServiceRound(1,Set([question]),Dict{String,NamedTuple}(),Set{String}()))
+    @test arbitration.choice.reason=="test_output_distinction" && !arbitration.choice.control
+    compared=only(T.output_distinction_comparison(arbitration,output.compared).alternatives)
+    @test compared.effect_projection_contract==6
+    design=only(values(output.prepared))
+    plan=T.effect_refinement_plan(memory,design,compared.bindings;preference,contract=6)
+    ticket=(;design...,digest="prediction",provenance="live_decision",
+        selected_output_distinction=preference,T.effect_refinement_record(design,plan,compared.bindings;preference)...)
+    contract=only(T.freeze_question_contracts(arbitration,item,"before",(),nothing;circuit=ticket))
+    @test contract.queries==["before-count","before-meter"]
+    wire(x)=T.parse_json(T.JSON.json(x))
+    p=wire(ticket)
+    @test isnothing(T.confirm_effect_projection(memory,p,[0,"i0;",nothing];mass_status="supported").refinement)
+    @test isnothing(T.confirm_effect_projection(memory,p,[0,nothing,"i1;"];mass_status="supported").refinement)
+    actual=[0,"i0;","i1;"]
+    refinement=T.confirm_effect_projection(memory,p,actual;mass_status="supported").refinement
+    @test refinement==first(p["effect_refinement_tests"])
+    feedback=Dict("effect_refinement"=>refinement,"event"=>"event","actual"=>actual,"prediction"=>p["digest"],
+        "effect_scope"=>p["effect_scope"],"model_ref"=>p["model_ref"],"mass_status"=>"supported")
+    @test T.question_result(contract,Dict(),(;circuit=feedback))==(:resolved,:output_distinction_refined)
+    memory.evaluations["event"]=feedback
+    T.remember_effect_evidence!(memory.effect_evidence,feedback)
+    gain=T.circuit_effect_projection_learning(memory,p,feedback)
+    @test gain.consumer=="published_effect_projection" && gain.after==1
+
+    later=declarations("later")
+    later_views=T.effect_query_output_views(targets,later,"later",action)
+    later_bindings=T.effect_refinement_bindings(later_views,later,"later",action;contract=6)
+    later_design=merge(design,(;before_ref="later"))
+    next=T.effect_refinement_plan(memory,later_design,later_bindings;contract=6)
+    @test next.parent.source.event=="event" && T.response_digest(next.parent.mapping)==T.response_digest(preference.mapping)
+    @test only(next.parent.reads).queries==["later-count","later-meter"]
+    missing=T.effect_refinement_plan(memory,later_design,later_bindings[1:1];contract=6)
+    @test isnothing(missing.parent.source)
+end
+
 @testset "A later action can refine an already learned output view" begin
     T=V15Progress
     targets=[Dict("kind"=>"response","id"=>"state","domain"=>[0]),
