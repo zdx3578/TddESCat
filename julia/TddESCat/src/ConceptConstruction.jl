@@ -1312,6 +1312,101 @@ function output_construction_seeds(front,family)
     return seeds
 end
 
+function residual_output_image(base,columns,attribute,cases,information)
+    signature=deepcopy(base.signature)
+    registry,_=registry_from(signature,[])
+    body=decode_program(base.program,registry)
+    layout=registry[body["operator"]]["descriptor"]["layout"]
+    input=only(registry[body["operator"]]["inputs"])
+    operands=[(term=registered_pattern(only(body["args"])),sort=input)]
+    index=attribute.column
+    if attribute.atom!="open-role-pair"
+        header=fill(("Integer","before"),attribute.atom=="before-public-action" ? 1 : 3)
+        push!(operands,relation_atom!(signature,attribute.atom,header))
+        index+=length(layout["parameter_sorts"])
+    end
+    integers=Int[c.value for c in cases if attribute.sort=="Integer"]
+    append!(integers,[v for c in cases for (v,(sort,_)) in zip(c.residual,columns) if sort=="Integer"])
+    merge_semantic_signature!(signature,typed_motion_signature([(n,) for n in integers]))
+    equal=pure_scalar_operator!(signature,"equal",fill(attribute.sort,2))
+    either=pure_scalar_operator!(signature,"or",["Boolean","Boolean"])
+    tests=[wire_call(equal,[wire_parameter(index),wire_const(attribute.sort,c.value)]) for c in cases]
+    constraint=foldl((a,b)->wire_call(either,[a,b]),tests)
+    head=map(eachindex(columns)) do i
+        sort=first(columns[i])
+        original=layout["head"][i]
+        answers=map(cases) do c
+            correction=c.residual[i]
+            if sort=="Integer" && correction!=0
+                add=pure_scalar_operator!(signature,"add",["Integer","Integer"])
+                return wire_call(add,[original,wire_const(sort,correction)])
+            end
+            return sort=="Color" && !isnothing(correction) ? wire_const(sort,correction) : original
+        end
+        allequal(answers) && return first(answers)
+        choose=pure_scalar_operator!(signature,"choose",["Boolean",sort,sort])
+        return foldr(eachindex(answers)[1:end-1];init=last(answers)) do j,otherwise
+            wire_call(choose,[tests[j],answers[j],otherwise])
+        end
+    end
+    image=expected_rows_operator!(signature,operands,columns,head,constraint)
+    scores=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
+    partition=(;version=1,attribute,cases,information=scores)
+    return (;signature,program=render_term(image.term),library=Dict{String,Any}[],input_partition=partition)
+end
+
+"""Propose a typed output whose existing expression has a shared residual within each observed input class."""
+function residual_output_seeds(front,family)
+    sources=front.sources
+    # A comparison uses the full original source population. The existing
+    # grammar can still evaluate candidates when some sources have open reads.
+    length(sources)>=2 && allunique(s.event for s in sources) && all(s->
+        s.readable && length(s.rows)==1 && !isnothing(s.expected) && !isnothing(s.command),sources) ||
+        return NamedTuple[]
+    bindings=only.(getproperty.(sources,:rows))
+    base=compile_relation_effect(family)
+    registry,definitions=registry_from(base.signature,[])
+    body=decode_program(base.program,registry)
+    op=registry[body["operator"]]
+    layout=op["descriptor"]["layout"]
+    headers=query_columns(base.signature,only(op["inputs"]))
+    residuals=map(sources,bindings) do s,row
+        Tuple(map(front.output,layout["head"],collect(s.expected)) do (sort,_),wire,actual
+            value=evaluate_pure_scalar_wire(wire,row,registry,definitions)
+            sort=="Integer" ? Base.Checked.checked_sub(actual,value) : actual==value ? nothing : actual
+        end)
+    end
+    allequal(residuals) && return NamedTuple[]
+    function columns(atom,rows,sorts)
+        return [(;attribute=(;atom,column=i-1,sort),values=[r[i] for r in rows]) for (i,sort) in enumerate(sorts)]
+    end
+    attributes=columns("open-role-pair",bindings,first.(headers))
+    if all(s->!isnothing(s.previous_action),sources)
+        append!(attributes,columns("before-public-action",[(s.previous_action,) for s in sources],["Integer"]))
+    end
+    if all(s->!isnothing(s.interface_rows) && length(s.interface_rows)==1,sources)
+        append!(attributes,columns("interface-component-count",[only(s.interface_rows) for s in sources],fill("Integer",3)))
+    end
+    fine=[Tuple(a.values[i] for a in attributes) for i in eachindex(sources)]
+    candidates=NamedTuple[]
+    for (;attribute,values) in attributes
+        cells=Dict{Int,Tuple}()
+        all(get!(cells,value,residual)==residual for (value,residual) in zip(values,residuals)) || continue
+        # Leave event-sized lookup tables to the ordinary grammar. This path
+        # identifies a correction shared by at least two source readings.
+        1<length(cells)<length(sources) || continue
+        rows=[(;s.event,weight=1,action=action_key(s.command),fine=f,old=0,refined=value,output=residual)
+            for (s,f,value,residual) in zip(sources,fine,values,residuals)]
+        information=input_partition_information(rows)
+        information.recovered>information.tolerance || continue
+        cases=[(;value,residual=cells[value]) for value in sort!(collect(keys(cells)))]
+        scores=(;information.before,information.after,information.recovered)
+        push!(candidates,(;attribute,cases,information=scores))
+    end
+    sort!(candidates;by=c->(-c.information.recovered,length(c.cases),c.attribute.atom,c.attribute.column))
+    return [residual_output_image(base,front.output,c.attribute,c.cases,c.information) for c in candidates]
+end
+
 function stage_output_catalogs!(knowledge,library,added)
     space="typed-output-construction"
     updates=[(;kind=:interest,space,values=(e["definition"]["result_sort"],),id=e["stable_id"])

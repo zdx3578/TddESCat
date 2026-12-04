@@ -1146,7 +1146,11 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     schemas=NamedTuple[]
     params=only(op["descriptor"]["layout"]["parameter_sorts"] for op in image.signature["operators"] if op["symbol"]==body["operator"])
     layout=registry[body["operator"]]["descriptor"]["layout"]
-    for (i,head) in enumerate(layout["head"])
+    partition=get(image,:input_partition,nothing)
+    # The branch head has a default only within the proved constraint.
+    # Sharing it as a scalar would give that default to unseen input classes.
+    heads=isnothing(partition) ? layout["head"] : ()
+    for (i,head) in enumerate(heads)
         head["kind"]=="Call" || continue
         used=Int[]
         walk_wire(head) do n,_
@@ -1163,6 +1167,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         push!(schemas,merge(sub,(derived_head=(;output=id,port=i,columns=used,evidence_ref),)))
     end
     proof=(;version=1,question=task.base_question,catalog=task.front.catalog,structure,samples,evidence_ref)
+    isnothing(partition) || (proof=merge(proof,(;input_partition=partition)))
     primary=construction_source_schema(compiled,compiled["definition"]["body"],sources,["SceneBefore"],1)
     push!(schemas,merge(primary,(typed_evidence=proof,)))
     publish_constructed_definitions!(directory,schemas,compact.signature)
@@ -1229,6 +1234,11 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         key=popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
+        if !get(task,:residual_seeded,false) && isempty(task.inherited) && !haskey(bank.evaluations,key)
+            candidates=residual_output_seeds(task.front,task.family)
+            prepend!(task.seeds,[c for c in candidates if !haskey(task.front.tested,c.program)])
+            task=bank.tasks[key]=merge(task,(;residual_seeded=true))
+        end
         image=if haskey(bank.evaluations,key)
             bank.evaluations[key].image
         else

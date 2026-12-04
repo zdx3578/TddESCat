@@ -289,6 +289,8 @@ function verify_constructed_sources(rows,signature,entries)
         if haskey(row,"derived_head")
             h=row["derived_head"]
             parent=heads[(h["output"],h["evidence_ref"])]
+            !haskey(parent["typed_evidence"],"input_partition") ||
+                error("A conditioned output cannot publish its head without the input constraint")
             defn=defs[h["output"]]
             layout=registry[defn["body"]["operator"]]["descriptor"]["layout"]
             cols=Int.(h["columns"])

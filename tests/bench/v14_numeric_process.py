@@ -1,7 +1,7 @@
 """Recompute numeric and role subclaims from an original public game's frames."""
 from collections import Counter, defaultdict
 from hashlib import sha256
-from math import isqrt
+from math import fsum, isclose, isqrt, log
 import json
 from pathlib import Path
 import re
@@ -233,6 +233,111 @@ def grounded_inputs(public,*,original=None):
     return by_event
 
 
+def verified_residual_partition(expression, samples, proof):
+    from tests.bench.v16_relation_evidence import guard_registry
+
+    supported = {"open-role-pair": ("Integer", "Integer", "Integer", "Integer", "Color"),
+                 "before-public-action": ("Integer",),
+                 "interface-component-count": ("Integer", "Integer", "Integer")}
+    attribute = proof["attribute"]
+    name, column, sort = (attribute[k] for k in ("atom", "column", "sort"))
+    if (proof["version"] != 1 or name not in supported or type(column) is not int or
+            not 0 <= column < len(supported[name]) or supported[name][column] != sort):
+        raise ValueError("Residual partition does not read a declared before column")
+    def readings(sample):
+        role, = sample["rows"]
+        data = {"open-role-pair": tuple(role)}
+        if sample["previous_action"] is not None:
+            data["before-public-action"] = (sample["previous_action"],)
+        if len(sample["interface_rows"] or ()) == 1:
+            data["interface-component-count"] = tuple(sample["interface_rows"][0])
+        return data
+
+    inputs = [readings(s) for s in samples]
+    shared = [p for p in supported if all(p in row for row in inputs)]
+    if name not in shared:
+        raise ValueError("Residual partition omitted an unread input")
+    pigment = expression["family"] == "pigment"
+    rows, cases = [], {}
+    for sample, data in zip(samples, inputs, strict=True):
+        x, y, other_x, other_y, color = data["open-role-pair"]
+        expected = sample["expected"]
+        residual = ((None if expected[0] == color else expected[0],) if pigment else
+                    (expected[0]-(other_x-x), expected[1]-(other_y-y)))
+        value = data[name][column]
+        if cases.setdefault(value, residual) != residual:
+            raise ValueError("One conditioned output class has conflicting original residuals")
+        command = sample["command"]
+        action = (command["id"], command.get("x", -1), command.get("y", -1))
+        fine = tuple(v for p in shared for v in data[p])
+        rows.append((action, fine, value, residual))
+    expected_cases = [dict(value=v, residual=list(r)) for v, r in sorted(cases.items())]
+    if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
+        raise ValueError("Residual classes do not follow from the original typed outputs")
+
+    def entropy(field):
+        masses = Counter((r[0], r[field]) for r in rows)
+        pairs = Counter(((r[0], r[field]), r[-1]) for r in rows)
+        return fsum(n / len(rows) * log(masses[cell] / n) for (cell, _), n in pairs.items())
+
+    fine = entropy(1)
+    coarse = entropy(0)
+    refined = entropy(2)
+    scores = dict(before=coarse-fine, after=refined-fine, recovered=coarse-refined)
+    if (scores["recovered"] <= 1e-10 or set(proof["information"]) != set(scores) or
+            any(not isinstance(proof["information"][k], str) or
+                not isclose(float(proof["information"][k]), v, abs_tol=1e-10) for k, v in scores.items())):
+        raise ValueError("Residual information changed its original comparison population")
+
+    entry = expression["definition"]
+    ops, defs = guard_registry({"signature": expression["signature"], "definition_library": expression["library"]}, entry)
+    body = defs[entry["stable_id"]]["body"]
+    op = ops[body["operator"]]["descriptor"]
+    operands = ["open-role-pair"] + ([] if name == "open-role-pair" else [name])
+    if (op["kind"] != "ExpectedRows" or len(body["args"]) != len(operands) or any(
+            ops[arg["operator"]]["descriptor"] != dict(kind="Atom",layout=dict(name=p,phase="before")) or
+            arg["args"] != [dict(kind="Param",index=0)]
+            for arg, p in zip(body["args"], operands, strict=True))):
+        raise ValueError("Residual output swapped its before binding relation")
+
+    def scalar(node):
+        if node["kind"] == "Param":
+            return ("parameter", node["index"])
+        if node["kind"] == "Const":
+            return ("constant", node["sort"], node["value"])
+        desc = ops[node["operator"]]["descriptor"]
+        if desc["kind"] != "PureScalar":
+            raise ValueError("Residual image used a different callable")
+        return (desc["operation"], *(scalar(a) for a in node["args"]))
+
+    index = column if name == "open-role-pair" else len(supported["open-role-pair"]) + column
+    tests = [("equal", ("parameter", index), ("constant", sort, v)) for v in sorted(cases)]
+    constraint = tests[0]
+    for match in tests[1:]:
+        constraint = ("or", constraint, match)
+    base = [("parameter", 4)] if pigment else [
+        ("subtract", ("parameter", i+2), ("parameter", i)) for i in (0, 1)
+    ]
+    outputs = []
+    for port, value in enumerate(base):
+        branches = []
+        for case in expected_cases:
+            correction = case["residual"][port]
+            if pigment:
+                branch = value if correction is None else ("constant", "Color", correction)
+            else:
+                branch = value if correction == 0 else ("add", value, ("constant", "Integer", correction))
+            branches.append(branch)
+        head = branches[-1]
+        if len(set(branches)) > 1:
+            for test, answer in zip(reversed(tests[:-1]), reversed(branches[:-1]), strict=True):
+                head = ("choose", test, answer, head)
+        outputs.append(head)
+    layout = op["layout"]
+    if scalar(layout["constraint"]) != constraint or list(map(scalar, layout["head"])) != outputs:
+        raise ValueError("Residual image must preserve its measured classes and their closed input domain")
+
+
 def verified_typed_source(public, proof, events, ref):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import has_public_component, read_open_effect_value, receipt_boundary, semantic_digest
@@ -299,6 +404,8 @@ def verified_typed_source(public, proof, events, ref):
                     window["read"]!=digest):
                 raise ValueError("Typed evidence differs from the original public window or address domain")
             old=new
+    if "input_partition" in proof:
+        verified_residual_partition(expression, samples, proof["input_partition"])
     return True
 
 
@@ -347,6 +454,8 @@ def construction_sources(public,*,original=None):
             if "derived_head" in e:
                 h=e["derived_head"]
                 parent=tables[h["output"],h["evidence_ref"]]
+                if "input_partition" in parent["typed_evidence"]:
+                    raise ValueError("Conditioned output published a scalar without its input constraint")
                 ops={o["symbol"]:o for o in record["signature"]["operators"]}
                 layout=ops[defs[h["output"]]["body"]["operator"]]["descriptor"]["layout"]
                 def rebound(w):

@@ -31,16 +31,16 @@ const T=TddESCat
     @test any(x->!isempty(x.observation.refuted),full)
 end
 
-function motion_source(id,distance;intermediate=false)
+function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0)
     before=zeros(UInt8,20,24)
     before[5,3:4].=0x01
-    before[5:7,3+distance].=0x04
+    before[5:7,3+distance].=UInt8(marker)
     after=copy(before)
     after[5,3:4].=0
-    after[5,3+2distance:4+2distance].=0x01
+    after[5,3+distance+residual:4+distance+residual].=0x01
     action=Dict("id"=>1)
     origin=(event=Dict{String,Any}("event_id"=>id*"-before","before_ref"=>nothing),
-        observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>0),[1],false))
+        observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>previous_action),[1],false))
     origin.event["sequence"]=1
     frames=[after]
     if intermediate
@@ -52,10 +52,98 @@ function motion_source(id,distance;intermediate=false)
         observation=T.PublicObservation("game","guid",frames,"NOT_FINISHED",0,1,action,[1],false))
     output=T.observed_effects(origin,result)
     e=only(e for e in output.effects if e.family==:translation && first(e.before)[3]==0x01)
-    trial=T.PublicTrial(T.motion_example(origin,result;history=[0]),action,output)
+    trial=T.PublicTrial(T.motion_example(origin,result;history=[previous_action]),action,output)
     model=T.observed_joint_model(output,before,after)
-    example=(;event=id,before_ref=origin.event["event_id"],before,effect=e,pattern=output.pattern,command=action,prior=origin,result,previous_action=0,port=1)
+    example=(;event=id,before_ref=origin.event["event_id"],before,effect=e,pattern=output.pattern,command=action,prior=origin,result,previous_action,port=1)
     return (;example,trial,model,origin,result)
+end
+
+@testset "Shared before classes construct a guarded residual on the original typed output" begin
+    examples=[motion_source("residual-$marker-$d",d;marker,residual=marker-2) for marker in (4,6) for d in (3,5)]
+    held=motion_source("residual-held",7;marker=6,residual=4)
+    unknown=motion_source("residual-unknown",7;marker=5,residual=2)
+    contrary=motion_source("residual-contrary",6;marker=6,residual=3)
+    k=T.OnlineKnowledge()
+    append!(k.trials,[r.trial for r in examples])
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    pairs=[(r.origin,r.result) for r in examples]
+    corpus=T.relation_corpus(pairs;library=T.LibrarySnapshot())
+    mktempdir() do dir
+        library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(k,corpus,pairs,limits;library)
+        @test !isempty(k.constructions.queue)
+        q=first(filter(k.constructions.queue) do key
+            task=k.constructions.tasks[key]
+            task.family==:translation && !isempty(T.residual_output_seeds(task.front,task.family))
+        end)
+        task=k.constructions.tasks[q]
+        candidate=only(T.residual_output_seeds(task.front,:translation))
+        split=candidate.input_partition
+        @test split.attribute==(atom="open-role-pair",column=4,sort="Color")
+        @test split.cases==[(value=4,residual=(2,0)),(value=6,residual=(4,0))]
+        @test parse(Float64,split.information.recovered)≈log(2)
+        @test iszero(parse(Float64,split.information.after))
+        history_sources=map(task.front.sources) do s
+            x,y,u,v,marker=only(s.rows)
+            merge(s,(;rows=[(x,y,u,v,4)],previous_action=marker==4 ? 2 : 3))
+        end
+        history=only(T.residual_output_seeds((;sources=history_sources,task.front.output),:translation))
+        @test history.input_partition.attribute==(atom="before-public-action",column=0,sort="Integer")
+        inputs=[(0,0,7,0,4)]
+        @test collect(keys(T.evaluate_relation_effect(history,inputs,"history-before";previous_action=3).rows))==[(11,0)]
+        @test isempty(T.evaluate_relation_effect(history,inputs,"history-before";previous_action=1).rows)
+        @test !T.evaluate_relation_effect(history,inputs,"history-before").domain_complete
+        checkpoint=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        results=T.advance_output_constructions!(checkpoint,4length(checkpoint.constructions.queue),dir,limits)
+        current=T.current_learning_library(dir)
+        published=filter(current.evidence) do e
+            haskey(get(e,"typed_evidence",Dict()),"input_partition") &&
+                e["typed_evidence"]["question"]==q
+        end
+        proof=only(published)
+        adoption=only(r for r in results if r.definition==proof["stable_id"] && r.question==q)
+        @test length(adoption.evidence.supported)==4
+        @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==adoption.definition,current.evidence)
+        active=only(m for m in checkpoint.active if m.rule.id==adoption.model)
+        function forecast(r)
+            before=r.example.before
+            components=T.public_components(before)
+            return T.candidate_evaluation(active,before,components,T.enclosure_pairs(components),r.example.command,[0];
+                source=r.example.before_ref,components=T.color_components(before))
+        end
+        function feedback(r)
+            predicted=forecast(r)
+            declarations=T.frozen_effect_queries(active,predicted,r.example.before,[0],
+                T.relation_context(r.origin.observation),Dict();source=r.example.before_ref,transients=nothing,
+                components=T.color_components(r.example.before),action=r.example.command)
+            group=(;choice=(model=active.rule,fragments=predicted.fragments),claims=declarations)
+            response=r.result.observation
+            checks=T.settle_effect_queries!(checkpoint,[group],last(response.frames),r.trial.effects,
+                T.public_components(last(response.frames));boundary=T.receipt_query_boundary(r.origin.observation,response))
+            return (;predicted,group,checks)
+        end
+        replay=feedback(held)
+        predicted=replay.predicted
+        @test only(predicted.fragments).expected==(11,0)
+        @test forecast(unknown).truth!=T.proven && all(isnothing,forecast(unknown).fragments)
+        @test any(r->r.status==:supported && r.raw_value==(11,0),replay.checks)
+        counterexample=feedback(contrary)
+        @test any(r->r.status==:refuted && r.raw_value==(9,0),counterexample.checks)
+        choice=(;source=:base,control=true,question="residual-control")
+        repairs=T.required_open_effect_repairs(checkpoint,[counterexample.group],counterexample.checks,
+            counterexample.group.claims,choice,(),contrary.example.event)
+        @test only(repairs).parent==T.active_id(active)
+        if haskey(ENV,"TD_TEST_RESIDUAL_PARTITION")
+            packets=map([p for r in [examples;held;unknown] for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                    frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            T.atomic_json(ENV["TD_TEST_RESIDUAL_PARTITION"],(;proof,packets,held=held.example.event,unseen=unknown.example.event))
+        end
+    end
 end
 
 @testset "A learned scalar predicts source-external motion through the ordinary joint model" begin
