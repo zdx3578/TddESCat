@@ -269,49 +269,92 @@ function record_open_continuation_learning!(changes,result)
 end
 
 """Read the repaired definition on the original query's public input and operand."""
-function recheck_open_queries!(knowledge,model,trial,duty,event)
-    bindings=get(duty,:bindings,())
-    isempty(bindings) && return NamedTuple[]
+function evaluate_open_query_input(model,trial)
     sample=trial.sample
     groups=public_components(sample.before)
-    evaluated=open_repair_evaluation(model,sample.before,groups,trial.action,sample.previous_actions,
+    return open_repair_evaluation(model,sample.before,groups,trial.action,sample.previous_actions,
         isnothing(trial.effects) ? () : trial_meters(trial.effects),sample.before_id;transients=sample.previous_transients)
-    version=active_id(model)
-    meaning=mechanism_digest(model)
-    return map(bindings) do q
-        q.before==sample.before_id && q.action==trial.action || error("Refit moved to a different before-action input")
-        port=get(evaluated.fragments,q.port,nothing)
-        bound=!isnothing(port) && q.phase==-1 && q.window==:final &&
-            scope_key(port)==q.channel && semantic_hash(program_input(port))==q.binding
-        truth=bound ? evaluated.truth : unknown_truth
-        status = if !bound
-            :unresolved_binding
-        elseif truth==proven && !isnothing(port.expected) && !joint_alternatives(get(port,:joint_prediction,nothing))
-            :predicted
-        elseif truth==disproven
-            q.semantics==:total ? :absent : :inapplicable
-        else
-            :unresolved
-        end
-        value=status==:predicted ? port.expected : nothing
-        origin=(kind=:original_query_recomputation,event=event["event_id"],cutoff=event["sequence"],source=sample.event_id,
-            q.before,q.action,query=q.query_ref,previous_version=duty.parent,version,meaning,
-            scope=(;q.channel,q.window,q.phase,q.binding),q.semantics,original=q.value,status,truth,value)
-        refs=String[sample.before_id,sample.event_id,event["event_id"],q.query_ref,version]
-        bound && append!(refs,get(port,:reads,()))
-        id=semantic_hash(["open-query-recomputation",event["event_id"],q.query_ref,version])
-        register_consumer!(knowledge.dependencies,id,origin;reads=refs)
-        return (;id,origin...)
+end
+
+function record_open_query_read!(knowledge,trial,q,evaluated,previous_version,domain,event)
+    sample=trial.sample
+    q.before==sample.before_id && q.action==trial.action || error("Refit moved to a different before-action input")
+    port=get(evaluated.fragments,q.port,nothing)
+    bound=!isnothing(port) && q.phase==-1 && q.window==:final &&
+        scope_key(port)==q.channel && semantic_hash(program_input(port))==q.binding
+    truth=bound ? evaluated.truth : unknown_truth
+    status = if !bound
+        :unresolved_binding
+    elseif truth==proven && !isnothing(port.expected) && !joint_alternatives(get(port,:joint_prediction,nothing))
+        :predicted
+    elseif truth==disproven
+        q.semantics==:total ? :absent : :inapplicable
+    else
+        :unresolved
+    end
+    value=status==:predicted ? port.expected : nothing
+    origin=(kind=:original_query_recomputation,event=event["event_id"],cutoff=event["sequence"],source=sample.event_id,
+        q.before,q.action,query=q.query_ref,previous_version,domain.version,domain.meaning,
+        scope=(;q.channel,q.window,q.phase,q.binding),q.semantics,original=q.value,status,truth,value)
+    refs=String[sample.before_id,sample.event_id,event["event_id"],q.query_ref,domain.version]
+    bound && append!(refs,get(port,:reads,()))
+    id=semantic_hash(["open-query-recomputation",event["event_id"],q.query_ref,domain.version])
+    register_consumer!(knowledge.dependencies,id,origin;reads=refs)
+    return (;id,origin...)
+end
+
+open_refit_space(rule,scope) = ("open-effect-refit",rule,scope)
+
+function watch_open_query!(index,rule,scope,binding,record)
+    id=semantic_hash(["open-refit-reader",rule,scope,record.source,record.query])
+    if record.status in (:unresolved,:unresolved_binding)
+        origin=(kind=:open_refit_reader,record.source,binding,previous=record.id,record.version)
+        watch=(kind=:range,space=open_refit_space(rule,scope),pattern=())
+        register_consumer!(index,id,origin;reads=[record.before,record.source,record.query,record.version,record.id],
+            watches=[watch])
+    else
+        forget_consumer!(index,id)
     end
 end
 
-function record_open_query_rechecks!(knowledge,duty,result,event)
-    (!haskey(event,"sequence") || isempty(get(duty,:bindings,())) || !hasproperty(result,:domain)) &&
-        return result
-    source=only(t for t in knowledge.trials if t.sample.event_id==result.event)
+function wake_open_query_reads!(knowledge,model,domain,event)
+    index=knowledge.dependencies
+    rule,scope=model.rule.id,knowledge.trial_scope
+    update=(kind=:range,space=open_refit_space(rule,scope),values=nothing)
+    readers=filter(h->h.origin.kind==:open_refit_reader && h.origin.version!=domain.version,
+        affected_by(index;updates=(update,)))
+    isempty(readers) && return NamedTuple[]
+    originals=Dict(t.sample.event_id=>t for t in knowledge.trials)
+    evaluations=Dict{String,NamedTuple}()
+    return map(readers) do reader
+        origin=reader.origin
+        trial=originals[origin.source]
+        evaluated=get!(() -> evaluate_open_query_input(model,trial),evaluations,origin.source)
+        recomputed=record_open_query_read!(knowledge,trial,origin.binding,evaluated,origin.version,domain,event)
+        watch_open_query!(index,rule,scope,origin.binding,recomputed)
+        return (;reader=reader.id,prior=origin.previous,recomputed)
+    end
+end
+
+function record_open_query_rechecks!(knowledge,duty,result,event;watch=false)
+    bindings=get(duty,:bindings,())
+    (!haskey(event,"sequence") || !hasproperty(result,:domain)) && return result
+    isempty(bindings) && !watch && return result
     table,key=open_condition_slot(knowledge,duty.rule.id)
     model=table[key]
     active_id(model)==result.replacement && mechanism_digest(model)==result.domain.meaning ||
         error("Recomputed query lost its revised definition")
-    return merge(result,(recomputed=recheck_open_queries!(knowledge,model,source,duty,event),))
+    if !isempty(bindings)
+        trial=only(t for t in knowledge.trials if t.sample.event_id==result.event)
+        evaluated=evaluate_open_query_input(model,trial)
+        recomputed=map(bindings) do q
+            read=record_open_query_read!(knowledge,trial,q,evaluated,duty.parent,result.domain,event)
+            watch && watch_open_query!(knowledge.dependencies,duty.rule.id,knowledge.trial_scope,q,read)
+            return read
+        end
+        result=merge(result,(;recomputed))
+    end
+    watch || return result
+    woken=wake_open_query_reads!(knowledge,model,result.domain,event)
+    return isempty(woken) ? result : merge(result,(rechecked_readers=woken,))
 end

@@ -486,9 +486,9 @@ function required_open_effect_repairs(knowledge,forecasts,checks,proofs,choice,c
         rule=group.choice.model
         claims=filter(q->haskey(refuted,q.query_ref) && !isnothing(rule.effects[q.port].output_relation),group.claims)
         for parent in unique(getproperty.(claims,:definition_version))
-            members=filter(q->q.definition_version==parent,claims)
+            members=sort!(filter(q->q.definition_version==parent,claims);by=q->q.query_ref)
             all(q->get(q,:open_owner,rule.id)==rule.id,members) || error("A frozen open query changed its condition owner")
-            queries=sort!([(;q.query_ref,q.definition,q.qualification) for q in members];by=x->x.query_ref)
+            queries=[(;q.query_ref,q.definition,q.qualification) for q in members]
             prior=Dict(q.query_ref=>refuted[q.query_ref].prior_evidence for q in members)
             slot=open_condition_slot(knowledge,rule.id)
             isnothing(slot) && error("The used open output has no scientific owner")
@@ -784,10 +784,13 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         mark_cognitive_write!(:knowledge)
         mark_cognitive_write!(:relations)  # W and the relation owner share the dependency index.
     end
+    session=store_path(store,"learning","session.json")
+    watch_open=(!isempty(required_open) || !isempty(get(fit,:continuations,()))) && isfile(session) &&
+        get(read_json(session),"open_query_rechecks_version",0)===1
     for duty in required_open[length(open_repairs)+1:end]
         advance()
         result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
-        result=record_open_query_rechecks!(state.knowledge,duty,result,event)
+        result=record_open_query_rechecks!(state.knowledge,duty,result,event;watch=watch_open)
         install_open_repair!(state.knowledge,duty,result)
         push!(open_repairs,result)
         remember((completed_open_repairs=copy(open_repairs),))
@@ -815,7 +818,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             source.assessments[owner.duty.rule]=JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments))
             result=repair_open_effect_condition!(store,state.knowledge,owner.duty,answer.origin,fit.open_limits;
                 advance,optimize=optimize_open,continuation=ref)
-            result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event)
+            result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event;watch=watch_open)
             slot=open_condition_slot(state.knowledge,owner.duty.rule.id)
             if answer.truth==proven && !isnothing(slot) && !isnothing(answer.prior) &&
                     !answer.prior.feasible && answer.prior.truth==unknown_truth

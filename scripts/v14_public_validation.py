@@ -5247,7 +5247,7 @@ def checked_open_condition_scope(public, repair, decision, queries, cutoff):
 
 
 def checked_open_effect_fits(public, event, decision, check, proof, opening, *, qualifications=None, waiting=None,
-                            require_recomputations=False):
+                            require_recomputations=False, open_readers=None):
 
     required={} if proof["frozen"] else required_open_refutations(public,event,decision,check)
     repairs=proof.get("open_repairs",[])
@@ -5276,8 +5276,8 @@ def checked_open_effect_fits(public, event, decision, check, proof, opening, *, 
                 raise ValueError("Open condition gain differs from the original qualification change")
             changes.extend(gains)
         checked_open_condition_scope(public,repair,decision,queries,event["sequence"])
-        if require_recomputations or "recomputed" in repair:
-            checked_open_query_recomputations(public, event, event, repair, queries)
+        if require_recomputations or open_readers is not None or "recomputed" in repair or "rechecked_readers" in repair:
+            checked_open_query_recomputations(public, event, event, repair, queries, open_readers=open_readers)
         if waiting is not None:
             original=repair["original_domain"]
             if (original["version"]!=repair["parent"] or not original["feasible"] or
@@ -5314,41 +5314,82 @@ def revised_condition_votes(public, event, fit):
     return binding, [ground(t,event["event_id"],binding) for t in terms]
 
 
-def checked_open_query_recomputations(public, current, origin, fit, queries):
+def checked_open_query_read(public, current, origin, fit, q, row, previous_version, *, watched=False):
+    source, event, version = origin["event_id"], current["event_id"], fit["replacement"]
+    scope = {k: q[k] for k in ("channel", "window", "phase")}
+    scope["binding"] = semantic_digest(q["operand"])
+    expected = dict(id=semantic_digest(["open-query-recomputation", event, q["query_ref"], version]),
+                    kind="original_query_recomputation", event=event, cutoff=current["sequence"], source=source,
+                    before=origin["before_ref"], action=origin["action"], query=q["query_ref"],
+                    previous_version=previous_version, version=version, meaning=fit["domain"]["meaning"],
+                    scope=scope, semantics=q["semantics"], original=q["value"])
+    if any(row[k] != value for k, value in expected.items()):
+        raise ValueError("Recomputed output changed its original before input or revised version")
+    status, truth = row["status"], row["truth"]
+    if status in ("predicted", "inapplicable", "absent"):
+        binding, votes = revised_condition_votes(public, origin, fit)
+        if binding["before"] != origin["before_ref"] or not fit["domain"]["feasible"]:
+            raise ValueError("Recomputed output requires a feasible guard on its original input")
+        if watched:
+            role = binding["roles"][q["port"] - 1]
+            if role["family"] in ("translation", "selection", "pigment") and role["support"] != q["operand"]:
+                raise ValueError("Recomputed output read another bound role")
+        if status == "predicted":
+            if truth != "proven" or row["value"] != q["value"] or not all(v is True for v in votes):
+                raise ValueError("An output prediction did not follow the revised guard")
+        elif (truth != "disproven" or not any(v is False for v in votes)
+              or status != ("absent" if q["semantics"] == "total" else "inapplicable")):
+            raise ValueError("A refitted guard was not false on its original binding")
+    elif status not in ("unresolved", "unresolved_binding") or truth == "disproven" or (
+            status == "unresolved_binding" and truth != "unknown_truth"):
+        raise ValueError("Recomputed output changed its missing-input semantics")
+    if status != "predicted" and row["value"] is not None:
+        raise ValueError("An unresolved or excluded output cannot supply a value")
+
+
+def checked_open_query_recomputations(public, current, origin, fit, queries, *, open_readers=None):
     reports = fit.get("recomputed", [])
+    woken = fit.get("rechecked_readers", [])
     if "domain" not in fit:
-        if reports:
+        if reports or woken:
             raise ValueError("An unfinished condition claims a recomputed output")
         return
     if [r["query"] for r in reports] != [q["query_ref"] for q in queries]:
         raise ValueError("Refitted condition lost its original output query")
     for row, q in zip(reports, queries, strict=True):
-        source, event, version = origin["event_id"], current["event_id"], fit["replacement"]
-        scope = {k: q[k] for k in ("channel", "window", "phase")}
-        scope["binding"] = semantic_digest(q["operand"])
-        expected = dict(id=semantic_digest(["open-query-recomputation", event, q["query_ref"], version]),
-                        kind="original_query_recomputation", event=event, cutoff=current["sequence"], source=source,
-                        before=origin["before_ref"], action=origin["action"], query=q["query_ref"],
-                        previous_version=fit["parent"], version=version, meaning=fit["domain"]["meaning"],
-                        scope=scope, semantics=q["semantics"], original=q["value"])
-        if any(row[k] != value for k, value in expected.items()):
-            raise ValueError("Recomputed output changed its original before input or revised version")
-        status, truth = row["status"], row["truth"]
-        if status in ("predicted", "inapplicable", "absent"):
-            binding, votes = revised_condition_votes(public, origin, fit)
-            if binding["before"] != origin["before_ref"] or not fit["domain"]["feasible"]:
-                raise ValueError("Recomputed output requires a feasible guard on its original input")
-            if status == "predicted":
-                if truth != "proven" or row["value"] != q["value"] or not all(v is True for v in votes):
-                    raise ValueError("An output prediction did not follow the revised guard")
-            elif (truth != "disproven" or not any(v is False for v in votes)
-                  or status != ("absent" if q["semantics"] == "total" else "inapplicable")):
-                raise ValueError("A refitted guard was not false on its original binding")
-        elif status not in ("unresolved", "unresolved_binding") or truth == "disproven" or (
-                status == "unresolved_binding" and truth != "unknown_truth"):
-            raise ValueError("Recomputed output changed its missing-input semantics")
-        if status != "predicted" and row["value"] is not None:
-            raise ValueError("An unresolved or excluded output cannot supply a value")
+        checked_open_query_read(public, current, origin, fit, q, row, fit["parent"])
+    if open_readers is None:
+        if woken:
+            raise ValueError("Open query readers were rechecked outside the session contract")
+        return
+
+    prior_event = json.loads(read_public_file(public, Path("events") / (origin["before_ref"] + ".json"))[0])
+    prior = json.loads(public_blob(public, prior_event["response_blob"]))
+    frame = prior["frame"][-1]
+    domain = [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]
+    rule = fit["rule"]
+
+    def remember(reader, original, query, read):
+        if read["status"] in ("unresolved", "unresolved_binding"):
+            open_readers[reader] = (rule, domain, original, query, read)
+        else:
+            open_readers.pop(reader, None)
+
+    for row, q in zip(reports, queries, strict=True):
+        reader = semantic_digest(["open-refit-reader", rule, domain, origin["event_id"], q["query_ref"]])
+        remember(reader, origin, q, row)
+    expected = sorted(key for key, (owner, scope, _, _, prior_read) in open_readers.items()
+                      if owner == rule and scope == domain and prior_read["version"] != fit["replacement"])
+    if [report["reader"] for report in woken] != expected:
+        raise ValueError("A refit omitted a waiting original query or added an unrelated reader")
+    for report in woken:
+        reader = report["reader"]
+        _, _, original, query, previous = open_readers[reader]
+        if report["prior"] != previous["id"]:
+            raise ValueError("A woken reader changed its previous recomputation")
+        read = report["recomputed"]
+        checked_open_query_read(public, current, original, fit, query, read, previous["version"], watched=True)
+        remember(reader, original, query, read)
 
 
 def checked_revised_consumer(public,event,fit,probe,revised):
@@ -5369,7 +5410,8 @@ def checked_revised_consumer(public,event,fit,probe,revised):
         raise ValueError("Ordinary consumer hid a newly qualifying open domain")
 
 
-def checked_open_continuations(public,event,decision,check,proof,opening,waiting,*,require_recomputations=False):
+def checked_open_continuations(public,event,decision,check,proof,opening,waiting,*,require_recomputations=False,
+                               open_readers=None):
     serviced={c["question"]:c for c in decision["question_contracts"] if c.get("repair_probe")}
     answers=[r["repair_answer"] for r in check["question_settlement"]["questions"] if r["question"] in serviced]
     expected=[a["request"] for a in answers]
@@ -5397,9 +5439,10 @@ def checked_open_continuations(public,event,decision,check,proof,opening,waiting
                     or fit["original_domain"]!=owner["last_fit"]["original_domain"] or "domain" not in fit):
                 raise ValueError("Continued open fit substituted a different original responsibility")
             positives=checked_open_condition_scope(public,fit,owner["decision"],owner["roots"],event["sequence"])
-            if require_recomputations or "recomputed" in fit:
+            if require_recomputations or open_readers is not None or "recomputed" in fit or "rechecked_readers" in fit:
                 queries = {q["query_ref"]: q for q in owner["decision"]["effect_declarations"]}
-                checked_open_query_recomputations(public,event,origin,fit,[queries[q["query_ref"]] for q in owner["roots"]])
+                checked_open_query_recomputations(public,event,origin,fit,
+                    [queries[q["query_ref"]] for q in owner["roots"]],open_readers=open_readers)
             supported=answer["truth"]=="proven"
             if positives is None or (event["event_id"] in positives)!=supported or (
                     not supported and event["event_id"] not in fit["counterexamples"]):
@@ -6688,7 +6731,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
-                          control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=()):
+                          control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
+                          open_readers=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -6756,10 +6800,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         changes=checked_open_effect_fits(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
                                          qualifications=qualifications if session["cognitive_closure_version"]>=23 else None,
                                          waiting=open_waiting if session["cognitive_closure_version"]>=23 else None,
-                                         require_recomputations=effect_dependencies==1)
+                                         require_recomputations=effect_dependencies>=1,open_readers=open_readers)
         if session["cognitive_closure_version"]>=23:
             changes.extend(checked_open_continuations(public,event,decision,check,proof,
-                parent["cognitive_progress"]["open"][ref],open_waiting,require_recomputations=effect_dependencies==1))
+                parent["cognitive_progress"]["open"][ref],open_waiting,require_recomputations=effect_dependencies>=1,
+                open_readers=open_readers))
         repairs_learned=repairs_learned or bool(changes)
         if signed_learning:
             for repair in proof.get("open_repairs", []):
@@ -7146,6 +7191,10 @@ def audit_game(public, game):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    open_query_version = closure_session.get("open_query_rechecks_version", 0)
+    if type(open_query_version) is not int or open_query_version not in (0, 1):
+        raise ValueError("Unsupported open query recheck version")
+    open_readers = {} if open_query_version == 1 else None
     image_version=closure_session.get("relation_image_version",0)
     if type(image_version) is not int or image_version not in (0,1):
         raise ValueError("Unsupported relation image version")
@@ -7521,7 +7570,7 @@ def audit_game(public, game):
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
                         output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,
                         typed_control_gains=typed_control_gains,role_bindings=role_bindings.values(),
-                        role_control_withdrawals=role_control_withdrawals))
+                        role_control_withdrawals=role_control_withdrawals,open_readers=open_readers))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
@@ -7591,7 +7640,12 @@ def audit_game(public, game):
                 raise ValueError("Current action verdicts differ from the original confirmation ledger")
         p46 = p46 and closure_counts["N"]==len(obligations) and all(r["independent"] for r in closure_verdicts)
     resumed = confirmed_resumptions(public,ledger_events,obligations,paths)
+    pending_readers = {} if open_readers is None else {"pending_open_query_readers": [
+        dict(reader=reader, rule=rule, domain=scope, source=original["event_id"], query=query["query_ref"],
+             recomputation=previous["id"])
+        for reader, (rule, scope, original, query, previous) in sorted(open_readers.items())]}
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
+        **pending_readers,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         "verified_support_relations":len(verified_support_relations),

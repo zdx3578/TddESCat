@@ -240,6 +240,12 @@ end
     selected=(;source=:base,control=true,question="actual-control")
     required_open=T.required_open_effect_repairs(knowledge,[prediction],measured,[output],selected,(),sample.event)
     @test only(required_open).parent==parent && only(only(required_open).queries).query_ref==output.query_ref
+    other_query=merge(output,(;query_ref="another-original-open-read"))
+    other_measured=merge(only(measured),(;other_query.query_ref))
+    unordered=merge(prediction,(claims=[output,other_query],))
+    paired=only(T.required_open_effect_repairs(knowledge,[unordered],[measured...,other_measured],
+        unordered.claims,selected,(),sample.event))
+    @test getproperty.(paired.bindings,:query_ref)==getproperty.(paired.queries,:query_ref)==[other_query.query_ref,output.query_ref]
     T.archive_trial!(knowledge,T.PublicTrial(T.motion_example(sample.pre,sample.post),action,effect),limits;
         deferred_open_rules=(rule.id,))
     @test T.active_id(only(knowledge.active))==parent
@@ -299,6 +305,7 @@ end
     end
     mktempdir() do path
         store=T.RunStore(path)
+        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("open_query_rechecks_version"=>1))
         # A transferred model retains its original counterexample in a domain with no supporting trial.
         waiting=deepcopy(state)
         wk=waiting.knowledge
@@ -307,6 +314,18 @@ end
         first_fit=T.adjudicate_intervention!(store,waiting,original,work)
         wait=only(first_fit.open_repairs)
         @test wait.status=="awaiting_supporting_response" && wait.next_query.event==sample.event
+        @test only(wait.recomputed).status==:unresolved
+        duty=only(required_open)
+        other_binding=merge(only(duty.bindings),(;other_query.query_ref))
+        other_wait=T.record_open_query_rechecks!(wk,merge(duty,(bindings=[other_binding],)),wait,original;watch=true)
+        prior_read=only(other_wait.recomputed)
+        scope=wk.trial_scope
+        reader_id=T.semantic_hash(["open-refit-reader",rule.id,scope,sample.event,other_query.query_ref])
+        @test wk.dependencies.owners[reader_id].origin.previous==prior_read.id
+        @test isempty(T.wake_open_query_reads!(wk,only(wk.active),wait.domain,original))
+        wk.trial_scope=(scope[1],scope[2]+1,scope[3])
+        @test isempty(T.wake_open_query_reads!(wk,only(wk.active),merge(wait.domain,(version="another-level",)),original))
+        wk.trial_scope=scope
         outside=experience(9,9,"support-after-request")
         observed=outside.pre.observation
         base=(;action,reason="uncovered")
@@ -351,12 +370,35 @@ end
         @test recomputed.scope.binding==T.semantic_hash(output.operand)
         @test recomputed.status==:inapplicable && isnothing(recomputed.value)
         @test restored.knowledge.dependencies.owners[recomputed.id].origin.kind==:original_query_recomputation
+        recheck=only(resumed_fit.result.rechecked_readers)
+        @test recheck.reader==reader_id && recheck.prior==prior_read.id
+        @test recheck.recomputed.previous_version==prior_read.version
+        @test recheck.recomputed.source==sample.event && recheck.recomputed.before==sample.before_ref
+        @test recheck.recomputed.status==:inapplicable && isnothing(recheck.recomputed.value)
+        @test !haskey(restored.knowledge.dependencies.owners,reader_id)
+        @test restored.knowledge.dependencies.owners[prior_read.id].origin.status==:unresolved
         branch=first(resumed_fit.result.branches)
         guard_input=T.read_json(T.store_path(store,"learning","guard-proofs",branch.scope,"input.json"))
         information=guard_input["input_information"]
         @test [(f["event"],f["action"],f["output"]) for f in information["facts"]]==[
             (sample.event,[1,-1,-1],false),(outside.event,[1,-1,-1],true)]
         @test any(row->row["status"]=="measured" && isapprox(row["recovered"],log(2)),information["entries"])
+        if haskey(ENV,"TD_TEST_OPEN_QUERY_READERS")
+            exported=T.RunStore(ENV["TD_TEST_OPEN_QUERY_READERS"])
+            function response_blob(item)
+                o=item.observation
+                payload=(;o.game_id,o.guid,o.state,o.levels_completed,o.win_levels,o.available_actions,
+                    action_input=o.action,frame=[collect.(eachrow(f)) for f in o.frames])
+                return T.write_blob(exported,codeunits(T.JSON.json(payload)))
+            end
+            predecessor=merge(sample.pre.event,Dict("before_ref"=>nothing,"response_blob"=>response_blob(sample.pre)))
+            T.commit_event(exported,predecessor)
+            source=merge(original,Dict("response_blob"=>response_blob(sample.post)))
+            T.commit_event(exported,source)
+            T.atomic_json(T.store_path(exported,"learning","guard-proofs",branch.scope,"input.json"),guard_input)
+            T.atomic_json(T.store_path(exported,"cases.json"),(;source,event,output,other_query,wait,other_wait,
+                resumed=resumed_fit.result))
+        end
         optimize_open=T.required_endpoint_optimizer(sample.event,1e-12;timing_scope="required_open_effect_optimization")
         @test_throws T.RequiredCognitionTimeout T.adjudicate_intervention!(store,state,original,work;optimize_open)
         @test isempty(closure.verdicts) && !only(knowledge.active).condition.complete
