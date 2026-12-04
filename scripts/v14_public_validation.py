@@ -29,6 +29,7 @@ from scripts.v14_public_prefix import (
     tracks_source_semantics,
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
+from scripts.v14_click_binding import checked_click_binding
 from tests.bench.check_public25 import source_manifest
 from tests.bench.v14_computation_process import response_context
 from tddesc_tools.public_run import compute_paths
@@ -7121,6 +7122,11 @@ def audit_game(public, game):
     if type(role_binding_version) is not int or role_binding_version not in (0,1,2):
         raise ValueError("Unsupported motion-role experiment version")
     role_binding_history={}
+    click_binding_version=closure_session.get("click_binding_version",0)
+    if type(click_binding_version) is not int or click_binding_version not in (0,1):
+        raise ValueError("Unsupported click binding version")
+    click_coordinates=defaultdict(set)
+    click_confirmations, click_phases=Counter(), Counter()
     literal_distinction_version=closure_session.get("literal_distinction_version",0)
     if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
         raise ValueError("Unsupported literal distinction version")
@@ -7246,12 +7252,18 @@ def audit_game(public, game):
             evidence = check.get("evidence", {})
             relation = check.get("public_relation_feedback") or {}
             raw_context = response_context(prior)
+            click_trace=checked_click_binding(decision,check,event,prior,response,required=click_binding_version==1)
+            if click_trace is not None:
+                kind=click_trace["selected"]["kind"]
+                click_coordinates[kind].add((raw_context,*click_trace["selected"]["point"]))
+                click_confirmations[kind]+=1
+                click_phases.update(p["component"] for p in click_trace["phases"])
             binding_gain=None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
                 frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
-                control_grants=control_grants if role_binding_version>=2 else None)
+                control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1)
             projected_preparation=any(c.get("projected_distinction") for c in decision.get("question_contracts", ()))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
                                 if projected_preparation else None)
@@ -7535,6 +7547,9 @@ def audit_game(public, game):
         "revision_followups":followups, "P24_confirmed_revisions":p24, "P24_scope_withdrawals":withdrawals, "P45_confirmed_revisions": p45, "P46_current_ledger": p46,
         "independently_closed_interventions":p46 and all(r["verdict"] in ("L","R") for r in closure_verdicts),
         "P46_unverified_questions":unverified_questions, "resumed_ledgers": resumed, "obligation_ledger": obligations, "assessed_queries": verified_predictions, "dispatch_sources": dict(sources), "progress": levels,
+        "click_binding_coverage": dict(confirmed=dict(click_confirmations),
+            unique_scoped_coordinates={k:len(v) for k,v in sorted(click_coordinates.items())},
+            component_phases=dict(click_phases)) if click_binding_version else None,
         "action_parameter_reach": {"seen": len(attempted), "still_unvisited": catalog_size - len(attempted),
                                    "enumerated_in_observed_contexts": catalog_size},
         "coverage": "observed contexts and actual parameter visits; causal sufficiency requires separate experiments",

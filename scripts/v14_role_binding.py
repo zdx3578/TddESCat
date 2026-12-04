@@ -2,6 +2,7 @@
 
 from tests.bench.v14_numeric_process import components, shape
 from tests.bench.v14_computation_process import digest
+from scripts.v14_click_binding import click_partition, click_site
 
 
 ROLE_REASONS = ("distinguish_role_bindings", "revalidate_role_binding")
@@ -93,7 +94,7 @@ def role_control_definition(probe, prior, previous_action):
 
 
 def checked_role_bindings(decision, check, event, prior, response, receipt, check_at, coverage, scopes, history, *,
-                          enabled=False, control_grants=None):
+                          enabled=False, control_grants=None, clicked_roles=False):
     arbitration = decision.get("task_arbitration") or {}
     relation = check.get("public_relation_feedback") or {}
     reported = relation.get("role_bindings", {})
@@ -124,28 +125,48 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
     frame = prior["frame"][-1]
     answers = {}
     comparisons = set()
+    click_groups = None
     for p in candidates:
         probe = p["role_binding_probe"]
         premise = probe["premise"]
         action, key = p["action"], probe["scope"]
         question = p["question"]
         if (p["source"] != "relation" or not p["ready"] or key != semantic_digest(premise)
-                or action != premise["action"] or action["id"] in (0, 6)
+                or action != premise["action"] or action["id"] == 0
                 or action["id"] not in prior["available_actions"]
                 or (premise["game"], premise["level"], premise["context"], premise["history"])
                 != (prior["game_id"], prior["levels_completed"], context, history_cell)):
             raise ValueError("Motion-role proposal changed its public action, context or history")
         source, source_after = receipt(premise["training"])
         parent, source_before = receipt(premise["training_before"])
-        producer = (check_at(source["event_id"]).get("public_relation_feedback") or {}).get("producer") or {}
+        source_check = check_at(source["event_id"])
+        producer = (source_check.get("public_relation_feedback") or {}).get("producer") or {}
+        original_action = source["action"]
         if (source["completion"] != "confirmed" or not parent["sequence"] < source["sequence"] < event["sequence"]
-                or source["before_ref"] != parent["event_id"] or source["action"] != action
+                or source["before_ref"] != parent["event_id"] or original_action["id"] != action["id"]
                 or source_before["game_id"] != prior["game_id"]
                 or receipt_boundary(source, source_before, source_after) != "continuous"
                 or producer.get("key") != premise["producer"]
                 or premise["version"] != "observed-" + source["event_id"]
                 or probe["reads"] != list(dict.fromkeys([parent["event_id"], source["event_id"], *reads]))):
             raise ValueError("Motion-role proposal changed its training receipt")
+        if action["id"] == 6:
+            if not clicked_roles or any(set(a) != {"id", "x", "y"} or
+                    any(type(a[k]) is not int or not 0 <= a[k] < 64 for k in ("x", "y"))
+                    for a in (action, original_action)):
+                raise ValueError("Click-driven experiment changed its legal coordinate")
+            if click_groups is None:
+                click_groups = click_partition(frame)
+            source_point = [original_action["x"], original_action["y"]]
+            first = click_site(click_partition(source_before["frame"][-1]), source_point, semantic_digest)
+            current_site = click_site(click_groups, [action["x"], action["y"]], semantic_digest)
+            if ((source_check.get("click_binding") or {}).get("selected") != first
+                    or first["kind"] != "object" or current_site["kind"] != "object"
+                    or any(first["component"][k] != current_site["component"][k] for k in ("template", "relative"))
+                    or premise.get("trigger") != dict(site=current_site, source_point=source_point)):
+                raise ValueError("Click-driven experiment lost its original trigger role")
+        elif original_action != action or "trigger" in premise:
+            raise ValueError("Primitive motion experiment changed its original command")
         template = tuple(map(tuple, premise["template"]))
         old = set(map(tuple, template_anchors(source_before["frame"][-1], template)))
         new = set(map(tuple, template_anchors(source_after["frame"][-1], template)))
@@ -206,6 +227,8 @@ def checked_role_bindings(decision, check, event, prior, response, receipt, chec
             raise ValueError("Motion-role proposal changed its original comparison or qualification")
         if question not in served:
             continue
+        if action["id"] == 6 and (check.get("click_binding") or {}).get("selected") != current_site:
+            raise ValueError("Motion-role receipt changed its confirmed click binding")
         contract = contracts[question]
         if (contract["role_binding_probe"] != probe or contract["action"] != action or action != event["action"]
                 or contract["reason"] != reason or contract["source"] != "relation" or contract["before_ref"] != before_ref

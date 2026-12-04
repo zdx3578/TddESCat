@@ -13,17 +13,40 @@ function separate_motion_footprint(frame,shape,delta)
     return true
 end
 
-function motion_role_design(agenda,producer_key,obs,groups,action)
+function fixed_translation(rule)
+    length(rule.effects)==1 || return nothing
+    model=only(rule.effects)
+    return model.family==:translation && !model.enclosed && isnothing(model.output_relation) ? model : nothing
+end
+
+function motion_role_source(agenda,producer)
+    at=findfirst(i->relation_ref(agenda.samples[i])==producer.rule.training_event,producer.support)
+    isnothing(at) && return nothing
+    training=agenda.samples[producer.support[at]]
+    return training.effects.complete && isempty(training.effects.live_meters) ? training : nothing
+end
+
+function click_motion_trigger(rule,training,site,action)
+    original=get(something(training.binding,(;)),:click_target,nothing)
+    (isnothing(original) || isnothing(site) || isnothing(rule.click)) && return nothing
+    original.kind==site.kind==:object && site.point==(action["x"],action["y"]) &&
+        original.point==rule.click.point==(training.effects.action["x"],training.effects.action["y"]) &&
+        original.component.template==site.component.template==semantic_hash(shape_template(rule.click.support)) &&
+        original.component.relative==site.component.relative || return nothing
+    return (;site=merge(site,(kind=string(site.kind),)),source_point=original.point)
+end
+
+function motion_role_design(agenda,producer_key,obs,groups,action;click_site=nothing)
     producer=agenda.producers[producer_key]
     rule=producer.rule
     id=action["id"]
-    id==rule.action_id && id∉(0,6) && id in obs.available_actions && length(rule.effects)==1 || return nothing
-    model=only(rule.effects)
-    model.family==:translation && !model.enclosed && isnothing(model.output_relation) || return nothing
-    source=findfirst(i->relation_ref(agenda.samples[i])==rule.training_event,producer.support)
-    isnothing(source) && return nothing
-    training=agenda.samples[producer.support[source]]
-    training.effects.complete && isempty(training.effects.live_meters) || return nothing
+    id==rule.action_id && id!=0 && id in obs.available_actions || return nothing
+    model=fixed_translation(rule)
+    isnothing(model) && return nothing
+    training=motion_role_source(agenda,producer)
+    isnothing(training) && return nothing
+    trigger=id==6 ? click_motion_trigger(rule,training,click_site,action) : nothing
+    id==6 && isnothing(trigger) && return nothing
     template=shape_template(model.template)
     shapes=sort!([s for s in groups if length(s)==length(template) && shape_template(s)==template];by=anchor)
     length(shapes)>=2 || return nothing
@@ -46,6 +69,7 @@ function motion_role_design(agenda,producer_key,obs,groups,action)
     premise=(;game=obs.game_id,level=obs.levels_completed,context,history,action,producer=producer_key,
         version=rule.id,training=relation_ref(training),training_before=training.effects.before_id,template,
         delta,entry_colors=rule.entry_colors,anchors,cases)
+    isnothing(trigger) || (premise=merge(premise,(;trigger)))
     return (;scope=semantic_hash(premise),premise,separation,reads=unique([relation_refs(training);cell.reads]))
 end
 
@@ -90,14 +114,52 @@ function motion_role_control(index,obs,probe)
     return use
 end
 
-function role_binding_offers(agenda,obs,decision;control_index=nothing)
+function motion_click_actions(agenda,sites)
+    offsets=Dict{String,Vector{Pixel}}()
+    for producer in values(agenda.producers)
+        rule=producer.rule
+        rule.action_id==6 && !isnothing(rule.click) && !isnothing(fixed_translation(rule)) || continue
+        source=motion_role_source(agenda,producer)
+        isnothing(source) && continue
+        target=get(something(source.binding,(;)),:click_target,nothing)
+        !isnothing(target) && target.kind==:object || continue
+        push!(get!(Vector{Pixel},offsets,target.component.template),target.component.relative)
+    end
+    isempty(offsets) && return Dict{String,Int}[]
+    points=Set{Pixel}()
+    for (i,support) in pairs(sites.regions.groups)
+        sites.kinds[i]==:object || continue
+        key=semantic_hash(shape_template(support))
+        origin=anchor(support)
+        for offset in get(offsets,key,())
+            point=origin .+ offset
+            all(coord,point) && push!(points,point)
+        end
+    end
+    return click_action.(sort!(collect(points)))
+end
+
+function role_binding_offers(agenda,obs,decision;control_index=nothing,click_sites=nothing)
     offers=NamedTuple[]
-    for item in decision.ranked
-        id=item.action["id"]
-        id in (0,6) && continue
+    actions=[item.action for item in decision.ranked]
+    isnothing(click_sites) || append!(actions,motion_click_actions(agenda,click_sites))
+    for action in unique!(action_key,actions)
+        id=action["id"]
+        id==0 && continue
+        site=nothing
+        if id==6
+            isnothing(click_sites) && continue
+            point=(action["x"],action["y"])
+            click_binding_class(click_sites,point)==:object || continue
+            site=click_binding_site(click_sites,point)
+            support=click_sites.regions.groups[click_sites.regions.owner[point[2]+1,point[1]+1]]
+            profile=click_profile(support,point)
+        else
+            profile=primitive_profile(id)
+        end
         compared=Set{Tuple}()
-        for key in get(agenda.by_action,primitive_profile(id),())
-            design=motion_role_design(agenda,key,obs,decision.groups,item.action)
+        for key in get(agenda.by_action,profile,())
+            design=motion_role_design(agenda,key,obs,decision.groups,action;click_site=site)
             isnothing(design) && continue
             premise=design.premise
             # Multiple producers can explain the same public comparison.
@@ -122,7 +184,7 @@ function role_binding_offers(agenda,obs,decision;control_index=nothing)
             else
                 intent=isnothing(validation) ? :distinguish_role_bindings : :revalidate_role_binding
             end
-            offer=(;item.action,intent,tests=NamedTuple[],reads,obligation=(;design.scope,
+            offer=(;action,intent,tests=NamedTuple[],reads,obligation=(;design.scope,
                 producer=key,training=design.premise.training),role_binding_probe=probe,separation)
             push!(offers,isnothing(control_use) ? offer : merge(offer,(;control_use)))
         end
@@ -155,7 +217,7 @@ function role_binding_observation(probe,boundary,groups)
     return (;window,anchors,status,compatible,refuted,possible)
 end
 
-function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,after_groups,boundary,changes)
+function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,after_groups,boundary,changes,click_site=nothing)
     results=Dict{String,NamedTuple}()
     for contract in contracts
         hasproperty(contract,:role_binding_probe) || continue
@@ -163,7 +225,7 @@ function settle_role_binding_probes!(agenda,contracts,before,after,index;groups,
         premise=probe.premise
         contract.before_ref==before.event["event_id"]==after.event["before_ref"] &&
             contract.action==premise.action==after.observation.action || error("Role experiment changed its public command")
-        design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action)
+        design=motion_role_design(agenda,premise.producer,before.observation,groups,premise.action;click_site)
         !isnothing(design) && merge(design,(validation=probe.validation,))==probe ||
             error("Role experiment changed its original candidate scope")
         producer=agenda.producers[premise.producer]

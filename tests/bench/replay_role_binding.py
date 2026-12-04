@@ -7,12 +7,13 @@ from pathlib import Path
 import sys
 
 from scripts.v14_public_validation import checked_question_outcomes, record_learning_change
+from scripts.v14_click_binding import checked_click_binding
 from scripts.v14_control_qualification import checked_control_use
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control
 from tests.bench.v14_program_process import CoverageHistory, select_frozen_offer
 
 
-def replay(rows, *, controls=False):
+def replay(rows, *, controls=False, clicks=False):
     by_id = {row["event"]["event_id"]: row for row in rows}
     coverage, history, counts = CoverageHistory(), {}, Counter()
     registry = {} if controls else None
@@ -26,8 +27,11 @@ def replay(rows, *, controls=False):
         event, response, decision, check, prediction = (
             row[key] for key in ("event", "response", "decision", "check", "prediction"))
         if event["action"]["id"]:
+            if clicks:
+                checked_click_binding(decision, check, event, prior, response, required=True)
             answers = checked_role_bindings(decision, check, event, prior, response, receipt,
-                lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry)
+                lambda ref: by_id[ref]["check"], coverage, {}, history, enabled=True, control_grants=registry,
+                clicked_roles=clicks)
             scoped, withdrawals = None, []
             if controls:
                 ref = event["event_id"]

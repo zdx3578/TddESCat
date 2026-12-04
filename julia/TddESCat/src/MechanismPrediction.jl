@@ -807,7 +807,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     end
     judged = [evaluate_action(action) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
-    return (;ranked=judged,values.click_count,values.groups,evaluate_action,
+    return (;ranked=judged,values.click_count,values.groups,values.enclosure,evaluate_action,
         public_observation=observation,public_history=history,state_history,effect_choice_context)
 end
 

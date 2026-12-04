@@ -393,7 +393,7 @@ end
 
 # Only record continuity of the publicly observed colored support. Treat a
 # replacement at the pointer, including a transient replacement, as unknown.
-function click_continuity(support,groups,point,frames,regions,static_scene)
+function click_continuity(support,groups,point,frames,regions,static_scene,boundary,trace)
     static_scene && return (;stationary_pointer=true,static_pointer_scene=true,stationary_surrounds=String[])
     x,y = point
     surrounds = filter(groups) do shape
@@ -405,7 +405,13 @@ function click_continuity(support,groups,point,frames,regions,static_scene)
     end
     for (i,frame) in enumerate(frames)
         parts = isnothing(regions) ? color_components(frame) : regions.frames[i]
-        if !checkbounds(Bool,frame,y+1,x+1) || parts.groups[parts.owner[y+1,x+1]] != support
+        stationary = if isnothing(trace)
+            query_window(boundary,:indexed,i-1;global_extent=true).readable &&
+                checkbounds(Bool,frame,y+1,x+1) && parts.groups[parts.owner[y+1,x+1]] == support
+        else
+            trace.phases[i].component==:held
+        end
+        if !stationary
             return (;stationary_pointer=false,static_pointer_scene=false,stationary_surrounds=String[])
         end
         filter!(surrounds) do shape
@@ -461,7 +467,7 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
                             groups=nothing,after_groups=nothing,after_regions=nothing,
                             context_obligation=nothing,scientific=nothing,
                             confirmation_group::Union{Nothing,String}=nothing,
-                            role_binding_contracts=(),learning_changes=nothing)
+                            role_binding_contracts=(),learning_changes=nothing,click_trace=nothing)
     prev,next = before.observation,after.observation
     advanced = next.levels_completed > prev.levels_completed
     nothing_visible = same_intervention_context(prev,next) && all(==(last(prev.frames)),next.frames)
@@ -471,8 +477,11 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         support = point_component(observed_groups,point)
         if !isnothing(support)
             lineage = get!(() -> effects.before_id * "-" * join(point,"-"),agenda.lineages,support)
-            continuity = click_continuity(support,observed_groups,point,next.frames,after_regions,nothing_visible)
-            (;lineage,point,appearance=click_profile(support,point),continuity...)
+            boundary=receipt_query_boundary(prev,next)
+            static_scene=boundary.reason==:continuous && nothing_visible
+            continuity = click_continuity(support,observed_groups,point,next.frames,after_regions,static_scene,boundary,click_trace)
+            binding=(;lineage,point,appearance=click_profile(support,point),continuity...)
+            isnothing(click_trace) ? binding : merge(binding,(click_target=click_trace.selected,))
         end
     end
     prior = agenda.previous == 0 ? nothing : agenda.samples[agenda.previous]
@@ -492,7 +501,8 @@ function observe_relations!(agenda,before,after,effects,contact,site_changes,pro
         settle_role_binding_probes!(agenda,role_binding_contracts,before,after,index;
             groups=isnothing(groups) ? public_components(last(prev.frames)) : groups,
             after_groups=isnothing(after_groups) ? public_components(last(next.frames)) : after_groups,
-            boundary=receipt_query_boundary(prev,next),changes=learning_changes)
+            boundary=receipt_query_boundary(prev,next),changes=learning_changes,
+            click_site=isnothing(click_trace) ? nothing : click_trace.selected)
     end
     action = action_key(effects.action)
     previous = previous_key(agenda,sample.preceding)
@@ -1167,9 +1177,9 @@ end
 
 function relation_experiments(agenda,obs,decision,interventions,context;meters=(),uncertainty=Dict{Int,Float64}(),
                              circuit_ref=nothing,history_model=nothing,frontier=nothing,circuit_comparison=nothing,
-                             role_control_index=nothing)
+                             role_control_index=nothing,click_sites=nothing)
     offers = history_test_proposals(history_model,decision,obs.available_actions)
-    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index))
+    append!(offers,role_binding_offers(agenda,obs,decision;control_index=role_control_index,click_sites))
     supplied = as_offers(interventions)
     intervention = first_offer(supplied)
     previous = agenda.previous

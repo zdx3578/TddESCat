@@ -166,7 +166,7 @@ end
 """Retain the decision fields consumed by settlement and bind them to the full public record."""
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
-                 "history_prediction", "context_coverage", "public_relation_task", "adopted_proofs",
+                 "history_prediction", "context_coverage", "click_binding_domain", "public_relation_task", "adopted_proofs",
                  "control_experiment_sources", "effect_choice_rechecks")
     compact = content isa AbstractString
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
@@ -260,6 +260,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     sample = motion_example(entry,resulting;history,previous_regions=knowledge.receipt)
     before_regions = knowledge.receipt
     after_regions = receipt_regions(resulting;previous=entry,previous_regions=knowledge.receipt)
+    click_domain=get(decision_record,"click_binding_domain",nothing)
+    click_trace=isnothing(click_domain) || item.action["id"]!=6 ? nothing :
+        settle_click_binding(click_domain,entry,resulting,boundary;before_regions,after_regions)
     if !frozen && resulting.observation.action["id"]==6
         roles=clicked_partition_roles(entry.observation,resulting.observation,after_regions,entry.event["event_id"])
         admit_partition_roles!(knowledge,roles,store_path(store,"publication"))
@@ -375,7 +378,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         observation = observe_relations!(relations,entry,resulting,effects,contact_feedback,site_transitions,
             relation_proposal;groups=decision.groups,after_groups,after_regions,context_obligation,scientific,
             confirmation_group=isnothing(confirmation_feedback) ? nothing : confirmation_feedback.origin,
-            role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes)
+            role_binding_contracts=[c for c in arbitration.contracts if hasproperty(c,:role_binding_probe)],learning_changes,
+            click_trace)
         paused=Set(key for work in values(state.intervention_closure.unfinished)
             for key in get(work,:required_endpoints,()))
         if !frozen && !isnothing(observation.feedback)
@@ -861,6 +865,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     isnothing(control_answer) || (check_record["control_qualification"]=control_answer)
+    isnothing(click_trace) || (check_record["click_binding"]=click_trace)
     isempty(role_control_withdrawals) || (check_record["role_control_withdrawals"]=role_control_withdrawals)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
@@ -1148,7 +1153,7 @@ function dispatch_proofs(backends,obs,before_ref,factor_role_memo)
     return check
 end
 
-function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
+function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence=false)
     isempty(state.intervention_closure.unfinished) && return nothing
     obs=entry.observation
     obs.state=="NOT_FINISHED" && !isempty(obs.available_actions) || return nothing
@@ -1181,6 +1186,10 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at)
             ar.endpoint_blocked,ar.service_index),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
+    if click_evidence && 6 in obs.available_actions
+        sites=click_binding_view(last(state.knowledge.receipt.frames),view.enclosure)
+        record["click_binding_domain"]=frozen_click_domain(obs,sites,before,action,nothing)
+    end
     bytes=JSON.json(Vector{UInt8},record)
     push!(bytes,0x0a)
     receipt=receipt_dispatch_inputs(record,content_hash(bytes),before,prediction,ar.choice)
@@ -1307,6 +1316,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     scoped_role_controls=get(session_contract,"role_binding_version",0)>=2
+    click_evidence=get(session_contract,"click_binding_version",0)==1
     goal = composing && isnothing(restored) ? bind_observed_goal(last(rec.observation.frames),config.planning["goal"]) : nothing
     limits = mechanism_limits(config)
     coordinates = isnothing(config.search) ? 4096 : config.search["max_action_coordinates"]
@@ -1361,7 +1371,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         if !isempty(intervention_closure.unfinished)
             state=current_state()
             may_interleave=frozen || all(timed_dispatch_exception,values(intervention_closure.unfinished))
-            probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at) : nothing
+            probe=may_interleave ? raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evidence) : nothing
             if isnothing(probe)
                 resume_closed_source_fits!(rec.store,entry,state,commit_intervention)
             else
@@ -1458,6 +1468,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
         decision = merge(decision,(;condition_view,program_binding_history))
+        click_sites=click_evidence && 6 in obs.available_actions ?
+            click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
         isempty(decision.ranked) && break
         spatial_started = time_ns()
@@ -1705,7 +1717,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 circuit_ref=isnothing(relation_comparison) ? nothing : responses.scope,
                 circuit_comparison=relation_comparison,
                 history_model=history_experiment(responses,relations,context,obs.levels_completed;before_ref=rec.before_ref),
-                frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing)
+                frontier=exploration_frontier,role_control_index=scoped_role_controls ? knowledge.dependencies : nothing,
+                click_sites)
             append!(proposed,partition_experiments(relations,click_scene,obs,context,knowledge.receipt))
         end
         relation_policy = if relation_tasks && isnothing(relations.restart)
@@ -2017,6 +2030,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;
                 selected_ticket=history_dispatch_ticket(arbitration))
             isnothing(history_prediction) || (decision_record["history_prediction"] = history_prediction)
+        end
+        if !isnothing(click_sites)
+            coverage=get(decision_record,"context_coverage",nothing)
+            prior_actions=isnothing(coverage) ? nothing : coverage.previous
+            decision_record["click_binding_domain"]=frozen_click_domain(obs,click_sites,rec.before_ref,item.action,prior_actions)
         end
         if !isempty(shared_goals)
             alternatives=NamedTuple[]
