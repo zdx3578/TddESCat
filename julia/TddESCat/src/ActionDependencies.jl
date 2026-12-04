@@ -96,21 +96,30 @@ function effect_feedback_changed!(updates,index,key,previous,current)
     space=effect_dependency_watch(definition,qualification).space
     readers=get(index.watches,(:range,space,1,qualification),())
     isempty(readers) && return
-    if isnothing(previous) || previous.status!=current.status || current.status==:refuted ||
+    validation_changed=!isnothing(previous) &&
+        isnothing(get(previous,:control_validation,nothing))!=isnothing(get(current,:control_validation,nothing))
+    if isnothing(previous) || previous.status!=current.status || current.status==:refuted || validation_changed ||
             any(in(index.invalid),readers)
         push!(updates,space=>(qualification,))
     end
     return
 end
 
-function surviving_effect_read(feedback,reader)
+function surviving_effect_read(feedback,reader;control=false)
     row=get(feedback,(reader.definition,reader.qualification),nothing)
     status=isnothing(row) ? reader.status : row.status
     status==:supported || return nothing
+    if control && !isempty(reader.operands) && (isnothing(row) || hasproperty(row,:control_validation))
+        validation=effect_control_support(row)
+        isnothing(validation) && return nothing
+        source=validation.event
+    else
+        source=isnothing(row) ? nothing : row.event
+    end
     pending=typed_output_revalidation(feedback,reader.definition,reader.qualification,reader.operands,nothing;
         include_head=true).pending
     isempty(pending) || return nothing
-    return (;reader.query,event=isnothing(row) ? nothing : row.event)
+    return (;reader.query,event=source)
 end
 
 """Revalidate only actual consumers of the changed definition at this binding."""
@@ -125,8 +134,9 @@ function apply_effect_read_impacts!(knowledge,changes,event)
         hit.origin.kind==:effect_adjudication || continue
         origin=index.owners[hit.id].origin
         survivor=nothing
+        control=any(use->use.kind==:control,origin.uses)
         for reader in (origin.choice,origin.equivalent...)
-            survivor=surviving_effect_read(knowledge.query_feedback,reader)
+            survivor=surviving_effect_read(knowledge.query_feedback,reader;control)
             isnothing(survivor) || break
         end
         status=if isnothing(survivor)

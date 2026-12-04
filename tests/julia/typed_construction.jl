@@ -185,16 +185,24 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
         declarations=[q for f in item.forecasts for q in f.claims]
         values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
         foreach(q->(values["control-proof-"*q.query_ref]=q),adopted)
-        wire=(;effect_declarations=declarations,adopted_proofs=adopted,task_arbitration=(;choice))
+        wire=(;effect_declarations=declarations,adopted_proofs=adopted,question_contracts=(),task_arbitration=(;choice))
         compact=T.receipt_action_item(item)
         after=last(r.result.observation.frames)
         boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
         typed_control_gains=NamedTuple[]
+        updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
         checks=T.settle_effect_queries!(k,compact.forecasts,after,r.trial.effects,T.public_components(after);
-            sequence=sequences[r.example.event],boundary,confirmation_groups=groups,typed_control_gains)
+            sequence=sequences[r.example.event],boundary,confirmation_groups=groups,typed_control_gains,
+            dependency_updates=updates)
+        event=merge(r.result.event,Dict("sequence"=>sequences[r.example.event],"action"=>item.action))
+        effect_read_impacts=T.apply_effect_read_impacts!(k,updates,event)
+        compact_claims=Iterators.flatten(f.claims for f in compact.forecasts)
+        effect_reads=T.receipt_effect_reads(compact_claims,checks,adopted,(),event)
+        T.register_receipt_effect_reads!(k.dependencies,effect_reads)
         refs=Set{String}(ref for q in declarations for ref in q.reads)
         union!(refs,(q.control_validation.event for q in adopted if hasproperty(q,:control_validation)))
-        return (;event=r.example.event,decision=wire,check=(;effect_query_checks=checks,typed_control_gains),
+        return (;event=r.example.event,decision=wire,effect_reads,
+            check=(;effect_query_checks=checks,typed_control_gains,effect_read_impacts),
             prediction=(;predicted_values=values,event_reads=sort!(collect(refs))))
     end
 
@@ -225,7 +233,10 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     k.active=[parent]
     parent_decision=decide(k,contrary)
     root=first(first(claims(parent_decision)).output_reads)
-    push!(traces,settle(k,contrary,parent_decision))
+    refutation=settle(k,contrary,parent_decision)
+    impact=only(refutation.check.effect_read_impacts)
+    @test impact.source==only(actual_use.effect_reads).id && impact.status==:recheck && isnothing(impact.survivor)
+    push!(traces,refutation)
     @test k.query_feedback[(root.definition,root.scope)].event==contrary.example.event
     k.active=[child]
     resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
@@ -237,7 +248,10 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     @test !isnothing(only(decide(resumed,other).ranked).chosen)
     @test any(r->r.definition==q.definition,T.open_effect_questions(blocked,resumed.query_feedback))
 
-    push!(traces,settle(resumed,revisit,blocked))
+    recovery=settle(resumed,revisit,blocked)
+    reopened=only(recovery.check.effect_read_impacts)
+    @test reopened.source==impact.source && reopened.status==:preserved && reopened.survivor.event==revisit.example.event
+    push!(traces,recovery)
     restored=decide(resumed,revisit)
     @test !isnothing(only(restored.ranked).chosen)
     @test !isnothing(only(decide(resumed,revisit;live=false).ranked).chosen)

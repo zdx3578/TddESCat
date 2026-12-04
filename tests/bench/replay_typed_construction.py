@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scripts.v14_public_validation import checked_query_contracts, read_open_effect_value, semantic_digest
+from scripts.v14_public_validation import (
+    EffectDependencyAudit, checked_query_contracts, read_open_effect_value, receipt_effect_reads, semantic_digest,
+)
 from tests.bench.v14_numeric_process import verified_typed_source
 
 
@@ -51,6 +53,7 @@ def replay_control_sources(packet):
                for proof in packet["training_proofs"]}
     training = {sample[k] for proof in sources.values() for sample in proof["samples"] for k in ("before", "event")}
     ledger, results = {}, {}
+    dependency_audits = [EffectDependencyAudit()] if any("effect_reads" in r for r in packet["traces"]) else []
     corruptions = 0
 
     def expect_rejection(audit, reason):
@@ -66,6 +69,8 @@ def replay_control_sources(packet):
         ref = trace["event"]
         if ref == "scope-independent-support":
             ledger.clear()
+            if dependency_audits:
+                dependency_audits.append(EffectDependencyAudit())
         event, response = receipts[ref]
         _, prior = receipts[event["before_ref"]]
         earlier = training | {key for key,(row, _) in receipts.items() if row["sequence"] < event["sequence"]}
@@ -82,6 +87,18 @@ def replay_control_sources(packet):
         facts, adopted = audit(check, prediction, ledger)
         if not facts:
             raise ValueError("No original typed output was read on " + ref)
+        if dependency_audits:
+            dependencies = dependency_audits[-1]
+            reads = receipt_effect_reads(event,decision,check)
+            if reads != trace["effect_reads"]:
+                raise ValueError("Native effect reads disagree with their independently reconstructed binding")
+            measured = {row["ref"]:row["status"] for row in facts}
+            if check["effect_read_impacts"]:
+                omitted = dict(check,effect_read_impacts=[])
+                copy = deepcopy(dependencies)
+                corruptions += expect_rejection(
+                    lambda: copy.check(event,decision,omitted,reads,measured,packet["groups"]), "Effect impact ledger")
+            dependencies.check(event,decision,check,reads,measured,packet["groups"])
         gains = check["typed_control_gains"]
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
         if adopted:
@@ -100,7 +117,16 @@ def replay_control_sources(packet):
     if any((bool(results[ref]["qualification_changes"]),results[ref]["adopted"]) != status
            for ref,status in expected.items()):
         raise ValueError("Recursive control changed the admission or later use of a frozen proof")
-    return {"receipts":results,"corruptions_rejected":corruptions}
+    result = {"receipts":results,"corruptions_rejected":corruptions}
+    if dependency_audits:
+        dependencies = dependency_audits[0].result()
+        followup, = dependencies["later_adoptions"]
+        if (dependencies["unverified"] or dependencies["awaiting_later_adoption"]
+                or followup["counterexample"]!="scope-parent-refuted" or followup["event"]!="scope-adopted-again"
+                or followup["outcome"]!="supported"):
+            raise ValueError("Parent refutation did not reach a later measured ordinary adoption")
+        result["effect_dependency_audit"] = dependencies
+    return result
 
 
 if __name__=="__main__":

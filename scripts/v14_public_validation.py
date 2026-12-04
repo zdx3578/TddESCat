@@ -5929,6 +5929,11 @@ def check_output_observation_gains(check, root, gains, proof=None):
     return verified
 
 
+def effect_read_scope(query):
+    return dict(context=query["context"], channel=query["channel"], window=query["window"],
+                phase=query["phase"], binding=semantic_digest(query["operand"]))
+
+
 def receipt_effect_reads(event, decision, check):
     uses = defaultdict(list)
     for proof in decision.get("adopted_proofs", ()):
@@ -5973,8 +5978,7 @@ def receipt_effect_reads(event, decision, check):
                 watch = dict(kind="range", space=["effect-qualification", definition], pattern=[bound])
                 if watch not in watches:
                     watches.append(watch)
-        scope = {k: q[k] for k in ("context", "channel", "window", "phase")}
-        scope["binding"] = semantic_digest(q["operand"])
+        scope = effect_read_scope(q)
         authorized = []
         for use in uses[ref]:
             if use not in authorized:
@@ -6051,6 +6055,190 @@ def checked_effect_read_impacts(event, decision, check, earlier_reads, read_chec
                 (witness["definition"], witness["qualification"], "supported") for r in support["effect_query_checks"])
         if not valid:
             raise ValueError("A preserved effect impact has no supporting receipt for its proof")
+
+
+class EffectDependencyAudit:
+    """Reconstruct affected prior reads and associate later adoption on the same bound use."""
+
+    def __init__(self):
+        self.readers = {}
+        self.watches = defaultdict(set)
+        self.feedback = {}
+        self.measured = {}
+        self.pending = set()
+        self.awaiting_adoption = defaultdict(list)
+        self.adoptions = []
+        self.checked_impacts = 0
+        self.unverified_impacts = []
+
+    @staticmethod
+    def query_key(query):
+        return query["definition"], query["qualification"]
+
+    @staticmethod
+    def use_key(action, scope):
+        return semantic_digest([action, scope])
+
+    def watched_query(self, query):
+        return self.query_key(query) in self.watches or any(
+            (r["definition"], r["scope"]) in self.watches for r in query.get("output_reads", ()))
+
+    def record(self, key, evidence, verified, changes):
+        previous = self.feedback.get(key)
+        readers = self.watches.get(key)
+        if readers and previous != evidence and (
+                previous is None or previous["status"] != evidence["status"] or evidence["status"] == "refuted"
+                or (previous.get("control_validation") is None) != (evidence.get("control_validation") is None)
+                or not readers.isdisjoint(self.pending)):
+            changes[key] = verified and (previous is None or self.measured[key]) and changes.get(key, True)
+        self.feedback[key] = evidence
+        self.measured[key] = verified
+
+    def settle(self, event, queries, rows, verified, groups):
+        ref, sequence = event["event_id"], event["sequence"]
+        composed = {q["definition_version"] for q in queries.values()
+                    if isinstance(q.get("expression"),dict) and q["expression"].get("joint_output")}
+        changes = {}
+        for row in rows:
+            q = queries[row["query_ref"]]
+            if row["event"] != ref or any(row[k] != q[k] for k in ("definition", "qualification", "channel", "context", "phase", "window")):
+                raise ValueError("Effect update differs from its frozen query and receipt")
+            status = row["status"]
+            if status not in ("supported", "refuted"):
+                continue
+            match = row["raw_value"] == q["value"]
+            if (row["observable"] is not True or row["raw_value"] is None or q["value"] is None
+                    or type(q["holds"]) is not bool or row["raw_effect"] is not match
+                    or status != ("supported" if match == q["holds"] else "refuted")):
+                raise ValueError("Effect feedback contradicts its measured port")
+            evidence = dict(status=status, event=ref)
+            confirmed = verified.get(q["query_ref"]) == status
+            operands = q.get("output_reads", ())
+            if operands:
+                evidence["sequence"] = sequence
+                if q["holds"] is True:
+                    head = operands[0]
+                    original = dict(interface=head["definition"], operand=q["operand"], value=row["raw_value"],
+                                    model=q["open_owner"], port=q["port"], query=q["query_ref"], status=status)
+                    if row.get("typed_observation") != original:
+                        raise ValueError("Typed effect update lost its original bound output")
+                    if status == "refuted" and q["semantics"] == "sufficient":
+                        key = head["definition"], head["scope"]
+                        previous = self.feedback.get(key)
+                        if previous is None or (previous["sequence"], previous["query"]) < (sequence, q["query_ref"]):
+                            self.record(key, dict(evidence, query=q["query_ref"]), confirmed, changes)
+            joint = q["definition_version"] in composed
+            if joint and status == "supported":
+                if row["joint_status"] != "established" or q["guard"] != "proven" or q["holds"] is not True:
+                    continue
+                evidence["joint"] = True
+            key = self.query_key(q)
+            if origin := q.get("qualification_origin"):
+                previous = self.feedback.get(key) or {}
+                validation = previous.get("control_validation") if status == "supported" else None
+                training = q["reads"][:origin["read_count"]]
+                if (status == "supported" and q["holds"] is True and (row["independent"] or joint)
+                        and outside_confirmation_sources(groups, ref, training)):
+                    validation = dict(event=ref, query=q["query_ref"], sequence=sequence, group=groups.get(ref, ref))
+                evidence["control_validation"] = validation
+            self.record(key, evidence, confirmed, changes)
+        return changes
+
+    def surviving_proof(self, witness, observed, *, control):
+        key = self.query_key(witness)
+        latest = self.feedback.get(key)
+        status = witness["status"] if latest is None else latest["status"]
+        verified = (witness["query"] in observed) if latest is None else self.measured[key]
+        if status != "supported":
+            return None, verified or (latest is None and status in ("unknown", "inapplicable"))
+        support = active_effect_control(latest)
+        qualified_control = control and witness["operands"] and (latest is None or "control_validation" in latest)
+        if qualified_control and support is None:
+            return None, verified
+        for operand in witness["operands"]:
+            parent = operand["definition"], operand["scope"]
+            rejection = self.feedback.get(parent)
+            if rejection is not None:
+                verified &= self.measured[parent]
+                if support is None or (support["event"] != rejection["event"] and
+                                       support.get("sequence", 0) < rejection["sequence"]):
+                    return None, verified
+        source = support if qualified_control else latest
+        return dict(query=witness["query"], event=None if source is None else source["event"]), verified
+
+    def later_adoptions(self, event, decision, queries, verified):
+        for proof in decision.get("adopted_proofs", ()):
+            if proof["kind"] != "effect":
+                continue
+            q = queries[proof["query_ref"]]
+            state = self.feedback.get(self.query_key(q))
+            if state is not None and state["status"] == "refuted":
+                raise ValueError("Later control adopted a refuted effect scope")
+            key = self.use_key(event["action"], effect_read_scope(q))
+            for impact in self.awaiting_adoption.pop(key, ()):
+                survivor = impact["survivor"]
+                used_survivor = None
+                if survivor is not None:
+                    origin, _ = self.readers[impact["source"]]
+                    reader = next(w for w in (origin["choice"], *origin["equivalent"]) if w["query"] == survivor["query"])
+                    used_survivor = self.query_key(q) == self.query_key(reader)
+                self.adoptions.append(dict(impact=impact["id"], counterexample=impact["event"],
+                    earlier_query=impact["query"], survivor=survivor, uses_surviving_proof=used_survivor,
+                    event=event["event_id"], action=event["action"], query=q["query_ref"],
+                    definition=q["definition"], qualification=q["qualification"], version=q["definition_version"],
+                    outcome=verified.get(q["query_ref"]), validation=proof.get("control_validation")))
+
+    def check(self, event, decision, check, reads, verified, groups):
+        declarations = decision.get("effect_declarations", ())
+        rows = check["effect_query_checks"]
+        queries = {q["query_ref"]: q for q in declarations}
+        if len(queries) != len(declarations) or sorted(queries) != sorted(r["query_ref"] for r in rows):
+            raise ValueError("An effect dependency lost its original query settlement")
+        self.later_adoptions(event, decision, queries, verified)
+        changes = self.settle(event, queries, rows, verified, groups)
+        affected = defaultdict(list)
+        for key in sorted(changes):
+            for reader_id in self.watches[key]:
+                affected[reader_id].append(key)
+        expected = []
+        for source, causes in sorted(affected.items()):
+            origin, observed = self.readers[source]
+            control = any(use["kind"] == "control" for use in origin["uses"])
+            proved = all(changes[key] for key in causes)
+            for witness in (origin["choice"], *origin["equivalent"]):
+                survivor, verified_witness = self.surviving_proof(witness, observed, control=control)
+                proved &= verified_witness
+                if survivor is not None:
+                    break
+            status = "recheck" if survivor is None else "preserved"
+            if survivor is None:
+                self.pending.add(source)
+            else:
+                self.pending.discard(source)
+            impact = dict(id=semantic_digest(["effect-impact", event["event_id"], source]), kind="effect_impact",
+                event=event["event_id"], cutoff=event["sequence"], source=source, source_event=origin["event"],
+                query=origin["query"], version=origin["version"], scope=origin["scope"], status=status,
+                survivor=survivor, causes=[dict(kind="range", space=["effect-qualification", name], values=[scope])
+                                           for name,scope in causes])
+            expected.append(impact)
+            self.checked_impacts += proved
+            if not proved:
+                self.unverified_impacts.append(impact["id"])
+            if any(self.feedback[key]["status"] == "refuted" for key in causes):
+                self.awaiting_adoption[self.use_key(origin["action"], origin["scope"])].append(impact)
+        if check.get("effect_read_impacts", []) != expected:
+            raise ValueError("Effect impact ledger omitted a watched binding or changed its surviving proof")
+        for read in reads:
+            origin = read["origin"]
+            witnesses = [origin["choice"], *origin["equivalent"]]
+            observed = {row["query"] for row in witnesses if verified.get(row["query"]) == row["status"]}
+            self.readers[read["id"]] = origin, observed
+            for watch in read["watches"]:
+                self.watches[watch["space"][1], watch["pattern"][0]].add(read["id"])
+
+    def result(self):
+        return dict(independently_read=self.checked_impacts, unverified=self.unverified_impacts, later_adoptions=self.adoptions,
+                    awaiting_later_adoption=sorted(r["id"] for rs in self.awaiting_adoption.values() for r in rs))
 
 
 def record_learning_change(changes, event, consumer, query, scope, previous, current, evidence):
@@ -6135,7 +6323,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     effect_dependencies = session.get("effect_read_dependencies_version", 0)
-    if effect_dependencies == 1 or "effect_reads" in proof:
+    if effect_dependencies in (1,2) or "effect_reads" in proof:
         checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
@@ -6553,9 +6741,10 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
-    if type(effect_dependencies) is not int or effect_dependencies not in (0,1):
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
+    effect_impact_audit=EffectDependencyAudit() if effect_dependencies==2 and not closure_session["frozen"] else None
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     final_progress = None
     if closure_tracked:
@@ -6777,8 +6966,15 @@ def audit_game(public, game):
                               (declared_by_ref[r]["definition_version"],declared_by_ref[r]["semantic_digest"]) in previous_revisions}
             if any(c.get("preparation_probe") for c in decision.get("question_contracts", ())):
                 selected_numeric.update(r["query_ref"] for r in future if r.get("typed_observation"))
+            if effect_impact_audit is not None:
+                selected_numeric.update(q["query_ref"] for q in declared_by_ref.values()
+                                        if q.get("numeric_scope") and effect_impact_audit.watched_query(q))
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
+            verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+            if effect_impact_audit is not None:
+                effect_reads=receipt_effect_reads(event,decision,check)
+                effect_impact_audit.check(event,decision,check,effect_reads,verified_effects,control_groups)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
@@ -6794,7 +6990,6 @@ def audit_game(public, game):
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
                 if verify_controls:
                     from scripts.v14_control_qualification import checked_control_use
-                    verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
                     control_outputs=[row["typed_observation"] for row in future if row.get("typed_observation") and
                                      verified_effects.get(row["query_ref"])==row["status"]]
                     scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
@@ -6923,6 +7118,7 @@ def audit_game(public, game):
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,
+        "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

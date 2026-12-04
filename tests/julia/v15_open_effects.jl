@@ -1,6 +1,35 @@
 using Test, TddESCat
 const OpenEffects = TddESCat
 
+@testset "Effect dependencies preserve the eligible receipt for a control reader" begin
+    T=OpenEffects
+    reader=(query="chosen",definition="output",qualification="role",status=:supported,
+        operands=[(definition="parent",scope="binding")])
+    key=(reader.definition,reader.qualification)
+    feedback=Dict{Tuple{String,String},NamedTuple}()
+    same_group=(status=:supported,event="within-training",sequence=4,control_validation=nothing)
+    feedback[key]=same_group
+    @test T.surviving_effect_read(feedback,reader).event=="within-training"
+    @test isnothing(T.surviving_effect_read(feedback,reader;control=true))
+
+    heldout=(event="heldout",query="validated",sequence=5,group="outside")
+    later=merge(same_group,(event="later-repeat",sequence=6,control_validation=heldout))
+    feedback[key]=later
+    @test T.surviving_effect_read(feedback,reader;control=true).event==heldout.event
+    index=T.DependencyIndex()
+    watch=T.effect_dependency_watch(key...)
+    T.register_consumer!(index,"reader",(;kind=:effect_adjudication);watches=[watch])
+    updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
+    T.effect_feedback_changed!(updates,index,key,same_group,later)
+    @test only(updates)==(watch.space=>watch.pattern)
+
+    feedback[("parent","binding")]=(status=:refuted,event="counterexample",sequence=6,query="parent-query")
+    @test isnothing(T.surviving_effect_read(feedback,reader;control=true))
+    restored=(event="restored",query="again",sequence=7,group="revalidated")
+    feedback[key]=merge(later,(event=restored.event,sequence=7,control_validation=restored))
+    @test T.surviving_effect_read(feedback,reader;control=true).event==restored.event
+end
+
 @testset "An open color output reads an executable before-role relation" begin
     function example(color,event)
         frame=zeros(UInt8,12,12)

@@ -114,6 +114,72 @@ class OriginalGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "watched binding"):
             validation.checked_effect_read_impacts(current, decision, checked, {source:reads[0]}, lambda _: None)
 
+    def test_effect_dependency_audit_reconstructs_omissions_and_later_adoption(self):
+        from copy import deepcopy
+
+        action = dict(id=1)
+        scope = dict(context="scene", channel="motion", port=1, phase=-1, window="final",
+                     operand=[[2,1,4]], value=[1,0], holds=True, semantics="sufficient")
+
+        def command(sequence, name, definitions, *, adopt=False, ask=False):
+            event = dict(event_id=name, before_ref=name+"-before", sequence=sequence, action=action)
+            queries = [dict(scope, query_ref=name+"-"+d, definition=d, qualification=d+"-scope",
+                            definition_version="model", before_ref=event["before_ref"], action=action)
+                       for d in definitions]
+            qref = queries[0]["query_ref"]
+            decision = dict(effect_declarations=queries,
+                question_contracts=[dict(queries=[qref],question="read",source="base")] if ask else [],
+                adopted_proofs=[dict(kind="effect",query_ref=qref,question="use",consumer="base")] if adopt else [])
+            status = "refuted" if name=="negative" else "supported"
+            value = [0,0] if status=="refuted" else [1,0]
+            rows = [dict({k:q[k] for k in ("query_ref","definition","qualification","channel","context","phase","window")},
+                         event=name,status=status,observable=True,raw_value=value,raw_effect=status=="supported")
+                    for q in queries]
+            return event, decision, dict(effect_query_checks=rows), {r["query_ref"]:status for r in rows}
+
+        def consume(audit, step):
+            event, decision, check, verified = step
+            reads = validation.receipt_effect_reads(event,decision,check)
+            audit.check(event,decision,check,reads,verified,{})
+            return reads
+
+        audit = validation.EffectDependencyAudit()
+        direct, = consume(audit,command(1,"first",["original","alternative"],adopt=True))
+        waiting, = consume(audit,command(2,"read",["original"],ask=True))
+        counter = command(3,"negative",["original"])
+
+        def impact(read, survivor):
+            source, origin = read["id"], read["origin"]
+            return dict(id=validation.semantic_digest(["effect-impact","negative",source]),kind="effect_impact",
+                        event="negative",cutoff=3,source=source,source_event=origin["event"],query=origin["query"],
+                        version=origin["version"],scope=origin["scope"],status="preserved" if survivor else "recheck",
+                        survivor=survivor,causes=[dict(kind="range",space=["effect-qualification","original"],
+                                                       values=["original-scope"])])
+
+        preserved = impact(direct,dict(query="first-alternative",event="first"))
+        denied = impact(waiting,None)
+        reports = sorted([preserved,denied],key=lambda row:row["source"])
+        for altered in ([], reports[:1], sorted([dict(preserved,status="recheck",survivor=None),denied],
+                                               key=lambda row:row["source"])):
+            with self.assertRaisesRegex(ValueError,"omitted a watched binding|changed its surviving proof"):
+                consume(deepcopy(audit), (*counter[:2],dict(counter[2],effect_read_impacts=altered),counter[3]))
+        full = (*counter[:2],dict(counter[2],effect_read_impacts=reports),counter[3])
+        uncertain = deepcopy(audit)
+        consume(uncertain, (*full[:3],{}))
+        self.assertEqual(set(uncertain.result()["unverified"]),{r["id"] for r in reports})
+        consume(audit, full)
+        self.assertEqual(audit.result()["independently_read"],2)
+        with self.assertRaisesRegex(ValueError,"adopted a refuted"):
+            consume(deepcopy(audit),command(4,"withdrawn",["original"],adopt=True))
+        consume(audit, command(4,"later",["alternative"],adopt=True))
+        result = audit.result()
+        self.assertEqual(result["awaiting_later_adoption"],[])
+        self.assertEqual({r["impact"] for r in result["later_adoptions"]},{r["id"] for r in reports})
+        self.assertTrue(all(r["query"]=="later-alternative" and r["outcome"]=="supported"
+                            for r in result["later_adoptions"]))
+        self.assertEqual({r["impact"]:r["uses_surviving_proof"] for r in result["later_adoptions"]},
+                         {preserved["id"]:True,denied["id"]:None})
+
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
         def check(f,**work):
