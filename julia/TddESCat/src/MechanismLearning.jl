@@ -478,8 +478,28 @@ function record_typed_output_refutation!(feedback,head,event,query,sequence)
     end
 end
 
+function learn_joint_output!(access,observation,claims,effects)
+    prediction=observation.prediction
+    all(q->q.before_ref==effects.before_id && q.action==effects.action,claims) ||
+        error("Joint observation changed its original action or before scene")
+    samples=get!(Vector{NamedTuple},access.joint_output_events,prediction.scope)
+    all(r->r.row!=observation.row,samples) || return nothing
+    base=Base.structdiff(prediction,(;alternatives=nothing,revision=nothing))
+    prior=joint_prediction_with_observations(base,samples)
+    prior==prediction || error("Joint learning did not start from the originally frozen relation")
+    receipt=(;event=effects.event_id,before=effects.before_id,prediction.binding,observation.row)
+    revised=joint_prediction_with_observations(base,[samples;[receipt]])
+    push!(samples,receipt)
+    joint_alternatives(revised) || return nothing
+    alternative=joint_alternatives(prior)
+    queries=sort!(unique([q.query_ref for q in claims if q.guard=="proven" && (alternative || q.holds===true)]))
+    previous=alternative ? prior.revision : joint_output_revision(prior.scope,[prior.row])
+    return (;receipt...,prediction.definition,prediction.scope,queries,previous,revision=revised.revision,
+        consumer="joint_prediction_with_observations")
+end
+
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
-                                original_program_outputs=Dict(),sequence=0)
+                                original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -522,12 +542,8 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         if learn && covered && !isnothing(observation) && !isnothing(observation.row) &&
                 hasproperty(observation.prediction,:scope)
             prediction=observation.prediction
-            all(q->q.before_ref==effects.before_id && q.action==effects.action,group.claims) ||
-                error("Joint observation changed its original action or before scene")
-            samples=get!(Vector{NamedTuple},knowledge.access.joint_output_events,prediction.scope)
-            if all(r->r.row!=observation.row,samples)
-                push!(samples,(;event=effects.event_id,before=effects.before_id,prediction.binding,observation.row))
-            end
+            gain=learn_joint_output!(knowledge.access,observation,group.claims,effects)
+            (isnothing(gain) || isnothing(joint_output_gains)) || push!(joint_output_gains,gain)
             if alternatives
                 status=joint==:established ? :supported : :refuted
                 knowledge.query_feedback[(prediction.definition,prediction.revision)]=(;status,event=effects.event_id)

@@ -331,8 +331,9 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     else
         Dict{String,NamedTuple}()
     end
+    joint_output_gains=NamedTuple[]
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
-        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"])
+        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains)
     required_open=frozen ? NamedTuple[] : required_open_effect_repairs(knowledge,item.forecasts,query_checks,
         decision_record["adopted_proofs"],arbitration.choice,arbitration.contracts,sample.event_id)
     continuations=NamedTuple[]
@@ -805,6 +806,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
+    isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)

@@ -616,9 +616,10 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     circuit_gain=compact && !frozen ? get(check,"circuit_weight_gain",nothing) : nothing
     circuit_effect_gain=compact && !frozen ? get(check,"circuit_effect_projection_gain",nothing) : nothing
     program_interface_gain=compact && !frozen ? get(check,"program_interface_gain",nothing) : nothing
+    joint_output_gains=compact && !frozen ? get(check,"joint_output_gains",()) : ()
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
-        learning_primary=compact)
+        joint_output_gains,learning_primary=compact)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -775,9 +776,10 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     circuit_gain = get(fit,:circuit_gain,nothing)
     circuit_effect_gain = get(fit,:circuit_effect_gain,nothing)
     program_interface_gain = get(fit,:program_interface_gain,nothing)
+    joint_output_gains = get(fit,:joint_output_gains,())
     learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
         !isnothing(binding_gain) || !isnothing(program_condition) || !isnothing(circuit_gain) || !isnothing(circuit_effect_gain) ||
-        !isnothing(program_interface_gain) ||
+        !isnothing(program_interface_gain) || !isempty(joint_output_gains) ||
         any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
     verdict = learned && get(fit,:learning_primary,false) ? "L" : !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
@@ -791,6 +793,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     isnothing(circuit_gain) || (proof=merge(proof,(;circuit_gain)))
     isnothing(circuit_effect_gain) || (proof=merge(proof,(;circuit_effect_gain)))
     isnothing(program_interface_gain) || (proof=merge(proof,(;program_interface_gain)))
+    isempty(joint_output_gains) || (proof=merge(proof,(;joint_output_gains)))
     digest = write_blob(store,codeunits(JSON.json(proof)))
     closure.verdicts[ref] = (;verdict,proof=digest)
     delete!(closure.unfinished,ref)

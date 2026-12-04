@@ -12,7 +12,18 @@ function effect_key_values(model)
     return model.family in (:selection,:count,:measurement) ? Int[] : model.values
 end
 
-"""Extend the published prediction with whole responses measured at the same scope."""
+function joint_output_revision(scope,rows)
+    return semantic_hash([scope,rows])
+end
+
+"""Read the compatible measured tuples on the original published output carrier."""
+function joint_prediction_with_observations(prediction,observed)
+    length(observed)>1 && any(r->r.row==prediction.row,observed) || return prediction
+    alternatives=sort!(copy(observed);by=r->r.row)
+    revision=joint_output_revision(prediction.scope,getproperty.(alternatives,:row))
+    return merge(prediction,(;alternatives,revision))
+end
+
 function observed_joint_alternatives(selected,rule,access,domain,frame_ref,action)
     parts=selected.fragments
     isempty(parts) && return selected
@@ -21,14 +32,11 @@ function observed_joint_alternatives(selected,rule,access,domain,frame_ref,actio
     input=joint_input_tables(rule.effects,parts)
     operators=[(;r.name,r.rows,r.complete) for r in input]
     scope=semantic_hash([rule.id,domain,frame_ref,action,program_input.(parts),operators])
-    prediction=merge(first_part.joint_prediction,(;scope))
-    observed=get(access.joint_output_events,scope,())
-    if length(observed)>1 && any(r->r.row==prediction.row,observed)
-        alternatives=sort!(copy(observed);by=r->r.row)
-        revision=semantic_hash([scope,getproperty.(alternatives,:row)])
-        prediction=merge(prediction,(;alternatives,revision))
+    prediction=joint_prediction_with_observations(merge(first_part.joint_prediction,(;scope)),
+        get(access.joint_output_events,scope,()))
+    if joint_alternatives(prediction)
         fragments=map(enumerate(parts)) do (i,part)
-            projection=unique([(r.row[i],) for r in alternatives])
+            projection=unique([(r.row[i],) for r in prediction.alternatives])
             merge(part,(;joint_prediction=prediction,expected_rows=projection))
         end
         return (;truth=unknown_truth,fragments,reason="competing_joint_outputs")

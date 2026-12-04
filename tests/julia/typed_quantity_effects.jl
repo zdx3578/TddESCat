@@ -33,12 +33,12 @@ end
 
 function source_packet(entry)
     o=entry.observation
-    response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,
+    response=(;o.guid,o.game_id,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
         action_input=o.action,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
     return (;entry.event,response)
 end
 
-function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothing)
+function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothing,learn=true)
     prior,result=pair
     before=last(prior.observation.frames)
     after=last(result.observation.frames)
@@ -74,11 +74,14 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
     queries=only(forecasts).claims
     @test !isempty(queries)
     boundary=T.receipt_query_boundary(prior.observation,result.observation)
+    joint_output_gains=NamedTuple[]
     checks=T.settle_effect_queries!(knowledge,forecasts,after,output,T.public_components(after);
-        boundary,sequence=result.event["sequence"])
+        learn,boundary,sequence=result.event["sequence"],joint_output_gains)
     frozen=T.freeze_effect_values!(Dict{String,Any}(),forecasts)
-    decision=(;adopted_proofs=NamedTuple[],effect_declarations=queries)
-    check=(;effect_query_checks=checks)
+    decision=(;adopted_proofs=NamedTuple[],effect_declarations=queries,question_contracts=NamedTuple[])
+    check=(;event_ref=result.event["event_id"],action,effect_query_checks=checks,
+        question_settlement=(;event=result.event["event_id"],questions=NamedTuple[]))
+    isempty(joint_output_gains) || (check=merge(check,(;joint_output_gains)))
     if !isnothing(ticket)
         settlement=T.settle_service!(service,ticket,result.event;checks)
         for c in ticket.contracts
@@ -188,6 +191,36 @@ function joint_quantity_frame(count,meter)
     return frame
 end
 
+function record_quantity_source!(store,state,pair,context)
+    effects=T.observed_effects(pair...;meters=context)
+    state.knowledge.observations[effects.event_id]=effects
+    source_semantics=T.consume_receipt_pattern(effects.pattern,pair...)
+    T.atomic_json(T.store_path(store,"grounding",effects.event_id*".json"),(;source_semantics))
+    return T.record_minimum_pattern!(store,state,last(pair).event,(;frozen=false))
+end
+
+function adjudicate_quantity_trace!(store,state,pair,trace,source)
+    event=last(pair).event
+    check=Dict{String,Any}(string(k)=>v for (k,v) in pairs(trace.check))
+    decision=trace.decision
+    choice=get(get(decision,:task_arbitration,(;)),:choice,(;source=:base,question="unadopted",control=false))
+    fit=T.intervention_fit(check,decision.effect_declarations,decision.adopted_proofs,
+        choice,get(decision,:question_contracts,()),event;frozen=false,compact=true)
+    check_path=T.store_path(store,"checks",trace.event*".json")
+    decision_path=T.store_path(store,"decisions",trace.event*".json")
+    digest=T.atomic_json(check_path,check;digest=true)
+    decision_sha256=T.atomic_json(decision_path,decision;digest=true)
+    work=(;fit=merge(fit,(;check=digest)),fit.required_endpoints,source,
+        ticket=(;decision_sha256),frozen=false)
+    state.intervention_closure.unfinished[trace.event]=work
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state.intervention_closure))))
+    restored_work=restored.unfinished[trace.event]
+    proof=T.adjudicate_intervention!(store,merge(state,(intervention_closure=restored,)),event,restored_work)
+    @test !haskey(restored.unfinished,trace.event) && restored.verdicts[trace.event].verdict==proof.verdict
+    return (;proof,check=read(check_path,String),decision=read(decision_path,String),
+        grounding=T.read_json(T.store_path(store,"grounding",trace.event*".json"))["source_semantics"])
+end
+
 @testset "A compound action needs both learned quantities on the same receipt" begin
     game="joint-quantities"
     full=quantity_snapshot(game,0,0,joint_quantity_frame(1,8))
@@ -279,12 +312,14 @@ end
         @test all(r->r.joint_status==:refuted,contradicted.check.effect_query_checks)
         @test any(r->r.status==:supported && r.raw_value==2,contradicted.check.effect_query_checks)
         @test any(r->r.status==:refuted && r.raw_value==4,contradicted.check.effect_query_checks)
+        @test only(contradicted.check.joint_output_gains).row==(4,2)
         incomplete=quantity_pair(game,11,2,joint_quantity_frame(1,6),dirty)
         alternative=quantity_pair(game,12,2,joint_quantity_frame(1,6),joint_quantity_frame(2,4))
         separate=quantity_pair(game,13,2,joint_quantity_frame(1,6),joint_quantity_frame(3,4))
         crossed=quantity_pair(game,14,2,joint_quantity_frame(1,6),joint_quantity_frame(3,5))
         repeat=quantity_pair(game,15,2,joint_quantity_frame(1,6),joint_quantity_frame(3,5))
         unrelated=quantity_pair(game,16,3,joint_quantity_frame(1,6),joint_quantity_frame(0,7))
+        seen_pixels=quantity_pair(game,6,3,joint_quantity_frame(1,6),joint_quantity_frame(3,5))
         restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(restored))))
         compound=only(m for m in restored.active if m.rule.id==compound.rule.id)
         function rank_before(pair)
@@ -316,6 +351,8 @@ end
         # Update one tuple at a time. The new row qualifies both marginal values of the crossed outcome.
         fresh_joint=quantity_trace(restored,compound,separate,context;ranked=true)
         @test all(r->r.joint_status==:refuted,fresh_joint.check.effect_query_checks)
+        frozen_joint=quantity_trace(restored,compound,crossed,context;ranked=true,learn=false)
+        @test !hasproperty(frozen_joint.check,:joint_output_gains)
         final_joint=quantity_trace(restored,compound,crossed,context;ranked=true,service)
         before_crossed=first(final_joint.decision.effect_declarations).joint_prediction
         @test getproperty.(before_crossed.alternatives,:row)==[(4,2),(4,3),(5,2)]
@@ -326,11 +363,29 @@ end
         confirmed_new=quantity_trace(restored,compound,repeat,context;ranked=true)
         @test all(r->r.joint_status==:established,confirmed_new.check.effect_query_checks)
         @test length(first(confirmed_new.decision.effect_declarations).joint_prediction.alternatives)==4
+        @test all(t->!hasproperty(t.check,:joint_output_gains),
+            [unread,confirmed,used,partial_joint,supported_joint,confirmed_new])
+        gain=only(final_joint.check.joint_output_gains)
+        @test gain.previous==before_crossed.revision && gain.row==(5,3)
+        @test gain.revision==first(confirmed_new.decision.effect_declarations).joint_prediction.revision
+        @test gain.queries==sort!([q.query_ref for q in final_joint.decision.effect_declarations])
+        @test Set(only(c.queries for c in final_joint.decision.question_contracts if c.reason=="test_joint_effect_output"))<=Set(gain.queries)
         independent=quantity_trace(restored,compound,unrelated,context;ranked=true)
         @test all(q->!hasproperty(q.joint_prediction,:alternatives),independent.decision.effect_declarations)
         @test first(independent.decision.effect_declarations).joint_prediction.scope!=before_crossed.scope
+        store=T.RunStore(joinpath(dir,"closure"))
+        state=(;knowledge=restored,relations=(;transitions=T.TransitionMemory()),intervention_closure=T.InterventionClosure())
+        seed=record_quantity_source!(store,state,seen_pixels,context)
+        @test seed.learned
+        source=record_quantity_source!(store,state,crossed,context)
+        @test !source.learned && source.prior==last(seen_pixels).event["event_id"]
+        learned=adjudicate_quantity_trace!(store,state,crossed,final_joint,source)
+        @test learned.proof.verdict=="L" && learned.proof.joint_output_gains==[gain] && isempty(learned.proof.control)
+        source=record_quantity_source!(store,state,repeat,context)
+        repeated=adjudicate_quantity_trace!(store,state,repeat,confirmed_new,source)
+        @test !source.learned && repeated.proof.verdict=="F" && !hasproperty(repeated.proof,:joint_output_gains)
         if haskey(ENV,"TD_TEST_TYPED_JOINT")
-            pairs=[sources;[partial,held,next,wrong,incomplete,alternative,separate,crossed,repeat,unrelated]]
+            pairs=[sources;[seen_pixels,partial,held,next,wrong,incomplete,alternative,separate,crossed,repeat,unrelated]]
             records=[source_packet(x) for x in [[full,calibrated];[p for pair in pairs for p in pair]]]
             published=[e for e in release.evidence if get(e,"stable_id",nothing) in composition.definitions]
             qualified=[q.query_ref for q in values(eligible.proofs)]
@@ -340,7 +395,9 @@ end
                 for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
             T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,certificates,published,packets=records,
                 traces=[unread,confirmed,used,contradicted],qualified,selected,publication,
-                alternatives=[partial_joint,supported_joint,fresh_joint,final_joint,confirmed_new,independent]))
+                alternatives=[partial_joint,supported_joint,fresh_joint,final_joint,confirmed_new,independent],
+                frozen_joint,closures=[learned,repeated],
+                seed_grounding=T.read_json(T.store_path(store,"grounding",last(seen_pixels).event["event_id"]*".json"))["source_semantics"]))
         end
     end
 end

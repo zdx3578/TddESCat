@@ -801,12 +801,24 @@ def checked_joint_alternatives(claims, checks, prediction, observed, tables, led
                (alternatives is not None or q["holds"] is True)} == {1, 2}
     if ledger is not None and receipt is not None and covered and observed is not None and learn:
         if all(r["row"] != observed for r in previous):
-            ledger[key] = [*previous, dict(event=event["event_id"], before=event["before_ref"],
-                                         binding=prediction["binding"], row=observed)]
+            measured = dict(event=event["event_id"], before=event["before_ref"],
+                            binding=prediction["binding"], row=observed)
+            updated = [*previous, measured]
+            ledger[key] = updated
+            baseline = prediction["row"]
+            if len(updated) > 1 and any(row["row"] == baseline for row in updated):
+                before_rows = [baseline] if alternatives is None else [row["row"] for row in alternatives]
+                after_rows = sorted(row["row"] for row in updated)
+                queries = sorted({q["query_ref"] for q in claims if
+                                  q["guard"] == "proven" and (alternatives is not None or q["holds"] is True)})
+                scope = prediction["scope"]
+                return dict(measured, definition=prediction["definition"], scope=scope, queries=queries,
+                            previous=semantic_digest([scope, before_rows]), revision=semantic_digest([scope, after_rows]),
+                            consumer="joint_prediction_with_observations")
 
 
 def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, ledger, *, read_certificate=None,
-                                before_inputs=None, receipt=None):
+                                before_inputs=None, receipt=None, gains=None):
     groups = defaultdict(list)
     for q in queries.values():
         expr = q.get("expression")
@@ -852,7 +864,10 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
                 raise ValueError("Frozen joint output changed its published definition")
             observed = check_frozen_joint_outputs(claims, rows, marker, frozen_joint, proof, before_inputs)
             if frozen_joint is not None:
-                checked_joint_alternatives(claims, rows, frozen_joint, observed, before_inputs, ledger, receipt, adopted, earlier)
+                gain = checked_joint_alternatives(claims, rows, frozen_joint, observed, before_inputs, ledger,
+                                                  receipt, adopted, earlier)
+                if gain is not None and gains is not None:
+                    gains.append(gain)
         positive = [q for q in claims if q["holds"] is True and q["guard"] == "proven"]
         verified = set()
         for q in positive:
@@ -943,8 +958,11 @@ def checked_original_program_output(q,row,decision,check,prediction,event,prior,
 
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
-                            require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None):
+                            require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
+                            joint_output_gains=None):
     if "adopted_proofs" not in decision:
+        if check.get("joint_output_gains"):
+            raise ValueError("Joint learning lacks its frozen dispatch declarations")
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
     frozen = prediction.get("predicted_values", {})
@@ -1120,9 +1138,17 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                                   port=q["port"],context=q["context"],status=row["status"],adopted=ref in adopted,reads=q["reads"]))
             if question_effects is not None and row.get("independent") is True:
                 question_effects[ref] = row["status"]
+    gains = []
     joint = checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, typed_output_feedback,
                                         read_certificate=read_joint_certificate,before_inputs=joint_inputs,
-                                        receipt=(prior,event,response,question_effects,learn_typed_outputs))
+                                        receipt=(prior,event,response,question_effects,learn_typed_outputs),gains=gains)
+    if joint_output_gains is not None or "joint_output_gains" in check:
+        if gains and read_joint_certificate is None:
+            raise ValueError("Joint learning lacks the original joint definition")
+        if check.get("joint_output_gains", []) != sorted(gains, key=lambda r:r["scope"]):
+            raise ValueError("Joint learning does not match the independently recalculated change of prediction")
+        if joint_output_gains is not None:
+            joint_output_gains.extend(gains)
     if typed_output_feedback is not None:
         typed_updates.update(joint_updates[ref] for ref in joint if ref in joint_updates)
         typed_output_feedback.update(typed_updates)
@@ -5120,7 +5146,7 @@ def checked_pending_intervention(public, manifest, root, event, decision, counts
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
-                          recovered_refutations=None):
+                          recovered_refutations=None,joint_output_gains=()):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -5225,6 +5251,10 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if session["cognitive_closure_version"]>=21 and (
             proof.get("circuit_effect_gain")!=circuit_effect_gain or frozen and circuit_effect_gain is not None):
         raise ValueError("Effect projection learning did not reach the verified current forecast consumer")
+    verified_joint_gains=sorted(joint_output_gains,key=lambda r:r["scope"])
+    if (proof.get("joint_output_gains", [])!=verified_joint_gains or
+            check.get("joint_output_gains", [])!=verified_joint_gains or frozen and verified_joint_gains):
+        raise ValueError("Closure certificate differs from the verified joint prediction revision")
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -5241,7 +5271,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
     learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
-              or program_condition or circuit_gain or circuit_effect_gain or interface_gain)
+              or program_condition or circuit_gain or circuit_effect_gain or interface_gain or verified_joint_gains)
     verdict="L" if learning and learning_primary else "R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
@@ -5273,6 +5303,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["circuit_weight_learning"]=True
     if circuit_effect_gain is not None:
         result["circuit_effect_projection_learning"]=True
+    if verified_joint_gains:
+        result["joint_output_learning"]=len(verified_joint_gains)
     if learning_primary:
         result["confirmed_control"]=control
     return result
@@ -5648,10 +5680,12 @@ def audit_game(public, game):
             checked_partition_sources(decision,prediction,event,earlier,receipt,verified_partition_members)
             program_role_source=checked_reused_program_role(public,decision,check,prediction,event,prior,receipt)
             question_effects = {}
+            joint_output_gains=[] if closure_session.get("cognitive_closure_version",0)>=26 or "joint_output_gains" in check else None
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
-                learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate)
+                learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
+                joint_output_gains=joint_output_gains)
             choice=arbitration.get("choice") or {}
             requested={r for c in decision.get("question_contracts",()) if c["question"]==choice.get("question") and
                        c["source"]==choice.get("source") and c["source"] in ("effect_discrimination","endpoint") for r in c["queries"]}
@@ -5720,7 +5754,7 @@ def audit_game(public, game):
                         endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
                         circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
-                        recovered_refutations=recovered_refutations))
+                        recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or ()))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
