@@ -772,6 +772,76 @@ function output_comparison_domain(seeds,observed,events)
     return domain
 end
 
+"""Use the same public quantity binding and receipt reader during construction and dispatch."""
+function register_quantity_output!(knowledge,schema,model,seeds,observed,events,corpus,library)
+    effect=only(model.effects)
+    family=effect.family
+    first_source=first(seeds)
+    original=first_source.prior.observation
+    sources=NamedTuple[]
+    for key in sort!(collect(keys(observed)))
+        out=observed[key]
+        out.action==first_source.command || continue
+        prior,result=events[key]
+        obs=prior.observation
+        (obs.game_id,obs.levels_completed)==(original.game_id,original.levels_completed) || continue
+        before,after=last(obs.frames),last(result.observation.frames)
+        boundary=receipt_query_boundary(obs,result.observation)
+        groups=public_components(before)
+        # A reading learned from this reply cannot be used as its own before binding.
+        meters=filter(b->b.calibrated_at!=key,trial_meters(out))
+        binding=numeric_operand(effect,before,groups,meters)
+        if family==:measurement && !isnothing(binding) && binding.instance!=meter_identity(effect.measurement)
+            binding=nothing
+        end
+        readable=!isnothing(out.pattern) && out.pattern.boundary==:continuous &&
+            all(w->w.alignment==:aligned,out.pattern.windows)
+        before_ref=prior.event["event_id"]
+        common=(;event=key,before=before_ref,pattern=out.pattern,phase=:final,command=out.action,
+            previous_action=obs.action["id"],cutoff=get(result.event,"sequence",nothing),interface_rows=nothing)
+        if isnothing(binding)
+            push!(sources,merge(common,(;rows=Tuple[],expected=nothing,readable=false,
+                role=nothing,operand=nothing,observed_windows=NamedTuple[],residual_sources=(),numeric_scope=nothing)))
+            continue
+        end
+        part=merge(bound_quantity_fragment(effect,binding,meters),(;expected=nothing))
+        post=public_components(after)
+        measured=measure_joint((;model,fragments=[part]),after;effects=out,groups=post,boundary)
+        value=only(values(measured.actual))
+        expected=readable && !isnothing(value) ? (value,) : nothing
+        numeric_scope=numeric_read_contract(effect,part;value_only=true)
+        operand=program_input(part)
+        windows=NamedTuple[]
+        links=Any[]
+        if !isnothing(expected)
+            after_binding=numeric_operand(effect,after,post,meters)
+            supports=[binding.members;isnothing(after_binding) ? MotionShape[] : after_binding.members]
+            pixels=[(x,y) for support in supports for (x,y,_) in support]
+            family==:count && append!(pixels,[(x,y) for (x,y,_) in binding.visibility])
+            points=sort!(unique!(pixels))
+            phase_proofs=get(get(corpus,:residual_proofs,Dict()),key,())
+            windows=construction_windows((;effect=nothing,pattern=out.pattern,prior,result,phase_proofs);points)
+            for proof in get(schema,:residual_sources,())
+                proof["consumer_event"]==key || continue
+                port=proof["port"]
+                checkbounds(Bool,out.effects,port) && out.effects[port].family==family || continue
+                e=out.effects[port]
+                instance=family==:count ? count_domain_ref(e.context.domain,e.context.prototype) : e.context.instance
+                instance==binding.instance && push!(links,proof)
+            end
+        end
+        push!(sources,merge(common,(;rows=[(binding.value,)],expected,readable,role=semantic_hash(operand),operand,
+            observed_windows=windows,residual_sources=links,numeric_scope)))
+    end
+    known=unique(s.expected for s in sources if !isnothing(s.expected))
+    length(known)>=2 || return
+    root=semantic_hash([schema.ref,string(family),numeric_calibration_reads(effect),
+        [s.event for s in sources],[s.before for s in sources],mechanism_key(model)])
+    language=output_construction_language(family,library;access=knowledge.access)
+    return register_output_task!(knowledge,schema.ref,model,family,root,nothing,nothing,sources,language;
+        library_ready=!isnothing(library))
+end
+
 function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=nothing)
     events=Dict(b.event["event_id"]=>(a,b) for (a,b) in pairs)
     observed=Dict(o.event_id=>o for o in corpus.observed)
@@ -785,7 +855,7 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
         scalar=body.name in ("count_shift","display_shift")
         joint=body.name=="pair"
         value_is_open=!scalar && !joint && body.name!="selection" && has_parameter(last(body.children))
-        examples = if value_is_open && all(>(0),schema.ports)
+        examples = if (value_is_open || scalar) && all(>(0),schema.ports)
             map(zip(schema.sources,schema.ports)) do (event,port)
                 pre,_=events[event]
                 output=compiled[event].output
@@ -813,9 +883,13 @@ function activate_constructed_schemas!(knowledge,corpus,pairs,limits;library=not
                 output.live_meters,output.uncertain_meters)
             model=observed_joint_model(slice,before,after;references=[schema.ref])
             if !isempty(examples) && event==first(schema.sources)
-                domain=output_comparison_domain(examples,observed,events)
-                src=[merge(row,(phase_proofs=get(get(corpus,:residual_proofs,Dict()),row.event,()),)) for row in domain]
-                register_output_construction!(knowledge,schema,src,model,library)
+                if scalar
+                    register_quantity_output!(knowledge,schema,model,examples,observed,events,corpus,library)
+                else
+                    domain=output_comparison_domain(examples,observed,events)
+                    src=[merge(row,(phase_proofs=get(get(corpus,:residual_proofs,Dict()),row.event,()),)) for row in domain]
+                    register_output_construction!(knowledge,schema,src,model,library)
+                end
             end
             value_is_open && isnothing(open_relation) && continue
             executable=isnothing(joint_plan) ? bind_open_effect_models(model,open_relation) : bind_open_joint(model,joint_plan)
@@ -1139,11 +1213,15 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     !isempty(task.inherited) && isempty(intersect(task.inherited,parents)) && return nothing
     atoms=sort!([op["descriptor"]["layout"]["name"] for op in compact.signature["operators"]
         if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
-    structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors=[task.selector],
+    selectors=isnothing(task.selector) ? String[] : [task.selector]
+    structure=(;input_atoms=atoms,kind="typed_before_rows",family=string(task.family),selectors,
         role_layout=task.role_layout,row_program=image.program,signature=compact.signature,library=compact.library,definition=compiled)
     sources=[r.event for r in rows]
     samples=[(;s.event,s.before,s.role,s.operand,s.rows,s.expected,s.observed_windows,s.residual_sources,s.command,
         s.cutoff,s.previous_action,s.interface_rows,phase="final") for s in rows]
+    if quantity_output(task.family)
+        samples=[merge(sample,(;source.numeric_scope)) for (sample,source) in zip(samples,rows)]
+    end
     frozen_samples=parse_json(JSON.json(samples))
     evidence_ref=semantic_hash(frozen_samples)
     predictors=output_prediction_parents(compiled["definition"]["body"],registry,defs)
@@ -1157,6 +1235,11 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     end
     !isempty(predictors) && isnothing(composition) && return nothing
     reads=unique([sources;[r.before for r in rows];isnothing(task.role_layout) ? String[] : task.role_layout.reads])
+    if quantity_output(task.family)
+        for source in rows
+            union!(reads,quantity_scope_reads(source.numeric_scope))
+        end
+    end
     for row in rows
         for proof in row.residual_sources
             union!(reads,[proof["event"],proof["source_before"],proof["before_ref"]])
@@ -1225,7 +1308,10 @@ function advance_output_judgment!(bank,key,task,image,work)
             work-=1
         else
             if isnothing(state.run)
-                scene=semantic_hash([source.before,source.rows,get(source,:interface_rows,nothing),get(source,:previous_action,nothing)])
+                bindings=[source.before,source.rows,get(source,:interface_rows,nothing),get(source,:previous_action,nothing)]
+                quantity=get(source,:numeric_scope,nothing)
+                isnothing(quantity) || push!(bindings,(quantity.family,quantity.instance))
+                scene=semantic_hash(bindings)
                 evaluation=get!(bank.scenes,scene) do
                     relation_effect_inputs(task.front,source.rows,source.before;
                         previous_action=get(source,:previous_action,nothing),interface_rows=get(source,:interface_rows,nothing))

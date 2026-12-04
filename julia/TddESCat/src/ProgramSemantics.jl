@@ -1366,7 +1366,7 @@ function program_numeric_probes(cursor,decision,knowledge,meters;
     training = cursor.program.sources[stage]
     models = [m for m in knowledge.active if m.rule.training_event==training &&
         m.rule.action_id==6 && m.condition.feasible && !isempty(m.rule.effects) &&
-        all(e->e.family==:measurement,m.rule.effects)]
+        all(e->e.family==:measurement && !isnothing(e.numeric),m.rule.effects)]
     isempty(models) && return NamedTuple[]
     groups = decision.groups
     hits = Dict{Pixel,Vector{NamedTuple}}()

@@ -86,6 +86,18 @@ def scoped_read(scope, frame, groups):
     return len(members), members
 
 
+def numeric_port_role(scope, frame, groups):
+    _, members = scoped_read(scope, frame, groups)
+    family = scope["family"]
+    support = sorted((x,y,frame[y][x]) for cells in members for x,y in cells)
+    if family == "count":
+        template = [family,scope["unit"],scope["source"]["template"]]
+    else:
+        face = scope["source"]["binding"]["face"]
+        template = [family,scope["unit"],face["box"]["width"],face["box"]["height"],face["fill"],face["rim"]]
+    return dict(kind=family,instance=scope["instance"],support=support,template=template)
+
+
 def read_state(scope, frame, groups, action, previous_action):
     v, members = scoped_read(scope, frame, groups)
     features = {"command": action["id"], "role-members": len(members)}
@@ -234,11 +246,15 @@ def grounded_inputs(public,*,original=None):
 
 
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None):
+    from scripts.v14_public_validation import QUANTITY_OUTPUT_ATOMS
     from tests.bench.v16_relation_evidence import guard_registry
 
-    supported = {"open-role-pair": ("Integer", "Integer", "Integer", "Integer", "Color"),
-                 "before-public-action": ("Integer",),
-                 "interface-component-count": ("Integer", "Integer", "Integer")}
+    quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
+    binding = quantity or "open-role-pair"
+    supported = {binding: ("Integer",) if quantity else ("Integer", "Integer", "Integer", "Integer", "Color"),
+                 "before-public-action": ("Integer",)}
+    if not quantity:
+        supported["interface-component-count"] = ("Integer", "Integer", "Integer")
     version = proof["version"]
     if type(version) is not int or (version == 3) != (parent is not None):
         raise ValueError("Unsupported residual input partition")
@@ -261,13 +277,13 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
             raise ValueError("Residual partition does not read an original input")
         columns.append((source, a["column"], a["sort"]))
     if parent is not None:
-        supported[parent] = ("Color",) if pigment else ("Integer", "Integer")
+        supported[parent] = ("Color",) if pigment else ("Integer",) if quantity else ("Integer", "Integer")
     declared = [(name, column, sort) for name, sorts in supported.items() for column, sort in enumerate(sorts)]
     if any(type(column) is not int for _, column, _ in columns) or columns != [c for c in declared if c in columns]:
         raise ValueError("Residual partition does not read a declared before column")
     def readings(sample):
         role, = sample["rows"]
-        data = {"open-role-pair": tuple(role)}
+        data = {binding: tuple(role)}
         if sample["previous_action"] is not None:
             data["before-public-action"] = (sample["previous_action"],)
         if len(sample["interface_rows"] or ()) == 1:
@@ -282,11 +298,13 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
         raise ValueError("Residual partition omitted an unread input")
     rows, cases = [], {}
     for sample, data in zip(samples, inputs, strict=True):
-        if parent is None:
+        if parent is not None:
+            baseline = data[parent]
+        elif quantity:
+            baseline = data[binding]
+        else:
             x, y, other_x, other_y, color = data["open-role-pair"]
             baseline = (color,) if pigment else (other_x-x, other_y-y)
-        else:
-            baseline = data[parent]
         expected = sample["expected"]
         residual = ((None if expected[0] == baseline[0] else expected[0],) if pigment else
                     tuple(a-b for a, b in zip(expected, baseline, strict=True)))
@@ -326,7 +344,7 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
     ops, defs = guard_registry({"signature": expression["signature"], "definition_library": expression["library"]}, entry)
     body = defs[entry["stable_id"]]["body"]
     op = ops[body["operator"]]["descriptor"]
-    operands = list(dict.fromkeys([parent or "open-role-pair", *(name for name, _, _ in columns)]))
+    operands = list(dict.fromkeys([parent or binding, *(name for name, _, _ in columns)]))
     def expected_operand(arg, name):
         operator = arg.get("operator")
         if arg.get("args") != [dict(kind="Param",index=0)]:
@@ -367,6 +385,8 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
         constraint = ("or", constraint, match)
     if parent is not None:
         base = [("parameter", i) for i in range(len(supported[parent]))]
+    elif quantity:
+        base = [("parameter", 0)]
     else:
         base = [("parameter", 4)] if pigment else [
             ("subtract", ("parameter", i+2), ("parameter", i)) for i in (0, 1)
@@ -391,9 +411,43 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
         raise ValueError("Residual image must preserve its measured classes and their closed input domain")
 
 
+def quantity_scope_bindings(scope):
+    if scope["family"] == "measurement":
+        return (scope["source"]["binding"],)
+    return (*scope["source"]["exclusions"], *scope["meters"])
+
+
+def checked_quantity_calibration(public, scope, event, prior, checked):
+    from scripts.v14_public_validation import receipt_boundary
+
+    for binding in quantity_scope_bindings(scope):
+        key = digest(binding)
+        if key not in checked:
+            face = binding["face"]
+            source = load(public / "events" / (face["source"] + ".json"))
+            calibration = load(public / "events" / (binding["calibrated_at"] + ".json"))
+            before = load(public / "events" / (calibration["before_ref"] + ".json"))
+            start, pre, measured = [public_response(public, q) for q in (source, before, calibration)]
+            box = tuple(face["box"][k] for k in ("x", "y", "width", "height"))
+            profiles = [meter.read_colors(frame,box,face["rim"]) for frame in [pre["frame"][-1],*measured["frame"]]]
+            directions = [end for end in (False, True)
+                          if all(meter.value(row,face["fill"],binding["blank"],end) is not None for row in profiles)]
+            if ((box,face["fill"],face["rim"]) not in meter.full_faces(start["frame"][-1]) or
+                    source["sequence"] > before["sequence"] or before["sequence"] >= calibration["sequence"] or
+                    binding["blank"] == face["rim"] or directions != [binding["from_end"]] or
+                    receipt_boundary(calibration,pre,measured)!="continuous"):
+                raise ValueError("Typed quantity lacks independent public calibration")
+            checked[key] = (calibration["sequence"], tuple(measured[k] for k in ("guid","game_id","levels_completed")))
+        sequence, scene = checked[key]
+        if sequence >= event["sequence"] or scene != tuple(prior[k] for k in ("guid","game_id","levels_completed")):
+            raise ValueError("Typed quantity used a calibration outside its original predecessor scope")
+
+
 def verified_typed_source(public, proof, events, ref):
     from scripts.check_v13_process import public_response
-    from scripts.v14_public_validation import has_public_component, read_open_effect_value, receipt_boundary, semantic_digest
+    from scripts.v14_public_validation import (
+        QUANTITY_OUTPUT_ATOMS, has_public_component, read_open_effect_value, receipt_boundary, semantic_digest,
+    )
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, scene_prediction_definition
 
     samples=proof["samples"]
@@ -427,6 +481,8 @@ def verified_typed_source(public, proof, events, ref):
     changed = []
     forecasts = {}
     readings = []
+    checked = {}
+    quantity = QUANTITY_OUTPUT_ATOMS.get(expression["family"])
     for sample in samples:
         event=load(public/"events"/(sample["event"]+".json"))
         before=load(public/"events"/(event["before_ref"]+".json"))
@@ -443,16 +499,17 @@ def verified_typed_source(public, proof, events, ref):
             raise ValueError("Typed construction changed its bound input")
         history=prior["action_input"]["id"]
         cache={"previous_action":history}
-        value=read_open_effect_value(expression,operand,frame,cache)
+        scope=sample.get("numeric_scope")
+        value=read_open_effect_value(expression,operand,frame,cache,numeric_scope=scope)
         expected=value if isinstance(value,list) else [value]
+        tables=cache["selected_relation_tables"]
+        actual_rows=sorted(tables[quantity or "open-role-pair"])
+        original_interface=None if quantity else sorted(cache["selected_count_rows"])
         if (expected!=sample["expected"] or sample["previous_action"]!=history or
-                sorted(map(tuple,sample["rows"]))!=sorted(cache["selected_role_rows"]) or
-                sorted(map(tuple,sample["interface_rows"]))!=sorted(cache["selected_count_rows"])):
+                sorted(map(tuple,sample["rows"]))!=actual_rows or
+                (None if sample["interface_rows"] is None else sorted(map(tuple,sample["interface_rows"])))!=original_interface):
             raise ValueError("Typed construction changed an original role or output")
         if predictor_refs:
-            tables = {"open-role-pair": set(cache["selected_role_rows"]),
-                      "interface-component-count": set(cache["selected_count_rows"]),
-                      "before-public-action": {(history,)}}
             operands = [sorted(map(list, guard_operand_rows(defs[ref]["body"], [None], ops, defs, tables)))
                         for ref in predictor_refs]
             if any(not rows for rows in operands):
@@ -469,14 +526,23 @@ def verified_typed_source(public, proof, events, ref):
                     forecasts[sample["event"]] = tuple(rows[0])
                 if rows != [expected]:
                     changed.append({"event": sample["event"], "rows": rows})
-        points={(x,y) for x,y,_ in operand}
+        if quantity:
+            checked_quantity_calibration(public,scope,event,prior,checked)
+            _, before_members=scoped_read(scope,frame,cache["groups"])
+            seen, after_members=scoped_read(scope,last,components(last))
+            if seen!=value:
+                raise ValueError("Typed quantity differs from its original response")
+            points={p for group in [*before_members,*after_members] for p in group}
+            points.update((x,y) for x,y,_ in scope["source"].get("visibility",()))
+        else:
+            points={(x,y) for x,y,_ in operand}
         if expression["family"]=="translation":
             dx,dy=expected
             target={(x+dx,y+dy,c) for x,y,c in operand}
             points.update((x,y) for x,y,_ in target if frame[y][x]!=last[y][x])
             if not has_public_component(last,target):
                 raise ValueError("Typed translation target is absent from its source response")
-        elif any(last[y][x]!=expected[0] for x,y,_ in operand):
+        elif expression["family"]=="pigment" and any(last[y][x]!=expected[0] for x,y,_ in operand):
             raise ValueError("Typed pigment differs from its original response")
         from tests.bench.v14_residual_process import verify_published_source
         for link in sample["residual_sources"]:
@@ -966,6 +1032,8 @@ def observe(public: Path):
 
 
 def compare_numeric(q,r,pred,earlier,prior,response,action,latest_action,groups,local):
+    from scripts.v14_public_validation import read_open_effect_value
+
     ref = q["query_ref"]
     frozen = pred["predicted_values"]
     if q["before_ref"] not in earlier or set(q["reads"]) - earlier or q["action"] != action:
@@ -977,19 +1045,28 @@ def compare_numeric(q,r,pred,earlier,prior,response,action,latest_action,groups,
     scope = frozen["numeric-scope-"+key]
     if key != digest([q["definition_version"],q["port"],q["channel"]]) or q["channel"] != scope["family"]+"-"+scope["instance"]:
         raise ValueError("Scope definition differs between numerical consumers")
+    expr = q["expression"]
+    typed = expr.get("kind") == "typed_before_rows"
+    if typed:
+        calibration = {ref for b in quantity_scope_bindings(scope) for ref in (b["face"]["source"],b["calibrated_at"])}
+        if not calibration <= set(q["reads"]):
+            raise ValueError("Typed quantity declaration omitted its original calibration")
     if key not in local:
         before, steps = prior["frame"][-1], response["frame"]
-        x, state = read_state(scope,before,groups(-1),action,latest_action)
+        x, state = (None, None) if typed else read_state(scope,before,groups(-1),action,latest_action)
         raw,_ = scoped_read(scope,steps[-1],groups(len(steps)-1))
         local[key] = x,state,raw
     x,state,raw = local[key]
-    expr = q["expression"]
-    value = integer_program(int(expr["code"]),iter(expr["ports"]),x,state["slots"])
+    if typed:
+        cache = dict(previous_action=latest_action,groups=groups(-1))
+        value = read_open_effect_value(expr,q["operand"],prior["frame"][-1],cache,numeric_scope=scope)
+    else:
+        value = integer_program(int(expr["code"]),iter(expr["ports"]),x,state["slots"])
     if value is not None and (value<0 or (scope["capacity"] is not None and value>scope["capacity"])):
         value = None
     if value != q["value"]:
         raise ValueError("Frozen arithmetic does not run on the original role/input")
-    atoms = [state["features"].get(k)==v if k in state["features"] else None for k,v in expr["guard"]]
+    atoms = [] if typed else [state["features"].get(k)==v if k in state["features"] else None for k,v in expr["guard"]]
     if not all(b is True for b in atoms) and q["guard"]=="proven":
         raise ValueError("A missing or false numeric condition acquired support")
     if r["observable"]:
@@ -1040,7 +1117,7 @@ def replay_diagnostics(path):
             report["queries"]+=1
             report["events"].add(event["event_id"])
             expr = q["expression"]
-            names = list(expr["ports"]) + [k for k,_ in expr["guard"]]
+            names = list(expr.get("ports", ())) + [k for k,_ in expr.get("guard", ())]
             report["role_queries"]+=any(k.startswith("definition-role/") for k in names)
     return {k:{**v,"events":len(v["events"])} for k,v in by_game.items()}
 

@@ -214,6 +214,7 @@ def directly_read_recolor(operand,before,after):
 
 
 OPEN_ROLE_OUTPUTS = {"unique_before_role_color", "unique_before_role_displacement", "typed_before_rows"}
+QUANTITY_OUTPUT_ATOMS = {"count": "before-count-value", "measurement": "before-meter-value"}
 
 
 def relation_image_signature(signature_id, bindings, output, scalar_heads):
@@ -306,12 +307,67 @@ def open_effect_registry(expression, cache):
     return cache[key]
 
 
-def read_open_effect_value(expression,operand,before,cache):
+def quantity_operand(scope, frame, groups):
+    from tests.bench.v14_numeric_process import scoped_read
+
+    value, members = scoped_read(scope, frame, groups)
+    if scope["family"] == "measurement":
+        return dict(instance=scope["instance"], value=value), members
+    return dict(instance=scope["instance"], count=value,
+                support=sorted([x, y, frame[y][x]] for cells in members for x, y in cells)), members
+
+
+def typed_before_value(expression, tables, cache):
+    from tests.bench.v16_relation_evidence import guard_operand_rows, term_text
+
+    entry = expression["definition"]
+    ops, defs = open_effect_registry(expression, cache)
+    body = defs[entry["stable_id"]]["body"]
+    if term_text(body, ["$0"]) != expression["row_program"]:
+        raise ValueError("Typed prediction differs from its published row program")
+    tables = dict(tables)
+    if cache.get("previous_action") is not None:
+        tables["before-public-action"] = {(cache["previous_action"],)}
+    used = {op["descriptor"]["layout"]["name"] for op in expression["signature"]["operators"]
+            if op.get("descriptor", {}).get("kind") == "Atom"}
+    if used != set(expression.get("input_atoms", used)) or used - tables.keys():
+        raise ValueError("Typed prediction used an unavailable before-action interface")
+    cache["selected_relation_tables"] = tables
+    rows = guard_operand_rows(body, [None], ops, defs, tables)
+    if len(rows) != 1:
+        raise ValueError("The selected action lacks a unique bound typed output")
+    row = rows.pop()
+    family = expression["family"]
+    if family == "pigment" and len(row) == 1 and 0 <= row[0] <= 15:
+        return row[0]
+    if family == "translation" and len(row) == 2:
+        return list(row)
+    if family in QUANTITY_OUTPUT_ATOMS and len(row) == 1 and type(row[0]) is int and row[0] >= 0:
+        return row[0]
+    raise ValueError("Typed output differs from its public port")
+
+
+def read_open_effect_value(expression,operand,before,cache,*,numeric_scope=None):
     from tests.bench.v14_numeric_process import components
 
     if expression.get("kind") not in OPEN_ROLE_OUTPUTS:
         raise ValueError("Unsupported declared open output expression")
     typed = expression["kind"] == "typed_before_rows"
+    family = expression.get("family")
+    if typed and family in QUANTITY_OUTPUT_ATOMS:
+        if (not numeric_scope or numeric_scope["family"] != family or
+                expression["selectors"] or expression.get("role_layout") is not None):
+            raise ValueError("Typed quantity lacks its original numeric observation scope")
+        if "groups" not in cache:
+            cache["groups"] = components(before)
+        bound, _ = quantity_operand(numeric_scope, before, cache["groups"])
+        value = bound["count"] if family == "count" else bound["value"]
+        if value is None or numeric_scope["before"] != value or bound != operand:
+            raise ValueError("Typed quantity changed its original before binding")
+        predicted = typed_before_value(expression, {QUANTITY_OUTPUT_ATOMS[family]: {(value,)}}, cache)
+        if numeric_scope["capacity"] is not None and predicted > numeric_scope["capacity"]:
+            raise ValueError("Typed quantity is outside its frozen capacity")
+        return predicted
     if "row_program" in expression and not typed:
         key=("row_program",expression["kind"])
         if key not in cache:
@@ -381,36 +437,16 @@ def read_open_effect_value(expression,operand,before,cache):
     if not values:
         raise ValueError("Open output has no executable input role")
     if typed:
-        from tests.bench.v16_relation_evidence import guard_operand_rows, term_text
-        entry = expression["definition"]
-        ops, defs = open_effect_registry(expression, cache)
-        body = defs[entry["stable_id"]]["body"]
-        if term_text(body, ["$0"]) != expression["row_program"]:
-            raise ValueError("Typed prediction differs from its published row program")
-        tables={"open-role-pair":set(values),"interface-component-count":set(chosen_counts)}
-        if cache.get("previous_action") is not None:
-            tables["before-public-action"]={(cache["previous_action"],)}
-        used={op["descriptor"]["layout"]["name"] for op in expression["signature"]["operators"]
-              if op.get("descriptor",{}).get("kind")=="Atom"}
-        if used!=set(expression.get("input_atoms",used)) or used-tables.keys():
-            raise ValueError("Typed prediction used an unavailable before-action interface")
         cache["selected_role_rows"]=list(values)
         cache["selected_count_rows"]=chosen_counts
-        rows = guard_operand_rows(body, [None], ops, defs, tables)
-        if len(rows) != 1:
-            raise ValueError("The selected action lacks a unique bound typed output")
-        row = rows.pop()
-        if expression["family"] == "pigment" and len(row) == 1 and 0 <= row[0] <= 15:
-            return row[0]
-        if expression["family"] == "translation" and len(row) == 2:
-            return list(row)
-        raise ValueError("Typed output differs from its public port")
+        return typed_before_value(expression, {"open-role-pair": set(values),
+                                               "interface-component-count": set(chosen_counts)}, cache)
     if any(v!=values[0] for v in values):
         raise ValueError("Original open-output roles disagree")
     return values[0]
 
 
-def check_open_effect_value(query,before,cache,*,require_image=False):
+def check_open_effect_value(query,before,cache,*,require_image=False,numeric_scope=None):
     expression=query.get("expression")
     if not isinstance(expression,dict) or expression.get("kind") not in OPEN_ROLE_OUTPUTS:
         if query.get("open_owner") and (expression is not None or query.get("holds") is not None or query.get("value") is not None):
@@ -418,7 +454,7 @@ def check_open_effect_value(query,before,cache,*,require_image=False):
         return
     if require_image and "row_program" not in expression:
         raise ValueError("Open output omitted its frozen before-row program")
-    if read_open_effect_value(expression,query["operand"],before,cache)!=query["value"]:
+    if read_open_effect_value(expression,query["operand"],before,cache,numeric_scope=numeric_scope)!=query["value"]:
         raise ValueError("Open output does not follow from the frozen before-frame relation")
 
 def typed_output_read_scopes(query, prior, cache):
@@ -456,11 +492,10 @@ def typed_output_read_scopes(query, prior, cache):
         cache[key] = [(ref, sorted(definition_reads(ref)[1])) for ref in (root, *parents)]
     frame = prior["frame"][-1]
     domain = [prior["game_id"], prior["levels_completed"], [len(frame), len(frame[0])]]
-    tables = {"open-role-pair": sorted(set(cache["selected_role_rows"])),
-              "interface-component-count": sorted(set(cache["selected_count_rows"])),
-              "before-public-action": [(cache["previous_action"],)]}
-    carrier = [domain, query["action"], sorted(query["operand"])]
-    return [dict(definition=ref, scope=semantic_digest([*carrier, [(atom, tables[atom]) for atom in atoms]]))
+    tables = cache["selected_relation_tables"]
+    operand = query["operand"]
+    carrier = [domain, query["action"], operand if isinstance(operand, dict) else sorted(operand)]
+    return [dict(definition=ref, scope=semantic_digest([*carrier, [(atom, sorted(tables[atom])) for atom in atoms]]))
             for ref, atoms in cache[key]]
 
 
@@ -686,7 +721,12 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if q.get("open_owner") is not None and (
                 pre.get("open_owner")!=q["open_owner"] or pre.get("expression")!=q["expression"]):
             raise ValueError("Open output changed its original condition owner or expression")
-        check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image)
+        key=q.get("numeric_scope")
+        numeric_scope=frozen.get("numeric-scope-"+key) if key else None
+        expression=q.get("expression")
+        typed_quantity=(isinstance(expression,dict) and expression.get("kind")=="typed_before_rows" and
+                        expression.get("family") in QUANTITY_OUTPUT_ATOMS)
+        check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image,numeric_scope=numeric_scope)
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
             required=require_typed_output_reads)
@@ -716,7 +756,15 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             continue
         if negative_total and any(pre.get(k) != q[k] for k in ("guard","semantics")):
             raise ValueError("Negative total forecast changed its frozen qualification")
-        role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
+        if typed_quantity:
+            from tests.bench.v14_numeric_process import compare_numeric, numeric_port_role
+            if receipt_boundary(event,prior,response)!="continuous":
+                raise ValueError("Typed quantity was qualified across a scene boundary")
+            compare_numeric(q,row,prediction,earlier,prior,response,event["action"],
+                            open_reads["previous_action"],numeric_groups,numeric_scopes)
+            role = numeric_port_role(numeric_scope,prior["frame"][-1],numeric_groups(-1))
+        else:
+            role = independently_read_port(q,row,prior["frame"][-1],response["frame"][-1])
         if head is not None and learn_typed_outputs and positive_guard and q["holds"] is True and (
                 role or original_output) and q["reads"] and set(q["reads"]) <= earlier:
             if row["event"] != event["event_id"] or row["applicability"] != "applicable":
@@ -740,7 +788,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
 
 def revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier, previous_action, used_versions, watched=(), requested=()):
     """Read the scoped numerical proofs used by control, or a later counterexample to such a proof."""
-    from tests.bench.v14_numeric_process import compare_numeric, components, scoped_read
+    from tests.bench.v14_numeric_process import compare_numeric, components, numeric_port_role
     existing = {r["ref"] for r in facts}
     uses = set(uses)
     rejected = {ref for change in check.get("revisions", ()) for ref in change.get("refuted_queries", ())}
@@ -766,15 +814,7 @@ def revision_ports(facts, uses, decision, check, prediction, event, prior, respo
         compare_numeric(q,measured,prediction,earlier,prior,response,event["action"],previous_action,groups,local)
         scope = prediction["predicted_values"]["numeric-scope-"+q["numeric_scope"]]
         if q["numeric_scope"] not in bindings:
-            _, members = scoped_read(scope,frames[-1],groups(-1))
-            family = scope["family"]
-            support = sorted((x,y,frames[-1][y][x]) for cells in members for x,y in cells)
-            if family == "count":
-                template = [family,scope["unit"],scope["source"]["template"]]
-            else:
-                face = scope["source"]["binding"]["face"]
-                template = [family,scope["unit"],face["box"]["width"],face["box"]["height"],face["fill"],face["rim"]]
-            bindings[q["numeric_scope"]] = dict(kind=family, instance=scope["instance"], support=support, template=template)
+            bindings[q["numeric_scope"]] = numeric_port_role(scope,frames[-1],groups(-1))
         result.append(dict(bindings[q["numeric_scope"]],ref=ref,version=q["definition_version"],
                            semantics=q["semantic_digest"],port=q["port"],context=q["context"],status=measured["agreement"],
                            adopted=ref in uses,reads=q["reads"]))
@@ -3781,7 +3821,8 @@ def checked_repair_answer(contract, row, event, prior, response, waiting):
         if port["expression"] and port["expression"].get("kind") in OPEN_ROLE_OUTPUTS:
             if not any(q.get("expression")==port["expression"] for q in group) and any(q.get("operand") is not None for q in group):
                 raise ValueError("Open revision substituted an output relation")
-            computed=read_open_effect_value(port["expression"],operand,before,{"previous_action":prior.get("action_input",{}).get("id")})
+            computed=read_open_effect_value(port["expression"],operand,before,{"previous_action":prior.get("action_input",{}).get("id")},
+                                            numeric_scope=port["numeric"])
             if value!=computed or image is not None and image!=[computed if isinstance(computed,list) else [computed]]:
                 raise ValueError("Open evidence predicted a different before-role output")
         if family in ("pigment","translation","selection"):

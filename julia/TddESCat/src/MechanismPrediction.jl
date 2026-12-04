@@ -155,7 +155,8 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
-            numeric_scope=isnothing(images) ? nothing : semantic_hash([version,slot,channel]),
+            numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
+                nothing : semantic_hash([version,slot,channel]),
             reads=isnothing(part) ? String[] : get(part,:reads,String[]),
             slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
             definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
@@ -654,6 +655,26 @@ function predict_public(rec, item; plan_reads=String[],intervention_goal=nothing
         "assumptions"=>[item.reason]))
 end
 
+function evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref)
+    relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
+    name=primary_output_atom(relation.family)
+    table=try
+        evaluate_relation_effect(relation.image,bindings,before_ref;name,interface_rows=interfaces,previous_action)
+    catch ex
+        ex isa OverflowError || rethrow()
+        return nothing
+    end
+    complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
+    complete && length(table.rows)==1 || return nothing
+    rows=collect(keys(table.rows))
+    value=relation.family==:translation ? only(rows) : only(only(rows))
+    result=(;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
+    if hasproperty(relation.structure,:definition)
+        result=merge(result,(;output_inputs=(;name,bindings,counts=interfaces,previous_action)))
+    end
+    return result
+end
+
 function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothing,history=nothing)
     value=nothing
     bindings=NTuple{5,Int}[]
@@ -673,24 +694,8 @@ function open_effect_value(relation,bound,groups,index=nothing;before_ref=nothin
         value=read
     end
     if hasproperty(relation,:image)
-        relation.image.program==relation.structure.row_program || error("Open prediction changed its row program")
         previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
-        table=try
-            evaluate_relation_effect(relation.image,bindings,before_ref;interface_rows=interfaces,
-                previous_action)
-        catch ex
-            ex isa OverflowError || rethrow()
-            return nothing
-        end
-        complete=table.enumerated && table.domain_complete && !isnothing(table.completion_ref)
-        complete && length(table.rows)==1 || return nothing
-        rows=collect(keys(table.rows))
-        value=relation.family==:pigment ? only(only(rows)) : only(rows)
-        result=(;value,expression=relation.structure,expected_rows=rows,output_complete=complete)
-        if hasproperty(relation.structure,:definition)
-            result=merge(result,(;output_inputs=(;bindings,counts=interfaces,previous_action)))
-        end
-        return result
+        return evaluate_output_image(relation,bindings,interfaces,previous_action,before_ref)
     end
     return isnothing(value) ? nothing : (;value,expression=relation.structure)
 end

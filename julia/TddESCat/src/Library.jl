@@ -350,7 +350,8 @@ function verify_parent_residual_partition(image,parent,partition,samples,forecas
     registry,_=registry_from(image.signature,image.library)
     output=query_columns(image.signature,registry[parent]["output"])
     sources=[(event=s["event"],rows=Tuple.(s["rows"]),expected=Tuple(s["expected"]),
-        command=s["command"],previous_action=s["previous_action"],interface_rows=s["interface_rows"]) for s in samples]
+        command=s["command"],previous_action=s["previous_action"],interface_rows=s["interface_rows"],
+        numeric_scope=get(s,"numeric_scope",nothing)) for s in samples]
     attributes=residual_source_attributes(sources,output;parent,forecasts)
     possible=[parse_json(JSON.json(a.attribute)) for a in attributes]
     selected=[findfirst(==(a),possible) for a in partition["attributes"]]

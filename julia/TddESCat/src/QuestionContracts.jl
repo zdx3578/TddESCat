@@ -665,7 +665,7 @@ function freeze_effect_values!(values,forecasts)
         for port in unique(q.port for q in group.claims if !isnothing(q.numeric_scope))
             q=first(q for q in group.claims if q.port==port)
             m,part=group.choice.model.effects[port],group.choice.fragments[port]
-            values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part)
+            values["numeric-scope-"*q.numeric_scope]=numeric_read_contract(m,part;value_only=!isnothing(m.output_relation))
         end
         for q in group.claims
             record=(;q.holds,q.value,q.channel,q.guard,q.semantics,q.context,

@@ -236,6 +236,7 @@ function producer_values(model,rule,fragment)
     elseif isnothing(model.output_relation) || isnothing(fragment)
         return model.values
     end
+    quantity_output(model.family) && return [fragment.expected-fragment.basis]
     return model.family==:pigment ? [fragment.value,fragment.expected] : collect(fragment.expected)
 end
 

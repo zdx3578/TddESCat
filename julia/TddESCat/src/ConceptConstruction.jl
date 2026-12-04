@@ -1,23 +1,31 @@
-# Compile a row over two geometrically bound before roles. The after receipt
-# remains outside the signature and supplies the independent public read.
+quantity_output_atom(family) = family==:count ? "before-count-value" : "before-meter-value"
+quantity_output(family) = family in (:count,:measurement)
+const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count")
+
+output_atoms(family) = quantity_output(family) ? (quantity_output_atom(family),"before-public-action") : OUTPUT_ATOMS
+primary_output_atom(family) = first(output_atoms(family))
+output_input_columns(family) = quantity_output(family) ? [("Integer","before")] :
+    [fill(("Integer","before"),4);[("Color","before")]]
+output_columns(family) = family==:pigment ? [("Color","after")] : fill(("Integer","after"),family==:translation ? 2 : 1)
+
+# The after receipt stays outside the signature and supplies the independent read.
 function compile_relation_effect(family)
     sig = Dict{String,Any}("schema_version"=>3,"signature_id"=>"bound-role-image-v1",
         "sorts"=>Dict{String,Any}[Dict("id"=>s) for s in ("Integer","Color","Boolean")],
         "operators"=>Dict{String,Any}[])
-    input = [fill(("Integer","before"),4);[("Color","before")]]
-    binding = relation_atom!(sig,"open-role-pair",input)
+    binding = relation_atom!(sig,primary_output_atom(family),output_input_columns(family))
     yes = pure_scalar_operator!(sig,"true",String[])
     if family == :translation
         subtract = pure_scalar_operator!(sig,"subtract",["Integer","Integer"])
         head = [wire_call(subtract,[wire_parameter(i+2),wire_parameter(i)]) for i in 0:1]
-        columns = fill(("Integer","after"),2)
     elseif family == :pigment
         head = [wire_parameter(4)]
-        columns = [("Color","after")]
+    elseif quantity_output(family)
+        head = [wire_parameter(0)]
     else
         error("No public verification query for this relation output")
     end
-    query = expected_rows_operator!(sig,[binding],columns,head,wire_call(yes,[]))
+    query = expected_rows_operator!(sig,[binding],output_columns(family),head,wire_call(yes,[]))
     return (;signature=sig,program=render_term(query.term))
 end
 
@@ -39,8 +47,6 @@ function bind_prediction_input!(evaluation,image,name,bindings;public_ref=nothin
     return install_relation_atom!(evaluation,name,RelationTable(header,evaluation.scope,rows,true,complete,true,proof,:input))
 end
 
-const OUTPUT_ATOMS=("open-role-pair","before-public-action","interface-component-count")
-
 """Resolve the before inputs actually read by each callable prediction in the frozen body."""
 function typed_output_read_plan(structure)
     root=structure.definition
@@ -60,20 +66,25 @@ function bound_output_reads(plan,rows,domain,action,operand)
     bindings=sort!(unique(rows.bindings))
     counts=sort!(unique(rows.counts))
     history=isnothing(rows.previous_action) ? Tuple[] : [(rows.previous_action,)]
-    tables=Dict("open-role-pair"=>bindings,"interface-component-count"=>counts,"before-public-action"=>history)
-    return [(;definition=p.definition,scope=semantic_hash([domain,action,sort(operand),
+    tables=Dict(get(rows,:name,"open-role-pair")=>bindings,"interface-component-count"=>counts,"before-public-action"=>history)
+    binding=operand isa NamedTuple ? operand : sort(operand)
+    return [(;definition=p.definition,scope=semantic_hash([domain,action,binding,
         [(atom,tables[atom]) for atom in p.atoms]])) for p in plan]
 end
 
-function relation_effect_inputs(image,bindings,before_ref;name="open-role-pair",cases=nothing,complete=true,
+function relation_effect_inputs(image,bindings,before_ref;name=nothing,cases=nothing,complete=true,
         previous_action=nothing,interface_rows=nothing)
+    providers=Set(op["descriptor"]["layout"]["name"] for op in image.signature["operators"]
+        if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom")
+    if isnothing(name)
+        primary=intersect(providers,("open-role-pair","before-count-value","before-meter-value"))
+        name=isempty(primary) ? "open-role-pair" : only(primary)
+    end
     hypothetical=isnothing(before_ref)
     scene=hypothetical ? semantic_hash(bindings) : before_ref
     scope=RelationScope(hypothetical ? "hypothetical-frame" : "visible-frame",scene,
         "components-exact",name,"before")
     evaluation=RelationEvaluation(scope,hypothetical ? Dict{String,Int}() : Dict(scene=>0),1)
-    providers=Set(get(op["descriptor"]["layout"],"name","") for op in image.signature["operators"]
-        if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom")
     name in providers && bind_prediction_input!(evaluation,image,name,bindings;public_ref=before_ref,complete)
     if "before-public-action" in providers
         bind_prediction_input!(evaluation,image,"before-public-action",isnothing(previous_action) ? Tuple[] : [(previous_action,)];
@@ -157,7 +168,7 @@ end
 
 function bind_open_output(m,output)
     return EffectModel(m.family,m.template,m.position,m.values,m.visibility,
-        m.enclosed,m.measurement,m.count_domain,m.readings,m.numeric,output)
+        m.enclosed,m.measurement,m.count_domain,m.readings,quantity_output(m.family) ? nothing : m.numeric,output)
 end
 
 function replace_open_outputs(model,effects)
@@ -1128,12 +1139,14 @@ function output_construction_language(family,library;access=nothing)
     literals=typed_motion_signature([(-1,0),(0,1)])
     append!(sig["operators"],[op for op in literals["operators"] if isempty(op["inputs"]) &&
         occursin(r"^(?:i-?[0-9]+|color[0-9]+)$",op["symbol"])])
-    columns=[fill(("Integer","before"),4);[("Color","before")]]
-    binding=relation_atom!(sig,"open-role-pair",columns)
+    columns=output_input_columns(family)
+    binding=relation_atom!(sig,primary_output_atom(family),columns)
     prior=relation_atom!(sig,"before-public-action",[("Integer","before")])
-    counts=relation_atom!(sig,"interface-component-count",fill(("Integer","before"),3))
-    relation_join!(sig,binding,prior;shared=Tuple{Int,Int}[],output=collect(0:5))
-    relation_join!(sig,binding,counts;shared=[(2,0),(3,1)],output=[0,1,2,3,4,7])
+    relation_join!(sig,binding,prior;shared=Tuple{Int,Int}[],output=collect(0:length(columns)))
+    if !quantity_output(family)
+        counts=relation_atom!(sig,"interface-component-count",fill(("Integer","before"),3))
+        relation_join!(sig,binding,counts;shared=[(2,0),(3,1)],output=[0,1,2,3,4,7])
+    end
     # The complete bound row and its projections are relations on the same before scene.
     for (i,column) in enumerate(columns)
         domain=relation_project!(sig,binding,[i-1])
@@ -1154,7 +1167,7 @@ function output_construction_language(family,library;access=nothing)
     for op in ("true","false","not","and","or")
         pure_scalar_operator!(sig,op,fill("Boolean",op in ("true","false") ? 0 : op=="not" ? 1 : 2))
     end
-    output=family==:pigment ? [("Color","after")] : fill(("Integer","after"),2)
+    output=output_columns(family)
     predicted=query_sort!(sig,output)
     entries=Dict{String,Any}[]
     if !isnothing(library) && !isnothing(library.signature)
@@ -1179,7 +1192,7 @@ function output_construction_language(family,library;access=nothing)
             all(used.signature["operators"]) do op
                 desc=get(op,"descriptor",nothing)
                 isnothing(desc) || (id in predictions || desc["kind"]!="ExpectedRows") && (desc["kind"]!="Atom" ||
-                    desc["layout"]["name"] in OUTPUT_ATOMS && desc["layout"]["phase"]=="before")
+                    desc["layout"]["name"] in output_atoms(family) && desc["layout"]["phase"]=="before")
             end
         end
         if !isempty(ids)
@@ -1195,11 +1208,12 @@ function output_construction_language(family,library;access=nothing)
 end
 
 """Retain the actual pre-action and adjacent reads of the selected source port."""
-function construction_windows(example)
+function construction_windows(example;points=nothing)
     pattern=get(example,:pattern,nothing)
     isnothing(pattern) && return NamedTuple[]
-    bound=example.effect.before
-    points=sort!(unique([example.effect.changed;[(x,y) for (x,y,_) in bound]]))
+    if isnothing(points)
+        points=sort!(unique([example.effect.changed;[(x,y) for (x,y,_) in example.effect.before]]))
+    end
     isempty(points) && return NamedTuple[]
     result=get(example,:result,nothing)
     if isnothing(result)
@@ -1216,6 +1230,25 @@ function construction_windows(example)
             r["phase"]==i-1 && all(p->Tuple(p) in inside,r["points"])]
         (;phase=i-1,alignment=w.alignment,read=read.read.digest,sources=read.sources,rows,missing,proofs)
     end
+end
+
+function register_output_task!(knowledge,source_schema,model,family,root,selector,layout,sources,language;library_ready)
+    count(s->s.readable && !isempty(s.rows),sources)>=2 || return
+    question=semantic_hash([root,selector])
+    bank=knowledge.constructions
+    haskey(bank.tasks,question) && return
+    front=typed_relation_catalog(question,language.sig,language.entries,output_atoms(family),language.output,sources)
+    seeds=output_construction_seeds(front,family)
+    bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=source_schema,accepted=Set{String}(),seeds,
+        inherited=Set{String}(),base_question=question,prediction_catalog_version=library_ready ? language.version : 0)
+    push!(bank.queue,question)
+    kinds=Set{String}()
+    for r in front.rules, s in [r.result;r.inputs]
+        (startswith(s,"scalar/") || startswith(s,"relation/")) && push!(kinds,last(split(s,'/')))
+    end
+    watches=[(kind=:interest,space="typed-output-construction",pattern=(s,)) for s in sort!(collect(kinds))]
+    register_consumer!(knowledge.dependencies,"construction/"*question,(;kind=:typed_construction,key=question);
+        reads=unique([source_schema;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
 end
 
 function register_output_construction!(knowledge,schema,examples,model,library;new_roles=nothing)
@@ -1265,21 +1298,10 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
                 cutoff=isnothing(get(x,:result,nothing)) ? nothing : get(x.result.event,"sequence",nothing))
         end
         count(s->s.readable && !isempty(s.rows),sources)>=2 || continue
-        question=semantic_hash([root,selector])
-        haskey(bank.tasks,question) && continue
+        haskey(bank.tasks,semantic_hash([root,selector])) && continue
         isnothing(language) && (language=output_construction_language(family,library;access=knowledge.access))
-        front=typed_relation_catalog(question,language.sig,language.entries,OUTPUT_ATOMS,language.output,sources)
-        seeds=output_construction_seeds(front,family)
-        bank.tasks[question]=(;front,selector,role_layout=layout,root,family,model,parent=schema.ref,accepted=Set{String}(),seeds,
-            inherited=Set{String}(),base_question=question,prediction_catalog_version=isnothing(library) ? 0 : language.version)
-        push!(bank.queue,question)
-        kinds=Set{String}()
-        for r in front.rules, s in [r.result;r.inputs]
-            (startswith(s,"scalar/") || startswith(s,"relation/")) && push!(kinds,last(split(s,'/')))
-        end
-        watches=[(kind=:interest,space="typed-output-construction",pattern=(s,)) for s in sort!(collect(kinds))]
-        register_consumer!(knowledge.dependencies,"construction/"*question,(;kind=:typed_construction,key=question);
-            reads=unique([schema.ref;[s.before for s in sources];[s.event for s in sources];isnothing(layout) ? String[] : layout.reads]),watches)
+        register_output_task!(knowledge,schema.ref,model,family,root,selector,layout,sources,language;
+            library_ready=!isnothing(library))
     end
 end
 
@@ -1370,6 +1392,19 @@ end
 residual_sources_readable(sources) = length(sources)>=2 && allunique(s.event for s in sources) &&
     all(s->s.readable && length(s.rows)==1 && !isnothing(s.expected) && !isnothing(s.command),sources)
 
+function constant_residual_seeds(base,operand,output,baseline,residual)
+    all((isnothing(v) || sort=="Integer" && v==0) for (v,(sort,_)) in zip(residual,output)) &&
+        return NamedTuple[]
+    signature=deepcopy(base.signature)
+    library=get(base,:library,Dict{String,Any}[])
+    ints=[(v,) for (v,(sort,_)) in zip(residual,output) if sort=="Integer"]
+    merge_semantic_signature!(signature,typed_motion_signature(ints))
+    head=residual_output_head!(signature,output,baseline,residual)
+    yes=pure_scalar_operator!(signature,"true",String[])
+    typed=expected_rows_operator!(signature,[operand],output,head,wire_call(yes,[]);library)
+    return [(;signature,program=render_term(typed.term),library)]
+end
+
 function corrected_prediction_seeds(front,image,forecasts)
     length(forecasts)==length(front.sources) && residual_sources_readable(front.sources) || return NamedTuple[]
     registry,_=registry_from(image.signature,image.library)
@@ -1385,18 +1420,9 @@ function corrected_prediction_seeds(front,image,forecasts)
     if !allequal(residuals)
         return conditioned_residual_outputs(front,image,residuals;forecasts)
     end
-    residual=first(residuals)
-    all((isnothing(v) || sort=="Integer" && v==0) for (v,(sort,_)) in zip(residual,front.output)) &&
-        return NamedTuple[]
-    signature=deepcopy(image.signature)
     operand=(term=registered_pattern(parent),sort=parent_sort)
-    ints=[(v,) for (v,(sort,_)) in zip(residual,front.output) if sort=="Integer"]
-    merge_semantic_signature!(signature,typed_motion_signature(ints))
     baseline=wire_parameter.(0:length(front.output)-1)
-    head=residual_output_head!(signature,front.output,baseline,residual)
-    yes=pure_scalar_operator!(signature,"true",String[])
-    typed=expected_rows_operator!(signature,[operand],front.output,head,wire_call(yes,[]);library=image.library)
-    return [(;signature,program=render_term(typed.term),library=image.library)]
+    return constant_residual_seeds(image,operand,front.output,baseline,first(residuals))
 end
 
 function joint_integer_head!(signature,left,right,rows,answers,port)
@@ -1538,7 +1564,8 @@ function residual_output_image(base,columns,attributes,cases,information)
     if isnothing(parent)
         operands=[(term=registered_pattern(only(body["args"])),sort=only(op["inputs"]))]
         baseline=op["descriptor"]["layout"]["head"]
-        offsets=Dict("open-role-pair"=>0)
+        atom=registry[only(body["args"])["operator"]]["descriptor"]["layout"]["name"]
+        offsets=Dict(atom=>0)
         width=length(op["descriptor"]["layout"]["parameter_sorts"])
     else
         operands=[(term=registered_pattern(body),sort=op["output"])]
@@ -1548,8 +1575,8 @@ function residual_output_image(base,columns,attributes,cases,information)
     end
     for atom in unique(residual_attribute_source(a) for a in attributes)
         haskey(offsets,atom) && continue
-        header=atom=="open-role-pair" ? [fill(("Integer","before"),4);[("Color","before")]] :
-            fill(("Integer","before"),atom=="before-public-action" ? 1 : 3)
+        header=atom=="open-role-pair" ? output_input_columns(:translation) :
+            fill(("Integer","before"),atom=="interface-component-count" ? 3 : 1)
         push!(operands,relation_atom!(signature,atom,header))
         offsets[atom]=width
         width+=length(header)
@@ -1613,8 +1640,10 @@ function residual_source_attributes(sources,output;parent=nothing,forecasts=noth
     function source_columns(source,rows,sorts)
         return [(;attribute=(;source...,column=i-1,sort),values=[r[i] for r in rows]) for (i,sort) in enumerate(sorts)]
     end
-    attributes=NamedTuple[source_columns((;atom="open-role-pair"),only.(getproperty.(sources,:rows)),
-        ["Integer","Integer","Integer","Integer","Color"])...]
+    quantity=get(first(sources),:numeric_scope,nothing)
+    family=isnothing(quantity) ? :translation : Symbol(response_field(quantity,:family))
+    attributes=NamedTuple[source_columns((;atom=primary_output_atom(family)),only.(getproperty.(sources,:rows)),
+        first.(output_input_columns(family)))...]
     if all(s->!isnothing(s.previous_action),sources)
         append!(attributes,source_columns((;atom="before-public-action"),[(s.previous_action,) for s in sources],["Integer"]))
     end
@@ -1675,7 +1704,11 @@ function residual_output_seeds(front,family)
         baseline=[evaluate_pure_scalar_wire(wire,row,registry,definitions) for wire in layout["head"]]
         output_row_residual(front.output,baseline,s.expected)
     end
-    allequal(residuals) && return NamedTuple[]
+    if allequal(residuals)
+        quantity_output(family) || return NamedTuple[]
+        operand=(term=registered_pattern(only(body["args"])),sort=only(op["inputs"]))
+        return constant_residual_seeds(base,operand,front.output,layout["head"],first(residuals))
+    end
     return conditioned_residual_outputs(front,base,residuals)
 end
 
@@ -1687,7 +1720,7 @@ function stage_output_catalog!(knowledge,original,language,introduced)
     bank=knowledge.constructions
     haskey(bank.tasks,key) && return
     front=typed_relation_catalog(original.base_question,language.sig,language.entries,
-        OUTPUT_ATOMS,language.output,original.front.sources)
+        output_atoms(original.family),language.output,original.front.sources)
     front.introduced=fresh
     front.tested=original.front.tested
     registry,_=registry_from(front.signature,front.library)

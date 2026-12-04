@@ -377,6 +377,11 @@ function numeric_read_contract(model,part;value_only=false)
         state=part.numeric_state,meters=part.live_meters,language=model.numeric.role_language)
 end
 
+function quantity_scope_reads(scope)
+    bindings=scope.family=="count" ? [scope.source.exclusions;collect(scope.meters)] : (scope.source.binding,)
+    return unique(String[ref for b in bindings for ref in (b.face.source,b.calibrated_at)])
+end
+
 function frozen_numeric_value(scope,frame,groups)
     scope.family=="measurement" && return read_meter(frame,scope.source.binding)
     scope.family=="count" || error("Unsupported numeric observation family")
@@ -657,6 +662,16 @@ function model_count(model, frame, groups; visibility=model.visibility,meters=()
     return isnothing(members) ? nothing : length(members)
 end
 
+function bound_quantity_fragment(model,operand,meters)
+    n=operand.value
+    fragment=(;family=model.family,basis=n,value=n,operand,operand.instance,live_meters=meters)
+    if model.family==:count
+        support=sort!(reduce(vcat,operand.members;init=ColorCell[]))
+        return merge(fragment,(;token_support=support,operand.visibility,meters=collect(meters)))
+    end
+    return merge(fragment,(;operand.binding))
+end
+
 function result_model(model, before, groups, enclosure, action; meters=(),clicked=nothing,
                       position=nothing,shift=nothing,role_index=nothing,history=nothing,numeric_cache=nothing,before_ref=nothing)
     if model.family == :translation
@@ -668,6 +683,15 @@ function result_model(model, before, groups, enclosure, action; meters=(),clicke
             ColorCell[(x+shift[1],y+shift[2],color) for (x,y,color) in model.visibility]
         operand = numeric_operand(model,before,groups,meters;visibility)
         isnothing(operand) && return nothing
+        if !isnothing(model.output_relation)
+            fragment=bound_quantity_fragment(model,operand,meters)
+            previous_action=isnothing(history) || isempty(history) ? nothing : last(history)
+            solved=evaluate_output_image(model.output_relation,[(operand.value,)],Tuple[],previous_action,before_ref)
+            isnothing(solved) && return nothing
+            scope=numeric_read_contract(model,fragment;value_only=true)
+            reads=union(model.output_relation.reads,quantity_scope_reads(scope))
+            return merge(fragment,solved,(;value=operand.value,expected=solved.value,reads))
+        end
         n = operand.value
         state = bound_numeric_state(n,model.family,before,groups,operand.members,action;meters,history,language=model.numeric.role_language)
         function evaluated()
