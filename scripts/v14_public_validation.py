@@ -2614,7 +2614,7 @@ def checked_rebound_response(contract,row,event,prior,response,receipt,predictio
 def checked_question_outcomes(decision, check, event, prior, response, endpoint_windows, effect_facts, *,
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
-                              decision_at=None, open_waiting=None):
+                              decision_at=None, open_waiting=None, interface_confirmation=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -2722,6 +2722,11 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected = checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
         elif c.get("program_binding") and receipt is not None:
             expected = checked_program_binding(c,program_bindings[c["question"]],event,prior,receipt)
+        elif trial := c.get("program_validation"):
+            if interface_confirmation and any(interface_confirmation[k]!=v for k,v in trial.items()):
+                raise ValueError("A program question replaced the interface it was supposed to verify")
+            expected=(("resolved","confirmed_repaired_program_interface") if interface_confirmation
+                      else ("pending","awaiting_repaired_program_observation"))
         elif c.get("program_numeric") and receipt is not None and prediction is not None:
             expected = checked_program_numeric(c,decision,check,prediction,event,prior,response,receipt)
         elif c.get("preparation_probe"):
@@ -3964,6 +3969,8 @@ def program_guard_truth(atom, facts):
     elif kind=="adjacent_4":
         value=[query["left"],query["right"]] in facts["adjacent"]
     elif kind=="previous_public_action":
+        if facts["previous_action"] is None:
+            return None
         value=facts["previous_action"]==query["action"]
     elif kind=="history_cell":
         history=facts.get("history")
@@ -3973,6 +3980,157 @@ def program_guard_truth(atom, facts):
     else:
         raise ValueError("Unverifiable program interface guard")
     return value==atom["present"]
+
+
+def recorded_interface_inputs(public, event, decision):
+    call=decision["program"]
+    view=call["interface_read"]
+    origin=view["origin"]
+    event_id=origin["event"]
+    failure=json.loads(read_public_file(public,Path("events")/(event_id+".json"))[0])
+    settled=json.loads(read_public_file(public,Path("checks")/(failure["command_ref"]+".json"))[0])["program"]
+    revision=settled.get("interface_revision")
+    if revision is None:
+        record=read_public_file(public,Path("learning/program-condition-proofs")/(event_id+".json"))[0]
+        revision=json.loads(record)["revision"]
+    before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
+    observation=public_response(public,before)
+    frame=observation["frame"][-1]
+    domain=semantic_digest([observation["game_id"],observation["levels_completed"],
+                            [len(frame),len(frame[0])],sorted(observation["available_actions"])])
+    _,facts=read_public_program_input(public,event["event_id"])
+    history=decision.get("state_definition") or {}
+    facts["history"]=None
+    if history.get("qualification") in ("observed_public_prefix","witnessed_successor"):
+        value=json.dumps(history["value"],ensure_ascii=False,separators=(",",":")).encode()
+        facts["history"]=dict(definition=history["definition"],value=hashlib.sha256(value).hexdigest(),
+                              reads=history["reads"])
+    guards=revision.get("alternatives",[[atom] for atom in revision["conditions"]])
+    cell=[]
+    for terms in guards:
+        values=[program_guard_truth(atom,facts) for atom in terms]
+        cell.append("disproven" if False in values else "unknown_truth" if None in values else "proven")
+    if (failure["sequence"]>=event["sequence"] or settled["feedback"]!="effect_refuted" or
+            origin!=revision["origin"] or origin["definition"]!=call["definition"] or
+            revision["interface"]!=view["interface"] or revision["step"]!=call["index"] or
+            revision["version"]!=view["version"] or view["reads"]!=revision["reads"] or
+            view["domain"]!=domain or view["cell"]!=cell or view["ready"]!=("proven" in cell)):
+        raise ValueError("Program use changed the condition or input domain of its frozen interface")
+    return revision,before,observation,facts
+
+
+def checked_program_interface_confirmation(public,event,decision,check):
+    from tests.bench.v14_computation_process import digest
+    from tests.bench.v14_policy_evidence import macro_port_witness
+
+    call=decision.get("program") or {}
+    view=call.get("interface_read") or {}
+    settled=check.get("program") or {}
+    declared=settled.get("repaired_interface")
+    if view.get("confirmation_contract")!=1:
+        return None
+    if call.get("purpose")!="test_program_interface":
+        if declared:
+            raise ValueError("Ordinary control reused an earlier interface confirmation as new learning")
+        return None
+    if not declared:
+        return None
+    revision,before,prior,facts=recorded_interface_inputs(public,event,decision)
+    after=public_response(public,event)
+    ref=event["event_id"]
+    name=event["command_ref"]+".json"
+    raw,_=read_public_file(public,Path("decisions")/name)
+    command=event["action"]
+    params=call["parameter_binding"]
+    stage=call["index"]
+    bound=settled["confirmed_bindings"]
+    dispatch=dict(before=event["before_ref"],event=ref,command=event["command_ref"],action=command,
+        decision_sha256=hashlib.sha256(raw).hexdigest(),response=event["response_blob"],
+        before_response=before["response_blob"],window="final",phase=len(after["frame"])-1)
+    if (not view["ready"] or view["qualified"] or view["confirmation"] is not None or
+            "unknown_truth" in view["cell"] or ref in call["training_events"] or ref in revision["reads"] or
+            ref in revision["failures"] or json.loads(raw)!=decision or event["completion"]!="confirmed" or
+            not transition_condition_continuous(event,prior,after) or
+            settled.get("local_feedback",settled["feedback"]) not in ("advance","completed") or
+            (bound["before"],bound["event"],bound["interface"],bound["step"])!=(dispatch["before"],ref,view["interface"],stage) or
+            (params["interface"],params["stage"])!=(view["interface"],stage)):
+        raise ValueError("Program confirmation did not use a fresh receipt for an experimental interface")
+    scope={k:call["definition"] if k=="definition" else view[k]
+           for k in ("definition","interface","version","domain","cell")}
+    served=(decision.get("task_arbitration") or {}).get("served",())
+    frozen=[c for c in decision["question_contracts"] if c["source"]=="program" and c["question"] in served
+            and (c["before_ref"],c["action"])==(dispatch["before"],command)]
+    if not any(c.get("program_validation")==scope or
+               c.get("program_numeric") and c["program_numeric"]==call.get("numeric_step") for c in frozen):
+        raise ValueError("Program confirmation did not serve its original experimental question")
+    pred=json.loads(read_public_file(public,Path("predictions")/name)[0])
+    if pred["action"]!=command or not set(view["reads"]) <= set(pred["event_reads"]):
+        raise ValueError("Program confirmation changed its frozen action or revision reads")
+    shared=[*params.get("shared_inputs",()),*params.get("shared_roles",())]
+    for read in shared:
+        source=json.loads(read_public_file(public,Path("events")/(read["event"]+".json"))[0])
+        source_check=json.loads(read_public_file(public,Path("checks")/(source["command_ref"]+".json"))[0])["program"]
+        binding=source_check["confirmed_bindings"]
+        root=call["service_question"][2]
+        source_decision=json.loads(read_public_file(public,Path("decisions")/(source["command_ref"]+".json"))[0])["program"]
+        source_root=source_decision["service_question"][2] or semantic_digest([call["publication"],call["definition"],read["event"]])
+        if (source["sequence"]>=event["sequence"] or root!=source_root or read["step"]!=stage-1 or binding["event"]!=read["event"] or
+                binding["step"]!=read["step"] or source_check["definition"]!=call["definition"] or
+                binding["verified_outputs"].get(str(read["source_port"]))!=read["value"] or
+                read["event"] not in pred["event_reads"] or
+                not any(d["port"]==read["target_port"] and d["role"]==read["value"] and
+                        d["effect"].startswith(read["family"]+"-") for d in params["domains"])):
+            raise ValueError("Repaired interface substituted a shared output from its predecessor")
+    numeric={p["query"]:p["raw"] for p in (call.get("numeric_step") or {}).get("ports",())}
+    claims={c["port"]:c for c in settled["query_judgments"]}
+    ports=[]
+    for domain in params["domains"]:
+        port=domain["port"]
+        q=claims[port]
+        witness=macro_port_witness(domain,q,prior["frame"][-1],after["frame"][-1],pred,command,numeric_scope=numeric.get(q["query"]))
+        if (witness is None or q["query"]!=domain["effect"] and not q["query"].endswith("-"+domain["effect"]) or
+                q["result"]!="supported" or q["binding"]!="observed" or
+                q["query"] not in pred["query_scope"] or pred["predicted_values"].get(q["query"])!=q["expected"] or
+                q["raw_value"]!=q["expected"] or q["raw_effect"] is not True or
+                (q["event"],q["before"])!=(ref,dispatch["before"]) or bound["verified_outputs"].get(str(port))!=witness):
+            raise ValueError("Program confirmation lacked an independently observed required output")
+        ports.append(dict(port=port,query=q["query"],value=q["raw_value"],output_sha256=digest(witness)))
+    if (not ports or len(ports)!=len(claims) or len(ports)!=len(settled["query_judgments"]) or
+            len(ports)!=len(bound["verified_outputs"])):
+        raise ValueError("Program confirmation omitted a necessary output")
+    expected=dict(event=ref,before=dispatch["before"],definition=call["definition"],publication=call["publication"],
+                  step=stage,interface=view["interface"],version=view["version"],domain=view["domain"],cell=view["cell"],
+                  dispatch=dispatch,shared=[dict({k:v for k,v in r.items() if k!="value"},value_sha256=digest(r["value"]))
+                                            for r in shared],
+                  ports=sorted(ports,key=lambda p:p["port"]),input_sha256=digest(facts))
+    expected["digest"]=digest(expected)
+    if expected!=declared:
+        raise ValueError("Program interface certificate changed its original version, receipt or required ports")
+    return expected
+
+
+def checked_program_interface_use(public,event,decision):
+    call=decision.get("program") or {}
+    view=call.get("interface_read") or {}
+    if view.get("confirmation_contract")!=1:
+        return None
+    if call.get("purpose")!="execute_program":
+        raise ValueError("A program interface experiment was counted as ordinary control")
+    revision,_,_,_=recorded_interface_inputs(public,event,decision)
+    claim=view["confirmation"]
+    if not view["qualified"] or not claim or claim["event"] in revision["failures"] or claim["event"] in call["training_events"]:
+        raise ValueError("A program used a revised interface without its held-out confirmation")
+    old=json.loads(read_public_file(public,Path("events")/(claim["event"]+".json"))[0])
+    old_name=old["command_ref"]+".json"
+    original=json.loads(read_public_file(public,Path("decisions")/old_name)[0])
+    feedback=json.loads(read_public_file(public,Path("checks")/old_name)[0])
+    checked=checked_program_interface_confirmation(public,old,original,feedback)
+    pred=json.loads(read_public_file(public,Path("predictions")/(event["command_ref"]+".json"))[0])
+    if (not checked or old["sequence"]>=event["sequence"] or claim["event"] not in pred["event_reads"] or
+            claim!={k:checked[k] for k in ("event","digest")} or checked["definition"]!=call["definition"] or
+            any(checked[k]!=view[k] for k in ("interface","version","domain","cell"))):
+        raise ValueError("Program adoption substituted its version-specific confirmation")
+    return checked
 
 
 def public_program_guards(inputs,positive,negative,legacy):
@@ -4129,7 +4287,7 @@ def checked_pending_intervention(public, manifest, root, event, decision, counts
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
-                          circuit_effect_gain=None,qualifications=None,open_waiting=None):
+                          circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -4196,6 +4354,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
         program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+    interface_gain=None if not interface_confirmation else dict(
+        event=ref,interface=interface_confirmation["interface"],version=interface_confirmation["version"],
+        confirmation=interface_confirmation["digest"],consumer="program_interface_view")
+    if proof.get("program_interface_gain")!=interface_gain or check.get("program_interface_gain")!=interface_gain:
+        raise ValueError("Interface learning did not reach the ordinary program consumer")
     history_learned=False
     if session["cognitive_closure_version"] >= 5:
         expected_history = None if not history_input or frozen else {
@@ -4235,12 +4398,14 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     control=adopted if chosen.get("control") is True and set(adopted)<=measured else []
     if chosen.get("source")=="program" and (check.get("program") or {}).get("feedback") not in ("advance","completed"):
         control=[]
+    if control and chosen.get("source")=="program":
+        checked_program_interface_use(public,event,decision)
     if closed is not None and chosen.get("source")=="public_goal":
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
     learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
-              or program_condition or circuit_gain or circuit_effect_gain)
+              or program_condition or circuit_gain or circuit_effect_gain or interface_gain)
     verdict="L" if learning and learning_primary else "R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
@@ -4264,6 +4429,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["endpoint_support_requests"]=[fit["next_query"] for fit in proof["repairs"] if not fit["anchors"]]
     if program_condition is not None:
         result["program_condition"]=program_condition
+    if interface_gain is not None:
+        result["program_interface_gain"]=interface_gain
     if circuit_gain is not None:
         result["circuit_weight_learning"]=True
     if circuit_effect_gain is not None:
@@ -4653,6 +4820,7 @@ def audit_game(public, game):
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
+            interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
             context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
@@ -4674,7 +4842,8 @@ def audit_game(public, game):
                 verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
-                    history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting)
+                    history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
+                    interface_confirmation=interface_confirmation)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -4698,7 +4867,8 @@ def audit_game(public, game):
                     closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                         decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
                         endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
-                        circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,open_waiting=open_waiting))
+                        circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
+                        open_waiting=open_waiting,interface_confirmation=interface_confirmation))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):

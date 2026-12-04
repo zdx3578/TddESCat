@@ -465,6 +465,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     settled_cursor = program_selected ? program_cursor : nothing
     required_program = nothing
+    program_interface_confirmation = nothing
+    program_interface_gain = nothing
     if program_selected
         use_scope = program_note["use_scope"]
         program_assessment = hasproperty(item,:program_probe) ? measure_program_probe(item,sample.after,effects,after_groups;boundary) : assessment
@@ -476,21 +478,18 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         read_interface=get(item,:program_interface,nothing)
         if !isnothing(read_interface) && response in ("advance","completed")
             repaired=read_interface.revision
-            current=get(program_cursor.program.interfaces,repaired.interface,nothing)
-            if !isnothing(current) && current.version==repaired.version && read_interface.ready &&
-                    !(sample.event_id in current.reads) && !(sample.event_id in program_cursor.program.sources)
-                # Only an independently confirmed execution of this frozen version
-                # can license a future call on the same interface valuation.
-                current.confirmed[sample.event_id]=(event=sample.event_id,before=effects.before_id,
-                    publication=program_cursor.program.publication,domain=program_interface_domain(obs),
-                    interface=item.program_application.interface,
-                    facts=program_interface_snapshot(last(obs.frames);previous_action=obs.action["id"],state_history=get(item,:state_history,nothing)))
-                program_note["repaired_interface"]=(;current.interface,current.version,current.reads,
-                    event=sample.event_id,read_interface.cell)
+            if !frozen && boundary.reason==:continuous
+                program_interface_confirmation=confirm_program_interface!(program_cursor,item,settled,confirmed_step,
+                    program_note,obs;programs=knowledge.programs)
             end
-            if haskey(program_refutations,repaired.scope)
-                previous=program_refutations[repaired.scope]
-                program_refutations[repaired.scope]=(;previous.event,previous.queries,repaired_event=sample.event_id)
+            if !isnothing(program_interface_confirmation)
+                c=program_interface_confirmation
+                program_note["repaired_interface"]=c
+                program_interface_gain=(;c.event,c.interface,c.version,confirmation=c.digest,consumer="program_interface_view")
+                if haskey(program_refutations,repaired.scope)
+                    previous=program_refutations[repaired.scope]
+                    program_refutations[repaired.scope]=(;previous.event,previous.queries,repaired_event=sample.event_id)
+                end
             end
             program_cursor.repair=nothing
         end
@@ -728,6 +727,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
+            program_interface=program_interface_confirmation,
             program_numeric=isnothing(program_note) ? () : get(program_note,"query_judgments",())))
     check_record = Dict("event_ref"=>sample.event_id,"action"=>item.action,"round_trip_seconds"=>elapsed,
             "definition_refs"=>referenced_definitions,"consumed_definition_depth"=>decision_depth,
@@ -762,6 +762,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
+    isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
     compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
@@ -1420,17 +1421,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 scope = program_use_scope(cursor,next,obs,history,maximum(history_widths))
                 haskey(program_refutations,scope) && return
                 p = cursor.program
-                revision = if hasproperty(next,:program_numeric_probe)
-                    next.program_numeric_probe.version
-                elseif isnothing(next.projection_contract)
-                    active_id(program_choice(next).model)
-                else
-                    next.projection_contract.version
-                end
-                contract = semantic_hash([p.definition,p.publication,cursor.next_step,scope])
                 applied=get(next,:program_application,nothing)
                 inherited=get(next,:program_interface,nothing)
-                key = (contract,state,revision)
+                key = program_attempt_key(cursor,next,scope,state;experimental)
                 cursor.next_step == 1 && key in program_attempts && return
                 note = Dict{String,Any}("definition"=>p.definition,"publication"=>p.publication,"depth"=>p.depth,
                     "index"=>cursor.next_step,"length"=>length(p.steps),"training_events"=>p.sources,
@@ -1444,9 +1437,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 role=get(something(command,(;)),:observation,nothing)
                 isnothing(role) || (note["command_role_read"]=role)
                 if !isnothing(inherited)
-                    note["interface_read"]=(;inherited.revision.interface,inherited.revision.version,
-                        inherited.domain,inherited.cell,inherited.ready,inherited.qualified,reads=inherited.revision.reads,
-                        origin=get(inherited.revision,:origin,nothing))
+                    note["interface_read"]=program_interface_read(inherited)
                 end
                 if !isnothing(forecast)
                     note["goal"] = goal_program_record(forecast)
@@ -1740,6 +1731,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             program = program_cursor.program
             append!(plan_reads,program.sources)
             isnothing(program.available_after) || push!(plan_reads,program.available_after)
+            interface=get(program_note,"interface_read",nothing)
+            if !isnothing(interface)
+                union!(plan_reads,interface.reads)
+                isnothing(interface.confirmation) || push!(plan_reads,interface.confirmation.event)
+            end
             application = something(get(item,:program_application,nothing),(;))
             for channel in (:shared_inputs,:shared_roles)
                 append!(plan_reads,(r.event for r in get(application,channel,())))

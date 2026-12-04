@@ -100,7 +100,21 @@ function audit_interface_reuse(first_publication,second_publication,other_public
     revision.confirmed[event]=common
     @assert !T.program_interface_view(next,new.application,decision,new.item).qualified
     revision.confirmed[event]=merge(common,(domain=visible.domain,interface=new.application.interface))
-    @assert T.program_interface_view(next,new.application,decision,new.item).qualified
+    @assert !T.program_interface_view(next,new.application,decision,new.item).qualified
+    delete!(revision.confirmed,event)
+    admitted=T.program_interface_view(cursor,old.application,decision,old.item)
+    trial=merge(old.item,(program_application=old.application,program_interface=admitted,
+        program_ports=collect(eachindex(old.ports))))
+    measured=Dict(T.program_query(trial,p.part)=>p.observed for p in old.ports)
+    assessment=(actual=measured,assessments=Dict(ref=>"supported" for ref in keys(measured)))
+    ticket=(before=common.before,decision_sha256="replay-fixture",
+        decision_record=Dict("command_id"=>source.after.event["command_ref"],"action"=>trial.action))
+    stamp=T.frozen_step_confirmation(source.before,source.after,ticket)
+    result=T.program_receipt!(cursor,trial,assessment,T.observed_effects(source.before,source.after);dispatch=stamp)
+    note=Dict("purpose"=>"test_program_interface","interface_read"=>T.program_interface_read(admitted))
+    proof=T.confirm_program_interface!(cursor,trial,result,stamp,note,source.before.observation;programs=[current])
+    @assert proof.event==event && proof.version==revision.version
+    @assert T.program_interface_view(next,new.application,decision,new.item).confirmation==(;proof.event,proof.digest)
     _,foreign=confirmed_prefix(other_public,1,catalog)
     other=first(foreign).observation
     @assert T.program_interface_domain(other)!=visible.domain

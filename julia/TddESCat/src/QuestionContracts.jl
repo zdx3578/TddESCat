@@ -179,6 +179,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
+        hasproperty(p,:program_validation) && (record=merge(record,(;p.program_validation)))
         if haskey(bindings,id)
             note=bindings[id]
             binding=(;definition=note["program"],publication=note["publication"],step=note["step"],
@@ -468,6 +469,11 @@ function question_result(contract,checks,observations;event=nothing)
             r.applicability==:experimental && r.result in ("supported","refuted"))
         return Set(contract.queries) ⊆ measured ? (:resolved,:checked_program_numeric_prediction) :
             (:pending,:needs_observation)
+    elseif source == :program && hasproperty(contract,:program_validation)
+        c=get(observations,:program_interface,nothing)
+        exact=!isnothing(c) && c.event==event && c.before==contract.before_ref && c.dispatch.action==contract.action &&
+            all(k->getproperty(c,k)==getproperty(contract.program_validation,k),keys(contract.program_validation))
+        return exact ? (:resolved,:confirmed_repaired_program_interface) : (:pending,:awaiting_repaired_program_observation)
     elseif source == :program && observations.program in ("completed","advance") &&
             !isempty(rows) && length(rows)==length(contract.queries) && verdicts==Set([:supported])
         return (:resolved,:required_step_outputs_observed)

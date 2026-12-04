@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from scripts.v14_public_validation import (
-    checked_independent_dispatch, checked_open_effect_fits, checked_program_condition, checked_query_contracts, checked_question_outcomes,
+    checked_independent_dispatch, checked_open_effect_fits, checked_program_condition, checked_program_interface_confirmation,
+    checked_program_interface_use, checked_query_contracts, checked_question_outcomes, read_public_program_input,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
 )
@@ -1646,6 +1647,133 @@ class QuestionEvidenceTest(unittest.TestCase):
         altered = deepcopy(d)
         altered["adopted_proofs"][0]["channel"] = "translation-2-0"
         self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
+
+    def test_program_repair_reads_its_frozen_raw_ports_and_ordinary_control_reads_the_earlier_certificate(self):
+        with TemporaryDirectory() as temp:
+            public=Path(temp)
+
+            def save(name,value):
+                path=public/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                raw=json.dumps(value).encode()
+                path.write_bytes(raw)
+                return hashlib.sha256(raw).hexdigest()
+
+            prior_frame=[[0,0,0,0,0],[0,3,0,4,0],[0,0,0,0,0],[0,0,7,0,0]]
+            output=[[0,0,0,0,0],[0,5,0,6,0],[0,0,0,0,0],[0,0,7,0,0]]
+            action=dict(id=2)
+            packet=dict(game_id="fixture",guid="guid",levels_completed=0,state="NOT_FINISHED",available_actions=[1,2])
+
+            def event(ref,seq,before,cmd,frame):
+                raw=dict(packet,frame=[frame],action_input=cmd)
+                sha=hashlib.sha256(json.dumps(raw).encode()).hexdigest()
+                save("blobs/"+sha,raw)
+                row=dict(event_id=ref,before_ref=before,sequence=seq,command_ref=f"c{seq:09}",response_blob=sha,
+                         action=cmd,completion="confirmed")
+                save("events/"+ref+".json",row)
+                return row
+
+            failed=event("failed",3,"failed-before",action,prior_frame)
+            before=event("held-out-before",4,"failed",dict(id=1),prior_frame)
+            trial=event("held-out",5,"held-out-before",action,output)
+            _,facts=read_public_program_input(public,trial["event_id"])
+            facts["history"]=None
+            atom=dict(kind="interface_query",query=dict(kind="previous_public_action",action=1),present=True)
+            origin=dict(event="failed",definition="paint",publication="initial")
+            revision=dict(origin=origin,interface="typed-paint",version="v1",reads=["on-train","failed"],step=1,
+                          conditions=[atom],alternatives=[[atom]],failures=["failed"])
+            save("checks/"+failed["command_ref"]+".json",
+                 dict(program=dict(feedback="effect_refuted",interface_revision=revision)))
+            view=dict(origin=origin,interface="typed-paint",version="v1",reads=revision["reads"],
+                      domain=semantic_digest(["fixture",0,[4,5],[1,2]]),cell=["proven"],ready=True,qualified=False,
+                      confirmation=None,confirmation_contract=1)
+            scope=dict(definition="paint",**{k:view[k] for k in ("interface","version","domain","cell")})
+            domain=[dict(port=i,role=[[x,1,color]],effect=f"pigment-{color}-{color}")
+                    for i,x,color in ((1,1,3),(2,3,4))]
+            application=dict(stage=1,interface="typed-paint",domains=domain)
+            call=dict(definition="paint",publication="initial",index=1,training_events=["on-train"],
+                      parameter_binding=application,interface_read=view,purpose="test_program_interface")
+            contract=dict(question="interface",source="program",before_ref=before["event_id"],action=action,
+                          program_validation=scope,subject=[],queries=[])
+            decision=dict(program=call,question_contracts=[contract],task_arbitration={"served":["interface"]})
+            name=trial["command_ref"]+".json"
+            sha=save("decisions/"+name,decision)
+            observed=[dict(port=i,query=p["effect"],raw_value=c,expected=c,raw_effect=True,result="supported",
+                           binding="observed",event="held-out",before="held-out-before")
+                      for i,(p,c) in enumerate(zip(domain,[5,6]),1)]
+            pred=dict(action=action,event_reads=revision["reads"],query_scope=[q["query"] for q in observed],
+                      predicted_values={q["query"]:q["expected"] for q in observed})
+            save("predictions/"+name,pred)
+            ports=[dict(port=q["port"],query=q["query"],value=q["raw_value"],
+                        output=[[p["role"][0][0],1,q["raw_value"]]]) for q,p in zip(observed,domain,strict=True)]
+            binding=dict(before="held-out-before",event="held-out",step=1,interface="typed-paint",
+                         verified_outputs={str(p["port"]):p["output"] for p in ports})
+            dispatch=dict(before="held-out-before",event="held-out",command=trial["command_ref"],action=action,
+                          decision_sha256=sha,response=trial["response_blob"],before_response=before["response_blob"],
+                          window="final",phase=0)
+            certified_ports=[dict(port=p["port"],query=p["query"],value=p["value"],output_sha256=digest(p["output"]))
+                             for p in ports]
+            certificate=dict(scope,event="held-out",before="held-out-before",publication="initial",step=1,
+                             dispatch=dispatch,shared=[],ports=certified_ports,input_sha256=digest(facts))
+            certificate["digest"]=digest(certificate)
+            answer=dict(contract,event="held-out",attempted=True,status="resolved",reason="confirmed_repaired_program_interface")
+            check=dict(program=dict(feedback="completed",query_judgments=observed,confirmed_bindings=binding,
+                                    repaired_interface=certificate),question_settlement=dict(questions=[answer]))
+            save("checks/"+name,check)
+            confirm=checked_program_interface_confirmation(public,trial,decision,check)
+            self.assertEqual(confirm,certificate)
+            self.assertEqual(checked_question_outcomes(decision,check,trial,packet,packet,[],[],
+                                                       interface_confirmation=confirm),
+                             {"interface":("resolved","confirmed_repaired_program_interface")})
+            partial=deepcopy(check)
+            partial["program"]["confirmed_bindings"]["verified_outputs"].pop("2")
+            with self.assertRaisesRegex(ValueError,"observed required output"):
+                checked_program_interface_confirmation(public,trial,decision,partial)
+            wrong=deepcopy(check)
+            wrong["program"]["repaired_interface"]["version"]="v2"
+            with self.assertRaisesRegex(ValueError,"certificate changed"):
+                checked_program_interface_confirmation(public,trial,decision,wrong)
+
+            later_before=event("later-before",8,"held-out",dict(id=1),prior_frame)
+            later=event("later",9,"later-before",action,output)
+            ordinary=dict(program=dict(call,publication="equivalent",purpose="execute_program",
+                                       interface_read=dict(view,qualified=True,confirmation={
+                                           k:certificate[k] for k in ("event","digest")})))
+            later_pred="predictions/"+later["command_ref"]+".json"
+            save(later_pred,dict(event_reads=["failed","held-out"]))
+            self.assertEqual(checked_program_interface_use(public,later,ordinary),certificate)
+            save(later_pred,dict(event_reads=["failed"]))
+            with self.assertRaisesRegex(ValueError,"substituted its version-specific confirmation"):
+                checked_program_interface_use(public,later,ordinary)
+            save(later_pred,dict(event_reads=["failed","held-out"]))
+            failed_again=event("failed-again",7,later_before["before_ref"],action,prior_frame)
+            new_origin=dict(origin,event="failed-again")
+            new_revision=dict(revision,origin=new_origin,version="v2",failures=["failed","failed-again"])
+            save("checks/"+failed_again["command_ref"]+".json",
+                 dict(program=dict(feedback="effect_refuted",interface_revision=new_revision)))
+            ordinary["program"]["interface_read"].update(version="v2",origin=new_origin)
+            with self.assertRaisesRegex(ValueError,"substituted its version-specific confirmation"):
+                checked_program_interface_use(public,later,ordinary)
+
+    def test_selected_program_port_requires_a_confirmed_change_to_the_clicked_object(self):
+        from tests.bench.v14_policy_evidence import macro_port_witness
+
+        def frame(center):
+            rows=[[0]*10 for _ in range(5)]
+            for y in range(1,4):
+                for x in range(center-1,center+2):
+                    if y!=2 or x!=center:
+                        rows[y][x]=4
+            rows[2][2],rows[2][7]=1,2
+            return rows
+
+        role=[[7,2,2]]
+        claim=dict(raw_value=[7,2],result="supported",binding="observed")
+        domain=dict(role=role,effect="selection-2")
+        click=dict(id=6,x=7,y=2)
+        self.assertEqual(macro_port_witness(domain,claim,frame(2),frame(7),{},click),role)
+        self.assertIsNone(macro_port_witness(domain,claim,frame(7),frame(7),{},click))
+        self.assertIsNone(macro_port_witness(domain,claim,frame(2),frame(7),{},dict(click,x=2)))
 
     def test_condition_responsibility_is_rebuilt_from_support_ports_even_without_a_revision_log(self):
         event=dict(self.event,command_ref="c000000002",sequence=2)

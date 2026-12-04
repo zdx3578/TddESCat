@@ -316,6 +316,181 @@ end
     @test !T.program_repair_ready(fresh,blocked)
 end
 
+@testset "Repaired program interfaces require a fresh receipt for each version" begin
+    T=V14Control
+    action=Dict("id"=>2)
+    before=fill(UInt8(0),12,12)
+    before[3:4,3:4].=3
+    before[8:9,8:9].=4
+    before[3:4,8:9].=7
+    before[8:9,3:4].=8
+    first_failure=copy(before)
+    first_failure[3:4,8:9].=0
+    second_failure=copy(before)
+    second_failure[8:9,3:4].=0
+    role(color)=only(g for g in T.public_components(before) if first(g)[3]==color)
+    agents=[role(3),role(4)]
+    paint(a,c)=map(((x,y,_),)->(x,y,UInt8(c)),a)
+    effect(a,c)=T.local_effect(:pigment,a,paint(a,c),[Int(first(a)[3]),c],T.effect_points(a))
+    changes=[effect(agents[1],5),effect(agents[2],6)]
+    fragments=[(;family=:pigment,basis=a,value=Int(first(a)[3]),expected=c)
+        for (a,c) in zip(agents,(5,6))]
+    models=[T.EffectModel(:pigment,T.shape_template(e.before),nothing,e.values,T.ColorCell[],false) for e in changes]
+    chosen=(;model=(;rule=(;effects=models),condition=(;atoms=T.MotionPredicate[])),fragments)
+    base=(;action,chosen,reason="ordinary",forecasts=(),projection_contract=(;version="local"))
+    step=Dict{String,Any}("action"=>action,"before_ref"=>"learned-before","event_ref"=>"learned-after",
+        "effects"=>T.sequence_effect_record.(changes),"interface_inputs"=>T.program_shape_facts(before),
+        "interface_observation"=>T.program_interface_snapshot(before;previous_action=1))
+    program=T.LearnedProgram("original","paint",1,["learned-after"],[step],Vector{Tuple{Int,Int}}[],nothing)
+    equivalent=T.LearnedProgram("equivalent","paint",1,["other-training"],[step],Vector{Tuple{Int,Int}}[],nothing)
+    cursor(p=program)=T.ProgramCursor(p,1,Any[])
+    decision(frame=before)=(;ranked=[base],public_observation=T.PublicObservation("fixture","guid",[frame],
+        "NOT_FINISHED",0,1,Dict("id"=>1),[1,2],false))
+    experiment(c,d)=T.current_program_step(c,d;inspect_interface=true)
+    keys=T.scope_key.(fragments)
+    assessment=(;actual=Dict(zip(keys,[5,6])),assessments=Dict(k=>"supported" for k in keys))
+    function read(c,d,event,items=changes; purpose="test_program_interface",measured=assessment,item=experiment(c,d))
+        prior="before-"*event
+        packet=T.PublicEffects(event,prior,action,0,0,items,T.Pixel[],String[],
+            Dict{String,Any}(),true,length(items),T.MeterBinding[],String[])
+        stamp=(;before=prior,event,command="command-"*event,action,decision_sha256="frozen-"*event,
+            response="raw-"*event,before_response="raw-"*prior,window=:final,phase=0)
+        result=T.program_receipt!(c,item,measured,packet;dispatch=stamp)
+        view=get(item,:program_interface,nothing)
+        note=Dict("purpose"=>purpose,"interface_read"=>isnothing(view) ? nothing : T.program_interface_read(view))
+        proof=T.confirm_program_interface!(c,T.receipt_action_item(item),result,stamp,note,d.public_observation;
+            programs=[equivalent])
+        return (;item,result,stamp,note,proof)
+    end
+    bad=merge(assessment,(;actual=Dict(zip(keys,[9,6])),
+        assessments=Dict(keys[1]=>"refuted",keys[2]=>"supported")))
+    failed=read(cursor(),decision(first_failure),"failed",[effect(agents[1],9),changes[2]];measured=bad)
+    opening=cursor()
+    revision=T.reopen_program_interface!(opening,decision(first_failure).public_observation,failed.result,"scope";
+        programs=[equivalent])
+    @test isnothing(T.current_program_step(opening,decision()))
+    @test !experiment(opening,decision(first_failure)).program_interface.ready
+    @test experiment(opening,decision()).program_interface.ready
+    incomplete=read(cursor(),decision(),"one-port",changes[1:1])
+    @test incomplete.result.response=="output_binding_unproved" && isnothing(incomplete.proof)
+    source=read(cursor(),decision(),"learned-after")
+    @test source.result.response=="completed" && isnothing(source.proof)
+    @test isnothing(T.current_program_step(cursor(),decision()))
+    legacy=(; event="legacy",interface=revision.interface,domain=experiment(cursor(),decision()).program_interface.domain,
+        facts=T.program_decision_snapshot(decision(),base))
+    revision.confirmed[legacy.event]=legacy
+    @test isnothing(T.current_program_step(cursor(),decision()))
+    candidate=merge(experiment(cursor(),decision()),(;reason="test_repaired_program_interface"))
+    function offer(item,c;purpose="test_program_interface")
+        p=(;item,cursor=c,forecast=nothing,note=Dict("use_scope"=>"fixed","purpose"=>purpose))
+        service=T.ServiceRound()
+        propose()=T.task_arbitration(base,nothing,nothing,nothing,nothing;
+            program=false,continuing_contact=false,conditional=false,object_probes=false,program_offers=[p],service)
+        initial=propose()
+        questions=[q.question for q in initial.candidates if q.source==:program]
+        isempty(questions) && return initial
+        push!(service.remaining,only(questions))
+        return propose()
+    end
+    blocked=offer(candidate,cursor();purpose="execute_program")
+    @test isnothing(blocked.program_offer)
+    selected=offer(candidate,cursor())
+    @test !isnothing(selected.program_offer)
+    positive=read(cursor(),decision(),"source-out-positive")
+    @test positive.result.response=="completed" && length(positive.proof.ports)==2
+    contracts=T.freeze_question_contracts(selected,candidate,positive.proof.before,(),nothing)
+    contract=only(c for c in contracts if hasproperty(c,:program_validation))
+    @test T.question_result(contract,Dict(),(;program_interface=positive.proof);event=positive.proof.event)==
+        (:resolved,:confirmed_repaired_program_interface)
+    @test T.question_result(contract,Dict(),(;program_interface=positive.proof);event="some-other-event") ==
+        (:pending,:awaiting_repaired_program_observation)
+    c=positive.proof
+    gain=(;c.event,c.interface,c.version,confirmation=c.digest,consumer="program_interface_view")
+    raw=Dict("event_id"=>c.event,"before_ref"=>c.before,"action"=>action,"completion"=>"confirmed")
+    settlement=T.settle_service!(T.ServiceRound(),merge(selected,(;contracts)),raw;
+        observations=(;program_interface=c))
+    check=Dict("event_ref"=>c.event,"action"=>action,"effect_query_checks"=>[],
+        "question_settlement"=>settlement,"program_interface_gain"=>gain)
+    fit=T.intervention_fit(check,(),(),selected.choice,contracts,raw;frozen=false,compact=true)
+    @test fit.program_interface_gain==gain && isempty(fit.control)
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        work=(;fit=merge(fit,(;check="original")),fit.required_endpoints,source=(;learned=false),
+            ticket=(;positive.stamp.decision_sha256),frozen=false)
+        proof=T.adjudicate_intervention!(store,state,raw,work)
+        @test proof.verdict=="L" && proof.program_interface_gain==gain
+    end
+    control=T.current_program_step(cursor(equivalent),decision())
+    @test control.program_interface.confirmation==(;positive.proof.event,positive.proof.digest)
+    @test T.program_attempt_key(cursor(),candidate,"scope","state";experimental=true)!=
+        T.program_attempt_key(cursor(),control,"scope","state";experimental=false)
+    applied=offer(control,cursor(equivalent);purpose="execute_program")
+    @test applied.choice.control && applied.choice.question!=contract.question
+    ordinary=read(cursor(equivalent),decision(),"ordinary-use";purpose="execute_program")
+    @test ordinary.result.response=="completed" && isnothing(ordinary.proof)
+    @test ordinary.note["interface_read"].confirmation.event==positive.proof.event
+    claims=[(;query_ref=k) for k in keys]
+    checked=[merge(c,(;status=:supported)) for c in claims]
+    control_check=Dict("effect_query_checks"=>checked,
+        "program"=>merge(ordinary.note,Dict("feedback"=>ordinary.result.response)))
+    @test T.confirmed_control_outputs(control_check,claims,applied.choice,())==sort(keys)
+    control_check["program"]["interface_read"]=T.program_interface_read(candidate.program_interface)
+    @test isempty(T.confirmed_control_outputs(control_check,claims,applied.choice,()))
+    trained=T.LearnedProgram("used-in-fitting","paint",1,[positive.proof.event],[step],Vector{Tuple{Int,Int}}[],nothing)
+    trained.interfaces[revision.interface]=revision
+    @test isnothing(T.current_program_step(cursor(trained),decision()))
+
+    adjusted=cursor()
+    rejected=read(adjusted,decision(second_failure),"new-refutation",[effect(agents[1],9),changes[2]];
+        purpose="execute_program",measured=bad)
+    new=T.reopen_program_interface!(adjusted,decision(second_failure).public_observation,rejected.result,"again";
+        programs=[equivalent])
+    @test new.version!=revision.version && new.parent==revision.version
+    @test new.confirmed[positive.proof.event].digest==positive.proof.digest
+    @test !hasproperty(new.confirmed[positive.proof.event],:ports)
+    @test experiment(cursor(equivalent),decision()).program_interface.ready
+    @test isnothing(T.current_program_step(cursor(equivalent),decision()))
+    @test isnothing(T.confirm_program_interface!(cursor(),T.receipt_action_item(positive.item),positive.result,
+        positive.stamp,positive.note,decision().public_observation))
+    reconfirmed=read(cursor(),decision(),"another-source-out-positive")
+    @test reconfirmed.proof.version==new.version
+    @test reconfirmed.proof.digest!=positive.proof.digest
+    saved=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(cursor(equivalent)))))
+    @test T.current_program_step(saved,decision()).program_interface.confirmation==
+        (;reconfirmed.proof.event,reconfirmed.proof.digest)
+
+    leading=[effect(paint(agents[i],i),i+2) for i in 1:2]
+    before_step=merge(step,Dict("effects"=>T.sequence_effect_record.(leading),"event_ref"=>"earlier-training"))
+    chain=T.LearnedProgram("chain","two-colors",1,["earlier-training","learned-after"],
+        [before_step,step],[[(0,0),(1,1)]],nothing)
+    prefixes=[(;family=:pigment,basis=e.before,value=i,expected=i+2) for (i,e) in enumerate(leading)]
+    producer_models=[T.EffectModel(:pigment,T.shape_template(e.before),nothing,e.values,T.ColorCell[],false) for e in leading]
+    producer=merge(base,(;chosen=(;model=merge(chosen.model,(;rule=(;effects=producer_models))),fragments=prefixes)))
+    function advance(ref)
+        c=cursor(chain)
+        item=T.current_program_step(c,(;ranked=[producer]))
+        asked=T.scope_key.(prefixes)
+        measured=(;actual=Dict(zip(asked,[3,4])),assessments=Dict(k=>"supported" for k in asked))
+        packet=T.PublicEffects(ref,"prefix-before-"*ref,action,0,0,leading,T.Pixel[],String[],
+            Dict{String,Any}(),true,length(leading),T.MeterBinding[],String[])
+        @test T.program_receipt!(c,item,measured,packet).response=="advance"
+        return c
+    end
+    failed_chain=advance("past-prefix")
+    rejected=read(failed_chain,decision(first_failure),"cross-step-rejection",
+        [effect(agents[1],9),changes[2]];measured=bad)
+    T.reopen_program_interface!(failed_chain,decision(first_failure).public_observation,rejected.result,"cross-step")
+    partial=advance("partial-prefix")
+    ready=experiment(partial,decision())
+    application=merge(ready.program_application,(;shared_roles=ready.program_application.shared_roles[1:1]))
+    partial_receipt=read(partial,decision(),"partial-chain";item=merge(ready,(;program_application=application)))
+    @test partial_receipt.result.response=="completed" && isnothing(partial_receipt.proof)
+    verified=read(advance("held-out-prefix"),decision(),"held-out-chain")
+    @test length(verified.proof.shared)==2
+    @test all(r->r.event=="held-out-prefix" && r.step==1,verified.proof.shared)
+end
+
 @testset "Adopted program conditions resume against the original public predecessor" begin
     T=V14Control
     good=zeros(UInt8,12,12)

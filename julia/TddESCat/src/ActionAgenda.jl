@@ -135,12 +135,22 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         numeric = hasproperty(p.item,:program_numeric_probe)
         identity = numeric ? (use,action_key(p.item.action),
             [(f.instance,f.basis) for f in program_fragments(p.item)]) : use
-        prepare_use(:program,p.item,use,identity;ports=get(p.item,:program_ports,nothing)) || continue
         experimental = get(p.note,"purpose","execute_program") == "test_program_interface"
+        interface=get(p.item,:program_interface,nothing)
+        if !isnothing(interface)
+            interface.ready && (experimental || interface.qualified) || continue
+            identity=(identity,get(p.note,"purpose","execute_program"))
+        end
+        prepare_use(:program,p.item,use,identity;ports=get(p.item,:program_ports,nothing)) || continue
         add(:program,p.item.action,p.item.reason,use;identity,control=!experimental,contrast=experimental)
         if !numeric
             outputs=control_service_outputs(p.item,get(p.item,:program_ports,nothing))
             isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
+            if experimental && !isnothing(interface) && !interface.qualified
+                validation=(;definition=p.cursor.program.definition,interface=interface.revision.interface,
+                    version=interface.revision.version,interface.domain,cell=string.(interface.cell))
+                proposals[end]=merge(last(proposals),(;program_validation=validation))
+            end
         end
         tickets[ticket_key(last(proposals))] = p
     end

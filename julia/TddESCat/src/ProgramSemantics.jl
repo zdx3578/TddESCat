@@ -1163,15 +1163,92 @@ function program_interface_view(cursor,application,decision,item)
     isnothing(revision) && return nothing
     facts=program_decision_snapshot(decision,item)
     domain=program_interface_domain(get(decision,:public_observation,nothing))
-    isnothing(facts) && return (;revision,domain,cell=Truth[],ready=false,qualified=false)
+    isnothing(facts) && return (;revision,domain,cell=Truth[],ready=false,qualified=false,confirmation=nothing)
     cell=program_interface_cell(revision,facts)
-    supported=any(values(get(revision,:confirmed,Dict()))) do confirmation
-        confirmation.event in revision.failures && return false
-        !isnothing(domain) && get(confirmation,:domain,nothing)==domain &&
-            get(confirmation,:interface,nothing)==application.interface &&
-            program_interface_cell(revision,confirmation.facts)==cell
+    confirmation=nothing
+    if !isnothing(domain) && proven in cell && unknown_truth ∉ cell
+        candidates=values(get(revision,:confirmed,Dict()))
+        for c in sort!(collect(candidates);by=r->r.event)
+            c.event in revision.failures && continue
+            c.event in cursor.program.sources && continue
+            get(c,:version,nothing)==revision.version && get(c,:definition,nothing)==cursor.program.definition &&
+                get(c,:domain,nothing)==domain && get(c,:interface,nothing)==application.interface &&
+                get(c,:cell,nothing)==string.(cell) && hasproperty(c,:digest) || continue
+            confirmation=(;c.event,c.digest)
+            break
+        end
     end
-    return (;revision,domain,cell,ready=proven in cell,qualified=proven in cell && !(unknown_truth in cell) && supported)
+    return (;revision,domain,cell,ready=proven in cell,qualified=!isnothing(confirmation),confirmation)
+end
+
+function program_interface_read(view)
+    (;revision,domain,cell,ready,qualified)=view
+    confirmation=get(view,:confirmation,nothing)
+    return (;revision.interface,revision.version,domain,cell=string.(cell),ready,qualified,confirmation,
+        reads=revision.reads,origin=get(revision,:origin,nothing),confirmation_contract=1)
+end
+
+function confirm_program_interface!(cursor,item,judgment,dispatch,note,observation;programs=())
+    view=get(item,:program_interface,nothing)
+    application=get(item,:program_application,nothing)
+    if isnothing(view) || isnothing(application) || isnothing(dispatch) ||
+            get(note,"purpose",nothing)!="test_program_interface" || judgment.response ∉ ("advance","completed") ||
+            response_field(something(get(note,"interface_read",nothing),(;)),:confirmation_contract)!=1
+        return nothing
+    end
+    p=cursor.program
+    interface=application.interface
+    current=get(p.interfaces,interface,nothing)
+    !isnothing(current) && current.version==view.revision.version && view.ready && !view.qualified &&
+        unknown_truth ∉ view.cell && !isnothing(view.domain) || return nothing
+    event=judgment.event
+    get(note,"interface_read",nothing)==program_interface_read(view) &&
+        (dispatch.event,dispatch.before,dispatch.action,dispatch.window)==(event,judgment.before,item.action,:final) &&
+        application.stage==judgment.step==current.step && judgment.interface==interface ||
+        error("Program interface confirmation changed its frozen use")
+    (event in current.reads || event in current.failures || event in p.sources) && return nothing
+    decision=(;public_observation=observation)
+    before=program_decision_snapshot(decision,item)
+    !isnothing(before) && program_interface_cell(current,before)==view.cell &&
+        program_interface_domain(observation)==view.domain ||
+        error("Program interface confirmation changed its original observed inputs")
+    shared=[collect(get(application,:shared_inputs,()));collect(get(application,:shared_roles,()))]
+    required=judgment.step==1 ? () : p.shared[judgment.step-1]
+    Set((s.source_port,s.target_port) for s in shared)==Set((source+1,target+1) for (source,target) in required) ||
+        return nothing
+    for read in shared
+        previous=get(cursor.receipts,read.event,nothing)
+        !isnothing(previous) && previous.step==read.step==judgment.step-1 && previous.response=="advance" &&
+            get(previous.verified_outputs,read.source_port,nothing)==read.value ||
+            error("Program interface confirmation changed a confirmed earlier output")
+    end
+    ports=sort!(collect(judgment.checks);by=c->c.port)
+    !isempty(ports) && length(ports)==length(application.domains)==length(judgment.verified_outputs) &&
+        all(c->c.result=="supported" && c.binding==:observed && c.raw_effect===true &&
+            c.event==event && c.before==dispatch.before,ports) || return nothing
+    values=[(;c.port,c.query,value=c.raw_value,output_sha256=response_digest(judgment.verified_outputs[c.port]))
+        for c in ports]
+    sources=[(;r.event,r.step,r.source_port,r.target_port,r.family,value_sha256=response_digest(r.value)) for r in shared]
+    payload=(;event,before=dispatch.before,p.definition,p.publication,step=judgment.step,interface,
+        current.version,domain=view.domain,cell=string.(view.cell),dispatch,shared=sources,ports=values,
+        input_sha256=response_digest(before))
+    confirmation=merge(payload,(;digest=response_digest(payload)))
+    index=(;confirmation.event,confirmation.digest,confirmation.definition,confirmation.interface,
+        confirmation.version,confirmation.domain,confirmation.cell)
+    previous=get(get(current,:confirmed,Dict()),event,nothing)
+    if !isnothing(previous)
+        previous==index || error("One receipt confirmed two different program interfaces")
+        return nothing
+    end
+    if !hasproperty(current,:confirmed)
+        current=merge(current,(;confirmed=Dict{String,NamedTuple}()))
+    end
+    current.confirmed[event]=index
+    publish_program_interface!(p,programs,current)
+    ordinary=program_interface_view(cursor,application,decision,item)
+    ordinary.confirmation==(;confirmation.event,confirmation.digest) ||
+        error("Program interface confirmation did not reach ordinary program selection")
+    return confirmation
 end
 
 function current_program_step(cursor, decision;inspect_interface=false)
@@ -1657,6 +1734,22 @@ function program_use_scope(cursor,item,obs,history,width)
     command = get(item,:program_command,nothing)
     isnothing(command) || push!(material,[command.contract,semantic_hash(command.support)])
     return content_hash(JSON.json(material))
+end
+
+function program_attempt_key(cursor,item,scope,state;experimental)
+    p=cursor.program
+    local_version=if hasproperty(item,:program_numeric_probe)
+        item.program_numeric_probe.version
+    elseif isnothing(get(item,:projection_contract,nothing))
+        active_id(program_choice(item).model)
+    else
+        item.projection_contract.version
+    end
+    contract=semantic_hash([p.definition,p.publication,cursor.next_step,scope])
+    interface=get(item,:program_interface,nothing)
+    revision=isnothing(interface) ? local_version :
+        semantic_hash([local_version,interface.revision.version,experimental])
+    return (contract,state,revision)
 end
 
 function program_receipt_use_ref(item)

@@ -374,7 +374,7 @@ def macro_publications(public,sequence):
 
 
 def macro_port_witness(domain,claim,before,after,pred,action,*,numeric_scope=None):
-    from scripts.v14_public_validation import has_public_component
+    from scripts.v14_public_validation import has_public_component, selected_role_positions
     from tests.bench.v14_numeric_process import components,scoped_read
     name=domain["effect"]; kind=name.split("-",1)[0]
     raw=claim["raw_value"]
@@ -396,6 +396,16 @@ def macro_port_witness(domain,claim,before,after,pred,action,*,numeric_scope=Non
                 has_public_component(before,new) or has_public_component(after,cells)):
             return None
         return sorted(map(list,new))
+    if kind=="selection" and action["id"]==6 and isinstance(role,list):
+        cells={tuple(x) for x in role}
+        click=(action["x"],action["y"])
+        if (not cells or click not in {(x,y) for x,y,_ in cells} or
+                not has_public_component(before,cells) or not has_public_component(after,cells)):
+            return None
+        point=[min(x for x,_,_ in cells),min(y for _,y,_ in cells)]
+        prior=selected_role_positions(before)
+        if raw==point and len(prior)==1 and prior[0]!=point and selected_role_positions(after)==[point]:
+            return sorted(map(list,cells))
     if kind in ("count","measurement") and isinstance(role,dict):
         scopes = [numeric_scope] if numeric_scope is not None else [
             v for k,v in pred["predicted_values"].items() if k.startswith("numeric-scope-") and
@@ -433,7 +443,7 @@ def macro_control_channels(decision, call):
 def inspect_macros(public,sequence,state,program_conditions=None):
     from tests.bench.v14_program_process import read, verify
     from scripts.check_v13_process import public_response
-    from scripts.v14_public_validation import checked_program_numeric
+    from scripts.v14_public_validation import checked_program_interface_use, checked_program_numeric
 
     def receipt(ref):
         row=read(public/"events"/(ref+".json"))
@@ -572,14 +582,27 @@ def inspect_macros(public,sequence,state,program_conditions=None):
         evidence=observations.setdefault(identity[:2],set())
         if native and fresh and step_control:
             evidence.add("qualified")
-        if step_control and call.get("interface_read") and (repair:=settled.get("repaired_interface")):
-            inherited=call["interface_read"]; key_=(identity[:2],repair["interface"],repair["version"])
-            if (key_ in repairs and repairs[key_]!=invocation and ref not in inherited["reads"] and
-                    repair["interface"]==inherited["interface"] and repair["version"]==inherited["version"] and
-                    repair["event"]==ref and inherited["ready"] and inherited.get("qualified") is True):
-                state.record("P36","subsequent_use",proof)
-                if native and "qualified" in evidence and previous and fresh:
-                    state.record("P36","same_program_chain",dict(proof,revision=key_[2],invocation=invocation))
+        inherited=call.get("interface_read") or {}
+        if inherited.get("confirmation_contract")==1:
+            expected={(source+1,target+1) for source,target in contract["shared"][stage-2]} if stage>1 else set()
+            includes={(r["source_port"],r["target_port"]) for channel,_ in channels for r in params.get(channel,())}
+            if settled.get("repaired_interface") or step_control:
+                verify(includes==expected,"Repaired program omitted a published shared port")
+            confirmation=checked_program_interface_use(public,event,dec) if step_control else None
+            key_=(identity[1],inherited["interface"],inherited["version"])
+            previous_use=(confirmation and key_ in repairs and repairs[key_]!=invocation and
+                          ref not in inherited["reads"])
+        else:
+            repair=settled.get("repaired_interface") or {}
+            key_=(identity[:2],repair.get("interface"),repair.get("version"))
+            previous_use=(step_control and inherited and key_ in repairs and repairs[key_]!=invocation and
+                          ref not in inherited["reads"] and repair["interface"]==inherited["interface"] and
+                          repair["version"]==inherited["version"] and repair["event"]==ref and
+                          inherited["ready"] and inherited.get("qualified") is True)
+        if previous_use:
+            state.record("P36","subsequent_use",proof)
+            if native and "qualified" in evidence and previous and fresh:
+                state.record("P36","same_program_chain",dict(proof,revision=key_[2],invocation=invocation))
         gap=settled.get("interface_revision")
         if program_conditions and (fit:=program_conditions.get(ref)):
             from scripts.v14_public_prefix import read_public_file
@@ -592,6 +615,7 @@ def inspect_macros(public,sequence,state,program_conditions=None):
             if control_channels and any(p["effect"] in control_channels and claims[p["port"]]["query"] in contradictions
                                         for p in params["domains"]):
                 repairs[identity[:2],gap["interface"],gap["version"]]=invocation
+                repairs[identity[1],gap["interface"],gap["version"]]=invocation
                 state.record("P36","revision",dict(proof,rejected=sorted(contradictions)))
 
 
