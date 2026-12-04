@@ -1308,6 +1308,10 @@ def observe(public, *, audited=None):
     program_conditions={r["event"]:r["program_condition"]
                         for r in (report.get("cognitive_closure") or {}).get("verdicts",())
                         if "program_condition" in r}
+    for r in (report.get("cognitive_closure") or {}).get("verdicts",()):
+        for fit in r.get("recovered_program_conditions",()):
+            verify(fit["root"]["event"] not in program_conditions,"Program revision was fitted twice for one receipt")
+            program_conditions[fit["root"]["event"]]=fit
     inspect_macros(public,seq,state,program_conditions)
     build_evidence(public,state)
     from tests.bench.v14_numeric_process import observe as numeric_read

@@ -627,7 +627,11 @@ def inspect_macros(public,sequence,state,program_conditions=None):
             raw=read_public_file(public,Path("learning/program-condition-proofs")/(ref+".json"))[0]
             verify(sha256(raw).hexdigest()==fit["certificate"],
                    "Program revision changed after the independent closure audit")
-            gap=json.loads(raw)["revision"]
+            record=json.loads(raw)
+            gap=record["revision"]
+            if refutation:=record.get("refutation"):
+                contradictions.update(p["query"] for p in refutation["ports"])
+                proof=dict(proof,observed_at=fit["root"]["recovered_at"])
         if gap and contradictions and set(gap["rejected_queries"])>=contradictions and ref in gap["failures"]:
             verify(gap["step"]==stage and ref in gap["reads"],"Revised interface lacks its original failed outcome")
             if control_channels and any(p["effect"] in control_channels and claims[p["port"]]["query"] in contradictions

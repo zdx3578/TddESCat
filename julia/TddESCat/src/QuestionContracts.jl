@@ -500,8 +500,15 @@ function settle_history_preparations(agenda,contracts,event)
     return answers
 end
 
+function pending_program_observation(state,question,event,dispatch,observed_at)
+    isnothing(question) && return false
+    previous=get(state.pending,question,nothing)
+    return !isnothing(previous) && previous.source==:program && previous.event==dispatch.event==event["before_ref"] &&
+        previous.before_ref==dispatch.before && previous.action==dispatch.action && observed_at==event["event_id"]
+end
+
 function settle_service!(state,ticket,event;checks=(),observations=(;confirmation=nothing,goal=nothing,program=nothing),
-                         recovered_validations=())
+                         recovered_validations=(),recovered_refutations=())
     event["action"] == ticket.choice.action && event["completion"] == "confirmed" ||
         error("Service requires the selected command's confirmed receipt")
     hasproperty(ticket,:contracts) && check_served_contracts(ticket.served,ticket.contracts,event["action"],event["before_ref"])
@@ -511,12 +518,14 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
     recovered=NamedTuple[]
     for validation in recovered_validations
         (;question,proof)=validation
-        previous=get(state.pending,question,nothing)
-        isnothing(previous) && continue
-        previous.source==:program && previous.event==proof.event==event["before_ref"] &&
-            previous.before_ref==proof.before && previous.action==proof.dispatch.action &&
-            proof.recovered_at==event["event_id"] || continue
+        pending_program_observation(state,question,event,proof.dispatch,proof.recovered_at) || continue
         push!(recovered,(;question,event=proof.event,observed_at=proof.recovered_at,confirmation=proof.digest))
+        delete!(state.pending,question)
+    end
+    for refutation in recovered_refutations
+        (;question,root,dispatch,digest)=refutation
+        pending_program_observation(state,question,event,dispatch,root.recovered_at) || continue
+        push!(recovered,(;question,root.event,observed_at=root.recovered_at,refutation=digest))
         delete!(state.pending,question)
     end
     for question in ticket.blocked

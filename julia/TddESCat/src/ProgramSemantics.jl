@@ -1691,6 +1691,12 @@ function remeasure_waiting_program!(cursor,gap,evidence;recovered_at=nothing)
             prediction_agreement=result,witness=answer.witness,window=dispatch.window,phase=dispatch.phase))
     end
     unresolved=[r.query for r in checks if r.result!="supported" || r.binding!=:observed]
+    command=get(item,:program_command,nothing)
+    command_observed=dispatch.action["id"]!=6 || !isnothing(command) && command.action==dispatch.action &&
+        get(original,:command_role,nothing)==semantic_hash([command.action,command.contract,command.support]) &&
+        !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
+            support=semantic_hash(command.support)),evidence.source.observation,dispatch.action))
+    command_observed || return (;reason=:original_command_role_unproved,unresolved,receipt=nothing)
     if any(r->r.result=="refuted",checks)
         receipt=merge(original,(;response="effect_refuted",checks,verified_outputs=outputs,domains))
         cursor.receipts[gap.event]=receipt
@@ -1699,14 +1705,8 @@ function remeasure_waiting_program!(cursor,gap,evidence;recovered_at=nothing)
     end
     application=get(item,:program_application,nothing)
     assigned=isnothing(application) ? nothing : program_output_substitution(application,outputs,gap.event)
-    command=get(item,:program_command,nothing)
-    command_observed=dispatch.action["id"]!=6 || !isnothing(command) && command.action==dispatch.action &&
-        get(original,:command_role,nothing)==semantic_hash([command.action,command.contract,command.support]) &&
-        !isnothing(program_command_role((;command.contract,point=action_key(command.action)[2:3],
-            support=semantic_hash(command.support)),evidence.source.observation,dispatch.action))
-    if !command_observed || isnothing(assigned) || !isempty(unresolved) || isempty(checks) || length(outputs)!=length(fragments)
-        reason=!command_observed ? :original_command_role_unproved :
-            isnothing(assigned) && isempty(unresolved) ? :shared_output_unproved : :original_queries_unobservable
+    if isnothing(assigned) || !isempty(unresolved) || isempty(checks) || length(outputs)!=length(fragments)
+        reason=isnothing(assigned) && isempty(unresolved) ? :shared_output_unproved : :original_queries_unobservable
         return (;reason,unresolved,receipt=nothing)
     end
     merge!(cursor.substitution,application.inputs,assigned)
@@ -1760,7 +1760,58 @@ function recheck_repaired_program!(store,cursor,original)
     return something(result.receipt,original)
 end
 
-function recover_program_steps!(pending,selected,store,before,after,effects=nothing,groups=();programs=(),learn=true)
+function recovered_program_refutation(store,cursor,gap,evidence,receipt,origin,recovered_at)
+    decision=evidence.decision
+    call=get(decision,"program",nothing)
+    application=get(gap.item,:program_application,nothing)
+    scope=get(gap,:use_scope,nothing)
+    p=cursor.program
+    step=p.steps[receipt.step]
+    if isnothing(call) || isnothing(application) || isnothing(scope) || !haskey(step,"interface_inputs") ||
+            get(call,"purpose",nothing) ∉ ("execute_program","test_program_interface") ||
+            (call["definition"],call["publication"],call["index"],call["use_scope"],call["training_events"]) !=
+                (p.definition,p.publication,receipt.step,scope,p.sources) ||
+            response_digest(call["parameter_binding"])!=response_digest(application)
+        return nothing
+    end
+    service=call["service_question"]
+    (service[1],service[2],service[4])==(p.publication,p.definition,receipt.step) &&
+        something(service[3],semantic_hash([p.publication,p.definition,receipt.event]))==origin || return nothing
+    ports=[(;r.port,r.query,r.expected,value=r.raw_value) for r in receipt.checks if
+        r.result=="refuted" && r.binding==:observed && r.raw_effect===false &&
+        r.before==gap.dispatch.before && r.event==gap.event]
+    isempty(ports) && return nothing
+    choice=get(get(decision,"task_arbitration",Dict()),"choice",Dict())
+    queries=NamedTuple[]
+    if call["purpose"]=="execute_program" && get(choice,"source",nothing)=="program" &&
+            get(choice,"control",false)===true && choice["action"]==gap.dispatch.action
+        channels=Set(r.query for r in ports)
+        queries=[(query_ref=q["query_ref"],channel=q["channel"]) for q in get(decision,"adopted_proofs",()) if
+            q["kind"]=="effect" && q["consumer"]=="program" && q["question"]==choice["question"] &&
+            q["channel"] in channels]
+        sort!(queries;by=q->q.query_ref)
+    end
+    root=(;receipt.event,program=p.definition,p.publication,receipt.step,application.interface,use_scope=scope,
+        training_event=step["event_ref"],queries,recovered_at)
+    trial=isempty(queries) ? frozen_program_validation(cursor,gap,evidence) : nothing
+    question=isempty(queries) ? get(something(trial,(;)),:question,nothing) : choice["question"]
+    if !isnothing(question)
+        path=store_path(store,"checks",gap.dispatch.command*".json")
+        check=isfile(path) ? read_json(path) : Dict()
+        settlement=get(check,"question_settlement",Dict())
+        answering=any(r->r["question"]==question && r["status"]=="pending" && r["source"]=="program" &&
+            (r["event"],r["before_ref"],r["action"])==(receipt.event,receipt.before,gap.dispatch.action),
+            get(something(settlement,Dict()),"questions",()))
+        answering || (question=nothing)
+    end
+    evidence_record=(;root,dispatch=gap.dispatch,ports,question)
+    refutation=merge(evidence_record,(;digest=response_digest(evidence_record)))
+    state_history=qualified_history_read(get(gap.item,:state_history,nothing))
+    return (;root,cursor,judgment=receipt,original=gap.dispatch,application,state_history,refutation)
+end
+
+function recover_program_steps!(pending,selected,store,before,after,effects=nothing,groups=();programs=(),learn=true,
+                                refutations=NamedTuple[])
     recovered=NamedTuple[]
     observed_at=after.event["event_id"]
     for (origin,cursor) in collect(pending)
@@ -1771,10 +1822,13 @@ function recover_program_steps!(pending,selected,store,before,after,effects=noth
         (;reason,unresolved,receipt)=remeasure_waiting_program!(cursor,gap,evidence;recovered_at=observed_at)
         status=:replan
         validation=nothing
+        refutation=nothing
         if reason==:original_result_refuted && learn
-            scope=get(gap,:use_scope,nothing)
-            isnothing(scope) || reopen_program_interface!(cursor,evidence.source.observation,receipt,scope;
-                programs,state_history=get(gap.item,:state_history,nothing))
+            duty=recovered_program_refutation(store,cursor,gap,evidence,receipt,origin,observed_at)
+            if !isnothing(duty)
+                push!(refutations,duty)
+                refutation=duty.refutation
+            end
         elseif reason==:original_result_observed
             trial=learn ? frozen_program_validation(cursor,gap,evidence) : nothing
             if !isnothing(trial)
@@ -1806,7 +1860,9 @@ function recover_program_steps!(pending,selected,store,before,after,effects=noth
                 recovery_reason=reason,observed_at))
         end
         result=(;origin,program=cursor.program.definition,original=gap.event,observed_at,status,reason,unresolved)
-        push!(recovered,isnothing(validation) ? result : merge(result,(;validation)))
+        isnothing(validation) || (result=merge(result,(;validation)))
+        isnothing(refutation) || (result=merge(result,(;refutation)))
+        push!(recovered,result)
     end
     return recovered
 end
@@ -2030,7 +2086,7 @@ end
 
 """A failed local prediction reopens only the interface at this step."""
 function reopen_program_interface!(cursor,obs,judgment,scope;
-        programs=(),state_history=nothing,fit_guards=program_interface_guards)
+        programs=(),state_history=nothing,fit_guards=program_interface_guards,recovered_at=nothing)
     judgment.response == "effect_refuted" || return nothing
     any(c->c.result=="refuted" && get(c,:raw_effect,nothing)===false,judgment.checks) || return nothing
     stage_key=get(judgment,:interface,nothing)
@@ -2040,6 +2096,9 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     earlier=get(cursor.program.interfaces,stage_key,nothing)
     error_queries = [c.query for c in judgment.checks if c.result == "refuted"]
     failure=program_interface_snapshot(last(obs.frames);previous_action=hasproperty(obs,:action) ? obs.action["id"] : nothing,state_history)
+    origin=(;publication=cursor.program.publication,definition=cursor.program.definition,event=judgment.event)
+    available=isnothing(recovered_at) ? String[] : [recovered_at]
+    isnothing(recovered_at) || (origin=merge(origin,(;recovered_at)))
     facts(row)=get(row,"interface_observation",String.(row["interface_inputs"]))
     if !isnothing(earlier) && !hasproperty(earlier,:failure_inputs)
         # Earlier receipts did not store their complete predicate valuations.
@@ -2050,13 +2109,13 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
         version=content_hash(JSON.json((stage_key,sort(failures),guards)))
         parent=earlier.version==version ? get(earlier,:parent,nothing) : earlier.version
         cursor.repair = merge(earlier,(;interface=stage_key,version,parent,conditions,alternatives=guards,
-            reads=unique([earlier.reads;judgment.event]),rejected_queries=unique([earlier.rejected_queries;error_queries]),
-            failures,origin=(;publication=cursor.program.publication,definition=cursor.program.definition,event=judgment.event)))
+            reads=unique([earlier.reads;judgment.event;available]),rejected_queries=unique([earlier.rejected_queries;error_queries]),
+            failures,origin))
         return publish_program_interface!(cursor.program,programs,cursor.repair)
     end
     positive=Dict{String,Any}(step["event_ref"]=>facts(step))
     source_publications=Dict(step["event_ref"]=>cursor.program.publication)
-    reads = unique([step["before_ref"];step["event_ref"];judgment.before;judgment.event;get(step,"interface_reads",String[]);
+    reads = unique([step["before_ref"];step["event_ref"];judgment.before;judgment.event;available;get(step,"interface_reads",String[]);
         isnothing(state_history) ? String[] : state_history.reads])
     required = recorded_effect_relation.(step["effects"])
     for p in programs
@@ -2087,8 +2146,7 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     cursor.repair = (scope=isnothing(earlier) ? scope : earlier.scope,step=judgment.step,event=first(events),
         interface=stage_key,version,conditions,alternatives=guards,reads=unique([old_reads;reads]),
         rejected_queries=unique([old_queries;error_queries]),failures=events,failure_inputs=failures,confirmed,
-        origin=(;publication=cursor.program.publication,definition=cursor.program.definition,event=judgment.event),
-        parent,source_publications)
+        origin,parent,source_publications)
     return publish_program_interface!(cursor.program,programs,cursor.repair)
 end
 

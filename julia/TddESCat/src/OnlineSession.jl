@@ -597,8 +597,12 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         end
     end
     program_interruptions = transport_program_frontier!(program_frontier,settled_cursor,effects,after_groups;frame=sample.after)
+    required_recovered_programs=NamedTuple[]
     program_recoveries = recover_program_steps!(program_frontier,settled_cursor,store,before,resulting,effects,after_groups;
-        programs=knowledge.programs,learn=!frozen)
+        programs=knowledge.programs,learn=!frozen,refutations=required_recovered_programs)
+    for duty in required_recovered_programs
+        program_refutations[duty.root.use_scope]=(;duty.root.event,queries=[r.query for r in duty.refutation.ports])
+    end
     recovered_validations=[r.validation for r in program_recoveries if hasproperty(r,:validation)]
     for validation in recovered_validations
         prior=get(program_refutations,validation.scope,nothing)
@@ -736,7 +740,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
-        recovered_validations,
+        recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,
             history_routes,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
@@ -791,10 +795,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
                     check=compact_fit ? check_digest : content_hash_file(check_path),reads=recalculation))
         end
     end
-    fit = if compact_fit
+    fit = if compact_fit || !isempty(required_recovered_programs)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
-            arbitration.choice,arbitration.contracts,event;frozen,compact=true,transitions=relations.transitions)
-        (;results...,check=check_digest,required_open,continuations,required_program,open_limits=limits)
+            arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions)
+        stored_check=compact_fit ? check_digest : write_blob(store,read(check_path))
+        (;results...,check=stored_check,required_open,continuations,required_program,required_recovered_programs,open_limits=limits)
     end
     knowledge.receipt = after_regions
     attempts[action_key(item.action)] = get(attempts,action_key(item.action),0) + 1

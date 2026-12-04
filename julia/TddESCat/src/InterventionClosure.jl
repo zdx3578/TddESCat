@@ -113,6 +113,7 @@ function required_other_fits_complete(work)
     fit=get(work,:fit,(;))
     return length(get(fit,:continuations,()))==length(get(work,:continued_open,())) &&
         length(get(fit,:required_open,()))==length(get(work,:completed_open_repairs,())) &&
+        length(get(fit,:required_recovered_programs,()))==length(get(work,:completed_recovered_programs,())) &&
         (isnothing(get(fit,:required_program,nothing)) || !isnothing(get(work,:completed_program_condition,nothing)))
 end
 
@@ -456,9 +457,20 @@ end
 
 function finish_required_program_condition!(store,state,duty,work,limits;advance,optimize,remember)
     (;root,cursor,judgment,original,application,state_history)=duty
-    original.event==root.event==work.event && original.before==work.before &&
-        original.decision_sha256==work.ticket.decision_sha256 && original.response==work.response ||
-        error("Program condition fitting moved to a different frozen intervention")
+    recovered_at=get(root,:recovered_at,nothing)
+    if isnothing(recovered_at)
+        original.event==root.event==work.event && original.before==work.before &&
+            original.decision_sha256==work.ticket.decision_sha256 && original.response==work.response ||
+            error("Program condition fitting moved to a different frozen intervention")
+    else
+        (;refutation)=duty
+        dispatch_path=store_path(store,"decisions",original.command*".json")
+        recovered_at==work.event && original.event==root.event==work.before &&
+            refutation.root==root && refutation.dispatch==original &&
+            isfile(dispatch_path) && content_hash_file(dispatch_path)==original.decision_sha256 &&
+            !isnothing(frozen_step_entry(store,original.event,original.response)) ||
+            error("Recovered program condition lost its original frozen intervention")
+    end
     source=frozen_step_entry(store,original.before,original.before_response)
     isnothing(source) && error("Required program interface has no original public predecessor")
     step=cursor.program.steps[root.step]
@@ -490,7 +502,7 @@ function finish_required_program_condition!(store,state,duty,work,limits;advance
     end
     obs=source.observation
     gap=reopen_program_interface!(cursor,obs,judgment,root.use_scope;
-        programs=state.knowledge.programs,state_history,fit_guards=fit)
+        programs=state.knowledge.programs,state_history,fit_guards=fit,recovered_at)
     isnothing(gap) && error("A refuted adopted program port has no completed interface condition")
     length(branches)==1 || error("Required interface fitting lacks its finite source certificate")
     comparison=program_interface_view(cursor,application,(;public_observation=obs),(;state_history))
@@ -504,6 +516,7 @@ function finish_required_program_condition!(store,state,duty,work,limits;advance
     end
     record=(;root,revision=gap,branches,consumer=(;kind="program_interface_view",version=gap.version,
         cell=string.(comparison.cell),comparison.ready,comparison.qualified))
+    isnothing(recovered_at) || (record=merge(record,(;duty.refutation)))
     path=store_path(store,"learning","program-condition-proofs",root.event*".json")
     digest=atomic_json(path,record;digest=true)
     return (;root,version=gap.version,certificate=digest,consumer=record.consumer)
@@ -635,9 +648,25 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         error("Completed repairs do not match the original endpoint order")
     remaining=endpoints[length(repairs)+1:end]
     required_open=get(fit,:required_open,())
-    isnothing(get(fit,:required_program,nothing)) || mark_cognitive_write!(:knowledge)
     program_condition=get(work,:completed_program_condition,nothing)
     program_duty=get(fit,:required_program,nothing)
+    required_recovered=get(fit,:required_recovered_programs,())
+    recovered_programs=NamedTuple[get(work,:completed_recovered_programs,())...]
+    length(recovered_programs)<=length(required_recovered) &&
+        [p.root for p in recovered_programs]==[d.root for d in required_recovered[1:length(recovered_programs)]] ||
+        error("Recovered program fitting changed its original work order")
+    if !isnothing(program_duty) || !isempty(required_recovered)
+        mark_cognitive_write!(:knowledge)
+    end
+    for duty in required_recovered[length(recovered_programs)+1:end]
+        advance()
+        result=finish_required_program_condition!(store,state,duty,work,fit.open_limits;
+            advance,optimize=optimize_program,remember)
+        push!(recovered_programs,result)
+        remember((completed_recovered_programs=copy(recovered_programs),program_condition_frontier=nothing))
+        work=merge(work,(;program_condition_frontier=nothing))
+        advance()
+    end
     if !isnothing(program_duty) && isnothing(program_condition)
         advance()
         program_condition=finish_required_program_condition!(store,state,program_duty,work,fit.open_limits;
@@ -758,6 +787,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))
     isempty(continued) || (proof=merge(proof,(continued_open=continued,)))
     isnothing(program_condition) || (proof=merge(proof,(;program_condition)))
+    isempty(recovered_programs) || (proof=merge(proof,(recovered_program_conditions=recovered_programs,)))
     isnothing(circuit_gain) || (proof=merge(proof,(;circuit_gain)))
     isnothing(circuit_effect_gain) || (proof=merge(proof,(;circuit_effect_gain)))
     isnothing(program_interface_gain) || (proof=merge(proof,(;program_interface_gain)))

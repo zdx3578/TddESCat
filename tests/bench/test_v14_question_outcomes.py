@@ -1649,7 +1649,10 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(macro_control_channels(altered, {"purpose":"execute_program"}), set())
 
     def test_program_repair_reads_its_frozen_raw_ports_and_ordinary_control_reads_the_earlier_certificate(self):
-        from scripts.v14_public_validation import check_ledger, checked_program_interface_recoveries, read_recovered_program
+        from scripts.v14_public_validation import (
+            check_ledger, checked_program_interface_recoveries, checked_recovered_program_conditions,
+            checked_recovered_program_refutations, read_recovered_program, recorded_interface_inputs,
+        )
 
         with TemporaryDirectory() as temp:
             public=Path(temp)
@@ -1695,7 +1698,7 @@ class QuestionEvidenceTest(unittest.TestCase):
             application=dict(stage=1,interface="typed-paint",domains=domain,inputs={},outputs={},
                              output_roles={"second-role":[2]})
             call=dict(definition="paint",publication="initial",index=1,training_events=["on-train"],
-                      service_question=["initial","paint",None,1,"v1"],
+                      service_question=["initial","paint",None,1,"v1"],use_scope="test-held-out",
                       parameter_binding=application,interface_read=view,purpose="test_program_interface")
             contract=dict(question="interface",source="program",before_ref=before["event_id"],action=action,
                           program_validation=scope,subject=[],queries=[])
@@ -1822,6 +1825,70 @@ class QuestionEvidenceTest(unittest.TestCase):
             row["validation"]["proof"]=corrupt
             with self.assertRaisesRegex(ValueError,"observed required output"):
                 checked_program_interface_recoveries(public,recovery,recovered_check)
+
+            # The original command painted the second role differently. The later
+            # scene has the predicted color and cannot replace that counterexample.
+            contrary=deepcopy(output)
+            contrary[1][3]=8
+            failed_trial=event("held-out",5,"held-out-before",action,contrary)
+            root=dict(event="held-out",program="paint",publication="initial",step=1,interface="typed-paint",
+                      use_scope="test-held-out",training_event="on-train",queries=[],recovered_at="recovery")
+            refutation=dict(root=root,dispatch=dict(dispatch,response=failed_trial["response_blob"]),
+                            ports=[dict(port=2,query=observed[1]["query"],expected=6,value=8)],question="interface")
+            refutation["digest"]=digest(refutation)
+            negative=dict(row,status="replan",reason="original_result_refuted",unresolved=[observed[1]["query"]],
+                          refutation=refutation)
+            del negative["validation"]
+            countercheck=dict(confirmed_step_recoveries=dict(programs=[negative]))
+            save(recovery_path,countercheck)
+            negatives=checked_recovered_program_refutations(public,recovery,countercheck)
+            self.assertEqual(negatives,{"held-out":refutation})
+            settlement=deepcopy(recovered_check)
+            settlement["question_settlement"]["recovered"]=[dict(question="interface",event="held-out",
+                                        observed_at="recovery",refutation=refutation["digest"])]
+            self.assertEqual(check_ledger(continuation,settlement,recovery,packet,dict(packet,frame=[output]),
+                                          {"interface"},recovered_refutations=negatives),set())
+            altered=deepcopy(countercheck)
+            altered["confirmed_step_recoveries"]["programs"][0]["refutation"]["ports"][0]["value"]=9
+            with self.assertRaisesRegex(ValueError,"original receipt"):
+                checked_recovered_program_refutations(public,recovery,altered)
+            altered=deepcopy(countercheck)
+            altered["confirmed_step_recoveries"]["programs"][0]["refutation"]["dispatch"]["phase"]=1
+            with self.assertRaisesRegex(ValueError,"original action or phase"):
+                checked_recovered_program_refutations(public,recovery,altered)
+
+            event("training-before",1,None,dict(id=1),prior_frame)
+            event("on-train",2,"training-before",action,output)
+            _,training_facts=read_public_program_input(public,"on-train")
+            _,failure_facts=read_public_program_input(public,"held-out")
+            guard_scope="guard-fixture"
+            inputs=dict(query_scope=dict(root,kind="program_interface_condition"),events=["on-train","held-out"],
+                        operands=[training_facts,failure_facts],positive=[1],negative=[2],atoms=[],literals=[],
+                        false_literals=[[]])
+            result=dict(scope=guard_scope,complete=True,pending=[],deferred=[],max_atoms=None,solutions=[])
+            stamp=semantic_digest(result)
+            save(f"learning/guard-proofs/{guard_scope}/input.json",inputs)
+            save(f"learning/guard-proofs/{guard_scope}/{stamp}.json",result)
+            new_origin=dict(origin,event="held-out",recovered_at="recovery")
+            replacement=dict(revision,version="v2late",origin=new_origin,conditions=[],alternatives=[],
+                             reads=["training-before","on-train","held-out-before","held-out","recovery"],
+                             failures=["held-out"],source_publications={"on-train":"initial"},
+                             rejected_queries=[observed[1]["query"]])
+            interface=dict(kind="program_interface_view",version="v2late",cell=[],ready=False,qualified=False)
+            record=dict(root=root,revision=replacement,refutation=refutation,
+                        branches=[dict(scope=guard_scope,proof=stamp)],consumer=interface)
+            digest_file=save("learning/program-condition-proofs/held-out.json",record)
+            fit=dict(root=root,version="v2late",certificate=digest_file,consumer=interface)
+            work=dict(required_recovered_programs=[root],completed_recovered_programs=[fit])
+            proof=dict(frozen=False,recovered_program_conditions=[fit])
+            self.assertEqual(checked_recovered_program_conditions(public,recovery,negatives,proof,work),[fit])
+            with self.assertRaisesRegex(ValueError,"omitted or repeated"):
+                checked_recovered_program_conditions(public,recovery,negatives,dict(frozen=False),work)
+            adoption=dict(program=dict(call,interface_read=dict(view,origin=new_origin,version="v2late",
+                                                               reads=replacement["reads"],cell=[],ready=False)))
+            self.assertEqual(recorded_interface_inputs(public,later,adoption)[0],replacement)
+            with self.assertRaisesRegex(ValueError,"frozen interface"):
+                recorded_interface_inputs(public,recovery,adoption)
 
     def test_selected_program_port_requires_a_confirmed_change_to_the_clicked_object(self):
         from tests.bench.v14_policy_evidence import macro_port_witness

@@ -562,6 +562,11 @@ function cognitive_progress(event,phase,previous,parent,run,work)
                 root["required_program"]=required_program.root
                 root["completed_program"]=get(next,:completed_program_condition,nothing)
             end
+            recovered=get(get(next,:fit,(;)),:required_recovered_programs,())
+            if !isempty(recovered)
+                root["required_recovered_programs"]=[d.root for d in recovered]
+                root["completed_recovered_programs"]=get(next,:completed_recovered_programs,[])
+            end
             if hasproperty(next,:endpoint_fit_memory)
                 root["isolated_endpoint_fits"]=sort!(collect(keys(next.endpoint_fit_memory.candidates)))
             end

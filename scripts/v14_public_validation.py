@@ -2870,7 +2870,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     return verified
 
 
-def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None):
+def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
+                 recovered_refutations=None):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
@@ -2926,6 +2927,10 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     expected={g["question"]:dict(question=g["question"],event=g["proof"]["event"],
                                  observed_at=event["event_id"],confirmation=stamp)
               for stamp,g in (interface_recoveries or {}).items() if g["pending"] and g["question"] in pending}
+    for r in (recovered_refutations or {}).values():
+        if r["question"] in pending:
+            expected[r["question"]]=dict(question=r["question"],event=r["root"]["event"],
+                                        observed_at=event["event_id"],refutation=r["digest"])
     if len(recovered)!=len(expected) or {r["question"]:r for r in recovered}!=expected:
         raise ValueError("Recovered question settlement lost its original program observation")
     pending.difference_update(expected)
@@ -3056,7 +3061,12 @@ def confirmed_resumptions(public, ledger_events, obligations, paths):
                                     all(contracts[a["question"]]["request"]["event"]==a["origin"] for a in answers))
                     if session["cognitive_closure_version"]>=12 and deadline.get("timing_scope")=="required_program_optimization":
                         original=required_program_condition(public,cut,decision,check)
-                        scoped=original is not None and original==work.get("required_program") and work.get("completed_program") is None
+                        recovered=checked_recovered_program_refutations(public,cut,check)
+                        roots=[r["root"] for r in recovered.values()]
+                        done=[f["root"] for f in work.get("completed_recovered_programs",[])]
+                        scoped=(roots==work.get("required_recovered_programs",[]) and done==roots[:len(done)] and
+                                (len(done)<len(roots) or original is not None and original==work.get("required_program")
+                                 and work.get("completed_program") is None))
                     if (not scoped or type(deadline.get("completed_slices")) is not int or deadline["completed_slices"]<1
                             or deadline["limit_seconds"]!=bound):
                         raise ValueError("Timeout did not measure the original required cognitive optimizer")
@@ -3208,6 +3218,7 @@ def checked_independent_dispatch(public,dispatch,decision,decision_digest):
         if (work["stage"]!="event_fit" or
                 work.get("open_continuations",[])!=work.get("completed_continuations",[]) or
                 [d["parent"] for d in work.get("required_open",[])]!=work.get("completed_open",[]) or
+                work.get("required_recovered_programs",[])!=[f["root"] for f in work.get("completed_recovered_programs",[])] or
                 work.get("required_program") is not None and work.get("completed_program") is None):
             raise ValueError("Independent action shares other unfinished cognitive work")
         event=json.loads((public/"events"/(ref+".json")).read_bytes())
@@ -3909,9 +3920,13 @@ def required_program_condition(public, event, decision, check):
             continue
         row=rows[q["query_ref"]]
         family=q["channel"].split("-",1)[0]
+        settled=check.get("program") or {}
+        waiting=(settled.get("confirmed_waiting_observation") is True and
+                 any(p["query"]==q["channel"] and p["result"]=="unknown" for p in settled.get("query_judgments",())))
         if family=="pigment":
             color=directly_read_recolor(q["operand"],*frames)
-            if color is not None and color!=q["value"] and row.get("raw_value")!=color:
+            if color is not None and color!=q["value"] and row.get("raw_value")!=color and not (
+                    waiting and row.get("raw_value") is None and row["status"]=="unknown"):
                 raise ValueError("A directly observable adopted program counterexample was omitted")
         if row.get("raw_value") is None or row["raw_value"]==q["value"]:
             continue
@@ -4001,9 +4016,19 @@ def recorded_interface_inputs(public, event, decision):
     failure=json.loads(read_public_file(public,Path("events")/(event_id+".json"))[0])
     settled=json.loads(read_public_file(public,Path("checks")/(failure["command_ref"]+".json"))[0])["program"]
     revision=settled.get("interface_revision")
+    available=origin.get("recovered_at")
+    failure_observed=settled["feedback"]=="effect_refuted" and not available
     if revision is None:
         record=read_public_file(public,Path("learning/program-condition-proofs")/(event_id+".json"))[0]
-        revision=json.loads(record)["revision"]
+        record=json.loads(record)
+        revision=record["revision"]
+        if available:
+            recovery=json.loads(read_public_file(public,Path("events")/(available+".json"))[0])
+            feedback=json.loads(read_public_file(public,Path("checks")/(recovery["command_ref"]+".json"))[0])
+            observed=checked_recovered_program_refutations(public,recovery,feedback)
+            failure_observed=(event_id in observed and observed[event_id]==record.get("refutation") and
+                              failure["sequence"]<recovery["sequence"]<event["sequence"] and
+                              observed[event_id]["root"]==record["root"] and available in revision["reads"])
     before=json.loads(read_public_file(public,Path("events")/(event["before_ref"]+".json"))[0])
     observation=public_response(public,before)
     frame=observation["frame"][-1]
@@ -4021,7 +4046,7 @@ def recorded_interface_inputs(public, event, decision):
     for terms in guards:
         values=[program_guard_truth(atom,facts) for atom in terms]
         cell.append("disproven" if False in values else "unknown_truth" if None in values else "proven")
-    if (failure["sequence"]>=event["sequence"] or settled["feedback"]!="effect_refuted" or
+    if (failure["sequence"]>=event["sequence"] or not failure_observed or
             origin!=revision["origin"] or origin["definition"]!=call["definition"] or
             revision["interface"]!=view["interface"] or revision["step"]!=call["index"] or
             revision["version"]!=view["version"] or view["reads"]!=revision["reads"] or
@@ -4030,7 +4055,7 @@ def recorded_interface_inputs(public, event, decision):
     return revision,before,observation,facts
 
 
-def frozen_program_validation_question(call,view,decision,event):
+def frozen_program_validation_question(call,view,decision,event,*,required=True):
     scope={k:call["definition"] if k=="definition" else view[k]
            for k in ("definition","interface","version","domain","cell")}
     served=(decision.get("task_arbitration") or {}).get("served",())
@@ -4040,7 +4065,9 @@ def frozen_program_validation_question(call,view,decision,event):
                 (c.get("program_validation")==scope or
                  c.get("program_numeric") and c["program_numeric"]==call.get("numeric_step"))):
             return c["question"]
-    raise ValueError("Program confirmation did not serve its original experimental question")
+    if required:
+        raise ValueError("Program confirmation did not serve its original experimental question")
+    return None
 
 
 def checked_program_interface_confirmation(public,event,decision,check,*,recovery=None):
@@ -4176,6 +4203,107 @@ def recovered_program_substitution(application,outputs,proof):
     return bindings
 
 
+def recorded_program_recovery(public,event,row):
+    ref=row["original"]
+    if row["observed_at"]!=event["event_id"] or ref!=event["before_ref"]:
+        raise ValueError("Recovered interface moved to another original receipt or availability event")
+    origin=json.loads(read_public_file(public,Path("events")/(ref+".json"))[0])
+    previous=public_response(public,origin)
+    following=public_response(public,event)
+    if (origin["sequence"]>=event["sequence"] or origin["completion"]!="confirmed" or
+            event["completion"]!="confirmed" or not transition_condition_continuous(event,previous,following)):
+        raise ValueError("Recovered program interface crossed a public boundary")
+    name=origin["command_ref"]+".json"
+    raw=read_public_file(public,Path("decisions")/name)[0]
+    decision=json.loads(raw)
+    original=json.loads(read_public_file(public,Path("checks")/name)[0])
+    call=decision["program"]
+    invocation=call["service_question"][2] or semantic_digest([call["publication"],call["definition"],ref])
+    if row["origin"]!=invocation or row["program"]!=call["definition"]:
+        raise ValueError("Recovered interface changed its original program invocation")
+    return origin,decision,original,previous,hashlib.sha256(raw).hexdigest(),invocation
+
+
+def checked_recovered_program_refutations(public,event,check):
+    from tests.bench.v14_computation_process import digest
+    from tests.bench.v14_policy_evidence import macro_control_channels, macro_port_witness
+
+    recovered={}
+    for row in (check.get("confirmed_step_recoveries") or {}).get("programs",()):
+        claimed=row.get("refutation")
+        if claimed is None:
+            continue
+        old,decision,original,response,decision_hash,_=recorded_program_recovery(public,event,row)
+        call,waiting=decision["program"],original["program"]
+        ref=old["event_id"]
+        if (row["status"],row["reason"])!=("replan","original_result_refuted") or row.get("validation") or (
+                ref in recovered or waiting.get("confirmed_waiting_observation") is not True or
+                waiting.get("feedback") not in ("effect_query_unknown","output_binding_unproved","post_queries_unresolved") or
+                call.get("purpose") not in ("test_program_interface","execute_program")):
+            raise ValueError("Recovered program refutation did not resume a unique original waiting step")
+        previous=json.loads(read_public_file(public,Path("events")/(old["before_ref"]+".json"))[0])
+        before=public_response(public,previous)
+        source,target=before["frame"][-1],response["frame"][-1]
+        if (not transition_condition_continuous(old,before,response) or
+                (len(source),len(source[0]))!=(len(target),len(target[0]))):
+            raise ValueError("Recovered counterexample changed its original observation window")
+        name=old["command_ref"]+".json"
+        pred=json.loads(read_public_file(public,Path("predictions")/name)[0])
+        params=call["parameter_binding"]
+        stage=call["index"]
+        if (pred["action"]!=old["action"] or params["stage"]!=stage or
+                not 1<=stage<=len(call["training_events"]) or
+                (waiting["confirmed_bindings"]["event"],waiting["confirmed_bindings"]["step"],
+                 waiting["confirmed_bindings"]["before"],waiting["confirmed_bindings"]["interface"])!=
+                (ref,stage,old["before_ref"],params["interface"])):
+            raise ValueError("Recovered counterexample changed the frozen program application")
+        domains={p["port"]:p for p in params["domains"]}
+        initial={q["port"]:q for q in waiting["query_judgments"]}
+        numeric={p["query"]:p["raw"] for p in (call.get("numeric_step") or {}).get("ports",())}
+        ports=claimed["ports"]
+        if not ports or len(ports)!=len({p["port"] for p in ports}):
+            raise ValueError("Recovered refutation repeated or omitted its measured ports")
+        for p in ports:
+            port=p["port"]
+            old_vote=initial[port]
+            domain=domains[port]
+            q=p["query"]
+            if ((old_vote["query"],old_vote["expected"],old_vote["event"],old_vote["before"])!=
+                    (q,p["expected"],ref,old["before_ref"]) or
+                    (q!=domain["effect"] and not q.endswith("-"+domain["effect"])) or
+                    q not in row["unresolved"] or q not in pred["query_scope"] or
+                    pred["predicted_values"].get(q)!=p["expected"] or p["value"]==p["expected"] or
+                    old_vote["result"]=="supported" and old_vote["binding"]=="observed" or
+                    macro_port_witness(domain,dict(binding="observed",result="refuted",raw_value=p["value"]),
+                                       source,target,pred,old["action"],numeric_scope=numeric.get(q)) is None):
+                raise ValueError("Recovered refutation did not contradict a frozen port on its original receipt")
+        adopted=macro_control_channels(decision,call)&{p["query"] for p in ports}
+        queries=sorted((dict(query_ref=q["query_ref"],channel=q["channel"])
+                        for q in decision.get("adopted_proofs",()) if q["kind"]=="effect" and
+                        q["consumer"]=="program" and q["channel"] in adopted),key=lambda q:q["query_ref"])
+        root=dict(event=ref,program=call["definition"],publication=call["publication"],step=stage,
+                  interface=params["interface"],use_scope=call["use_scope"],training_event=call["training_events"][stage-1],
+                  queries=queries,recovered_at=event["event_id"])
+        dispatch=dict(before=old["before_ref"],event=ref,command=old["command_ref"],action=old["action"],
+                      decision_sha256=decision_hash,response=old["response_blob"],before_response=previous["response_blob"],
+                      window="final",phase=len(response["frame"])-1)
+        question=None
+        view=call.get("interface_read")
+        if queries:
+            question=decision["task_arbitration"]["choice"]["question"]
+        elif call["purpose"]=="test_program_interface" and view and not view["qualified"]:
+            question=frozen_program_validation_question(call,view,decision,old,required=False)
+        if not any(r["question"]==question and r["status"]=="pending" and r["source"]=="program" and
+                   (r["event"],r["before_ref"],r["action"])==(ref,dispatch["before"],old["action"])
+                   for r in (original.get("question_settlement") or {}).get("questions",())):
+            question=None
+        expected=dict(root=root,dispatch=dispatch,ports=ports,question=question)
+        if claimed!=dict(expected,digest=digest(expected)):
+            raise ValueError("Recovered program counterexample substituted its original action or phase")
+        recovered[ref]=claimed
+    return recovered
+
+
 def checked_program_interface_recoveries(public,event,check):
     """Verify recovered outputs on the original action, with availability at this later receipt."""
     verified={}
@@ -4184,23 +4312,11 @@ def checked_program_interface_recoveries(public,event,check):
         if validation is None:
             continue
         ref=row["original"]
-        if (row["observed_at"]!=event["event_id"] or ref!=event["before_ref"] or
-                (row["status"],row["reason"]) not in (("settled","original_result_observed"),
+        if ((row["status"],row["reason"]) not in (("settled","original_result_observed"),
                                                        ("replan","current_binding_unresolved")) or row["unresolved"]):
             raise ValueError("Recovered interface did not complete its original waiting step")
-        origin=json.loads(read_public_file(public,Path("events")/(ref+".json"))[0])
-        previous=public_response(public,origin)
-        following=public_response(public,event)
-        if (origin["sequence"]>=event["sequence"] or event["completion"]!="confirmed" or
-                not transition_condition_continuous(event,previous,following)):
-            raise ValueError("Recovered program interface crossed a public boundary")
-        name=origin["command_ref"]+".json"
-        decision=json.loads(read_public_file(public,Path("decisions")/name)[0])
-        original=json.loads(read_public_file(public,Path("checks")/name)[0])
+        origin,decision,original,_,_,invocation=recorded_program_recovery(public,event,row)
         call=decision["program"]
-        invocation=call["service_question"][2] or semantic_digest([call["publication"],call["definition"],ref])
-        if row["origin"]!=invocation or row["program"]!=call["definition"]:
-            raise ValueError("Recovered interface changed its original program invocation")
         result=checked_program_interface_confirmation(public,origin,decision,original,recovery=row)
         if not result:
             raise ValueError("Recovered interface lacks a checked certificate")
@@ -4241,6 +4357,9 @@ def checked_program_interface_use(public,event,decision):
         raise ValueError("A program used a revised interface without its held-out confirmation")
     old=json.loads(read_public_file(public,Path("events")/(claim["event"]+".json"))[0])
     pred=json.loads(read_public_file(public,Path("predictions")/(event["command_ref"]+".json"))[0])
+    available=view["origin"].get("recovered_at")
+    if available and available not in pred["event_reads"]:
+        raise ValueError("Program adoption omitted the recovered revision source")
     refs={"event","digest"}
     if "recovered_at" in claim:
         refs.add("recovered_at")
@@ -4285,8 +4404,6 @@ def public_program_guards(inputs,positive,negative,legacy):
 
 
 def checked_program_condition(public,event,decision,check,proof,opening):
-    from tests.bench.v14_construction_process import valid_groups
-
     required=None if proof["frozen"] else required_program_condition(public,event,decision,check)
     fit=proof.get("program_condition")
     settled=check.get("program") or {}
@@ -4296,19 +4413,36 @@ def checked_program_condition(public,event,decision,check,proof,opening):
         raise ValueError("Event verdict omitted a required adopted program interface repair")
     if required is None:
         return None
-    path=Path("learning/program-condition-proofs")/(event["event_id"]+".json")
+    if settled["feedback"]!="effect_refuted":
+        raise ValueError("Program condition lacks its original measured refutation")
+    return checked_program_revision(public,event,decision["program"],required,fit)
+
+
+def checked_program_revision(public,event,call,required,fit,*,refutation=None):
+    from tests.bench.v14_construction_process import valid_groups
+
+    ref=required["event"]
+    path=Path("learning/program-condition-proofs")/(ref+".json")
     raw,_=read_public_file(public,path)
     record=json.loads(raw)
-    if hashlib.sha256(raw).hexdigest()!=fit["certificate"] or record["root"]!=required:
+    if (hashlib.sha256(raw).hexdigest()!=fit["certificate"] or record["root"]!=required or
+            record.get("refutation")!=refutation or fit["root"]!=required):
         raise ValueError("Program condition certificate changed its original responsibility")
     revision=record["revision"]
-    ref=event["event_id"]
-    call=decision["program"]
-    if (settled["feedback"]!="effect_refuted" or revision["step"]!=required["step"] or
+    origin=dict(event=ref,publication=required["publication"],definition=required["program"])
+    source_before=event["before_ref"]
+    rejected={q["channel"] for q in required["queries"]}
+    needed_reads={ref,required["training_event"]}
+    if refutation is not None:
+        origin["recovered_at"]=required["recovered_at"]
+        source_before=refutation["dispatch"]["before"]
+        needed_reads.add(origin["recovered_at"])
+        rejected.update(p["query"] for p in refutation["ports"])
+    needed_reads.add(source_before)
+    if (revision["step"]!=required["step"] or
             revision["interface"]!=required["interface"] or revision["version"]!=fit["version"] or
-            revision["origin"]!=dict(event=ref,publication=required["publication"],definition=required["program"]) or
-            ref not in revision["failures"] or not {ref,event["before_ref"],required["training_event"]}<=set(revision["reads"]) or
-            not {q["channel"] for q in required["queries"]}<=set(revision["rejected_queries"]) or
+            revision["origin"]!=origin or ref not in revision["failures"] or not needed_reads<=set(revision["reads"]) or
+            not rejected<=set(revision["rejected_queries"]) or
             revision["version"]==(call.get("interface_read") or {}).get("version")):
         raise ValueError("Program condition revised another interface or left its used version intact")
     if len(record["branches"])!=1:
@@ -4371,6 +4505,21 @@ def checked_program_condition(public,event,decision,check,proof,opening):
     return fit
 
 
+def checked_recovered_program_conditions(public,event,recovered,proof,opening):
+    required=[r["root"] for r in recovered.values()]
+    fitted=proof.get("recovered_program_conditions",[])
+    if (required!=opening.get("required_recovered_programs",[]) or
+            fitted!=opening.get("completed_recovered_programs",[]) or [f["root"] for f in fitted]!=required or
+            (required and proof["frozen"])):
+        raise ValueError("Event fit omitted or repeated a recovered program counterexample")
+    for fit in fitted:
+        root=fit["root"]
+        refutation=recovered[root["event"]]
+        before=json.loads(read_public_file(public,Path("decisions")/(refutation["dispatch"]["command"]+".json"))[0])
+        checked_program_revision(public,event,before["program"],root,fit,refutation=refutation)
+    return fitted
+
+
 def action_closure_totals(counts):
     # O is still in progress. At a fixed cut it belongs to the non-timeout unfinished denominator.
     n,l,r,t,f,o = (counts[k] for k in ("N","L","R","T","F","O"))
@@ -4380,7 +4529,7 @@ def action_closure_totals(counts):
                 qualified=l+r,all_confirmed_qualified=bool(n) and n==l+r)
 
 
-def checked_pending_intervention(public, manifest, root, event, decision, counts):
+def checked_pending_intervention(public, manifest, root, event, decision, counts, *, recovered=None):
     ref = event["event_id"]
     recorded = manifest["cognitive_progress"]["open"].get(ref)
     digest = read_public_file(public, Path("decisions")/(event["command_ref"]+".json"), digest=True)[0]
@@ -4398,6 +4547,10 @@ def checked_pending_intervention(public, manifest, root, event, decision, counts
     status = "O" if failure is None else "T" if failure.get("reason")=="required_cognition_deadline" else "F"
     if root["status"] != status or failure is not None and not (failure.get("reason") or failure.get("error")):
         raise ValueError("Unfinished intervention changed its failure or timeout qualification")
+    required=[r["root"] for r in (recovered or {}).values()]
+    done=[f["root"] for f in root.get("completed_recovered_programs",[])]
+    if required!=root.get("required_recovered_programs",[]) or done!=required[:len(done)]:
+        raise ValueError("Unfinished intervention lost its recovered program counterexample")
     if status == "T":
         bounded = failure.get("limit_seconds")
         elapsed = failure.get("elapsed_seconds")
@@ -4411,7 +4564,8 @@ def checked_pending_intervention(public, manifest, root, event, decision, counts
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
-                          circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None):
+                          circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
+                          recovered_refutations=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -4478,6 +4632,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
         program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref])
+    recovered_program_conditions=checked_recovered_program_conditions(public,event,recovered_refutations or {},
+        proof,parent["cognitive_progress"]["open"][ref])
     interface_gain=None if not interface_confirmation else dict(
         event=ref,interface=interface_confirmation["interface"],version=interface_confirmation["version"],
         confirmation=interface_confirmation["digest"],consumer="program_interface_view")
@@ -4553,6 +4709,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["endpoint_support_requests"]=[fit["next_query"] for fit in proof["repairs"] if not fit["anchors"]]
     if program_condition is not None:
         result["program_condition"]=program_condition
+    if recovered_program_conditions:
+        result["recovered_program_conditions"]=recovered_program_conditions
     if interface_gain is not None:
         result["program_interface_gain"]=interface_gain
     if circuit_gain is not None:
@@ -4946,6 +5104,7 @@ def audit_game(public, game):
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
             interface_recoveries=checked_program_interface_recoveries(public,event,check)
+            recovered_refutations=checked_recovered_program_refutations(public,event,check)
             context_gain = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
@@ -4987,13 +5146,15 @@ def audit_game(public, game):
                 consumed = (checked_endpoint_support_experiments(decision, prediction, earlier, endpoint_waiting)
                             if closure_session["cognitive_closure_version"]>=22 else [])
                 if ref in remaining:
-                    closure_verdicts.append(checked_pending_intervention(public,manifest,remaining[ref],event,decision,closure_counts))
+                    closure_verdicts.append(checked_pending_intervention(public,manifest,remaining[ref],event,decision,
+                                                                        closure_counts,recovered=recovered_refutations))
                 else:
                     closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                         decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
                         endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
                         circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
-                        open_waiting=open_waiting,interface_confirmation=interface_confirmation))
+                        open_waiting=open_waiting,interface_confirmation=interface_confirmation,
+                        recovered_refutations=recovered_refutations))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
@@ -5006,7 +5167,7 @@ def audit_game(public, game):
                     closed["endpoint_support_experiments"] = consumed
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
-                                             interface_recoveries=interface_recoveries)
+                                             interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations)
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if control and not frozen_public_experiment(decision,event,prior,check,exploration_only=False):

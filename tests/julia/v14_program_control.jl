@@ -604,11 +604,17 @@ end
         return (;action,chosen,reason="test_repaired_program_interface",forecasts=())
     end
     decision(frame,e)= (;ranked=[candidate(e)],public_observation=observation(frame))
-    function waiting_case(root,supported)
+    function waiting_case(root,supported; prior_confirmations=nothing,alternate=false)
         store=T.RunStore(root)
+        refuted=!isnothing(prior_confirmations)
+        inputs=copy(scene)
+        (refuted || alternate) && (inputs[3:4,8:9].=8)
+        reply=copy(inputs)
+        refuted ? (reply[3:4,3:4].=6) : supported && (reply[3:4,3:4].=5)
+        guid="recorded-"*basename(root)
         function confirmed(sequence,id,frame,before)
             cmd=T.command_id(sequence)
-            packet=Dict("game_id"=>"program-fixture","guid"=>"original-guid","state"=>"NOT_FINISHED",
+            packet=Dict("game_id"=>"program-fixture","guid"=>guid,"state"=>"NOT_FINISHED",
                 "levels_completed"=>0,"win_levels"=>1,"action_input"=>Dict("id"=>id),"available_actions"=>[1,2],
                 "frame"=>[[collect(row) for row in eachrow(frame)]])
             raw=codeunits(T.JSON.json(packet))
@@ -620,35 +626,51 @@ end
             obs=T.decode_receipt(command,raw)
             return (;event=T.finalize_receipt(store,command,obs),observation=obs)
         end
-        source=confirmed(1,1,scene,nothing)
-        original=confirmed(2,2,supported ? repaired : scene,source.event["event_id"])
+        source=confirmed(1,1,inputs,nothing)
+        original=confirmed(2,2,reply,source.event["event_id"])
         later=confirmed(3,1,repaired,original.event["event_id"])
         program=T.LearnedProgram("fixture","color-chain",1,["train-1","train-2"],
             [step(e,i) for (i,e) in enumerate(effects)],[[(0,0)]],nothing)
         program.parameters[1]=merge(program.parameters[1],(;roles=[(before=nothing,after="painted")]))
         cursor=T.ProgramCursor(program,1,Any[])
-        d=decision(scene,effects[1])
+        d=decision(inputs,effects[1])
         original_item=T.current_program_step(cursor,d)
         application=original_item.program_application
         rejected=(;response="effect_refuted",step=1,before="failed-before",event="independent-counterexample",
             application.interface,checks=[(query="paint",result="refuted",raw_effect=false)])
         revision=T.reopen_program_interface!(cursor,observation(failed),rejected,"failed-scope")
+        if refuted
+            merge!(revision.confirmed,prior_confirmations)
+            cursor.repair=nothing
+        end
         trial=T.current_program_step(cursor,d;inspect_interface=true)
         view=T.program_interface_read(trial.program_interface)
+        @test view.qualified==refuted
         prior=source.event["event_id"]
         cmd=original.event["command_ref"]
         scope=(;program.definition,view.interface,view.version,view.domain,view.cell)
-        note=Dict("purpose"=>"test_program_interface","interface_read"=>view,"publication"=>program.publication,
-            "definition"=>program.definition,"training_events"=>program.sources,"parameter_binding"=>application)
+        note=Dict("purpose"=>refuted ? "execute_program" : "test_program_interface","interface_read"=>view,
+            "publication"=>program.publication,"definition"=>program.definition,"training_events"=>program.sources,
+            "parameter_binding"=>application,"index"=>1,"use_scope"=>"repair-use",
+            "service_question"=>[program.publication,program.definition,nothing,1,view.version])
         contract=(;source=:program,question="validate",before_ref=prior,action,program_validation=scope)
         record=Dict("command_id"=>cmd,"before_ref"=>prior,"action"=>action,"program"=>note,
             "question_contracts"=>[contract],"task_arbitration"=>(;served=[contract.question]))
+        if refuted
+            record["task_arbitration"]=(;served=[contract.question],
+                choice=(source="program",question=contract.question,control=true,action))
+            channel=only(application.domains).effect
+            record["adopted_proofs"]=[(kind="effect",consumer="program",question=contract.question,query_ref="paint",channel)]
+        end
         sha=T.atomic_json(T.store_path(store,"decisions",cmd*".json"),record;digest=true)
         dispatch=T.frozen_step_confirmation(source,original,(;before=prior,decision_record=record,decision_sha256=sha))
         measured=(;actual=Dict(),assessments=Dict())
         deferred=T.program_receipt!(cursor,T.receipt_action_item(trial),measured,T.observed_effects(source,original);
             dispatch,use_scope="repair-use")
-        @test deferred.response=="effect_query_unknown" && cursor.next_step==1 && cursor.repair==revision
+        answer=(;contract.question,contract.source,contract.before_ref,action,event=deferred.event,status=:pending)
+        T.atomic_json(T.store_path(store,"checks",cmd*".json"),(;question_settlement=(;questions=[answer])))
+        @test deferred.response=="effect_query_unknown" && cursor.next_step==1
+        @test cursor.repair==(refuted ? nothing : revision)
         frontier=Dict{String,T.ProgramCursor}()
         T.remember_program_prefix!(frontier,cursor)
         @test only(values(frontier))===cursor
@@ -696,6 +718,58 @@ end
             T.observed_effects(wrong.original,wrong.later),roles))
         @test recovered.reason==:original_queries_unobservable && !hasproperty(recovered,:validation)
         @test isnothing(T.current_program_step(T.ProgramCursor(wrong.program,1,Any[]),wrong.d))
+
+        alternate=waiting_case(joinpath(root,"supported-alternate"),true;alternate=true)
+        prior_receipt=T.recheck_repaired_program!(alternate.store,alternate.cursor,alternate.deferred)
+        prior_proof=T.confirm_program_interface!(alternate.cursor,alternate.trial,prior_receipt,
+            alternate.dispatch,alternate.note,alternate.source.observation)
+        @test prior_proof.event==prior_receipt.event
+        prior=alternate.cursor.program.interfaces[alternate.trial.program_application.interface]
+        counter=waiting_case(joinpath(root,"counterexample"),false;prior_confirmations=prior.confirmed)
+        duties=NamedTuple[]
+        refuted=only(T.recover_program_steps!(counter.frontier,nothing,counter.store,counter.original,counter.later;
+            refutations=duties))
+        duty=only(duties)
+        @test refuted.reason==:original_result_refuted && refuted.refutation==duty.refutation
+        @test duty.root.event==counter.original.event["event_id"] && duty.root.recovered_at==counter.later.event["event_id"]
+        @test only(duty.root.queries).query_ref=="paint"
+        @test only(duty.refutation.ports).value==6
+        @test duty.refutation.question=="validate"
+        @test !hasproperty(refuted,:validation)
+        negative_service=T.ServiceRound()
+        negative_service.pending["validate"]=(;source=:program,duty.root.event,before_ref=duty.original.before,action)
+        later=counter.later.event
+        negative_answer=T.settle_service!(negative_service,(;choice=(;action=later["action"]),
+            round=0,ready=[],blocked=[],served=[]),later;recovered_refutations=[duty.refutation])
+        @test isempty(negative_answer.after) && only(negative_answer.recovered).refutation==duty.refutation.digest
+        state=(knowledge=T.OnlineKnowledge(),intervention_closure=T.InterventionClosure(),
+            relations=(;transitions=T.TransitionMemory()),program_refutations=Dict{String,NamedTuple}())
+        push!(state.knowledge.programs,counter.program)
+        fit=(;roots=(),check="check",control=String[],required_endpoints=String[],open_limits=(;guard_work=1),
+            required_recovered_programs=duties)
+        work=(;fit,fit.required_endpoints,event=duty.root.recovered_at,before=duty.root.event,
+            response=counter.later.event["response_blob"],source=(;learned=false),frozen=false,
+            ticket=(decision_sha256="later-decision",))
+        state.intervention_closure.unfinished[work.event]=work
+        @test !T.required_other_fits_complete(work)
+        function remember(change)
+            work=merge(work,change)
+            state.intervention_closure.unfinished[work.event]=work
+        end
+        optimize=T.required_endpoint_optimizer(work.event,nothing;slice_limit=1,timing_scope="required_program_optimization")
+        @test_throws T.RequiredCognitionSlice T.adjudicate_intervention!(
+            counter.store,state,counter.later.event,work;optimize_program=optimize,remember)
+        @test !T.required_other_fits_complete(work) && hasproperty(work,:program_condition_frontier)
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(state))))
+        saved=restored.intervention_closure.unfinished[work.event]
+        proof=T.adjudicate_intervention!(counter.store,restored,counter.later.event,saved)
+        revision=only(only(restored.knowledge.programs).interfaces).second
+        @test proof.verdict=="F" && !hasproperty(proof,:program_condition)
+        @test only(proof.recovered_program_conditions).root==duty.root
+        @test revision.parent==prior.version && revision.origin.recovered_at==duty.root.recovered_at
+        @test duty.root.recovered_at in revision.reads && duty.root.event in revision.failures
+        @test !T.program_interface_view(T.ProgramCursor(only(restored.knowledge.programs),1,Any[]),
+            counter.trial.program_application,counter.d,counter.trial).ready
     end
 end
 
