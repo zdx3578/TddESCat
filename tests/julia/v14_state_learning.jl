@@ -447,6 +447,82 @@ end
     end
 end
 
+@testset "A selected typed output query reuses the native posterior at its original action" begin
+    T=StateLearn
+    worker=response_worker()
+    try
+        mktempdir() do path
+            store=T.RunStore(path)
+            agenda,memory=T.RelationAgenda(),T.ResponseLearning()
+            action=Dict("id"=>1)
+            function claims(i)
+                map(("first","second")) do channel
+                    (;definition=channel,definition_version="two-effects",semantic_digest="typed-effects",
+                        context="origin",qualification="original",query_ref="query-"*channel,before_ref="before-event-"*string(i),
+                        action,window=:final,phase=-1,predicate="applicable",semantics=:sufficient,channel,
+                        guard="proven",holds=true,value=1,reads=String[],port=channel=="first" ? 1 : 2)
+                end
+            end
+            checks(qs,i,cells)=[(;q.definition,q.channel,actual,event="event-"*string(i)) for (q,actual) in zip(qs,cells)]
+            group(qs)=(;claims=collect(qs),choice=nothing,qualification="original")
+            pairs=[(0,1),(1,0),(1,1)]
+            for i in 1:18
+                qs=claims(i)
+                record_state_sample!(agenda,memory,1,true;attempt=i,declarations=[group(qs)],
+                    checks=checks(qs,i,pairs[mod1(i,length(pairs))]))
+            end
+            rows=[T.response_encoding(memory,agenda,row) for row in agenda.samples]
+            schema=T.parse_json(T.JSON.json(memory.schema))
+            @test getindex.(schema,"id")==["public-action","applicable","first","second","public-action-response"]
+            dimensions=length.(getindex.(schema,"domain"))
+            indicator(variable,value)=(;kind="indicator",variable,value)
+            effect_tree=T.circuit_mixture([T.circuit_product([indicator(2,a),indicator(3,b)]) for (a,b) in pairs])
+            tree=T.circuit_product([indicator(0,0),indicator(1,1),effect_tree,indicator(4,0)])
+            identity=T.response_digest(tree)
+            params=T.response_training_policy((;steps=6,structure_work=1))
+            policy=merge(params.posterior,Dict("min_ess"=>8,"max_rhat"=>1.5,"max_probability_mcse"=>0.15))
+            sources=T.relation_ref.(agenda.samples)
+            job=(;format="frozen-response-fit/v4",schema,schema_digest=T.response_digest(schema),dimensions,targets=[3,4,5],
+                posterior_contract=T.response_posterior_contract(schema),baseline=fill(1/16,16),construction_events=sources,
+                snapshot=last(sources),memory.level,structures=[(;identity,tree,prior=1.0)],worker_pin=worker.pin,worker.config_digest,
+                samples=[(;r.event,r.values) for r in rows],events_digest=T.response_digest(rows),cursor="0",next="1",
+                fitting=merge(params,(;posterior=policy)))
+            id=T.response_digest(job)
+            T.checkpoint_circuit_job!(store,job,Dict();state="queued",worker)
+            T.run_circuit_job!(memory,store,worker,id)
+            report_ref=fetch(memory.job)
+            report=T.circuit_blob(store,report_ref)
+            @test T.activate_circuit!(memory,store,report,report_ref,agenda,worker)
+            qs=claims(19)
+            item=(;action,forecasts=[group(qs)],chosen=nothing,reason="typed output query")
+            decision=(;ranked=[item],groups=[])
+            before="before-event-19"
+            designs=current_designs(memory,agenda,worker,before,[item])
+            prediction=T.freeze_circuit_prediction(memory,agenda,"origin",decision,item,worker,before,"c000000020",designs)
+            @test length(prediction.query_views)==3
+            conjunction=last(prediction.query_information)
+            @test conjunction.view.queries==["query-first","query-second"]
+            @test 0 < conjunction.loss.parameter_retained < prediction.parameter_information
+            @test conjunction.loss.parameter_retained+conjunction.loss.parameter_lost≈prediction.parameter_information
+            @test !any(row->haskey(row,"partition"),only(only(values(designs)).members).forecast["projections"])
+            @test any(row->haskey(row,"partition"),only(prediction.members).forecast["projections"])
+
+            retained=T.receipt_action_item(item).forecasts
+            measured=checks(qs,19,(1,1))
+            record_state_sample!(agenda,memory,1,true;attempt=19,declarations=retained,checks=measured)
+            event=Dict("event_id"=>"event-19","before_ref"=>before,"action"=>action,"command_ref"=>prediction.command)
+            feedback=T.settle_circuit_prediction!(memory,store,prediction,agenda;event,declarations=retained,checks=measured,worker)
+            mapped=feedback["layered_mass"]["mapped"]["views"]
+            @test last(mapped)["value"]==1
+            @test feedback["parameter_predictive_update"]["status"]=="supported"
+            @test any(row->row["mapping"]==last(mapped)["mapping"],
+                feedback["parameter_predictive_update"]["projections"])
+        end
+    finally
+        close(worker)
+    end
+end
+
 @testset "A confirmed joint output conflict directs the next ordinary circuit fit" begin
     T=StateLearn
     worker=response_worker()

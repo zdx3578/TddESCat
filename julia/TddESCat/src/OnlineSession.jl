@@ -182,6 +182,7 @@ function receipt_action_item(item)
     forecasts = map(item.forecasts) do group
         claims = map(group.claims) do q
             (;q.definition,q.definition_version,q.semantic_digest,q.context,q.qualification,q.query_ref,
+                before_ref=get(q,:before_ref,nothing),action=get(q,:action,nothing),
                 q.window,q.phase,q.predicate,q.semantics,q.channel,q.guard,q.holds,q.value,q.reads,q.port,
                 definition_reads=get(q,:definition_reads,()),relation_reads=get(q,:relation_reads,()),
                 independent_port=independent_effect_port(q))

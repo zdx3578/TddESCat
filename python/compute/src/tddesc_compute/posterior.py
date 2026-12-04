@@ -391,6 +391,17 @@ def projection_axes(projections, width, dimensions=None):
         if isinstance(columns,dict):
             column=columns.get("position")
             classes=columns.get("classes")
+            if set(columns)=={"classes"}:
+                if (dimensions is None or not isinstance(classes,list) or not classes or len(classes)!=math.prod(dimensions)
+                        or any(type(c) is not int or not 0<=c<len(classes) for c in classes)
+                        or set(classes)!=set(range(max(classes)+1))):
+                    raise ValueError("Output partition needs one class per assignment in the frozen carrier")
+                key=("partition",tuple(classes))
+                if key in seen:
+                    raise ValueError("Repeated output partition")
+                seen.add(key)
+                axes.append(None)
+                continue
             if (set(columns)!={"position","classes"} or dimensions is None
                     or type(column) is not int or not 0<=column<width or not isinstance(classes,list)
                     or len(classes)!=dimensions[column]
@@ -415,9 +426,14 @@ def projected_parameter_information(array, dimensions, projections, axes, weight
     records=[]
     shaped=array.reshape(*array.shape[:2],*dimensions)
     for projection, dropped in zip(projections,axes,strict=True):
-        marginal=shaped.sum(axis=tuple(i+2 for i in dropped)).reshape(*array.shape[:2],-1)
-        row={"positions":projection}
-        if isinstance(projection,dict):
+        if dropped is None:
+            classes=np.asarray(projection["classes"])
+            marginal=np.stack([array[:,:,classes==c].sum(axis=-1) for c in range(int(classes.max())+1)],axis=-1)
+            row={"partition":projection}
+        else:
+            marginal=shaped.sum(axis=tuple(i+2 for i in dropped)).reshape(*array.shape[:2],-1)
+            row={"positions":projection}
+        if isinstance(projection,dict) and dropped is not None:
             classes=np.asarray(projection["classes"])
             marginal=np.stack([marginal[:,:,classes==c].sum(axis=-1) for c in range(int(classes.max())+1)],axis=-1)
             row={"quotient":projection}

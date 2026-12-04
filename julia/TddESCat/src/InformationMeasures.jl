@@ -33,18 +33,30 @@ end
 function output_information_loss(weights,forecasts,targets,projection;structure,parameter)
     isnothing(structure) && return nothing
     sizes = [length(t["domain"]) for t in targets]
-    coarse = [project_output(f["probabilities"],sizes,projection) for f in forecasts]
+    coarse = map(forecasts) do f
+        fine=f["probabilities"]
+        masses=project_output(fine,sizes,projection)
+        # A certain coarse outcome can exceed one by the fine integral's roundoff.
+        any(>(1),masses) && !isnothing(normalized_probability_total(fine)) && return min.(1.0,masses)
+        return masses
+    end
     kept = model_information(weights,coarse)
     dropped = structure-kept
     dropped >= -1e-8 || error("Projection increased frozen structural information")
-    scope = if projection isa NamedTuple
+    scope = if projection isa NamedTuple && hasproperty(projection,:position)
         (;quotient=projection)
+    elseif projection isa NamedTuple
+        (;partition=projection)
     else
         (;positions=projection)
     end
-    matching(r) = if projection isa NamedTuple
+    classes = hasproperty(scope,:partition) ? output_partition_classes(sizes,projection) : nothing
+    matching(r) = if hasproperty(scope,:quotient)
         q=get(r,"quotient",nothing)
         !isnothing(q) && q["position"]==projection.position && q["classes"]==projection.classes
+    elseif !isnothing(classes)
+        partition=get(r,"partition",nothing)
+        !isnothing(partition) && get(partition,"classes",nothing)==classes
     else
         get(r,"positions",nothing)==projection.-1
     end
@@ -66,6 +78,14 @@ function output_information_loss(weights,forecasts,targets,projection;structure,
 end
 
 function project_output(probabilities,sizes,quotient::NamedTuple)
+    if !hasproperty(quotient,:position)
+        classes=output_partition_classes(sizes,quotient)
+        masses=zeros(Float64,maximum(classes)+1)
+        for (cell,mass) in zip(classes,probabilities)
+            masses[cell+1]+=mass
+        end
+        return masses
+    end
     marginal=project_output(probabilities,sizes,[quotient.position+1])
     masses=zeros(Float64,maximum(quotient.classes)+1)
     for (c,p) in zip(quotient.classes,marginal)
@@ -255,8 +275,18 @@ function output_partition_classes(sizes, mapping)
     classes = response_field(mapping, :classes)
     positions = response_field(mapping, :positions)
     parts = response_field(mapping, :parts)
+    matches = response_field(mapping, :matches)
     width = prod(sizes; init=1)
-    if !isnothing(parts)
+    if !isnothing(matches)
+        columns=[response_field(r,:position) for r in matches]
+        values=[response_field(r,:value) for r in matches]
+        !isempty(matches) && allunique(columns) &&
+            all(p in eachindex(sizes) && v in 0:sizes[p]-1 for (p,v) in zip(columns,values)) ||
+            throw(ArgumentError("Invalid query on the frozen output carrier"))
+        strides=[prod(sizes[p+1:end];init=1) for p in columns]
+        return [Int(all(mod(div(cell,stride),sizes[p])==v for (p,v,stride) in zip(columns,values,strides)))
+            for cell in 0:width-1]
+    elseif !isnothing(parts)
         isempty(parts) && throw(ArgumentError("A common refinement needs at least one partition"))
         columns = [output_partition_classes(sizes, part) for part in parts]
         groups = Dict{Tuple,Int}()

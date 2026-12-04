@@ -1112,7 +1112,7 @@ function public_response_quotient(targets)
 end
 
 """Use the concrete receipt ports and the published views of their shared domain."""
-function declared_output_partitions(targets, output, effect)
+function declared_output_partitions(targets, output, effect;query_views=())
     sizes = [length(t["domain"]) for t in targets]
     quotient = public_response_quotient(targets)
     responses = findall(t -> t["kind"] == "response", targets)
@@ -1143,7 +1143,85 @@ function declared_output_partitions(targets, output, effect)
         add(learned)
         isnothing(public_view) || add((;parts=[learned, public_view]))
     end
+    for view in query_views
+        add(response_field(view,:mapping))
+    end
     return views
+end
+
+function effect_query_output_views(targets,declarations,before,action)
+    groups=Dict{String,Vector{NamedTuple}}()
+    for group in declarations, claim in response_field(group,:claims,())
+        q(k)=response_field(claim,k)
+        q(:guard)=="proven" && q(:holds)===true && q(:before_ref)==before && q(:action)==action &&
+            string(q(:window))=="final" && q(:phase)==-1 || continue
+        version,ref=q(:definition_version),q(:query_ref)
+        version isa AbstractString && ref isa AbstractString || continue
+        position=findfirst(t->t["kind"]=="effect" && length(t["domain"])>1 && t["id"]==q(:channel),targets)
+        value=q(:value)
+        (isnothing(value) || isnothing(position)) && continue
+        encoded=sprint(compute_wire,parse_json(JSON.json(value)))
+        cell=findfirst(isequal(encoded),targets[position]["domain"])
+        isnothing(cell) && continue
+        push!(get!(Vector{NamedTuple},groups,version),(;position,value=cell-1,ref))
+    end
+    views=NamedTuple[]
+    for version in sort!(collect(keys(groups)))
+        bindings=groups[version]
+        matches=sort!(unique([(;r.position,r.value) for r in bindings]);by=r->(r.position,r.value))
+        for value in matches
+            queries=sort!(unique([b.ref for b in bindings if (b.position,b.value)==(value.position,value.value)]))
+            push!(views,(;version,queries,mapping=(;matches=[value])))
+        end
+        if length(matches)>1 && allunique(getproperty.(matches,:position))
+            queries=sort!(unique(getproperty.(bindings,:ref)))
+            push!(views,(;version,queries,mapping=(;matches,)))
+        end
+    end
+    return views
+end
+
+function effect_query_information(prediction,views)
+    isempty(views) && return NamedTuple[]
+    isnothing(response_field(prediction,:declared_model_information)) && return NamedTuple[]
+    active=[m for m in response_field(prediction,:members) if response_field(m,:weight_status)=="supported"]
+    weights=Float64[response_field(m,:weight) for m in active]
+    weights./=sum(weights)
+    forecasts=[response_field(m,:forecast) for m in active]
+    targets=response_field(prediction,:targets)
+    structure=response_field(prediction,:structure_information)
+    parameter=response_field(prediction,:parameter_information)
+    return [(;view,loss=output_information_loss(weights,forecasts,targets,response_field(view,:mapping);
+            structure,parameter)) for view in views]
+end
+
+function read_effect_query_projections(design,views,ensemble,worker)
+    (isempty(views) || isnothing(design.declared_model_information)) && return design
+    sizes=[length(t["domain"]) for t in design.targets]
+    projections=unique([(;classes=output_partition_classes(sizes,v.mapping)) for v in views])
+    job=ensemble.job
+    evidence=[Any[design.conditions...;fill(nothing,length(job["schema"])-length(design.conditions))]]
+    members=map(design.members) do member
+        member.weight_status=="supported" || return member
+        model=only(m for m in ensemble.models if m.id==member.id)
+        payload=(;artifact=model.model["artifact"],evidence,target=Int.(job["targets"]).-1,
+            random_evidence=[design.random],projections,model.posterior,contract=job["posterior_contract"],
+            schema_sha256=job["schema_digest"])
+        reply=compute_request!(worker,design.scope,"query_circuit",payload;evidence_cutoff=design.before_ref)
+        compute_has_value(reply) || return member
+        read=only(reply.value["rows"])
+        read["status"]=="supported" || return member
+        fields=("posterior","structural_support","log_evidence","log_probabilities","probabilities","parameter_information")
+        all(k->isequal(read[k],member.forecast[k]),fields) ||
+            error("Effect queries changed the frozen posterior or action predictions")
+        rows=read["projections"]
+        length(rows)==length(projections) &&
+            all(row["partition"]["classes"]==p.classes for (row,p) in zip(rows,projections)) ||
+            error("Inference changed the declared effect-query output classes")
+        return merge(member,(;forecast=merge(member.forecast,
+            Dict("projections"=>[get(member.forecast,"projections",[])...;rows...]))))
+    end
+    return merge(design,(;members))
 end
 
 function public_response_splits(quotient)
@@ -2006,13 +2084,17 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
     end
     provenance in ("live_decision","ordered_recorded_recomputation") || error("Unknown forecast provenance")
     job = memory.ensemble.job
+    query_views=effect_query_output_views(design.targets,get(item,:forecasts,()),before_ref,item.action)
+    design=read_effect_query_projections(design,query_views,memory.ensemble,worker)
     confidence_references = circuit_confidence_references(job,design.members,design.random)
     change_hypothesis = circuit_change_hypothesis(job,design.members,design.weight_events,design.random;
         reference=confidence_references.reset)
+    query_information=effect_query_information(design,query_views)
     output_partitions = declared_output_partitions(design.targets,get(design,:output_abstraction,nothing),
-        get(design,:effect_abstraction,nothing))
+        get(design,:effect_abstraction,nothing);query_views)
     prediction = (;format="circuit-prediction/v3",command,provenance,design...,change_hypothesis,confidence_references,
-        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=1)
+        output_partitions,receipt_parameter_conditioning=true,projection_mass_contract=1,mapped_conflict_contract=1,
+        query_views,query_information)
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -2226,9 +2308,18 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
             confidence=maximum(full),correct=argmax(full)==correct)
     end
     partitions = get(p,"output_partitions",nothing)
+    query_views = if haskey(p,"query_views")
+        views=effect_query_output_views(p["targets"],declarations,p["before_ref"],p["action"])
+        p["query_views"]==parse_json(JSON.json(views)) &&
+            p["query_information"]==parse_json(JSON.json(effect_query_information(p,views))) ||
+            error("Output query partition changed its original executable observations")
+        views
+    else
+        ()
+    end
     if !isnothing(partitions)
         expected = declared_output_partitions(p["targets"],get(p,"output_abstraction",nothing),
-            get(p,"effect_abstraction",nothing))
+            get(p,"effect_abstraction",nothing);query_views)
         partitions == parse_json(JSON.json(expected)) || error("Frozen output views changed their receipt semantics")
         partitions = expected
     end

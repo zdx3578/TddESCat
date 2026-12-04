@@ -57,6 +57,11 @@ end
     unresolved=Layered.output_information_loss([0.5,0.5],[a,b],targets,[1];structure=log(2),parameter=nothing)
     @test unresolved.structure_lost≈log(2)
     @test all(isnothing,(unresolved.parameter_retained,unresolved.parameter_lost,unresolved.joint_lost))
+    rounded=Dict("probabilities"=>[0.25,0.75+eps(),0,0])
+    certain=Layered.output_information_loss([1.0],[rounded],targets,[1];structure=0.0,parameter=nothing)
+    @test certain.structure_lost==certain.structure_retained==0.0
+    bad=Dict("probabilities"=>[0.25,0.85,0,0])
+    @test_throws ArgumentError Layered.output_information_loss([1.0],[bad],targets,[1];structure=0.0,parameter=nothing)
 end
 
 @testset "Public result classes aggregate the frozen response labels" begin
@@ -69,6 +74,36 @@ end
     @test loss.structure_retained≈0.0
     @test loss.structure_lost≈log(2)
     @test loss.parameter_lost≈0.09
+end
+
+@testset "Typed effect declarations define output events in the original decision" begin
+    T=Layered
+    targets=[Dict("kind"=>"effect","id"=>"color","domain"=>["i0;","i1;"]),
+        Dict("kind"=>"effect","id"=>"moves","domain"=>["i0;","i1;"])]
+    action=Dict("id"=>6,"x"=>2,"y"=>3)
+    claim=(;guard="proven",holds=true,before_ref="frozen",action,window=:final,phase=-1,
+        definition_version="v",query_ref="colored",channel="color",value=1)
+    moved=merge(claim,(;query_ref="moved",channel="moves"))
+    ignored=[merge(claim,(;query_ref="elsewhere",before_ref="other")),
+        merge(claim,(;query_ref="elsewhen",phase=0)),
+        merge(claim,(;query_ref="other-click",action=Dict("id"=>6,"x"=>2,"y"=>4))),
+        merge(claim,(;query_ref="untested",guard="unknown")),
+        merge(claim,(;query_ref="outside",value=2))]
+    views=T.effect_query_output_views(targets,[(;claims=[claim,moved,ignored...])],"frozen",action)
+    @test getproperty.(views,:queries)==[["colored"],["moved"],["colored","moved"]]
+    conjunction=last(views).mapping
+    @test T.output_partition_classes([2,2],conjunction)==[0,0,0,1]
+    @test T.project_output([0.2,0.3,0.4,0.1],[2,2],conjunction)≈[0.9,0.1]
+    other=merge(claim,(;query_ref="alternative",value=0))
+    conflicting=T.effect_query_output_views(targets,[(;claims=[claim,moved,other])],"frozen",action)
+    @test length(conflicting)==3 && all(v->length(v.mapping.matches)==1,conflicting)
+    probabilities=[0.2,0.3,0.4,0.1]
+    member=Dict("id"=>"fitted","weight"=>1.0,"weight_status"=>"supported",
+        "forecast"=>Dict("status"=>"supported","structural_support"=>trues(4),"log_probabilities"=>log.(probabilities)))
+    partial=T.nested_circuit_mass([member],targets,["i0;",nothing];partitions=[conjunction])
+    @test only(partial.mapped.views).value==0
+    unread=T.nested_circuit_mass([member],targets,["i1;",nothing];partitions=[conjunction])
+    @test isnothing(only(unread.mapped.views).value)
 end
 
 @testset "Actual member updates preserve the frozen predictive comparison" begin

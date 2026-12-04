@@ -268,6 +268,9 @@ def checked_output_revision(public, ledger, blob, job, values):
     if frozen.get("mapped_conflict_contract")==1:
         insist(feedback["layered_mass"].get("mapped_conflict_contract")==1,
                "A structural repair changed its frozen projection contract")
+        if "query_views" in frozen:
+            insist(frozen["query_views"]==frozen_effect_query_views(frozen,decision),
+                   "A scoped structural repair used an output query absent from the original decision")
         mapped = mapped_repair_scope(frozen,actual,supported,selected)
         if mapped is not None:
             rejected = mapped
@@ -456,7 +459,8 @@ def coordinate_fibres(shape, positions):
 
 
 def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_full_mass=False, quotient=None,
-               alternative_quotients=(), coordinate_projections=(), event_cells=None, repeat_prediction=False):
+               alternative_quotients=(), coordinate_projections=(), query_fibres=(), event_cells=None,
+               repeat_prediction=False):
     """Evaluate complete assignments only. Sum and condition outside the model API."""
     import torch
     from tddesc_compute.circuit_adapter import Mixture
@@ -530,6 +534,8 @@ def enumerated(artifact, chain, evidence, targets, random_columns, *, verify_ful
             norm-math.log(len(weights)),logs,supported,projected)
     if coordinate_projections:
         result=(*result,{key:integrate(coordinate_fibres(shape,key)) for key in coordinate_projections})
+    if query_fibres:
+        result=(*result,{groups:integrate(groups) for groups in query_fibres})
     if event_cells is None:
         return result
     event_logs=[log_sum(draw[i] for i in event_cells) for draw in log_means]
@@ -911,6 +917,12 @@ def checked_independent_response(circuit, decision, check, event, actual, member
 
 def output_partition_fibres(mapping, dimensions):
     assignments = list(itertools.product(*(range(n) for n in dimensions)))
+    if "matches" in mapping:
+        groups=[[],[]]
+        for i,row in enumerate(assignments):
+            value = all(row[claim["position"]-1]==claim["value"] for claim in mapping["matches"])
+            groups[int(value)].append(i)
+        return groups
     if "parts" in mapping:
         columns = []
         for part in mapping["parts"]:
@@ -962,12 +974,94 @@ def frozen_predictive_partitions(prediction, quotient):
         views.append(mapped)
         if public is not None:
             views.append({"parts":[mapped, public["quotient"]]})
+    views.extend(q["mapping"] for q in prediction.get("query_views",()))
     dimensions = [len(t["domain"]) for t in targets]
     distinct = {}
     for mapping in views:
         fibres = output_partition_fibres(mapping, dimensions)
         distinct.setdefault(tuple(tuple(cells) for cells in fibres), mapping)
     return list(distinct.values())
+
+
+def frozen_effect_query_views(prediction,decision):
+    versions=defaultdict(list)
+    outputs={t["id"]:(i,t["domain"]) for i,t in enumerate(prediction["targets"],1)
+             if t["kind"]=="effect" and len(t["domain"])>1}
+    for q in frozen_claims(decision):
+        version,ref=q.get("definition_version"),q.get("query_ref")
+        if (q.get("guard")!="proven" or q.get("holds") is not True or q.get("before_ref")!=prediction["before_ref"]
+                or q.get("action")!=prediction["action"] or q.get("window")!="final" or q.get("phase")!=-1
+                or not isinstance(version,str) or not isinstance(ref,str) or q.get("value") is None
+                or q["channel"] not in outputs):
+            continue
+        position,domain=outputs[q["channel"]]
+        encoded=wire(q["value"]).decode()
+        if encoded in domain:
+            versions[version].append((position,domain.index(encoded),ref))
+    views=[]
+    for version,rows in sorted(versions.items()):
+        matches=sorted({(p,c) for p,c,_ in rows})
+        for position,code in matches:
+            refs=sorted({ref for p,c,ref in rows if (p,c)==(position,code)})
+            views.append(dict(version=version,queries=refs,mapping=dict(matches=[dict(position=position,value=code)])))
+        if len(matches)>1 and len(matches)==len({p for p,_ in matches}):
+            views.append(dict(version=version,queries=sorted({r for _,_,r in rows}),
+                              mapping=dict(matches=[dict(position=p,value=c) for p,c in matches])))
+    return views
+
+
+def checked_query_output_information(prediction,decision,member_logs,parameter_marginals):
+    if "query_views" not in prediction:
+        return False
+    views=frozen_effect_query_views(prediction,decision)
+    insist(prediction["query_views"]==views,"Forecast projected an output query absent from its frozen decision")
+    recorded=prediction["query_information"]
+    if prediction["declared_model_information"] is None or not views:
+        insist(not recorded, "An uncovered model or query supplied a joint output information score")
+        return False
+    active=[m for m in prediction["members"] if m["weight_status"]=="supported"]
+    weights=[m["weight"] for m in active]
+    dimensions=[len(t["domain"]) for t in prediction["targets"]]
+    insist(len(views)==len(recorded),"Executable output query has no information record")
+    for view,entry in zip(views,recorded,strict=True):
+        groups=tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
+        laws=[[math.exp(log_sum(member_logs[m["id"]][i] for i in group)) for group in groups] for m in active]
+        retained=information(weights,laws)
+        lost=max(0.,prediction["structure_information"]-retained)
+        loss=entry["loss"]
+        insist(entry["view"]==view and loss["partition"]==view["mapping"] and loss["domain"]==dimensions
+               and close(loss["structure_retained"],retained) and close(loss["structure_lost"],lost)
+               and loss["unit"]=="nats" and loss["target"]=="structure_and_finite_posterior_draws",
+               "Output query information changed the frozen structural measure")
+        labels=[0]*math.prod(dimensions)
+        for label,group in enumerate(groups):
+            for cell in group:
+                labels[cell]=label
+        rows=[]
+        for m in active:
+            matches=[row for row in m["forecast"].get("projections",())
+                     if row.get("partition")=={"classes":labels}]
+            insist(len(matches)<=1,"Repeated parameter integral for a single effect-query map")
+            row=next(iter(matches),None)
+            if row is not None:
+                insist(row["status"] in ("supported","unknown"),"Invalid query projection qualification")
+                if row["status"]=="supported":
+                    insist(close(row["parameter_information"],parameter_marginals[m["id"]][groups][1]),
+                           "Effect-query parameter information differs on the original posterior draws")
+                else:
+                    insist(row["parameter_information"] is None,"Unqualified query supplied parameter information")
+            rows.append(row)
+        parameter=prediction["parameter_information"]
+        if parameter is None or any(row is None or row["status"]!="supported" for row in rows):
+            insist(all(loss[k] is None for k in ("parameter_retained","parameter_lost","joint_lost")),
+                   "Output query inferred unavailable parameter information")
+        else:
+            kept=math.fsum(w*parameter_marginals[m["id"]][groups][1] for w,m in zip(weights,active,strict=True))
+            dropped=max(0.,parameter-kept)
+            insist(close(loss["parameter_retained"],kept) and close(loss["parameter_lost"],dropped)
+                   and close(loss["joint_lost"],lost+dropped),
+                   "Output query changed conditional information on the original draws")
+    return True
 
 
 def mapped_observation_fibres(prediction, actual):
@@ -1576,7 +1670,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
         cache[fit_key] = checked_circuit_fit_comparison(ledger,blob,report,values)
     sources = set(job["construction_events"]) | set(p["weight_events"]) | set(p["reads"])
     insist(all(ledger[e][0]["sequence"] < event["sequence"] for e in sources), "Future leakage in model or weights")
-    actual = [raw_class(ledger,eid) if t["kind"] == "response" else values(eid)[3].get(t["id"]) for t in p["targets"]]
+    decision,check,_,effects = values(eid)
+    actual = [raw_class(ledger,eid) if t["kind"] == "response" else effects.get(t["id"]) for t in p["targets"]]
     insist(feedback["actual"] == actual and feedback["event"] == eid and feedback["model_ref"] == p["model_ref"],
            "Forecast feedback differs from raw result")
     observed=any(x is not None for x in actual)
@@ -1602,6 +1697,12 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     reduced={}
     parent,effect_children=effect_projection_columns(p["targets"],p.get("effect_projection_contract",1))
     coordinate_projections=(parent,*effect_children.values()) if p.get("effect_projection_contract") is not None else ()
+    dimensions=[len(t["domain"]) for t in p["targets"]]
+    query_fibres=tuple(dict.fromkeys(
+        tuple(map(tuple,output_partition_fibres(view["mapping"],dimensions)))
+        for view in frozen_effect_query_views(p,decision)
+    )) if "query_views" in p and p["declared_model_information"] is not None else ()
+    parameter_marginals={}
     effect_marginals={k:[] for k in coordinate_projections}
     insist(coordinate_projections or all(v is None for v in (p.get("effect_abstraction"),p.get("effect_refinement_tests"),
            feedback.get("effect_refinement"),feedback.get("effect_observation"))),
@@ -1716,12 +1817,13 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             insist(post["status"]=="qualified" and post["sample_events"]==stored["events"] and post["target"]==checksum,
                    "Historical artifact changed its original posterior target")
         key = (m["artifact"],m["posterior"] if post else None,tuple(evidence),tuple(targets),tuple(p["random"]),quotient,
-               alternative,coordinate_projections)
+               alternative,coordinate_projections,query_fibres)
         if key not in cache:
             normalization=("normalized",*key[:2])
             cache[key] = enumerated(stored["artifact"],post,evidence,targets,p["random"],
                                     verify_full_mass=normalization not in cache,quotient=quotient,
-                                    alternative_quotients=alternative,coordinate_projections=coordinate_projections)
+                                    alternative_quotients=alternative,coordinate_projections=coordinate_projections,
+                                    query_fibres=query_fibres)
             cache[normalization]=True
         base = cache[key]
         insist(base is not None and all(close(x,y) for x,y in zip(base[0],forecast["probabilities"],strict=True)),
@@ -1732,6 +1834,8 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             insist(close(base[2],forecast["log_evidence"]), "Additional evidence mass differs from full enumeration")
         conditioning[member["id"]]=base[2]
         enumerated_members[member["id"]]=base[3]
+        if query_fibres:
+            parameter_marginals[member["id"]]=base[-1]
         positions = list(itertools.product(*(x["domain"] for x in p["targets"])))
         matching = [i for i,r in enumerate(positions) if all(a is None or v==a for a,v in zip(actual,r,strict=True))]
         insist(base[4]==forecast["structural_support"],"Frozen support differs from the actual structure")
@@ -1850,7 +1954,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
                           if alternative else None)
     effect_abstraction = (checked_effect_projection(p,feedback,actual,enumerated_members,w,effect_marginals,values)
                           if coordinate_projections else None)
-    decision, check, *_ = values(eid)
+    query_information = checked_query_output_information(p,decision,enumerated_members,parameter_marginals)
     if "independent_response_feedback" in check:
         checked_independent_response(p,decision,check,event,actual,enumerated_members)
     refinement = (feedback.get("layered_mass") or {}).get("refinement")
@@ -1886,6 +1990,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "postdictive_update_verified":updated,"bayesian_update_verified":bayesian,
             "parameter_predictive_update_verified":parameter_predictive,
             "refitted_prediction_verified":cache[fit_key],"mapped_event_mass_verified":mapped,
+            "query_output_information_verified":query_information,
             "change_comparison_verified":change,"confidence_comparison_verified":confidence,
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 

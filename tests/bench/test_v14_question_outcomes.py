@@ -20,7 +20,8 @@ from tests.bench.v14_computation_process import (
     checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
-    checked_receipt_predictive_change, digest, frozen_event_mass_verifier, frozen_predictive_partitions,
+    checked_query_output_information, checked_receipt_predictive_change, digest, frozen_event_mass_verifier,
+    frozen_effect_query_views, frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, response_context,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
@@ -60,6 +61,38 @@ class QuestionEvidenceTest(unittest.TestCase):
         self.assertEqual(rejected["positions"],[2,3])
         self.assertEqual(rejected["allowed_values"],[["b"],[0]])
         self.assertIsNone(mapped_repair_scope(p,["l","b",1],support,[2,0,1]))
+
+    def test_query_projection_recomputes_parameter_loss_on_the_original_draw_fibres(self):
+        action=dict(id=6,x=2,y=3)
+        mapping=dict(matches=[dict(position=1,value=1)])
+        view=dict(version="v",queries=["query"],mapping=mapping)
+        claim=dict(guard="proven",holds=True,before_ref="before",action=action,window="final",
+                   phase=-1,definition_version="v",query_ref="query",channel="color",value=1)
+        decision=dict(effect_declarations=[claim,dict(claim,query_ref="other",action=dict(action,x=4))])
+        loss=dict(partition=mapping,domain=[2,2],structure_retained=0.,structure_lost=0.2,
+                  parameter_retained=0.11,parameter_lost=0.04,joint_lost=0.24,unit="nats",
+                  target="structure_and_finite_posterior_draws")
+        targets=[dict(kind="effect",id="color",domain=["i0;","i1;"]),
+                 dict(kind="effect",id="move",domain=["i0;","i1;"])]
+        rows=[[0.4,0.1,0.4,0.1],[0.1,0.4,0.1,0.4]]
+        logs={key:list(map(math.log,row)) for key,row in zip("ab",rows,strict=True)}
+        member=lambda key,value: dict(id=key,weight_status="supported",weight=0.5,forecast=dict(projections=[
+            dict(partition={"classes":[0,0,1,1]},status="supported",parameter_information=value)]))
+        marginals={key:{((0,1),(2,3)):([0.5,0.5],value)} for key,value in zip("ab",(0.08,0.14),strict=True)}
+        p=dict(targets=targets,before_ref="before",action=action,query_views=[view],
+               query_information=[dict(view=view,loss=loss)],declared_model_information=0.35,
+               structure_information=0.2,parameter_information=0.15,members=[member("a",0.08),member("b",0.14)])
+        self.assertEqual(frozen_effect_query_views(p,decision),[view])
+        self.assertTrue(checked_query_output_information(p,decision,logs,marginals))
+        p["members"][0]["forecast"]["projections"][0]["parameter_information"]=0.1
+        with self.assertRaisesRegex(ValueError,"original posterior draws"):
+            checked_query_output_information(p,decision,logs,marginals)
+        p["members"][0]["forecast"]["projections"].clear()
+        with self.assertRaisesRegex(ValueError,"inferred unavailable parameter information"):
+            checked_query_output_information(p,decision,logs,marginals)
+        for key in ("parameter_retained","parameter_lost","joint_lost"):
+            loss[key]=None
+        self.assertTrue(checked_query_output_information(p,decision,logs,marginals))
 
     def test_mapped_observation_keeps_an_unread_crossing_view_unresolved(self):
         targets = [dict(kind="response",id="public-action-response",domain=[0,1,2,3]),

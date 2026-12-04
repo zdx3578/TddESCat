@@ -125,6 +125,10 @@ class JointReceiptPosterior(unittest.TestCase):
         self.assertEqual(projected["projections"],[
             {"positions":[0],"parameter_information":0,"status":"supported"},
             {"positions":[],"parameter_information":0,"status":"supported"}])
+        partition={"classes":[0,1,1,0]}
+        projected = worker.dispatch("query_circuit",{**query,"projections":[partition]})["rows"][0]
+        self.assertEqual(projected["projections"],[
+            {"partition":partition,"parameter_information":0,"status":"supported"}])
         with self.assertRaisesRegex(ValueError,"positions in the frozen output"):
             worker.dispatch("query_circuit",{**query,"projections":[[1,0]]})
         with self.assertRaisesRegex(ValueError,"complete output distribution"):
@@ -152,6 +156,16 @@ class JointReceiptPosterior(unittest.TestCase):
         self.assertEqual(projected,{"quotient":quotient,"parameter_information":0.0,"status":"supported"})
         with self.assertRaisesRegex(ValueError,"one class per value"):
             posterior.projection_axes([{"position":0,"classes":[0,0,8,8]}],1,[4])
+        parity={"classes":[0,1,1,0]}
+        draws=np.asarray([[[0.5,0,0,0.5],[0,0.5,0.5,0]]*32]*2)
+        axes=posterior.projection_axes([parity,[0],[1]],2,[2,2])
+        result=posterior.projected_parameter_information(draws,[2,2],[parity,[0],[1]],axes,weights,policy)
+        self.assertEqual(result[0]["partition"],parity)
+        for row,expected in zip(result,[math.log(2),0,0],strict=True):
+            self.assertEqual(row["status"],"supported")
+            self.assertAlmostEqual(row["parameter_information"],expected)
+        with self.assertRaisesRegex(ValueError,"one class per assignment"):
+            posterior.projection_axes([{"classes":[0,2,2,0]}],2,[2,2])
 
     def test_same_generation_resume_and_target_change(self):
         policy = {**self.policy,"chains":2,"warmup":3,"min_draws":8,"transitions_per_slice":3}
