@@ -779,11 +779,24 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     history_routes=settle_history_preparations(relations,contracts,event)
     spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
         for c in contracts if hasproperty(c,:spatial_probe))
+    use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
+    control_answer=if !isnothing(use_contract)
+        use=contracts[use_contract].control_use
+        result=settle_control_use!(knowledge.dependencies,use,obs,resulting.observation,event,entry.event["sequence"],confirmations.seen;
+            effects=query_checks,endpoints=get(something(transition_feedback,(;)),:transition_checks,()),
+            before_history=get(ticket,:effect_history,nothing),state_history=resulting_history,typed_observations,
+            learning_changes,learn=!frozen)
+        if !isnothing(result.admitted) || !isnothing(result.rejection) || !isnothing(result.withdrawal)
+            mark_cognitive_write!(:knowledge)
+            mark_cognitive_write!(:relations)
+        end
+        result
+    end
     program_refutation=isnothing(required_program) ? nothing :
         (;required_program.root.event,arbitration.choice.question,required_program.root.queries)
     service_result = settle_service!(service,arbitration,event;checks=Iterators.flatten((query_checks,endpoint_checks,reading_checks)),
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
-        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,
+        observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
             history_routes,scientific=scientific.responses,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
@@ -822,6 +835,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             "site_surveys"=>isnothing(visual) ? [] : take_site_surveys!(visual),
             "visual_observation"=>visual_observation,"motion_revision"=>motion_revision)
     isempty(program_binding_observations) || (check_record["program_binding_observations"]=program_binding_observations)
+    isnothing(control_answer) || (check_record["control_qualification"]=control_answer)
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
@@ -1687,6 +1701,18 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
         spatial_offer=spatial_choice
         science_scope=(before_ref=rec.before_ref,cutoff=entry.event["sequence"],context)
+        spatial_use=!relation_tasks || isnothing(spatial) || isnothing(visual) ? nothing :
+            spatial_control_use(knowledge.dependencies,spatial,spatial_offer,visual.field,obs)
+        if relation_tasks && !isempty(goal_offers)
+            before_outputs=get(knowledge.access.output_events,rec.before_ref,())
+            preparations=Dict{String,Truth}()
+            goal_context=control_use_context(obs,live_history)
+            goal_offers=map(goal_offers) do offer
+                use=goal_control_use(knowledge.dependencies,offer,obs;state_history=live_history,
+                    typed_observations=before_outputs,context=goal_context,preparations)
+                return isnothing(use) ? offer : merge(offer,(control_use=use,))
+            end
+        end
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
@@ -1695,7 +1721,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
             continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,
-            comparison,endpoint,service,science_scope)
+            comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -1718,7 +1744,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 program_note["numeric_step"] = program_numeric_contract(item,rec.before_ref)
             end
             if !isnothing(program_forecast)
-                hasproperty(program_forecast,:contact_target) && (spatial_choice = nothing)
+                if hasproperty(program_forecast,:contact_target) && !(selected.source==:spatial && !isnothing(arbitration.control_use))
+                    spatial_choice = nothing
+                end
                 if !goal_selected
                     goal_cursor = nothing
                     policy_note = nothing
@@ -1920,6 +1948,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         id = command_id(rec.next_sequence)
         plan = selected.source == :repeat_confirmation || !isnothing(comparison) || composing || required_endpoint || program_selected ||
+            !isnothing(arbitration.control_use) ||
             isnothing(config.planning) || isnothing(item.follow) ? nothing :
             propose_condition_plan(item,id)
         if !isnothing(plan)
@@ -1990,10 +2019,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         end
         spatial_probe=isnothing(spatial_offer) || item.action!=Dict("id"=>spatial_offer.id) ? nothing :
             spatial_probe_contract(spatial,spatial_offer,obs,rec.before_ref)
+        control_use=freeze_control_use(arbitration.control_use,selected,item,rec.before_ref,entry.event["sequence"],relation_task)
         prefix_queries=freeze_prefix_responses(rec.store,relations,experiment,item,obs,rec.before_ref;cell=live_history)
         contracts = freeze_question_contracts(arbitration,item,rec.before_ref,decision_record["adopted_proofs"],relation_task;
             circuit=get(decision_record,"circuit_prediction",nothing),history=get(decision_record,"history_prediction",nothing),
-            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries)
+            program_numeric=isnothing(program_note) ? nothing : get(program_note,"numeric_step",nothing),spatial_probe,prefix_queries,control_use)
         if !isempty(contracts)
             if isnothing(prediction)
                 prediction = (before_ref=rec.before_ref,payload=Dict{String,Any}("model_version"=>"public-question",
@@ -2023,6 +2053,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 end
                 hasproperty(c,:evidence) && union!(prediction.payload["event_reads"],c.evidence.reads)
                 hasproperty(c,:spatial_probe) && union!(prediction.payload["event_reads"],c.spatial_probe.reads)
+                if hasproperty(c,:control_use)
+                    use=c.control_use
+                    union!(prediction.payload["event_reads"],use.training)
+                    isnothing(use.grant) || union!(prediction.payload["event_reads"],[use.grant.event])
+                end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
                 public_query=get(c,:public_query,nothing)
                 if !isnothing(public_query) && public_query.kind==:delayed_response

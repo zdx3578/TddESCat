@@ -101,7 +101,7 @@ function check_served_contracts(served,contracts,action,before_ref)
 end
 
 function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_task;circuit=nothing,history=nothing,
-                                   program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing)
+                                   program_numeric=nothing,spatial_probe=nothing,prefix_queries=nothing,control_use=nothing)
     arbitration.choice.question in arbitration.served && arbitration.choice.action==item.action ||
         error("The selected question has no service contract for this command")
     endpoints = isnothing(relation_task) ? () : get(relation_task,:transitions,())
@@ -191,6 +191,10 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         public_query=isnothing(prefix_queries) ? public_relation_question(p) :
             get(() -> public_relation_question(p),prefix_queries,id)
         record=(;question=id,p.source,p.subject,p.reason,before_ref,action=item.action,queries=sort!(unique(references)),model)
+        if !isnothing(control_use) && id==control_use.question
+            record=merge(record,(;control_use,queries=sort!(unique([record.queries;
+                String[port.query for port in control_use.ports if !isnothing(port.query)]]))))
+        end
         if hasproperty(p,:scientific_question)
             query=arbitration.scientific_questions[p.scientific_question]
             query.before_ref==before_ref && query.action==item.action ||
@@ -611,7 +615,14 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         answer=hasproperty(c,:repair_probe) ? observations.repair_readings[c.question] : nothing
         output_answer=hasproperty(c,:output_observation) ? observations.output_observations[c.question] : nothing
         bound_answer=get(scientific,get(c,:scientific_question,nothing),nothing)
-        status,reason = if !isnothing(bound_answer)
+        control=get(c,:control_use,nothing)
+        status,reason = if !isnothing(control)
+            answered=observations.control_answer
+            answered.scope==control.scope && answered.question==c.question ||
+                error("Control response changed its original scoped question")
+            answered.status==:supported ? (:resolved,:control_use_supported) :
+                answered.status==:refuted ? (:resolved,:control_use_refuted) : (:pending,:control_use_unread)
+        elseif !isnothing(bound_answer)
             bound_answer.status,bound_answer.reason
         elseif !isnothing(answer)
             answer.truth==proven ? (:resolved,:observed_supporting_joint_response) :

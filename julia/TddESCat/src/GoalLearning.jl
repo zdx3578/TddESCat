@@ -499,6 +499,27 @@ function endpoint_preparation_offers(goal,agenda,obs,decision,history)
 end
 
 
+function public_preparation_truth(query,obs;state_history=nothing,typed_observations=())
+    frame=last(obs.frames)
+    if query.kind == :joint_effect_values
+        return confirmed_output_membership(query.rows,typed_observations)
+    elseif query.kind == :joint_public_rows
+        return public_row_membership(frame,query.rows)
+    elseif query.kind == :interface_query
+        return program_condition_value(query,program_interface_snapshot(frame;
+            previous_action=obs.action["id"],state_history=qualified_history_read(state_history)))
+    elseif query.kind == :template_membership
+        return template_holds(query,program_shape_facts(frame)) ? proven : disproven
+    elseif query.kind == :solid_rectangle
+        return get(EndpointView(frame,public_components(frame)).rectangles,query.box,nothing)==query.color ? proven : disproven
+    elseif query.kind == :role_output
+        return query.role in public_components(frame) ? proven : disproven
+    elseif query.kind == :observed_context
+        return relation_context(obs)==query.context ? proven : disproven
+    end
+    return unknown_truth
+end
+
 function settle_public_goal!(note,action,previous,next,event;state_history=nothing,typed_observations=())
     isnothing(note) && return
     goal = get(note,"goal",nothing)
@@ -510,30 +531,12 @@ function settle_public_goal!(note,action,previous,next,event;state_history=nothi
     status = if executed == "apply_public_goal_producer" && action == goal["goal_action"]
         advanced ? :public_goal_observed : :no_immediate_advancement
     elseif executed in ("repair_program_interface","regress_public_endpoint","regress_public_goal","observe_goal_preimage")
-        frame = last(next.frames)
-        if !local_window.readable
-            :preparation_unknown
-        elseif query.kind == :joint_effect_values
-            v=confirmed_output_membership(query.rows,typed_observations)
-            v==proven ? :preparation_observed : v==disproven ? :preparation_absent : :preparation_unknown
-        elseif query.kind == :joint_public_rows
-            truth=public_row_membership(frame,query.rows)
+        if query.kind in (:joint_effect_values,:joint_public_rows,:interface_query,:template_membership,
+                :solid_rectangle,:role_output,:observed_context)
+            truth=local_window.readable ? public_preparation_truth(query,next;state_history,typed_observations) : unknown_truth
             truth==proven ? :preparation_observed : truth==disproven ? :preparation_absent : :preparation_unknown
-        elseif query.kind == :interface_query
-            known=qualified_history_read(state_history)
-            answer=program_condition_value(query,program_interface_snapshot(frame;previous_action=action["id"],state_history=known))
-            answer==proven ? :preparation_observed : answer==disproven ? :preparation_absent : :preparation_unknown
-        elseif query.kind == :template_membership
-            template_holds(query,program_shape_facts(frame)) ? :preparation_observed : :preparation_absent
-        elseif query.kind == :solid_rectangle
-            matching = get(EndpointView(frame,public_components(frame)).rectangles,query.box,nothing) == query.color
-            matching ? :preparation_observed : :preparation_absent
-        elseif query.kind == :role_output
-            query.role in public_components(frame) ? :preparation_observed : :preparation_absent
-        elseif query.kind == :observed_context
-            relation_context(next) == query.context ? :preparation_observed : :preparation_absent
         else
-            :requires_contact_rebinding
+            local_window.readable ? :requires_contact_rebinding : :preparation_unknown
         end
     else
         return

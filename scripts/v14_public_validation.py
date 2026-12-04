@@ -1185,6 +1185,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     policy = decision.get("policy") or {}
     operation=policy.get("operation")
     if (choice.get("source")=="public_goal" and choice.get("control") is True and policy.get("status")=="ready" and
+            "control_use" not in choice and
             (operation=="regress_public_endpoint" or operation=="repair_program_interface" and "endpoint_queries" in policy)):
         tickets=policy["endpoint_queries"]
         if tickets and all("required_ports" in t for t in tickets):
@@ -3719,7 +3720,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
-                              output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None):
+                              output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
+                              control_use=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3742,7 +3744,23 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             raise ValueError("Scientific answer was supplied by a different intervention")
         source, subject = c["source"], c["subject"]
         expected = None
-        if c.get("scientific_question") in scientific:
+        if c.get("control_use"):
+            if not control_use or control_use["receipt"]["question"]!=c["question"]:
+                raise ValueError("Selected control question has no original scoped receipt")
+            if c.get("spatial_probe"):
+                checked_spatial_probe(c,row,decision,prediction,event,prior,response,receipt)
+            independently_verified=control_use["verified"]
+            if c.get("preparation_probe"):
+                from tests.bench.v14_preimage_evidence import checked_preparation
+                independently_verified &= checked_preparation(c,check,event,prior,response,declarations,facts,
+                                                               question_effects or {},receipt) is not None
+            status=control_use["receipt"]["status"]
+            original=("pending","control_use_unread") if status=="unread" else ("resolved","control_use_"+status)
+            if (row["status"],row["reason"])!=original:
+                raise ValueError("Control question changed its measured qualification outcome")
+            if independently_verified:
+                expected=original
+        elif c.get("scientific_question") in scientific:
             outcome, qualified = scientific[c["scientific_question"]]
             if not legal or row.get("scientific_question") != c["scientific_question"] or (
                     row["status"], row["reason"]) != outcome:
@@ -6006,7 +6024,8 @@ def circuit_prediction_changed(previous, current):
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
-                          recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None):
+                          recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
+                          control_use=None):
     ref=event["event_id"]
     progress=manifest["cognitive_progress"]
     closed=progress.get("closed")
@@ -6197,6 +6216,15 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
+    if control_use is not None:
+        r=control_use["receipt"]
+        control=sorted({r["scope"],*(p["query"] for p in r["ports"])}) if r["grant"] and r["status"]=="supported" else []
+        if r["admitted"]:
+            record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
+                                   "unqualified","qualified",r["admitted"])
+        if r["withdrawal"]:
+            record_learning_change(learning_changes,ref,"control_qualification",r["question"],r["scope"],
+                                   "qualified","withdrawn",r["withdrawal"])
     if signed_learning:
         learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
     else:
@@ -6214,8 +6242,13 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             or (not progress["open"] and manifest["event"]==ref and dict(counts)!=reported)):
         raise ValueError("Cognitive verdict totals omit or repeat a confirmed intervention")
     independent={q["ref"] for q in verified_ports if q["adopted"] and q["status"]=="supported"}
-    result={"event":ref,"verdict":verdict,"independent":set(control)<=independent,"pending_questions":pending,
+    control_verified=set(control)<=independent if control_use is None else control_use["verified"]
+    result={"event":ref,"verdict":verdict,"independent":control_verified,"pending_questions":pending,
             "history_learning":history_learned}
+    if control_use is not None:
+        r=control_use["receipt"]
+        result["scope_qualification"]=dict(scope=r["scope"],grant=r["grant"],admitted=r["admitted"],
+                                           rejection=r["rejection"],withdrawal=r["withdrawal"])
     if session["cognitive_closure_version"] >= 6:
         result["endpoint_learning"]=len(endpoint_gains)
     if session["cognitive_closure_version"] >= 7:
@@ -6422,6 +6455,8 @@ def audit_game(public, game):
     support_prediction_uses = []
     endpoint_waiting = {}
     qualifications = {}
+    control_grants, control_groups = {}, {}
+    before_control_outputs = []
     typed_output_feedback = {}
     output_observations = {}
     output_learning_history = {}
@@ -6504,6 +6539,8 @@ def audit_game(public, game):
             raise ValueError("Ordinary confirmation lost its formal dispatch evidence")
         if not action["id"] and frontier_coverage is not None:
             frontier_coverage.previous=None
+        if not action["id"]:
+            before_control_outputs=[]
         assert sent["completion"] == "confirmed" and sent["event_id"] == ref and sent["sequence"] == event["sequence"]
         assert sent["request_sha256"] == event["request_sha256"] and sent["response_blob"] == event["response_blob"]
         assert response["game_id"] == event["version_refs"]["game"] == game
@@ -6662,9 +6699,29 @@ def audit_game(public, game):
             if closure_session.get("cognitive_closure_version",0)>=25 and not closure_session["frozen"]:
                 program_refutation=required_program_condition(public,event,decision,check,allow_readable_waiting=False)
             context_gain = None
+            scoped_control = None
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
+                if closure_session.get("cognitive_closure_version",0)>=29 or "control_qualification" in check:
+                    from scripts.v14_control_qualification import checked_control_use
+                    verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
+                    control_outputs=[row["typed_observation"] for row in future if row.get("typed_observation") and
+                                     verified_effects.get(row["query_ref"])==row["status"]]
+                    repeated=check.get("repeat_confirmation")
+                    group=repeated["origin"] if repeated is not None else ref
+                    if group!=ref:
+                        repeat_plan=decision.get("repeat_confirmation") or {}
+                        if (group not in control_groups or repeat_plan.get("group")!=group or
+                                repeat_plan.get("before_ref")!=event["before_ref"] or
+                                repeat_plan.get("action")!=event["action"] or receipt(group)[0]["action"]!=event["action"]):
+                            raise ValueError("Control validation changed its original confirmation group")
+                    control_groups[ref]=group
+                    scoped_control=checked_control_use(decision,check,prediction,event,prior,response,facts,windows,
+                        receipt=receipt,registry=control_grants,groups=control_groups,before_typed=before_control_outputs,
+                        typed=control_outputs,frozen=closure_session.get("frozen",False),
+                        required=closure_session.get("cognitive_closure_version",0)>=29)
+                    before_control_outputs=control_outputs
                 if support_queries:
                     remember_support_confirmations(decision,event,prior,windows,confirmed_support)
                     typed = [row for row in windows if row["query"] in support_queries]
@@ -6685,7 +6742,8 @@ def audit_game(public, game):
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
                     interface_confirmation=interface_confirmation,program_refutation=program_refutation,
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
-                    output_learning=(output_learning_history,output_observation_gains) if observation_learning else None)
+                    output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
+                    control_use=scoped_control)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -6714,7 +6772,7 @@ def audit_game(public, game):
                         circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
-                        output_observation_gains=output_observation_gains,effect_reads=effect_reads))
+                        output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control))
                     if closure_session["cognitive_closure_version"]>=23 and not closure_session["frozen"]:
                         for row in check["effect_query_checks"]:
                             if row["status"] in ("supported","refuted"):
@@ -6731,7 +6789,8 @@ def audit_game(public, game):
                                              prior_sequence=previous[0]["sequence"])
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
-            if control and not frozen_public_experiment(decision,event,prior,check,exploration_only=False):
+            if (control or scoped_control is not None) and not frozen_public_experiment(
+                    decision,event,prior,check,exploration_only=False):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,

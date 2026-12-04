@@ -189,6 +189,160 @@ end
     end
 end
 
+@testset "Scoped spatial and public goal control validate before adoption and withdraw locally" begin
+    action=Dict("id"=>2)
+    function frame(x, color=2)
+        pixels=zeros(UInt8,6,6)
+        pixels[2,x+1]=0x01
+        pixels[5,5]=color
+        return pixels
+    end
+    function entry(ref,previous,sequence,action,pixels;level=0)
+        event=Dict("event_id"=>ref,"before_ref"=>previous,"sequence"=>sequence,"action"=>action,
+            "completion"=>"confirmed","response_blob"=>ref * "-raw")
+        observation=T.PublicObservation("scoped-control","session",[pixels],"NOT_FINISHED",level,2,action,[1,2],false)
+        return (;event,observation)
+    end
+    baseline=Dict("id"=>1)
+    training=entry("training-start",nothing,1,baseline,frame(1))
+    witness=entry("training-move","training-start",2,action,frame(2))
+    before=entry("pre-validation","training-move",3,baseline,frame(1))
+    first=entry("held-out","pre-validation",4,action,frame(2,4))
+    later=entry("pre-adoption","held-out",5,baseline,frame(1))
+    adopted=entry("adoption","pre-adoption",6,action,frame(2,4))
+    again=entry("pre-refutation","adoption",7,baseline,frame(1))
+    failed=entry("refutation","pre-refutation",8,action,frame(3,4))
+    unattended=entry("unread","pre-refutation",8,action,zeros(UInt8,6,6))
+    spatial=T.SpatialLearning()
+    spatial.role=T.ColorCell[(0,0,0x01)]
+    append!(spatial.role_reads,["training-start","training-move"])
+    field=T.VisualField(T.Window(4,4,1,1),0x00,1)
+    proposal=(id=2,reason="experiment_on_unknown_visual_effect",reads=copy(spatial.role_reads),role=(1,1),
+        destination=(2,1),frontier=(2,1),expected=T.VisualValue(1,1,0x0000000000000001,0x04),effect_gain=1)
+    index=T.DependencyIndex()
+    candidate(e)=T.spatial_control_use(index,spatial,proposal,field,e.observation)
+    function dispatch(e,use;offer=nothing,relation_task=nothing)
+        put=(;action,reason=isnothing(offer) ? proposal.reason : offer.item.reason)
+        base=(action=baseline,reason="coverage")
+        service=T.ServiceRound()
+        function choose()
+            return T.task_arbitration(base,isnothing(offer) ? proposal : nothing,nothing,nothing,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false,service,
+                goal_offers=isnothing(offer) ? () : (merge(offer,(control_use=use,)),),
+                spatial_use=isnothing(offer) ? use : nothing,qualify_control_uses=true)
+        end
+        initial=choose()
+        pending=only(p.question for p in initial.candidates if hasproperty(p,:control_use))
+        push!(service.remaining,pending)
+        arbitration=choose()
+        @test arbitration.choice.action==action
+        frozen=T.freeze_control_use(arbitration.control_use,arbitration.choice,put,e.event["event_id"],e.event["sequence"],relation_task)
+        contracts=T.freeze_question_contracts(arbitration,put,e.event["event_id"],(),relation_task;control_use=frozen)
+        return (;arbitration,contracts,use=frozen)
+    end
+    function settle(e,next,t;groups=Dict(),owner=index,endpoints=())
+        changes=NamedTuple[]
+        response=T.settle_control_use!(owner,t.use,e.observation,next.observation,next.event,e.event["sequence"],groups;
+            learning_changes=changes,endpoints)
+        @test T.settle_service!(T.ServiceRound(),merge(t.arbitration,(;t.contracts)),next.event;
+            observations=(;control_answer=response)).questions[1].reason==Symbol("control_use_",response.status)
+        quality=Dict("control_qualification"=>response)
+        control=T.confirmed_control_outputs(quality,(),t.arbitration.choice,())
+        return (;response,changes,control)
+    end
+    validation=dispatch(before,candidate(before))
+    @test !validation.arbitration.choice.control && validation.arbitration.choice.control_use.mode==:validate
+    same_group=settle(before,first,validation;groups=Dict("held-out"=>"training-move"),owner=deepcopy(index))
+    @test !same_group.response.source_outside && isnothing(same_group.response.admitted)
+    denied=deepcopy(index)
+    wrong=entry("first-refutation","pre-validation",4,action,frame(3,4))
+    @test !isnothing(settle(before,wrong,validation;owner=denied).response.rejection)
+    @test isnothing(settle(before,first,validation;owner=denied).response.admitted)
+    qualified=settle(before,first,validation)
+    grant=qualified.response.admitted
+    @test grant.event=="held-out" && isempty(qualified.control) && length(qualified.changes)==1
+    @test index.owners[grant.scope].origin.grant==grant
+    index=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    execution=dispatch(later,candidate(later))
+    @test execution.arbitration.choice.control && execution.use.grant==grant
+    result=settle(later,adopted,execution)
+    @test result.control==[grant.scope] && isempty(result.changes)
+    repeat=dispatch(again,candidate(again))
+    @test settle(again,unattended,repeat).response.status==:unread
+    @test T.active_control_grant(index,grant.scope)==grant
+    alternative=T.spatial_control_use(index,spatial,merge(proposal,(expected=nothing,)),field,again.observation)
+    alternate_dispatch=dispatch(again,alternative)
+    alternate=settle(again,entry("alternative","pre-refutation",8,action,frame(2)),alternate_dispatch).response.admitted
+    counterexample=settle(again,failed,repeat)
+    @test counterexample.response.withdrawal.grant==grant.id && isempty(counterexample.control)
+    @test isnothing(T.active_control_grant(index,grant.scope))
+    @test T.active_control_grant(index,alternate.scope)==alternate
+    @test !dispatch(again,candidate(again)).arbitration.choice.control
+    retained=T.spatial_control_use(index,spatial,merge(proposal,(expected=nothing,)),field,again.observation)
+    @test dispatch(again,retained).arbitration.choice.control
+
+    goal=Dict("relation"=>"public_advancement","definition"=>"advance","goal_action"=>action,
+        "preparation"=>(kind=:role_output,role=T.ColorCell[(1,1,0x01)]))
+    note=Dict("goal"=>goal,"operation"=>"apply_public_goal_producer","status"=>"ready","event_reads"=>["training-move"])
+    offer=(;item=(;action,reason=note["operation"]),note,cursor=nothing)
+    goal_use(e)=T.goal_control_use(index,offer,e.observation)
+    goal_check=dispatch(before,goal_use(before);offer)
+    @test !goal_check.arbitration.choice.control
+    advanced=entry("progress","pre-validation",4,action,frame(2);level=1)
+    learned=settle(before,advanced,goal_check)
+    @test !isnothing(learned.response.admitted) && learned.response.result.advanced && isempty(learned.control)
+    goal_adoption=dispatch(later,goal_use(later);offer)
+    progressed=entry("adopt-progress","pre-adoption",6,action,frame(2);level=1)
+    @test settle(later,progressed,goal_adoption).control==[learned.response.scope]
+
+    ports=[("pixel",1,1,0,1),("pixel",2,1,1,1)]
+    target=merge(goal,Dict("definition"=>"prepare","goal_action"=>baseline,
+        "preparation"=>(kind=:role_output,role=T.ColorCell[(2,1,0x01)])))
+    endpoint=(;key="placement",version="v1",signature="placement-input",expected=(destination=(2,1),),required_ports=ports)
+    endpoint_note=Dict("goal"=>target,"operation"=>"regress_public_endpoint","status"=>"experimental",
+        "event_reads"=>["training-move"],"endpoint_queries"=>[endpoint])
+    endpoint_offer=(;item=(;action,reason=endpoint_note["operation"]),note=endpoint_note,cursor=nothing)
+    endpoint_use=T.goal_control_use(index,endpoint_offer,before.observation)
+    witnesses=[(;query_ref="pixel-$i",operand,window=:final,before_ref="pre-validation") for (i,operand) in enumerate(ports)]
+    task=(;transitions=[merge(endpoint,(query_refs=witnesses,))],)
+    precondition=dispatch(before,endpoint_use;offer=endpoint_offer,relation_task=task)
+    rows=[(;q.query_ref,status=:established,agreement=:established,observable=true,independent=true) for q in witnesses]
+    incomplete=settle(before,first,precondition;endpoints=[(;queries=rows[1:1])])
+    @test incomplete.response.result.preparation==T.proven && incomplete.response.status==:unread
+    @test isnothing(incomplete.response.admitted)
+    complete=settle(before,first,precondition;endpoints=[(;queries=rows)])
+    @test length(complete.response.ports)==2 && !isnothing(complete.response.admitted) && isempty(complete.control)
+    later_witnesses=[merge(q,(before_ref=later.event["event_id"],)) for q in witnesses]
+    later_task=(;transitions=[merge(endpoint,(query_refs=later_witnesses,))],)
+    later_use=T.goal_control_use(index,endpoint_offer,later.observation)
+    later_preparation=dispatch(later,later_use;offer=endpoint_offer,relation_task=later_task)
+    @test later_preparation.arbitration.choice.control
+    @test isempty(T.adopted_control_proofs(later_preparation.arbitration.choice,endpoint_offer.item,
+        later.event["event_id"],endpoint_note,later_task))
+    actual=settle(later,adopted,later_preparation;endpoints=[(;queries=rows)])
+    @test Set(actual.control)==Set([later_use.scope,"pixel-1","pixel-2"])
+
+    if haskey(ENV,"TD_TEST_CONTROL_QUALIFICATION")
+        function raw(e)
+            o=e.observation
+            return (;o.guid,o.game_id,o.state,o.levels_completed,o.available_actions,frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+        end
+        function packet(e,d,t,r;policy=nothing)
+            check=(;control_qualification=r.response,effect_query_checks=())
+            read=sort!(unique([e.event["event_id"];t.use.training;isnothing(t.use.grant) ? [] : [t.use.grant.event]]))
+            prediction=(event_reads=read,predicted_values=Dict("question-"*c.question=>c for c in t.contracts))
+            decision=(task_arbitration=(;t.arbitration.choice),question_contracts=t.contracts,
+                spatial_experiment=isnothing(policy) ? proposal : nothing,policy)
+            return (;event=d.event,prior=raw(e),response=raw(d),check,decision,prediction)
+        end
+        entries=[(;e.event,response=raw(e)) for e in (training,witness,before,first,later,adopted,again,failed,advanced,progressed)]
+        packets=[packet(before,first,validation,qualified),packet(later,adopted,execution,result),
+            packet(again,failed,repeat,counterexample),packet(before,advanced,goal_check,learned;policy=note),
+            packet(later,progressed,goal_adoption,settle(later,progressed,goal_adoption);policy=note)]
+        T.atomic_json(ENV["TD_TEST_CONTROL_QUALIFICATION"],(;entries,packets))
+    end
+end
+
 @testset "A co-served base forecast freezes all its own ports without control credit" begin
     action=Dict("id"=>2)
     parts=[(;family=:translation,value=(x,2),expected=(0,1)) for x in (3,5)]

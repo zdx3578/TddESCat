@@ -38,6 +38,59 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_goal_control_cannot_claim_a_first_grant_from_the_training_group(self):
+        from scripts.v14_control_qualification import checked_control_use
+
+        action = dict(id=2)
+        previous = dict(event_id="before", sequence=3, action=dict(id=1))
+        event = dict(event_id="receipt", before_ref="before", sequence=4, action=action,
+                     completion="confirmed", response_blob="raw-result")
+        prior = dict(game_id="goal", guid="session", levels_completed=0, state="NOT_FINISHED",
+                     available_actions=[1,2], frame=[[[0,0,0],[0,1,0],[0,0,0]]])
+        response=dict(prior,levels_completed=1)
+        target=dict(goal="advance",operation="apply_public_goal_producer",
+                    preparation=dict(kind="role_output",role=[[1,1,1]]),goal_action=action)
+        context=dict(game_id="goal",guid="session",scene=response_context(prior),previous=[1,-1,-1],history=None)
+        definition=dict(owner="public_goal",context=context,action=action,target=target,ports=[])
+        scope=digest(definition)
+        use=dict(scope=scope,definition=definition,training=["training"],before_ref="before",cutoff=3,
+                 question="advance-query",grant=None,ports=[])
+        contract=dict(question=use["question"],source="public_goal",control_use=use)
+        choice=dict(question=use["question"],source="public_goal",control=False,
+                    control_use=dict(scope=scope,mode="validate",grant=None))
+        goal=dict(definition="advance",preparation=target["preparation"],goal_action=action)
+        decision=dict(task_arbitration=dict(choice=choice),question_contracts=[contract],
+                      policy=dict(goal=goal,operation=target["operation"],event_reads=["training"]))
+        prediction=dict(event_reads=["before","training"],predicted_values={"question-advance-query":contract})
+
+        def receipt(ref):
+            return (previous if ref=="before" else {"sequence":2},prior)
+
+        outcome=dict(event="receipt",scope=scope,question=choice["question"],ports=[],status="supported",
+                     group="receipt",source_outside=True,result=dict(status="supported",advanced=True))
+        grant=dict(scope=scope,event="receipt",before="before",sequence=4,group="receipt",
+                   response="raw-result",proof=digest(outcome))
+        registered=dict(grant,id=digest(grant))
+        check=dict(effect_query_checks=[],control_qualification=dict(
+            outcome,admitted=registered,grant=None,withdrawal=None,rejection=None))
+
+        def audit(material, groups, registry):
+            return checked_control_use(decision,material,prediction,event,prior,response,[],[],
+                receipt=receipt,registry=registry,groups=groups,before_typed=[],typed=[],required=True)
+
+        state={}
+        self.assertTrue(audit(check,{},state)["verified"])
+        self.assertEqual(state[scope]["grant"],registered)
+        with self.assertRaisesRegex(ValueError,"active source-out"):
+            audit(check,{},state)
+        with self.assertRaisesRegex(ValueError,"original receipt"):
+            audit(check,{"receipt":"training"},{})
+        corrected=deepcopy(check)
+        corrected["control_qualification"].update(group="training",source_outside=False,admitted=None)
+        same_group={}
+        self.assertTrue(audit(corrected,{"receipt":"training"},same_group)["verified"])
+        self.assertEqual(same_group,{})
+
     def test_learning_ledger_requires_the_original_query_change_and_receipt(self):
         event = dict(event_id="receipt", before_ref="predecessor", sequence=4, action={"id": 2},
                      completion="confirmed", response_blob="original-bytes")

@@ -305,6 +305,8 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     result = NamedTuple[]
     operation = isnothing(goal_note) ? nothing : get(goal_note,"operation",nothing)
     if selected.source == :public_goal && endpoint_preparation_note(goal_note)
+        # Scoped control uses have their own frozen required endpoint receipts.
+        hasproperty(selected,:control_use) && return result
         needed = Dict((t.key,t.version,t.signature)=>Set(t.required_ports) for t in goal_note["endpoint_queries"])
         !isempty(needed) && !any(isempty,values(needed)) || error("A ready endpoint goal has no required output proof")
         for t in get(something(relation_task,(;)),:transitions,())
@@ -334,7 +336,8 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
         selected.reason in ("published_joint_effects","establishes_observed_condition","revalidated_policy_step") ||
             return result
     elseif selected.source == :public_goal
-        operation == "regress_public_goal" || return result
+        (operation=="regress_public_goal" ||
+            operation=="observe_goal_preimage" && hasproperty(selected,:control_use)) || return result
     end
     choice = selected.source == :program ? program_choice(item) : item.chosen
     isnothing(choice) && return result

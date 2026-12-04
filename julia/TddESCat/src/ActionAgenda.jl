@@ -89,7 +89,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
-                          science_scope=nothing)
+                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -170,6 +170,13 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     baseline = last(proposals)
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     ticket_key(p) = (p.question,action_key(p.action))
+    control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
+    function bind_control_use(use)
+        isnothing(use) && return
+        p=last(proposals)
+        control_tickets[ticket_key(p)]=use
+        proposals[end]=merge(p,(control_use=control_use_summary(use),))
+    end
     control_blocked=Dict{String,NamedTuple}()
     function prepare_use(owner,it,use,identity;ports=nothing)
         chosen=get(it,:program_choice,get(it,:chosen,nothing))
@@ -241,14 +248,20 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         scope=isnothing(binding) ? nothing : get(binding,:scope,nothing)
         identity=isnothing(scope) ? use : (use,scope)
         isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
+        scoped=get(g,:control_use,nothing)
+        control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
+        validation=!isnothing(scoped) && isnothing(scoped.grant)
+        isnothing(scoped) || (identity=(identity,scoped.scope))
         add(:public_goal,g.item.action,g.item.reason,use;identity,
-            control=g.note["status"] == "ready",contrast=g.note["status"] == "experimental")
+            control,contrast=validation || g.note["status"] == "experimental")
+        bind_control_use(scoped)
         isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
         if haskey(g.note,"preparation_query")
             probe=(goal=g.note["goal"],preimage=g.note["preparation_query"],operation=g.note["operation"])
             proposals[end]=merge(last(proposals),(;preparation_probe=probe))
         end
-        if g.note["operation"]=="regress_public_goal" && isnothing(scope)
+        if isnothing(scope) && (g.note["operation"]=="regress_public_goal" ||
+                !isnothing(scoped) && g.note["operation"]=="observe_goal_preimage")
             outputs=control_service_outputs(g.item,nothing)
             isempty(outputs) || (proposals[end]=merge(last(proposals),(model_outputs=outputs,)))
         end
@@ -268,8 +281,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         subject=isnothing(scope) ? site : (site...,scope)
         identity=hasproperty(spatial,:survey_domain) ? (subject...,spatial.survey_domain) :
             isnothing(scope) ? subject : (subject...,action_key(action))
+        control=qualify_control_uses ? !isnothing(spatial_use) && !isnothing(spatial_use.grant) :
+            continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing))
         add(:spatial,action,spatial.reason,subject;identity,
-            control=continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing)))
+            control,contrast=!isnothing(spatial_use) && !control)
+        bind_control_use(spatial_use)
         if hasproperty(spatial,:survey_scope)
             proposals[end]=merge(last(proposals),(;spatial.survey_scope))
         end
@@ -516,7 +532,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
-        served,scientific_questions,scientific_readers,without_comparison=without_source(:effect_comparison),
+        served,scientific_questions,scientific_readers,control_use=get(control_tickets,ticket_key(choice),nothing),
+        without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end
 

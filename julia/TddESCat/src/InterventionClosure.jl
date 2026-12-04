@@ -360,8 +360,17 @@ function record_ingestion_failure!(store,event,ticket,ex)
 end
 
 function confirmed_control_outputs(check,proofs,choice,endpoints)
-    isempty(proofs) && return String[]
     response_field(choice,:control)===true || return String[]
+    qualification=get(check,"control_qualification",nothing)
+    if !isnothing(qualification)
+        grant=response_field(qualification,:grant)
+        !isnothing(grant) && response_field(qualification,:question)==response_field(choice,:question) &&
+            string(response_field(qualification,:status))=="supported" || return String[]
+        ports=response_field(qualification,:ports)
+        return sort!(unique(String[response_field(qualification,:scope);
+            [response_field(p,:query) for p in ports]]))
+    end
+    isempty(proofs) && return String[]
     required = String[response_field(p,:query_ref) for p in proofs]
     allunique(required) || return String[]
     remaining = Set(required)

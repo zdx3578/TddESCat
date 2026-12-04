@@ -1,0 +1,287 @@
+"""Re-read a scoped control validation or use on the original public response."""
+
+from collections import Counter
+
+from tests.bench.v14_computation_process import action_key, digest, response_context
+from tests.bench.v14_numeric_process import components, shape
+from tests.bench.v14_preimage_evidence import PROVEN, REFUTED, UNKNOWN, joint_result
+
+
+def visual_value(frame, field):
+    box = field["box"]
+    x, y, width, height = (box[k] for k in ("x", "y", "width", "height"))
+    scale = field["scale"]
+    if (scale <= 0 or width % scale or height % scale or x < 0 or y < 0 or
+            y+height > len(frame) or any(x+width > len(row) for row in frame[y:y+height])):
+        return None
+    width, height = width//scale, height//scale
+    if width*height > 64:
+        return None
+    pigment, mask = None, 0
+    for i in range(height):
+        for j in range(width):
+            a, b = x+j*scale, y+i*scale
+            color = frame[b][a]
+            if any(frame[v][u] != color for v in range(b,b+scale) for u in range(a,a+scale)):
+                return None
+            if color != field["background"]:
+                if pigment is not None and pigment != color:
+                    return None
+                pigment = color
+                mask |= 1 << (i*width+j)
+    return None if pigment is None else dict(width=width,height=height,mask=str(mask),pigment=pigment)
+
+
+def spatial_result(target, event, prior, response):
+    from scripts.v14_public_validation import receipt_boundary, spatial_role_binding
+
+    before = prior["frame"][-1]
+    templates = [target["role"], *target["orientations"]]
+    if spatial_role_binding(before,templates)[1] != target["binding"]:
+        raise ValueError("Control scope lost its original spatial role")
+    frames = response["frame"]
+    if (receipt_boundary(event,prior,response) != "continuous" or
+            any(list(map(len,f))!=list(map(len,before)) for f in frames)):
+        return dict(status="unread",final=None,signal=None)
+    roles = [spatial_role_binding(f,templates)[1] for f in frames]
+    if any(r is None for r in roles):
+        return dict(status="unread",final=None,signal=None)
+    final = roles[-1]
+    matches = final["point"]==target["destination"] and target["orientation"] in (None,final["orientation"])
+    port = target["signal"]
+    reading = None if port is None else visual_value(frames[-1],port["field"])
+    status = ("refuted" if not matches else "supported" if port is None else
+              "unread" if reading is None else "supported" if reading==port["expected"] else "refuted")
+    return dict(status=status,final=final,signal=reading)
+
+
+def preparation_value(query, raw, action, *, history=None, typed=()):
+    from scripts.v14_public_validation import program_guard_truth, semantic_digest
+    from tests.bench.v14_construction_process import components as grouped
+
+    kind = query["kind"]
+    frame = raw["frame"][-1]
+    if kind=="joint_effect_values":
+        answers = [joint_result(query["rows"],[r for r in typed if r["model"]==model])
+                   for model in {r["model"] for r in typed}]
+        return PROVEN if PROVEN in answers else REFUTED if answers and set(answers)=={REFUTED} else UNKNOWN
+    if kind=="joint_public_rows":
+        values = [frame[y][x]==color if 0<=y<len(frame) and 0<=x<len(frame[y]) else None
+                  for x,y,color in query["rows"]]
+        return REFUTED if False in values else PROVEN if values and None not in values else UNKNOWN
+    if kind=="observed_context":
+        return PROVEN if response_context(raw)==query["context"] else REFUTED
+    if kind=="solid_rectangle":
+        x,y,u,v=query["box"]
+        pixels={(a,b) for a in range(x,u+1) for b in range(y,v+1)}
+        return PROVEN if (query["color"],pixels) in components(frame) else REFUTED
+    if kind=="role_output":
+        role = set(map(tuple,query["role"]))
+        return PROVEN if any({(x,y,color) for x,y in pixels}==role for color,pixels in components(frame)) else REFUTED
+    if kind in ("template_membership","interface_query"):
+        owners, groups, _ = grouped(frame,False)
+        names = [semantic_digest(shape(color,cells)) for color,cells in groups]
+        adjacent = {tuple(sorted((names[i],names[j]))) for (x,y),i in owners.items()
+                    for p in ((x+1,y),(x,y+1)) if (j:=owners.get(p)) is not None and j!=i}
+        result = program_guard_truth(query,dict(counts=Counter(names),adjacent=list(map(list,adjacent)),
+                                                   previous_action=action["id"],history=history))
+        return PROVEN if result is True else REFUTED if result is False else UNKNOWN
+    return UNKNOWN
+
+
+def goal_result(target,event,prior,response,*,history=None,typed=()):
+    from scripts.v14_public_validation import receipt_boundary
+
+    boundary=receipt_boundary(event,prior,response)
+    if target["operation"]=="apply_public_goal_producer":
+        advanced=(response["state"]=="WIN" or response["levels_completed"]>prior["levels_completed"]
+                  ) if boundary in ("continuous","level_boundary") else None
+        return dict(status="unread" if advanced is None else "supported" if advanced else "refuted",advanced=advanced)
+    extent=list(map(len,response["frame"][-1]))==list(map(len,prior["frame"][-1]))
+    value=preparation_value(target["preparation"],response,event["action"],history=history,typed=typed
+                            ) if boundary=="continuous" and extent else UNKNOWN
+    return dict(status={PROVEN:"supported",REFUTED:"refuted",UNKNOWN:"unread"}[value],preparation=value)
+
+
+def history_evidence(h, raw, ref, receipt):
+    from scripts.v14_public_validation import receipt_boundary, semantic_digest
+    from tests.bench.v14_computation_process import frame_identity
+
+    if h is None:
+        return None
+    scope=h.get("scope",h)
+    width, using_receipts=scope["width"],scope["receipts"]
+    values, reads=[], []
+    for _ in range(width):
+        event, output=receipt(ref)
+        before=event["before_ref"]
+        if not before or receipt_boundary(event,receipt(before)[1],output)!="continuous":
+            break
+        value=action_key(event["action"])
+        if using_receipts:
+            value=[value,semantic_digest([response_context(output),[frame_identity(f) for f in output["frame"][:-1]]])]
+        values.append(value)
+        reads.append(ref)
+        ref=before
+    values.reverse()
+    reads.reverse()
+    definition=semantic_digest(["public_pre_action_suffix",response_context(raw),width,using_receipts])
+    if h["definition"]!=definition or h["value"]!=values or h["reads"]!=reads:
+        raise ValueError("Control history was not read at the original public prefix")
+    return dict(definition=definition,value=values)
+
+
+def checked_control_ports(use, choice, decision, check, facts, windows):
+    effects={q["query_ref"]:q for q in decision.get("effect_declarations",())}
+    checks={q["query_ref"]:q for q in check["effect_query_checks"]}
+    actual={r["ref"]:r["status"] for r in facts}
+    tasks=(decision.get("public_relation_task") or {}).get("transitions",())
+    raw=(check.get("public_relation_feedback") or {}).get("feedback") or {}
+    endpoint_checks={q["query_ref"]:q for t in raw.get("transition_checks",()) for q in t.get("queries",())}
+    endpoint_votes={q["query"]:q["outcome"] for q in windows}
+    positive, results = True, []
+    declared=use["definition"]["ports"]
+    tickets=(decision.get("policy") or {}).get("endpoint_queries",())
+    if tickets and use["definition"]["target"].get("operation")=="regress_public_endpoint":
+        expected=[dict(kind="endpoint",key=t["key"],version=t["version"],signature=t["signature"],
+                       forecast=digest(t["expected"]),operand=p)
+                  for t in tickets for p in t["required_ports"]]
+        if expected!=declared:
+            raise ValueError("Goal qualification omitted an original required endpoint")
+    if "model_outputs" in choice and any(p["kind"]=="effect" for p in declared):
+        selected={(p["port"],p["channel"],p["definition_version"]) for p in choice["model_outputs"]}
+        if selected!={(p["port"],p["channel"],p["definition_version"]) for p in declared}:
+            raise ValueError("Goal qualification changed its required joint output")
+    if len(declared)!=len(use["ports"]):
+        raise ValueError("Control qualification omitted a frozen port")
+    for p, port in zip(declared,use["ports"]):
+        ref=port["query"]
+        if p["kind"]=="effect":
+            matches={q["query_ref"] for q in effects.values() if q["guard"]=="proven" and q["holds"] is True
+                     and q["window"]=="final" and all(k=="kind" or q.get(k)==v for k,v in p.items())}
+            row=checks.get(ref)
+            legal=row and row.get("applicability")=="applicable" and row["status"] in ("supported","refuted")
+            verified=actual.get(ref)
+            if ref is not None and not set(effects[ref]["reads"])<=set(use["training"]):
+                raise ValueError("Control qualification omitted the effect training records")
+        elif p["kind"]=="endpoint":
+            matches={q["query_ref"] for t in tasks if all(t[k]==p[k] for k in ("key","version","signature"))
+                     and digest(t["expected"])==p["forecast"]
+                     for q in t.get("query_refs",()) if q["operand"]==p["operand"] and q["window"]=="final"}
+            row=endpoint_checks.get(ref)
+            legal=row and row["agreement"] in ("established","refuted") and row["status"] in ("established","refuted")
+            verified=endpoint_votes.get(ref)
+        else:
+            raise ValueError("Unsupported control qualification port")
+        if port["kind"]!=p["kind"] or ref!=(next(iter(matches)) if len(matches)==1 else None):
+            raise ValueError("Control qualification replaced its original port binding")
+        measured=row["status"] if legal and row.get("observable") is True and row.get("independent") is True else "unread"
+        if measured!="unread":
+            if verified is None:
+                positive=False
+            elif verified!=measured:
+                raise ValueError("Control port disagrees with the original public receipt")
+        results.append(dict(query=ref,status="supported" if measured=="established" else measured))
+    return results,positive
+
+
+def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
+                        registry, groups, before_typed, typed, frozen=False, required=False):
+    from scripts.v14_public_validation import checked_spatial_templates
+
+    choice=(decision.get("task_arbitration") or {}).get("choice",{})
+    contracts=[c for c in decision.get("question_contracts",()) if "control_use" in c]
+    reported=check.get("control_qualification")
+    if not contracts:
+        if reported is not None or choice.get("control_use") or (required and choice.get("control") and
+                choice["source"] in ("spatial","public_goal")):
+            raise ValueError("Control attempt lost its frozen scoped qualification")
+        return None
+    if len(contracts)!=1:
+        raise ValueError("More than one selected scoped control use")
+    c=contracts[0]
+    use=c["control_use"]
+    d=use["definition"]
+    ref, scope = event["event_id"], use["scope"]
+    previous=receipt(event["before_ref"])[0]
+    prior_history=decision.get("state_definition") if d["context"]["history"] is not None else None
+    history=history_evidence(prior_history,prior,event["before_ref"],receipt)
+    context=dict(game_id=prior["game_id"],guid=prior["guid"],scene=response_context(prior),
+                 previous=action_key(previous["action"]),history=history)
+    training=use["training"]
+    if (not training or training!=sorted(set(training)) or any(receipt(r)[0]["sequence"]>previous["sequence"] for r in training)
+            or scope!=digest(d) or use["cutoff"]!=previous["sequence"] or use["before_ref"]!=event["before_ref"]
+            or d["context"]!=context or d["action"]!=event["action"] or d["owner"]!=choice["source"]
+            or use["question"]!=c["question"] or c["question"]!=choice["question"]
+            or prediction["predicted_values"].get("question-"+c["question"])!=c
+            or not set(training)<=set(prediction["event_reads"])):
+        raise ValueError("Control use changed its original declaration or evidence cutoff")
+    old=registry.get(scope)
+    grant=None if old is None or old["withdrawn"] else old["grant"]
+    if (grant!=use["grant"] or choice["control"] is not (grant is not None) or choice.get("control_use")!=
+            dict(scope=scope,mode="validate" if grant is None else "adopt",grant=None if grant is None else grant["id"])
+            or grant is not None and (grant["sequence"]>use["cutoff"] or grant["event"] not in prediction["event_reads"])):
+        raise ValueError("Control selection has no active source-out qualification")
+    t=d["target"]
+    prior_verified=True
+    if d["owner"]=="spatial":
+        verb=decision["spatial_experiment"]
+        sources=sorted((receipt(r) for r in training),key=lambda pair: pair[0]["sequence"])
+        checked_spatial_templates([t["role"],*t["orientations"]],
+                                  {origin["event_id"]:(origin,raw) for origin,raw in sources})
+        signal=verb.get("expected")
+        if (d["ports"] or t["binding"]["point"]!=verb["role"] or t["destination"]!=verb["destination"] or
+                t["orientation"]!=(verb.get("pose") or {}).get("after") or not set(verb["reads"])<=set(training)
+                or verb.get("executes_contact") or verb.get("survey") or verb.get("region_probe")
+                or (None if signal is None else dict(signal,mask=str(signal["mask"])))!=(t["signal"] or {}).get("expected")):
+            raise ValueError("Spatial control changed its required outputs")
+        result=spatial_result(t,event,prior,response)
+    elif d["owner"]=="public_goal":
+        note=decision["policy"]
+        g=note["goal"]
+        if (t!=dict(goal=g["definition"],operation=note["operation"],preparation=g["preparation"],goal_action=g["goal_action"])
+                or not set(note["event_reads"])<=set(training) or note.get("counterexamples")):
+            raise ValueError("Public goal qualification changed its original purpose or sources")
+        apply=t["operation"]=="apply_public_goal_producer"
+        if apply and (t["goal_action"]!=event["action"] or d["ports"]):
+            raise ValueError("Public advancement changed its goal action")
+        before_value=preparation_value(t["preparation"],prior,previous["action"],history=history,typed=before_typed)
+        if before_value!=(PROVEN if apply else REFUTED):
+            if before_value!=UNKNOWN:
+                raise ValueError("Public goal qualification changed its original preparation state")
+            prior_verified=False
+        after_history=history_evidence((check.get("policy") or {}).get("public_goal_feedback",{}).get("history"),
+                                       response,ref,receipt)
+        result=goal_result(t,event,prior,response,history=after_history,typed=typed)
+    else:
+        raise ValueError("Unsupported scoped control owner")
+    independently_read=True
+    if result["status"]=="unread" and d["owner"]=="public_goal" and t["preparation"]["kind"] in (
+            "joint_effect_values","interface_query") and reported and reported["result"]["status"]!="unread":
+        # Some production reads still need a public certificate for the composed input.
+        independently_read=False
+        result=reported["result"]
+    ports, ports_verified=checked_control_ports(use,choice,decision,check,facts,windows)
+    statuses=[result["status"],*[p["status"] for p in ports]]
+    status="refuted" if "refuted" in statuses else "supported" if set(statuses)=={"supported"} else "unread"
+    group=groups.get(ref,ref)
+    outside=ref not in training and all(groups.get(r,r)!=group for r in training)
+    outcome=dict(event=ref,scope=scope,question=c["question"],result=result,ports=ports,
+                 status=status,group=group,source_outside=outside)
+    verified=prior_verified and independently_read and ports_verified
+    admitted=rejection=withdrawal=None
+    if not frozen and old is None and status=="supported" and outside:
+        material=dict(scope=scope,event=ref,before=use["before_ref"],sequence=event["sequence"],
+                      group=group,response=event["response_blob"],proof=digest(outcome))
+        admitted=dict(material,id=digest(material))
+        registry[scope]=dict(grant=admitted,withdrawn=False,verified=verified)
+    elif not frozen and old is None and status=="refuted":
+        rejection=dict(event=ref,evidence=digest(outcome))
+        registry[scope]=dict(grant=None,withdrawn=True,verified=verified)
+    elif not frozen and grant is not None and status=="refuted":
+        withdrawal=dict(event=ref,grant=grant["id"],evidence=digest(outcome))
+        old["withdrawn"]=True
+    expected=dict(outcome,grant=grant,admitted=admitted,rejection=rejection,withdrawal=withdrawal)
+    if reported!=expected:
+        raise ValueError("Control qualification did not follow the original receipt and scoped observations")
+    return dict(receipt=expected,verified=verified and (grant is None or old["verified"]))
