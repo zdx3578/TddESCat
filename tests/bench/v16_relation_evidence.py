@@ -165,8 +165,11 @@ def guard_operand_rows(node, params, ops, defs, tables):
         return guard_operand_rows(defs[name]["body"], args, ops, defs, tables)
     desc = ops[name]["descriptor"]
     kind, layout = desc["kind"], desc["layout"]
-    if kind == "Atom" and layout["phase"] == "before" and args == [None]:
-        return tables[layout["name"]]
+    if kind == "Atom" and layout["phase"] == "before":
+        if args == [None]:
+            return tables[layout["name"]]
+        if len(args) == 1 and isinstance(args[0], tuple) and len(args[0]) == 2 and args[0][0] == "before-role":
+            return tables[args[0][1], layout["name"]]
     if kind == "ExpectedRows":
         version = layout.get("version")
         if (layout["result_role"] != "prediction" or type(version) is not int

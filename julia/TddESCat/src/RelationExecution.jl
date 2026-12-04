@@ -26,6 +26,7 @@ mutable struct RelationExecution
     reused::Int
     registry::Dict
     definitions::Dict
+    role_slots::Int
 end
 
 function relation_input_ranges(kind,layout,pattern,headers)
@@ -83,10 +84,8 @@ function relation_execution(term,evaluation,signature;slots,library=[],purpose=:
         layout=op["descriptor"]["layout"]
         output=query_columns(signature,op["output"])
         if kind=="Atom"
-            binding=only(w["args"])
-            binding["kind"]=="Slot" && binding["index"]==evaluation.slot &&
-                layout["phase"]==evaluation.scope.phase || error("Atom has a different scene or phase")
-            layout["phase"]=="transition" && evaluation.scope.view!="receipt-source" && error("A receipt transition requires its public source")
+            bound=bound_relation_atom(evaluation,layout,only(w["args"]))
+            layout=merge(layout,Dict("name"=>bound))
             inputs=Int[]
         else
             kind=="ExpectedRows" && purpose!=:prediction && error("ExpectedRows requires a prediction consumer")
@@ -94,13 +93,13 @@ function relation_execution(term,evaluation,signature;slots,library=[],purpose=:
             patterns=relation_input_ranges(kind,layout,r,headers)
             inputs=[compile(arg,rng) for (arg,rng) in zip(w["args"],patterns)]
         end
-        cachekey=("ranged-"*string(purpose),semantic_hash([evaluation.cutoff,evaluation.slot,slots,wire_text(w),r]))
+        cachekey=("ranged-"*string(purpose),semantic_hash([evaluation.cutoff,relation_slot_identity(evaluation),slots,wire_text(w),r]))
         push!(nodes,(;name,kind,layout,header=output,range=r,inputs,cachekey))
         return index[key]=length(nodes)
     end
     compile(root,range)
-    id=semantic_hash([scope_identity(evaluation.scope),evaluation.cutoff,evaluation.slot,slots,String(purpose),wire_text(root),range])
-    return RelationExecution(id,purpose,scope_identity(evaluation.scope),evaluation.cutoff,evaluation.slot,nodes,RelationTable[],1,nothing,Dict(),Dict{Tuple{String,Tuple},RelationRead}[],copy(evaluation.withdrawn),0,registry,definitions)
+    id=semantic_hash([scope_identity(evaluation.scope),evaluation.cutoff,relation_slot_identity(evaluation),slots,String(purpose),wire_text(root),range])
+    return RelationExecution(id,purpose,scope_identity(evaluation.scope),evaluation.cutoff,evaluation.slot,nodes,RelationTable[],1,nothing,Dict(),Dict{Tuple{String,Tuple},RelationRead}[],copy(evaluation.withdrawn),0,registry,definitions,evaluation.role_slots)
 end
 
 function restrict_relation(evaluation,table,pattern)
@@ -166,7 +165,8 @@ end
 
 function advance_relation_execution!(run,evaluation,limit)
     positive_integer(limit) || throw(ArgumentError("Invalid relation execution slice"))
-    run.scene==scope_identity(evaluation.scope) && run.cutoff==evaluation.cutoff && run.slot==evaluation.slot && run.withdrawn==evaluation.withdrawn ||
+    run.scene==scope_identity(evaluation.scope) && run.cutoff==evaluation.cutoff &&
+        run.slot==evaluation.slot && run.role_slots==evaluation.role_slots && run.withdrawn==evaluation.withdrawn ||
         return (;status=:invalidated,table=nothing,work=0)
     all(r->relation_read_current(r,evaluation;preserve_proof=true),values(run.reads)) ||
         return (;status=:invalidated,table=nothing,work=0)

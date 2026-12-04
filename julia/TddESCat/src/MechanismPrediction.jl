@@ -32,13 +32,13 @@ function observed_joint_alternatives(selected,rule,access,domain,frame_ref,actio
     # The visual read must distinguish the bound support without assuming the predicted endpoint.
     all(p->p.family==:translation ? unique_joint_motion_source(p.basis,groups) :
         p.family==:pigment || quantity_output(p.family),parts) || return selected
-    input=joint_input_tables(rule.effects,parts)
-    operators=[(;r.name,r.rows,r.complete) for r in input]
-    scope=semantic_hash([rule.id,domain,frame_ref,action,program_input.(parts),operators])
+    image=typed_joint_image(rule)
+    input=joint_input_tables(rule.effects,parts,image)
+    scope=semantic_hash([rule.id,domain,frame_ref,action,program_input.(parts),input])
     prediction=joint_prediction_with_observations(merge(first_part.joint_prediction,(;scope)),
         get(access.joint_output_events,scope,()))
     if joint_alternatives(prediction)
-        widths=typed_joint_image(rule).widths
+        widths=image.widths
         ends=cumsum(widths)
         fragments=map(eachindex(parts)) do i
             columns=ends[i]-widths[i]+1:ends[i]

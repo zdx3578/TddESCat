@@ -62,10 +62,30 @@ struct RelationEvaluation
     expressions::Dict{Tuple{String,String},NamedTuple}
     withdrawn::Set{String}
     dependencies::DependencyIndex
+    role_slots::Int
 end
 
-RelationEvaluation(scope, sequences, cutoff; slot=0,dependencies=DependencyIndex()) =
-    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}(),dependencies)
+RelationEvaluation(scope, sequences, cutoff; slot=0,dependencies=DependencyIndex(),role_slots=0) =
+    RelationEvaluation(scope,sequences,cutoff,slot,Dict(),Dict(),Dict(),IdDict(),Dict(),Set{String}(),dependencies,role_slots)
+
+role_atom_name(slot,name) = string("role-slot:",slot,":",name)
+relation_slot_identity(evaluation) = evaluation.role_slots==0 ? evaluation.slot : ("before-roles",evaluation.role_slots)
+
+function bound_relation_atom(evaluation,layout,binding)
+    binding["kind"]=="Slot" && layout["phase"]==evaluation.scope.phase ||
+        error("Atom has a different scene or phase")
+    layout["phase"]=="transition" && evaluation.scope.view!="receipt-source" &&
+        error("A receipt transition requires a confirmed source binding")
+    slot=binding["index"]
+    name=layout["name"]
+    if evaluation.role_slots==0
+        slot==evaluation.slot || error("Atom context must read from the declared scene binding")
+        return name
+    end
+    layout["phase"]=="before" && 0<=slot<evaluation.role_slots ||
+        error("Atom context must read from a declared before role")
+    return role_atom_name(slot,name)
+end
 
 function table_postings(evaluation,table)
     scope_identity(table.scope) == scope_identity(evaluation.scope) || error("Relation postings belong to another scope")
@@ -742,7 +762,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
     memo = evaluation.expressions
     # Type checking verifies each operator and library ID against its meaning.
     # The term already supplies the identities of every definition it can call.
-    identity = semantic_hash([evaluation.slot,slots,String(purpose),evaluation.cutoff])
+    identity = semantic_hash([relation_slot_identity(evaluation),slots,String(purpose),evaluation.cutoff])
     function record!(reads,parent)
         merge!(evaluation.reads,reads)
         isnothing(parent) || merge!(parent,reads)
@@ -792,13 +812,7 @@ function evaluate_relation(term, evaluation, signature; slots, library=[],read_s
         layout = op["descriptor"]["layout"]
         header = query_columns(signature,op["output"])
         result = if operation == "Atom"
-            slot = only(node["args"])
-            slot["kind"] == "Slot" && slot["index"] == evaluation.slot ||
-                error("Atom context must read from the declared scene binding")
-            layout["phase"] == evaluation.scope.phase || error("Atom would read from another phase")
-            layout["phase"] == "transition" && evaluation.scope.view != "receipt-source" &&
-                error("A receipt transition requires a confirmed source binding")
-            name = layout["name"]
+            name = bound_relation_atom(evaluation,layout,only(node["args"]))
             pattern = ntuple(_ -> nothing,length(header))
             table = if haskey(evaluation.atoms,name)
                 read_relation_range!(evaluation,name,pattern)

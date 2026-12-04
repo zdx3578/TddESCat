@@ -516,3 +516,94 @@ end
         T.atomic_json(ENV["TD_TEST_MIXED_JOINT"],(;motion,pigment))
     end
 end
+
+function bound_visual_frame(span,rise,marker,paint_marker;shift=(0,0),pigment=2)
+    frame=zeros(UInt8,18,27)
+    dx,dy=shift
+    frame[5+dy,3+dx:4+dx].=1
+    frame[5+rise:7+rise,3+span].=marker
+    frame[12:13,4].=pigment
+    frame[13,9:11].=paint_marker
+    return frame
+end
+
+@testset "Published visual parents read distinct roles of one scene" begin
+    game="joint-visual-roles"
+    sources=[quantity_pair(game,i,previous,bound_visual_frame(span,rise,marker,paint_marker),
+                 bound_visual_frame(span,rise,marker,paint_marker;shift=(span+(marker==4 ? 2 : 4),rise),pigment=paint_marker))
+             for (i,(span,rise,marker,paint_marker,previous)) in enumerate(((4,1,4,7,2),(5,2,6,7,3),
+                 (4,1,4,9,3),(5,2,6,9,2)))]
+    knowledge=T.OnlineKnowledge()
+    context=T.MeterContext()
+    for (prior,result) in sources
+        output=T.observed_effects(prior,result;meters=context)
+        @test output.complete && Set(e.family for e in output.effects)==Set([:translation,:pigment])
+        sample=T.motion_example(prior,result;history=[prior.observation.action["id"]])
+        knowledge.observations[output.event_id]=output
+        push!(knowledge.trials,T.PublicTrial(sample,output.action,output))
+    end
+    corpus=T.relation_corpus(sources;observations=knowledge.observations)
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(knowledge,corpus,sources,limits;library)
+        @test length(knowledge.constructions.joint_problems)==1
+        T.advance_output_constructions!(knowledge,4length(knowledge.constructions.queue),dir,limits;query_work=256)
+        compound=first(m for m in knowledge.active if !isnothing(T.typed_joint_image(m.rule)))
+        composition=T.typed_joint_proof(first(compound.rule.effects))
+        @test composition.version==3
+        image=T.typed_joint_image(compound.rule)
+        @test image.definition["definition"]["parameter_sorts"]==["SceneBefore","SceneBefore"]
+        @test [arg["args"] for arg in image.definition["definition"]["body"]["args"]]==[[T.wire_parameter(0)],[T.wire_parameter(1)]]
+
+        certificate=T.read_json(joinpath(dir,"joint-compositions",composition.certificate*".json"))
+        source=first(certificate["sources"])
+        inputs=[(;slot=r["slot"],name=r["name"],rows=Tuple.(r["rows"]),complete=r["complete"]) for r in source["inputs"]]
+        operands=filter(r->r.name=="open-role-pair",inputs)
+        @test getproperty.(operands,:slot)==[0,1] && operands[1].rows!=operands[2].rows
+        before_ref=source["before"]
+        direct=T.execute_joint_output(image,inputs,before_ref)
+        @test T.singleton_output_row(direct)==Tuple(source["row"])
+        @test !T.execute_joint_output(image,filter(r->r.slot==0,inputs),before_ref).domain_complete
+        outside=[merge(first(inputs),(slot=2,));inputs[2:end]]
+        @test_throws ErrorException T.execute_joint_output(image,outside,before_ref)
+        evaluation=T.RelationEvaluation(direct.scope,Dict(before_ref=>0),1;role_slots=2)
+        for r in inputs
+            T.bind_prediction_input!(evaluation,image,r.name,r.rows;public_ref=before_ref,complete=r.complete,slot=r.slot)
+        end
+        run=T.relation_execution(image.program,evaluation,image.signature;slots=["SceneBefore","SceneBefore"],
+            library=image.library,purpose=:prediction)
+        @test T.advance_relation_execution!(run,evaluation,1).status==:incomplete
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;run,evaluation)))))
+        resumed=T.advance_relation_execution!(restored.run,restored.evaluation,256).table
+        @test T.singleton_output_row(resumed)==Tuple(source["row"])
+        @test T.relation_support(restored.evaluation,resumed.rows[Tuple(source["row"])]).events==Set([before_ref])
+
+        before=bound_visual_frame(4,1,4,7)
+        pair(i,shift,pigment)=quantity_pair(game,i,2,before,bound_visual_frame(4,1,4,7;shift,pigment))
+        held=pair(5,(6,1),7)
+        alternative=pair(6,(8,2),9)
+        crossed=pair(7,(6,1),9)
+        repeated=pair(8,(6,1),9)
+        first_read=quantity_trace(knowledge,compound,held,context;ranked=true)
+        @test all(r->r.joint_status==:established,first_read.check.effect_query_checks)
+        second_read=quantity_trace(knowledge,compound,alternative,context;ranked=true)
+        @test all(r->r.joint_status==:refuted,second_read.check.effect_query_checks)
+        @test length(second_read.check.joint_output_gains)==1
+        crossed_read=quantity_trace(knowledge,compound,crossed,context;ranked=true,service=T.ServiceRound())
+        @test all(r->r.joint_status==:refuted && r.joint_port_status==:supported,crossed_read.check.effect_query_checks)
+        @test any(r->r.reason==:joint_output_refuted,crossed_read.check.question_settlement.questions)
+        revisited=quantity_trace(knowledge,compound,repeated,context;ranked=true)
+        @test all(r->r.joint_status==:established,revisited.check.effect_query_checks)
+        @test first(revisited.decision.effect_declarations).joint_prediction.revision==only(crossed_read.check.joint_output_gains).revision
+        if haskey(ENV,"TD_TEST_BOUND_JOINT")
+            release=T.current_learning_library(dir)
+            publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
+            certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
+                for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
+            packets=[source_packet(p) for pair in [sources;[held,alternative,crossed,repeated]] for p in pair]
+            T.atomic_json(ENV["TD_TEST_BOUND_JOINT"],(;composition,certificate,certificates,publication,packets,
+                traces=[first_read,second_read,crossed_read,revisited]))
+        end
+    end
+end

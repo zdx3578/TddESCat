@@ -276,15 +276,16 @@ function constructed_definition(pattern,sorts,result_sort,registry)
     return Dict("stable_id"=>definition_id(def),"definition"=>def)
 end
 
-function output_prediction_parents(body,registry,defs)
+function output_prediction_parents(body,registry,defs;role_bound=false)
     op=registry[body["operator"]]
     parents=String[]
     get(get(op,"descriptor",Dict()),"kind",nothing)=="ExpectedRows" || return parents
     joint=op["descriptor"]["layout"]["version"]==2
-    for arg in body["args"]
+    for (i,arg) in enumerate(body["args"])
         id=get(arg,"operator","")
         haskey(defs,id) && scene_prediction_definition(defs[id],registry) || continue
-        arg["args"]==[wire_parameter(0)] || error("A composed prediction must reuse the original before binding")
+        arg["args"]==[wire_parameter(role_bound ? i-1 : 0)] ||
+            error("A composed prediction must read its declared before binding")
         joint || defs[id]["result_sort"]==op["output"] ||
             error("A prediction with a different header requires a joint output contract")
         push!(parents,id)
@@ -379,10 +380,14 @@ function verify_parent_residual_partition(image,parent,partition,samples,forecas
 end
 
 function verify_joint_effect_sources(row,evidence,signature,entries,registry,defs,published_outputs)
-    body=defs[row["stable_id"]]["body"]
+    definition=defs[row["stable_id"]]
+    body=definition["body"]
     op=registry[body["operator"]]
-    parents=output_prediction_parents(body,registry,defs)
+    slots=definition["parameter_sorts"]
+    role_bound=length(slots)>1
+    parents=output_prediction_parents(body,registry,defs;role_bound)
     length(parents)>=2 && parents==evidence["definitions"] && all(in(published_outputs),parents) &&
+        slots==fill("SceneBefore",role_bound ? length(parents) : 1) &&
         all(iszero,row["ports"]) && occursin(r"^[a-f0-9]{64}\z",evidence["certificate"]) ||
         error("Joint effect lacks its published source predictions")
     columns=reduce(vcat,[query_columns(signature,s) for s in op["inputs"]])
@@ -394,14 +399,24 @@ function verify_joint_effect_sources(row,evidence,signature,entries,registry,def
         error("Joint effect must retain the original parent output columns")
     samples=evidence["samples"]
     [s["event"] for s in samples]==collect(row["events"]) || error("Joint effect changed its shared source events")
-    call=wire_call(row["stable_id"],[wire_slot(0)])
+    call=wire_call(row["stable_id"],wire_slot.(0:length(slots)-1))
     used=construction_vocabulary(signature,entries,[call])
-    atoms=sort!([op["descriptor"]["layout"]["name"] for op in used.signature["operators"]
+    atom_names(vocabulary)=sort!([op["descriptor"]["layout"]["name"] for op in vocabulary.signature["operators"]
         if get(get(op,"descriptor",Dict()),"kind",nothing)=="Atom"])
-    image=(;used...,program=wire_text(call))
+    providers=if role_bound
+        [(i-1,name) for (i,parent) in enumerate(parents) for name in
+            atom_names(construction_vocabulary(signature,entries,[wire_call(parent,[wire_slot(i-1)])]))]
+    else
+        [(-1,name) for name in atom_names(used)]
+    end
+    image=(;used...,program=wire_text(call),role_slots=role_bound ? length(slots) : 0)
     for sample in samples
-        inputs=[(;name=r["name"],rows=Tuple.(r["rows"]),complete=r["complete"]) for r in sample["inputs"]]
-        getproperty.(inputs,:name)==atoms || error("Joint effect changed its original input providers")
+        [(get(r,"slot",-1),r["name"]) for r in sample["inputs"]]==providers ||
+            error("Joint effect changed its original input providers")
+        inputs=map(sample["inputs"]) do r
+            input=(;name=r["name"],rows=Tuple.(r["rows"]),complete=r["complete"])
+            haskey(r,"slot") ? merge((slot=r["slot"],),input) : input
+        end
         singleton_output_row(execute_joint_output(image,inputs,sample["before"]))==Tuple(sample["row"]) ||
             error("Joint effect does not reproduce its original output tuple")
     end

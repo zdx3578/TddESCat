@@ -680,7 +680,7 @@ def construction_sources(public,*,original=None):
             certificate = joint_reader(joint["certificate"])
             compiled = certificate["compiled"]["definition"]
             samples = [{k: sample[k] for k in ("event", "before", "inputs", "row")} for sample in certificate["sources"]]
-            if (certificate["version"] != 2 or compiled["stable_id"] != ref or compiled["definition"] != defs[ref]
+            if (certificate["version"] not in (2, 3) or compiled["stable_id"] != ref or compiled["definition"] != defs[ref]
                     or not set(joint["definitions"]) <= typed_ids or joint["definitions"] != certificate["definitions"]
                     or events != [sample["event"] for sample in samples] or joint["samples"] != samples):
                 raise ValueError("Published joint effect changed its original source certificate")

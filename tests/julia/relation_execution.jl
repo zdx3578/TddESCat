@@ -22,6 +22,15 @@ const T=TddESCat
     first=T.advance_relation_execution!(cursor,e,9)
     @test first.status==:incomplete && first.table===nothing && first.work==9
     saved=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;cursor,e)))))
+    legacy=T.parse_json(T.JSON.json(T.pack_cognition((;cursor,e))))
+    for name in ("RelationExecution","RelationEvaluation")
+        node=only(r for r in legacy["nodes"] if r[1]=="struct" && legacy["types"][r[2]]==["type",name])
+        pop!(node[3])
+    end
+    recovered=T.unpack_cognition(legacy)
+    @test recovered.cursor.role_slots==recovered.e.role_slots==0
+    @test T.advance_relation_execution!(recovered.cursor,recovered.e,1000).table.rows==
+        Dict(r=>v for (r,v) in full.rows if r[1]==2)
     c=saved.cursor
     while true
         res=T.advance_relation_execution!(c,saved.e,17)

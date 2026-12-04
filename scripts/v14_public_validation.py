@@ -631,12 +631,15 @@ def joint_compiled_program(proof):
     desc = op["descriptor"]
     layout = desc["layout"]
     param = lambda i: dict(kind="Param", index=i)
-    expected = [dict(kind="Call", operator=parent, args=[param(0)]) for parent in proof["definitions"]]
+    role_bound = proof["version"] == 3
+    expected = [dict(kind="Call", operator=parent, args=[param(i if role_bound else 0)])
+                for i, parent in enumerate(proof["definitions"])]
     headers = {row["id"]: row.get("descriptor", {}).get("columns") for row in signature["sorts"]}
     columns = [col for t in op["inputs"] for col in headers[t]]
     constraint = layout["constraint"]
     if (op != compiled["operator"] or op["output"] != compiled["sort"]["id"]
-            or entry["definition"]["parameter_sorts"] != ["SceneBefore"] or body["args"] != expected
+            or entry["definition"]["parameter_sorts"] != ["SceneBefore"] * (len(expected) if role_bound else 1)
+            or body["args"] != expected
             or desc["kind"] != "ExpectedRows" or layout["version"] != 2
             or op["inputs"] != [defs[parent]["result_sort"] for parent in proof["definitions"]]
             or compiled["widths"] != [len(headers[t]) for t in op["inputs"]]
@@ -647,17 +650,34 @@ def joint_compiled_program(proof):
     return body, ops, defs
 
 
-def add_joint_input_tables(tables, expression, actual):
+def add_joint_input_tables(tables, expression, actual, *, slot=None):
     for name in expression["input_atoms"]:
-        if name not in actual or tables.setdefault(name, actual[name]) != actual[name]:
+        key = name if slot is None else (slot, name)
+        if name not in actual or tables.setdefault(key, actual[name]) != actual[name]:
             raise ValueError("Joint output changed a shared before input")
+        if slot is not None and name == "before-public-action" and any(
+                rows != actual[name] for (_, atom), rows in tables.items() if atom == name):
+            raise ValueError("Joint roles changed the shared public action history")
 
 
-def joint_result_rows(program, tables):
+def joint_input_records(tables):
+    records = []
+    for key in sorted(tables):
+        if isinstance(key, tuple):
+            slot, name = key
+            record = dict(slot=slot, name=name)
+        else:
+            record = dict(name=key)
+        records.append(dict(record, rows=[list(row) for row in sorted(tables[key])], complete=True))
+    return records
+
+
+def joint_result_rows(program, tables, *, role_bound=False):
     from tests.bench.v16_relation_evidence import guard_operand_rows
 
     body, ops, defs = program
-    return guard_operand_rows(body, [None], ops, defs, tables)
+    bindings = [("before-role", i) for i in range(len(body["args"]))] if role_bound else [None]
+    return guard_operand_rows(body, bindings, ops, defs, tables)
 
 
 def joint_port_row(value, width):
@@ -678,11 +698,12 @@ def typed_joint_certificate_reader(public, receipt):
         if semantic_digest(proof) != ref:
             raise ValueError("Typed joint certificate digest changed")
         definitions, expressions, sources = (proof[k] for k in ("definitions", "expressions", "sources"))
-        if (proof["version"] not in (1, 2) or len(definitions) != 2 or len(expressions) != 2
+        if (proof["version"] not in (1, 2, 3) or len(definitions) != 2 or len(expressions) != 2
                 or len(sources) < 2 or len({s["event"] for s in sources}) != len(sources)
                 or definitions != [e["definition"]["stable_id"] for e in expressions]):
             raise ValueError("Typed joint certificate lost its published port definitions or distinct receipts")
-        program = joint_compiled_program(proof) if proof["version"] == 2 else None
+        role_bound = proof["version"] == 3
+        program = joint_compiled_program(proof) if proof["version"] in (2, 3) else None
         for source in sources:
             old, prior = receipt(source["before"])
             event, response = receipt(source["event"])
@@ -706,7 +727,8 @@ def typed_joint_certificate_reader(public, receipt):
                 if actual != value:
                     raise ValueError("Typed joint expression fails on its original before binding")
                 if program is not None:
-                    add_joint_input_tables(inputs, expression, cache["selected_relation_tables"])
+                    add_joint_input_tables(inputs, expression, cache["selected_relation_tables"],
+                                           slot=row["port"]-1 if role_bound else None)
                     observed.extend(joint_port_row(value, proof["compiled"]["widths"][row["port"]-1]))
                 if family in QUANTITY_OUTPUT_ATOMS:
                     checked_quantity_calibration(public, scope, event, prior, calibration)
@@ -719,9 +741,8 @@ def typed_joint_certificate_reader(public, receipt):
                     if scope is not None or not independently_read_port(q, result, before, after):
                         raise ValueError("Typed joint visual output did not come from its original receipt")
             if program is not None:
-                recorded = [dict(name=name, rows=[list(row) for row in sorted(inputs[name])], complete=True)
-                            for name in sorted(inputs)]
-                if source["inputs"] != recorded or source["row"] != observed or joint_result_rows(program, inputs) != {tuple(observed)}:
+                if (source["inputs"] != joint_input_records(inputs) or source["row"] != observed or
+                        joint_result_rows(program, inputs, role_bound=role_bound) != {tuple(observed)}):
                     raise ValueError("Published joint relation differs from the original bound tuple")
         return proof
 
@@ -734,6 +755,7 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
     if prediction is None:
         return
     widths = marker["widths"]
+    role_bound = marker["version"] == 3
     if (len(widths) != len(marker["definitions"]) or any(type(w) is not int or w < 1 for w in widths)
             or proof is not None and widths != proof["compiled"]["widths"]
             or prediction["definition"] != marker["definition"] or sum(widths) != len(prediction["row"])):
@@ -749,7 +771,7 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
             raise ValueError("Frozen joint output changed a port binding or projection")
         ref = q["query_ref"]
         if before_inputs is not None:
-            add_joint_input_tables(tables, q["expression"], before_inputs[ref])
+            add_joint_input_tables(tables, q["expression"], before_inputs[ref], slot=port-1 if role_bound else None)
         observed = checks[ref]
         if observed.get("observable"):
             raw = joint_port_row(observed["raw_value"], stop-start)
@@ -764,7 +786,7 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
         if prediction["binding"] != semantic_digest([before, action, [bound[i] for i in range(1, len(widths)+1)]]):
             raise ValueError("Joint output changed its frozen common binding")
         if proof is not None and before_inputs is not None:
-            if joint_result_rows(joint_compiled_program(proof), tables) != {tuple(prediction["row"])}:
+            if joint_result_rows(joint_compiled_program(proof), tables, role_bound=role_bound) != {tuple(prediction["row"])}:
                 raise ValueError("Frozen tuple does not follow from its published joint program")
         observed = [v for i in range(1, len(widths)+1) for v in actual[i][1]] if len(actual) == len(widths) else None
         if any(checks[q["query_ref"]].get("joint_row") != observed for q in claims):
@@ -787,8 +809,9 @@ def checked_joint_alternatives(claims, checks, prediction, observed, tables, led
         frame_ref = hashlib.sha256(bytes(frame[y][x] for x in range(width) for y in range(height))).hexdigest()
         inputs = {}
         for q in claims:
-            add_joint_input_tables(inputs, q["expression"], tables[q["query_ref"]])
-        operators = [dict(name=name, rows=sorted(inputs[name]), complete=True) for name in sorted(inputs)]
+            role_bound = q["expression"]["joint_output"]["version"] == 3
+            add_joint_input_tables(inputs, q["expression"], tables[q["query_ref"]], slot=q["port"]-1 if role_bound else None)
+        operators = joint_input_records(inputs)
         domain = [prior["game_id"], prior["levels_completed"], [height, width]]
         exact = semantic_digest([claims[0]["open_owner"], domain, frame_ref, event["action"],
                                  [scopes[1], scopes[2]], operators])
@@ -872,7 +895,7 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
                 raise ValueError("Bound joint output is missing its composition evidence")
             continue
         if (expr["kind"] != "typed_before_rows" or q.get("open_owner") != marker["owner"]
-                or marker["version"] not in (1, 2) or q["port"] not in (1, 2)
+                or marker["version"] not in (1, 2, 3) or q["port"] not in (1, 2)
                 or len(marker["definitions"]) != 2 or marker["definitions"][q["port"]-1] != expr["definition"]["stable_id"]):
             raise ValueError("Typed joint query changed one of its original ports")
         groups[q["open_owner"], q["definition_version"]].append(q)
@@ -899,7 +922,7 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
                 expr = {k: v for k, v in q["expression"].items() if k != "joint_output"}
                 if expr != proof["expressions"][q["port"]-1]:
                     raise ValueError("Typed joint declaration substituted a port definition or its binding")
-        compiled = marker["version"] == 2
+        compiled = marker["version"] in (2, 3)
         frozen_joint = claims[0].get("joint_prediction")
         if compiled:
             if proof is not None and proof["compiled"]["definition"]["stable_id"] != marker["definition"]:

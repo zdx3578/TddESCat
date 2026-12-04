@@ -311,8 +311,10 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 values=Any[unpack(v) for v in fields]
                 length(values)==fieldcount(T)-2 && push!(values,SupportRelationSearch())
                 restore_support_dependencies!(TransitionMemory(values...,DependencyIndex()))
-            elseif T===RelationEvaluation && length(fields)==fieldcount(T)-1
-                RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex())
+            elseif T===RelationEvaluation && length(fields)==fieldcount(T)-2
+                RelationEvaluation((unpack(v) for v in fields)...,DependencyIndex(),0)
+            elseif T in (RelationEvaluation,RelationExecution) && length(fields)==fieldcount(T)-1
+                T((unpack(v) for v in fields)...,0)
             elseif T===DependencyIndex && length(fields)==2
                 DependencyIndex((unpack(v) for v in fields)...)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
