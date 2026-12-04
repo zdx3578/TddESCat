@@ -40,6 +40,33 @@ function read_output_observation(probe,before,after,groups)
     return (;value,points)
 end
 
+function output_observation_sample(frozen,reading,prior,result,pattern,link)
+    probe=frozen.probe
+    event=result.event
+    value=reading.value
+    expected=value isa Tuple ? value : (value,)
+    observed_windows=construction_windows((;effect=nothing,pattern,prior,result);reading.points)
+    source=(;event=event["event_id"],before=event["before_ref"],role=semantic_hash(probe.operand),probe.operand,
+        rows=frozen.inputs.bindings,frozen.interface_rows,expected,readable=true,pattern,phase=:final,
+        command=event["action"],observed_windows,residual_sources=(),frozen.inputs.previous_action,
+        cutoff=event["sequence"],output_observation=link)
+    return hasproperty(probe,:numeric_scope) ? merge(source,(;probe.numeric_scope)) : source
+end
+
+function record_joint_output_observation!(knowledge,frozen,answer,readings,sources,prior,result,pattern,directory)
+    probe=frozen.probe
+    samples=map(zip(frozen.observations,readings)) do (port,reading)
+        link=(;answer.question,answer.scope,port=port.probe.port)
+        output_observation_sample(port,reading,prior,result,pattern,link)
+    end
+    push!(sources,(;answer.event,answer.before,answer.question,answer.scope,row=answer.value,
+        values=answer.ports,expected=getproperty.(probe.ports,:expected),samples))
+    if length(sources)==2
+        rule=only(r for r in knowledge.rules if r.id==probe.rule)
+        extend_joint_output_construction!(knowledge,rule,probe,sources,directory)
+    end
+end
+
 function settle_output_observations!(knowledge,item,contracts,prior,result,effects,groups,boundary,directory;learn=true)
     answers=Dict{String,NamedTuple}()
     for c in contracts
@@ -53,24 +80,29 @@ function settle_output_observations!(knowledge,item,contracts,prior,result,effec
         pattern=effects.pattern
         window=query_window(boundary,:final,-1;global_extent=true)
         complete=window.readable && !isnothing(pattern) && all(w->w.alignment==:aligned,pattern.windows)
-        reading=complete ? read_output_observation(probe,last(prior.observation.frames),last(result.observation.frames),groups) : nothing
-        value=get(something(reading,(;)),:value,nothing)
+        joint=hasproperty(probe,:ports)
+        before,after=last(prior.observation.frames),last(result.observation.frames)
+        ports=joint ? probe.ports : [probe]
+        readings=[complete ? read_output_observation(p,before,after,groups) : nothing for p in ports]
+        values=[isnothing(r) ? nothing : r.value for r in readings]
+        value=any(isnothing,values) ? nothing : joint ? Tuple(Iterators.flatten(v isa Tuple ? v : (v,) for v in values)) : only(values)
         answer=(;c.question,probe.scope,event=event["event_id"],before=probe.before,value)
+        joint && (answer=merge(answer,(ports=values,)))
         answers[c.question]=answer
         learn && !isnothing(value) || continue
         sources=get!(Vector{NamedTuple},knowledge.constructions.output_observations,probe.scope)
         any(s->s.event==answer.event,sources) && continue
         probe.previous==getproperty.(sources,:event) && length(sources)<2 ||
             error("Output observation changed the original evidence cutoff")
-        expected=value isa Tuple ? value : (value,)
-        observed_windows=construction_windows((;effect=nothing,pattern,prior,result);reading.points)
-        source=(;answer.event,answer.before,role=semantic_hash(probe.operand),probe.operand,
-            rows=frozen.inputs.bindings,frozen.interface_rows,expected,readable=true,pattern,phase=:final,
-            command=probe.action,observed_windows,residual_sources=(),frozen.inputs.previous_action,
-            cutoff=event["sequence"],output_observation=(;c.question,probe.scope))
-        hasproperty(probe,:numeric_scope) && (source=merge(source,(;probe.numeric_scope)))
-        push!(sources,source)
-        length(sources)==2 && extend_output_construction!(knowledge,probe,sources,directory)
+        if joint
+            record_joint_output_observation!(knowledge,frozen,answer,readings,sources,prior,result,pattern,directory)
+        else
+            push!(sources,output_observation_sample(frozen,only(readings),prior,result,pattern,(;c.question,probe.scope)))
+            if length(sources)==2
+                rule=only(r for r in knowledge.rules if r.id==probe.rule)
+                extend_output_construction!(knowledge,probe,only(rule.effects).output_relation,sources,current_learning_library(directory))
+            end
+        end
     end
     return answers
 end

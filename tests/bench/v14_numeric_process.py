@@ -461,11 +461,12 @@ def checked_quantity_calibration(public, scope, event, prior, checked, *, receip
             raise ValueError("Typed quantity used a calibration outside its original predecessor scope")
 
 
-def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
+def verified_typed_source(public, proof, events, ref, *, output_proofs=None, joint_certificate=None):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_validation import (
         QUANTITY_OUTPUT_ATOMS, checked_output_observation, output_observation_proofs,
-        has_public_component, read_open_effect_value, receipt_boundary, semantic_digest,
+        has_public_component, read_open_effect_value, receipt_boundary, recorded_output_observation, semantic_digest,
+        typed_joint_certificate_reader,
     )
     from tests.bench.v16_relation_evidence import guard_operand_rows, guard_registry, scene_prediction_definition
 
@@ -539,17 +540,22 @@ def verified_typed_source(public, proof, events, ref, *, output_proofs=None):
         if link := sample.get("output_observation"):
             if output_proofs is None:
                 output_proofs = output_observation_proofs(public)
-            command = event["command_ref"] + ".json"
-            decision, check, prediction = [
-                load(public / folder / command) for folder in ("decisions", "checks", "predictions")
-            ]
-            contract, = [c for c in decision["question_contracts"] if c["question"] == link["question"]]
-            answer, = [r for r in check["question_settlement"]["questions"] if r["question"] == link["question"]]
-            probe = contract["output_observation"]
-            if (probe["scope"] != link["scope"] or probe["operand"] != operand or probe.get("numeric_scope") != scope or
-                    answer["output_answer"]["value"] != value or
-                    checked_output_observation(contract, answer, decision, event, prior, response, prediction,
-                                               output_proofs, observed_classes, receipt=receipt) != ("resolved", "output_class_observed")):
+            contract, answer, decision, prediction = recorded_output_observation(public, event, link)
+            group = contract["output_observation"]
+            if "ports" in group and joint_certificate is None:
+                joint_certificate = typed_joint_certificate_reader(public, receipt, output_proofs=output_proofs)
+            status = checked_output_observation(contract, answer, decision, event, prior, response, prediction,
+                output_proofs, observed_classes, receipt=receipt, joint_certificate=joint_certificate)
+            if "ports" in group:
+                slot = link.get("port", 0)
+                if not 1 <= slot <= len(group["ports"]) or status != ("resolved", "output_class_observed"):
+                    raise ValueError("Typed refinement lacks its joint output observation")
+                probe = group["ports"][slot-1]
+                measured = answer["output_answer"]["ports"][slot-1]
+            else:
+                probe, measured = group, answer["output_answer"]["value"]
+            if (probe["operand"] != operand or probe.get("numeric_scope") != scope
+                    or measured != value or status != ("resolved", "output_class_observed")):
                 raise ValueError("Typed construction used a different output observation")
             original = output_proofs(probe["definition"], probe["evidence"], probe["origin"])
             if not {s["event"] for s in original["samples"]} <= set(events):
@@ -663,7 +669,7 @@ def construction_publication(public):
 
 
 def construction_sources(public,*,original=None):
-    from scripts.v14_public_validation import output_observation_proofs
+    from scripts.v14_public_validation import output_observation_proofs, typed_joint_certificate_reader
 
     record = construction_publication(public)
     if record is None:
@@ -680,13 +686,19 @@ def construction_sources(public,*,original=None):
     tables={(e["stable_id"],e["typed_evidence"]["evidence_ref"]):e for e in record["evidence"] if "typed_evidence" in e}
     output_proofs = output_observation_proofs(public, evidence=record["evidence"])
     typed_ids = {ref for ref, _ in tables}
-    joint_reader = None
+    archive = original or public
+
+    def receipt(identity):
+        event = load(archive / "events" / (identity + ".json"))
+        return event, public_response(archive, event)
+
+    joint_reader = typed_joint_certificate_reader(public, receipt, source_public=archive, output_proofs=output_proofs)
     checked=set()
     def verified(parent):
         key=id(parent)
         if key not in checked:
             verified_typed_source(original or public,parent["typed_evidence"],parent["events"],parent["stable_id"],
-                                  output_proofs=output_proofs)
+                                  output_proofs=output_proofs,joint_certificate=joint_reader)
             checked.add(key)
         return True
     for e in record["evidence"]:
@@ -727,15 +739,6 @@ def construction_sources(public,*,original=None):
             else:
                 grounded=verified(e)
         if "joint_evidence" in e and all(((original or public)/"events"/(event+".json")).is_file() for event in events):
-            from scripts.v14_public_validation import typed_joint_certificate_reader
-
-            def receipt(identity):
-                archive = original or public
-                event = load(archive / "events" / (identity + ".json"))
-                return event, public_response(archive, event)
-
-            if joint_reader is None:
-                joint_reader = typed_joint_certificate_reader(public, receipt)
             joint = e["joint_evidence"]
             certificate = joint_reader(joint["certificate"])
             compiled = certificate["compiled"]["definition"]

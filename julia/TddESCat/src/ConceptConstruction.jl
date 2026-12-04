@@ -428,39 +428,68 @@ function register_typed_joint_sources!(bank,compiled,events)
     end
 end
 
-function typed_joint_source(rule,trial,ports,action)
+function typed_joint_source(rule,trial,ports,action;observation=nothing)
     sample=trial.sample
     result=trial.effects
-    length(ports)==length(rule.effects) && trial.action==action && !isnothing(result) && result.action==action &&
+    sources=isnothing(observation) ? ports : observation.samples
+    length(sources)==length(rule.effects) && trial.action==action && !isnothing(result) && result.action==action &&
         result.event_id==sample.event_id && result.before_id==sample.before_id || return nothing
+    meters=if isnothing(observation)
+        trial_meters(result)
+    else
+        bindings=MeterBinding[]
+        for s in sources
+            scope=get(s,:numeric_scope,nothing)
+            isnothing(scope) && continue
+            scope.family=="measurement" ? push!(bindings,scope.source.binding) : append!(bindings,scope.meters)
+        end
+        unique!(meter_identity,bindings)
+    end
     groups=public_components(sample.before)
     eval=evaluate_joint_rule(rule,sample.before,groups,enclosure_pairs(groups),trial.action;
-        meters=trial_meters(result),history=sample.previous_actions,before_ref=sample.before_id)
+        meters,history=sample.previous_actions,before_ref=sample.before_id)
     eval.truth==proven && allunique(scope_key.(eval.fragments)) || return nothing
-    actual=measure_joint((;model=rule,eval.fragments),sample.after;effects=result)
-    joint_query_truth(actual.assessments)==proven || return nothing
+    row=first(eval.fragments).joint_prediction.row
+    actual=if isnothing(observation)
+        measured=measure_joint((;model=rule,eval.fragments),sample.after;effects=result)
+        joint_query_truth(measured.assessments)==proven || return nothing
+        measured.actual
+    else
+        observation.event==sample.event_id && observation.before==sample.before_id && observation.row==row || return nothing
+        nothing
+    end
     output=NamedTuple[]
-    for (slot,(key,part)) in enumerate(zip(ports,eval.fragments))
-        index=findfirst(e->local_effect_key(e)==key,result.effects)
-        isnothing(index) && return nothing
-        effect=result.effects[index]
+    for (slot,(source,part)) in enumerate(zip(sources,eval.fragments))
         operand=program_input(part)
-        bound=observed_port(effect,false)
-        if part.family==:count
-            bound=merge(bound,(;support=sort(bound.support)))
-        elseif !quantity_output(part.family)
-            bound=sort(bound)
-            operand=sort(operand)
-        end
-        operand==bound || return nothing
-        value=actual.actual[scope_key(part)]
-        value==local_query_observation(result,effect) || return nothing
+        quantity=quantity_output(part.family)
+        !quantity && (operand=sort(operand))
         model=rule.effects[slot]
-        scope=quantity_output(part.family) ? numeric_read_contract(model,part;value_only=true) : nothing
+        scope=quantity ? numeric_read_contract(model,part;value_only=true) : nothing
+        value=if isnothing(observation)
+            index=findfirst(e->local_effect_key(e)==source,result.effects)
+            isnothing(index) && return nothing
+            effect=result.effects[index]
+            bound=observed_port(effect,false)
+            part.family==:count && (bound=merge(bound,(;support=sort(bound.support))))
+            !quantity && (bound=sort(bound))
+            operand==bound || return nothing
+            measured=actual[scope_key(part)]
+            measured==local_query_observation(result,effect) || return nothing
+            measured
+        else
+            operand==source.operand || return nothing
+            if quantity
+                frozen=source.numeric_scope
+                scope.instance==frozen.instance && scope.source==frozen.source || return nothing
+                scope=frozen
+            end
+            observation.values[slot]
+        end
         push!(output,(;port=slot,definition=typed_output_interface(model),operand,value,numeric_scope=scope))
     end
     inputs=joint_input_tables(rule.effects,eval.fragments,typed_joint_image(rule))
-    return (;event=sample.event_id,before=sample.before_id,output,inputs,row=first(eval.fragments).joint_prediction.row)
+    evidence=(;event=sample.event_id,before=sample.before_id,output,inputs,row)
+    return isnothing(observation) ? evidence : merge(evidence,(observation=(;observation.scope,observation.question),))
 end
 
 typed_joint_proof(model) = !hasproperty(model,:output_relation) || isnothing(model.output_relation) ? nothing :
@@ -516,7 +545,24 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
         events=filter(in(keys(trials)),owner.order)
         length(events)>=2 || continue
         model=owner.model
+        refinement=get(owner,:refinement,nothing)
         choices=[get(candidates,(model.action_id,port),()) for port in owner.ports]
+        if !isnothing(refinement)
+            origin=only(r for r in knowledge.rules if r.id==refinement.rule)
+            choices=map(eachindex(choices)) do i
+                parent=refinement.parents[i]
+                if !isnothing(parent.task)
+                    allowed=knowledge.constructions.tasks[parent.task].accepted
+                    return [p for p in choices[i] if p.definition in allowed]
+                end
+                relation=origin.effects[i].output_relation
+                structure=Base.structdiff(relation.structure,(joint_output=nothing,))
+                relation=merge(relation,(;structure))
+                definition=parent.definition
+                binding=semantic_hash([definition,structure.selectors,structure.role_layout])
+                return [(;definition,binding,relation)]
+            end
+        end
         for parents in Iterators.product(choices...)
             ids=Tuple(p.binding for p in parents)
             ids in owner.tried && continue
@@ -536,12 +582,15 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             effects=[bind_open_output(e,merge(e.output_relation,(;joint_image=image))) for e in effects]
             draft=replace_open_outputs(model,effects)
             sources=NamedTuple[]
+            observed=get(owner,:observations,Dict{String,NamedTuple}())
             for event in events
-                source=typed_joint_source(draft,trials[event],owner.sources[event],owner.action)
+                observation=get(observed,event,nothing)
+                source=typed_joint_source(draft,trials[event],get(owner.sources,event,()),owner.action;observation)
                 isnothing(source) || push!(sources,source)
-                length(sources)==2 && break
+                isnothing(refinement) && length(sources)==2 && break
             end
             length(sources)>=2 || continue
+            !isnothing(refinement) && length(sources)!=length(owner.order) && continue
             definitions=Tuple(p.definition for p in parents)
             def=image.definition
             symbol=def["definition"]["body"]["operator"]
@@ -552,9 +601,11 @@ function advance_typed_joint_sources!(knowledge,directory,limits,work;published=
             proof=(;version,owner=id,owner.domain,owner.action,definitions,sources,
                 compiled=(;definition=def,operator,sort,condition,image.widths),
                 expressions=[e.output_relation.structure for e in effects])
+            isnothing(refinement) || (proof=merge(proof,(;refinement)))
             certificate=semantic_hash(parse_json(JSON.json(proof)))
             definition=def["stable_id"]
             reference=(;version,owner=id,certificate,definition,definitions,image.widths,sources=[(;s.event,s.before) for s in sources])
+            isnothing(refinement) || (reference=merge(reference,(problem=key,)))
             effects=map(effects) do effect
                 relation=effect.output_relation
                 structure=merge(relation.structure,(;joint_output=reference))

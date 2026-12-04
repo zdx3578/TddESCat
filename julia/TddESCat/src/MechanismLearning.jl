@@ -1414,16 +1414,13 @@ function queue_output_seeds!(task,seeds)
     prepend!(task.seeds,[s for s in seeds if s.program ∉ pending && !haskey(task.front.tested,s.program)])
 end
 
-function extend_output_construction!(knowledge,probe,observations,directory)
+function extend_output_construction!(knowledge,probe,relation,observations,library)
     bank=knowledge.constructions
     original=bank.tasks[probe.origin]
-    rule=only(r for r in knowledge.rules if r.id==probe.rule)
-    relation=only(rule.effects).output_relation
     source_events=Set(relation.sources)
     prior=[s for s in original.front.sources if s.event in source_events]
     Set(getproperty.(prior,:event))==source_events || error("Output refinement lost its original training sources")
     allunique(s.event for s in [prior;observations]) || error("Output refinement has a duplicate source")
-    library=current_learning_library(directory)
     language=output_construction_language(original.family,library;access=knowledge.access)
     root=semantic_hash([probe.origin,probe.definition,probe.scope,getproperty.(observations,:event)])
     sources=[prior;observations]
@@ -1431,6 +1428,39 @@ function extend_output_construction!(knowledge,probe,observations,directory)
         original.role_layout,sources,language;library_ready=true)
     key=semantic_hash([root,original.selector])
     bank.tasks[key]=merge(bank.tasks[key],(extended_sources=getproperty.(sources,:event),))
+    return key
+end
+
+function extend_joint_output_construction!(knowledge,rule,probe,observations,directory)
+    bank=knowledge.constructions
+    composition=typed_joint_proof(first(rule.effects))
+    base=semantic_hash([probe.domain,probe.action,Tuple(typed_joint_port_key.(rule.effects))])
+    owner=bank.joint_problems[get(composition,:problem,base)]
+    order=[s.event for s in composition.sources]
+    previous=get(owner,:observations,Dict{String,NamedTuple}())
+    sources=Dict(ref=>owner.sources[ref] for ref in order if haskey(owner.sources,ref))
+    retained=Dict{String,NamedTuple}(ref=>previous[ref] for ref in order if haskey(previous,ref))
+    all(ref->haskey(sources,ref) || haskey(retained,ref),order) || error("Joint refinement lost its published sources")
+    library=current_learning_library(directory)
+    parents=map(probe.ports) do port
+        i=port.port
+        tasks=[o.samples[i] for o in observations]
+        changed=any(o->o.values[i]!=o.expected[i],observations)
+        task=if changed
+            scoped=merge(port,(scope=semantic_hash([probe.scope,i]),))
+            extend_output_construction!(knowledge,scoped,rule.effects[i].output_relation,tasks,library)
+        end
+        (;port.definition,port.evidence,port.origin,task)
+    end
+    new_events=getproperty.(observations,:event)
+    for o in observations
+        (haskey(sources,o.event) || haskey(retained,o.event)) && error("Joint refinement has a duplicate receipt")
+        retained[o.event]=o
+    end
+    key=semantic_hash([composition.certificate,probe.scope,new_events])
+    refinement=(;previous=composition.certificate,probe.rule,probe.scope,events=new_events,parents)
+    bank.joint_problems[key]=merge(owner,(;sources,order=[order;new_events],observations=retained,
+        tried=Set{Tuple}(),dirty=true,refinement))
 end
 
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)

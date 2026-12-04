@@ -147,7 +147,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             distinction.view.queries
         elseif !isnothing(observation)
             [q.query_ref for q in observation.predictions]
-        elseif p.source == :effect_discrimination && p.reason=="observe_unseen_output_class"
+        elseif p.source == :effect_discrimination && p.reason in ("observe_unseen_output_class","observe_unseen_joint_output_class")
             probe=p.output_observation
             probe.before==before_ref && probe.action==item.action &&
                 any(o->o.probe==probe,get(item,:output_observations,())) ||

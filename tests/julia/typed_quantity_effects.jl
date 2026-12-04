@@ -687,7 +687,7 @@ end
 
 function many_port_frame(count,span,rise,marker,paint_marker;shift=(0,0),pigment=2,meter=nothing,split=false)
     frame=bound_visual_frame(span,rise,marker,paint_marker;shift,pigment)
-    for (x,y) in ((2,16),(6,16),(10,16),(14,16))[1:count]
+    for (x,y) in ((2,16),(6,16),(10,16),(14,16),(18,16))[1:count]
         frame[y,x]=3
     end
     if !isnothing(meter)
@@ -698,6 +698,72 @@ function many_port_frame(count,span,rise,marker,paint_marker;shift=(0,0),pigment
     end
     split && (frame[13,4]=12)
     return frame
+end
+
+function check_unseen_joint_class(knowledge,compound,context,directory,limits,game,include_meter)
+    meter(n)=include_meter ? n : nothing
+    example(i,n;split=false)=quantity_pair(game,i,4,many_port_frame(n,4,1,4,7;meter=meter(5+n)),
+        many_port_frame(n+2,4,1,4,7;shift=(6,1),pigment=7,meter=meter(3+n),split))
+    partial=example(14,1;split=true)
+    first_pair,second_pair,held=example(15,1),example(16,2),example(17,3)
+    original=T.typed_joint_proof(first(compound.rule.effects))
+    old_tasks=Set(keys(knowledge.constructions.tasks))
+    old_joint=Set(keys(knowledge.constructions.joint_problems))
+    meters=collect(values(context.bindings))
+    function measure(k,service,pair)
+        prior,result=pair
+        before=prior.event["event_id"]
+        result.event["command_ref"]="observe-joint-"*result.event["event_id"]
+        ranking=T.ranked_public_actions(k,prior.observation,[4],Dict(),0;guard_source=before,meters)
+        item=only(r for r in ranking.ranked if r.action==result.observation.action)
+        offers=[q for q in T.open_effect_questions(ranking,k.query_feedback)
+            if get(q,:reason,nothing)=="observe_unseen_joint_output_class" && q.output_observation.certificate==original.certificate]
+        probe=only(offers).output_observation
+        @test length(probe.ports)==length(original.definitions)
+        @test Set(p.family for p in probe.ports if !isnothing(p.cell))==(include_meter ? Set([:count,:measurement]) : Set([:count]))
+        ar=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,open_questions=offers,service)
+        contracts=T.freeze_question_contracts(ar,item,before,NamedTuple[],nothing)
+        c=only(c for c in contracts if hasproperty(c,:output_observation))
+        @test c.question in ar.served && any(p->p.question==c.question && p.ready && !p.control,ar.candidates)
+        out=T.observed_effects(prior,result;meters=deepcopy(context))
+        sample=T.motion_example(prior,result;history=[4])
+        push!(k.trials,T.PublicTrial(sample,out.action,out))
+        boundary=T.receipt_query_boundary(prior.observation,result.observation)
+        compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item;contracts)))))
+        answers=T.settle_output_observations!(k,compact,contracts,prior,result,out,
+            T.public_components(last(result.observation.frames)),boundary,directory)
+        settlement=T.settle_service!(service,merge(ar,(;contracts)),result.event;observations=(;output_observations=answers))
+        answer=only(q for q in settlement.questions if q.question==c.question)
+        decision=(;task_arbitration=(;ar.choice,ar.candidates,ar.served),question_contracts=contracts)
+        prediction=(;predicted_values=Dict("question-"*r.question=>r for r in contracts),event_reads=unique([before;probe.reads]))
+        return (;probe,answer,decision,prediction,check=(;question_settlement=settlement))
+    end
+    service=T.ServiceRound()
+    absent=measure(knowledge,service,partial)
+    @test absent.answer.status==:pending && isnothing(absent.answer.output_answer.value)
+    @test [p.family for (p,v) in zip(absent.probe.ports,absent.answer.output_answer.ports) if isnothing(v)]==[:pigment]
+    @test isempty(knowledge.constructions.output_observations)
+    a=measure(knowledge,service,first_pair)
+    @test a.answer.status==:resolved && !any(isnothing,a.answer.output_answer.ports)
+    @test Set(keys(knowledge.constructions.tasks))==old_tasks && Set(keys(knowledge.constructions.joint_problems))==old_joint
+    restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition((;knowledge,service)))))
+    b=measure(restored.knowledge,restored.service,second_pair)
+    @test b.answer.status==:resolved && b.probe.scope==a.probe.scope && b.probe.previous==[a.answer.event]
+    learned=restored.knowledge
+    key=only(setdiff(Set(keys(learned.constructions.joint_problems)),old_joint))
+    owner=learned.constructions.joint_problems[key]
+    @test owner.order==[getproperty.(original.sources,:event);a.answer.event;b.answer.event]
+    @test count(p->!isnothing(p.task),owner.refinement.parents)==(include_meter ? 2 : 1)
+    T.advance_output_constructions!(learned,7length(learned.constructions.queue),directory,limits;query_work=256)
+    updated=first(m for m in learned.active if get(something(T.typed_joint_proof(first(m.rule.effects)),(;)),:problem,nothing)==key)
+    composition=T.typed_joint_proof(first(updated.rule.effects))
+    @test getproperty.(composition.sources,:event)==owner.order
+    trace=quantity_trace(learned,updated,held,context;ranked=true)
+    @test all(r->r.joint_status==:established,trace.check.effect_query_checks)
+    @test only(p.expected for p in trace.predicted if p.family==:count)==5
+    include_meter && (@test only(p.expected for p in trace.predicted if p.family==:measurement)==6)
+    return (;composition,attempts=[absent,a,b],trace,packets=[source_packet(p) for pair in [partial,first_pair,second_pair,held] for p in pair])
 end
 
 function check_many_joint_ports(nports)
@@ -792,13 +858,14 @@ function check_many_joint_ports(nports)
         @test first(reopened.decision.effect_declarations).joint_prediction.revision==only(conflict.check.joint_output_gains).revision
         @test !hasproperty(reopened.check,:joint_output_gains)
 
+        refinement=check_unseen_joint_class(restored,compound,context,dir,limits,game,include_meter)
         release=T.current_learning_library(dir)
         publication=(;release.signature,entries=release.snapshot.entries,evidence=release.evidence)
         certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
             for ref in [e["joint_evidence"]["certificate"] for e in release.evidence if haskey(e,"joint_evidence")])
         packets=[source_packet(p) for p in [collect(calibration);
             [p for pair in [sources;[held,repeated_baseline,alternative];covers;[incomplete,crossed,next]] for p in pair]]]
-        return (;composition,certificates,publication,packets,qualified=[q.query_ref for q in values(eligible.proofs)],
+        return (;composition,certificates,publication,packets=[packets;refinement.packets],refinement,qualified=[q.query_ref for q in values(eligible.proofs)],
             traces=[confirmed,confirmed_again,changed,coverage...,missing,conflict,reopened])
     end
 end

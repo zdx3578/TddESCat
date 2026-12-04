@@ -504,8 +504,9 @@ function open_effect_questions(decision,feedback)
     for row in decision.ranked, o in get(row,:output_observations,())
         p=o.probe
         identity=(p.scope,p.previous)
+        reason=hasproperty(p,:ports) ? "observe_unseen_joint_output_class" : "observe_unseen_output_class"
         push!(questions,(;row.action,p.definition,identity,definitions=identity,
-            reason="observe_unseen_output_class",output_observation=p))
+            reason,output_observation=p))
     end
     return unique!(questions)
 end

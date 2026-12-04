@@ -719,10 +719,26 @@ def joint_required_ports(composition):
     return range(1, count + 1)
 
 
-def typed_joint_certificate_reader(public, receipt):
+def recorded_output_observation(public, event, link):
+    command = event["command_ref"] + ".json"
+    decision, check, prediction = [json.loads(read_public_file(public, Path(folder) / command)[0])
+                                   for folder in ("decisions", "checks", "predictions")]
+    contracts = [c for c in decision["question_contracts"] if c["question"] == link["question"]]
+    answers = [r for r in check["question_settlement"]["questions"] if r["question"] == link["question"]]
+    if len(contracts) != 1 or len(answers) != 1:
+        raise ValueError("Output publication lost its original question or answer")
+    contract, = contracts
+    answer, = answers
+    if contract["output_observation"]["scope"] != link["scope"]:
+        raise ValueError("Output publication used a different observed input class")
+    return contract, answer, decision, prediction
+
+
+def typed_joint_certificate_reader(public, receipt, *, source_public=None, output_proofs=None):
     from tests.bench.v14_numeric_process import checked_quantity_calibration, components, scoped_read
 
     calibration = {}
+    output_proofs = output_proofs or output_observation_proofs(public)
 
     @lru_cache(maxsize=64)
     def read(ref):
@@ -737,6 +753,21 @@ def typed_joint_certificate_reader(public, receipt):
             raise ValueError("Typed joint certificate lost its published port definitions or distinct receipts")
         role_bound = proof["version"] == 3
         program = joint_compiled_program(proof) if proof["version"] in (2, 3) else None
+        refinement = proof.get("refinement")
+        retained = {}
+        observation_ledger = {}
+        changed = set()
+        observed_ports = None
+        if refinement is not None:
+            original = read(refinement["previous"])
+            retained = {s["event"]: s for s in original["sources"]}
+            if (program is None or original["owner"] != refinement["rule"]
+                    or original["domain"] != proof["domain"] or original["action"] != proof["action"]
+                    or original["compiled"]["widths"] != proof["compiled"]["widths"]
+                    or len(refinement["events"]) != 2
+                    or [s["event"] for s in sources] != [*retained, *refinement["events"]]
+                    or [p["definition"] for p in refinement["parents"]] != original["definitions"]):
+                raise ValueError("Joint refinement discarded its original comparison or necessary ports")
         for source in sources:
             old, prior = receipt(source["before"])
             event, response = receipt(source["event"])
@@ -746,6 +777,32 @@ def typed_joint_certificate_reader(public, receipt):
                     or old["sequence"] >= event["sequence"] or receipt_boundary(event, prior, response) != "continuous"
                     or proof["domain"] != [prior["game_id"], prior["levels_completed"], [len(before), len(before[0])]]):
                 raise ValueError("Typed joint source changed its original before binding or action")
+            link = source.get("observation")
+            if source["event"] in retained:
+                old_source = retained[source["event"]]
+                binding = lambda rows: [{k:v for k,v in r.items() if k != "definition"} for r in rows]
+                if (source["before"] != old_source["before"] or link != old_source.get("observation")
+                        or source["row"] != old_source["row"]
+                        or binding(source["output"]) != binding(old_source["output"])):
+                    raise ValueError("Joint refinement changed an original source binding")
+            elif refinement is not None:
+                if not link or link["scope"] != refinement["scope"]:
+                    raise ValueError("Joint refinement lacks a complete frozen observation")
+                contract, answer, decision, prediction = recorded_output_observation(source_public or public, event, link)
+                probe = contract["output_observation"]
+                if (probe.get("certificate") != refinement["previous"]
+                        or checked_output_observation(contract, answer, decision, event, prior, response, prediction,
+                            output_proofs, observation_ledger, receipt=receipt, joint_certificate=read) != ("resolved", "output_class_observed")
+                        or answer["output_answer"]["value"] != source["row"]):
+                    raise ValueError("Joint refinement did not replay its original whole receipt")
+                observed_ports = probe["ports"]
+                for p, out, value in zip(observed_ports, source["output"], answer["output_answer"]["ports"], strict=True):
+                    if out["operand"] != p["operand"] or out["numeric_scope"] != p.get("numeric_scope") or out["value"] != value:
+                        raise ValueError("Joint refinement substituted a frozen port reading")
+                    if p["expected"] != value:
+                        changed.add(p["port"])
+            elif link is not None:
+                raise ValueError("Joint publication omitted its observation lineage")
             cache = dict(previous_action=prior["action_input"]["id"], groups=components(before))
             post = components(after)
             inputs, observed = {}, []
@@ -768,7 +825,7 @@ def typed_joint_certificate_reader(public, receipt):
                     raw, _ = scoped_read(scope, after, post)
                     if raw is None or raw != value:
                         raise ValueError("Typed joint quantity did not come from its original receipt")
-                else:
+                elif link is None:
                     q = dict(channel=family + "-port", operand=operand, value=value, holds=True)
                     result = dict(raw_value=value, observable=True, status="supported")
                     if scope is not None or not independently_read_port(q, result, before, after):
@@ -777,6 +834,18 @@ def typed_joint_certificate_reader(public, receipt):
                 if (source["inputs"] != joint_input_records(inputs) or source["row"] != observed or
                         joint_result_rows(program, inputs, role_bound=role_bound) != {tuple(observed)}):
                     raise ValueError("Published joint relation differs from the original bound tuple")
+        if refinement is not None:
+            for p, parent, expression, definition in zip(observed_ports, refinement["parents"],
+                    original["expressions"], definitions, strict=True):
+                task = None
+                if p["port"] in changed:
+                    scoped = semantic_digest([refinement["scope"], p["port"]])
+                    root = semantic_digest([p["origin"], p["definition"], scoped, refinement["events"]])
+                    selectors = expression["selectors"]
+                    task = semantic_digest([root, selectors[0] if selectors else None])
+                if (parent != dict(definition=p["definition"], evidence=p["evidence"], origin=p["origin"], task=task)
+                        or task is None and definition != p["definition"]):
+                    raise ValueError("Joint refinement left the original parent construction")
         return proof
 
     return read
@@ -3288,42 +3357,17 @@ def output_observation_proofs(public, *, evidence=None):
     return lookup
 
 
-def checked_output_observation(c, row, decision, event, prior, response, prediction, proofs, observations, *, receipt=None):
+def read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned):
     from tests.bench.v14_numeric_process import checked_quantity_calibration, components, quantity_scope_bindings, scoped_read
 
-    probe = c["output_observation"]
-    action = event["action"]
     before = prior["frame"][-1]
-    domain = [prior["game_id"], prior["levels_completed"], [len(before), len(before[0])]]
-    identity = [probe["scope"], probe["previous"]]
-    arbitration = decision.get("task_arbitration") or {}
-    candidates = arbitration.get("candidates", ())
-    if (proofs is None or prediction is None or c["source"] != "effect_discrimination"
-            or c["reason"] != "observe_unseen_output_class" or c["queries"]
-            or event.get("completion") != "confirmed" or (arbitration.get("choice") or {}).get("action") != action
-            or c["question"] not in arbitration.get("served", ())
-            or c["action"] != probe["action"] or action != probe["action"]
-            or c["before_ref"] != probe["before"] or event["before_ref"] != probe["before"]
-            or row["question"] != c["question"] or row["event"] != event["event_id"]
-            or row["before_ref"] != probe["before"] or row["action"] != action
-            or row.get("attempted") is not True or row["source"] != c["source"] or row["queries"] != c["queries"]
-            or c["subject"] != identity or c["question"] != semantic_digest([c["source"], identity])
-            or probe["domain"] != domain or probe["family"] not in ("translation", "pigment", *QUANTITY_OUTPUT_ATOMS)
-            or action["id"] not in prior["available_actions"]
-            or action["id"] == 6 and not (0 <= action["x"] < 64 and 0 <= action["y"] < 64)
-            or not any(p["question"] == c["question"] and p["source"] == c["source"] and p["action"] == action
-                       and p.get("ready") and p.get("control") is False and p.get("output_observation") == probe
-                       for p in candidates)
-            or prediction["predicted_values"].get("question-" + c["question"]) != c
-            or not set(probe["reads"]) <= set(prediction["event_reads"])):
-        raise ValueError("Output observation changed its frozen question or before scope")
     proof = proofs(probe["definition"], probe["evidence"], probe["origin"])
     expression = proof["structure"]
     original = {r[k] for r in proof["samples"] for k in ("before", "event")}
     if (probe["origin"] != proof["question"] or probe["family"] != expression["family"]
             or probe["definition"] != expression["definition"]["stable_id"]
             or probe["evidence"] != semantic_digest(proof["samples"])
-            or not (original | set(probe["previous"])) <= set(probe["reads"]) or set(probe["previous"]) & original):
+            or not original <= set(probe["reads"]) or set(probe.get("previous", ())) & original):
         raise ValueError("Output observation substituted its source definition")
     numeric_scope = probe.get("numeric_scope")
     quantity = probe["family"] in QUANTITY_OUTPUT_ATOMS
@@ -3339,29 +3383,103 @@ def checked_output_observation(c, row, decision, event, prior, response, predict
         checked_quantity_calibration(None, numeric_scope, event, prior, {}, receipt=receipt)
     elif numeric_scope is not None:
         raise ValueError("Visual observation substituted a quantity binding")
-    cache = dict(previous_action=prior["action_input"]["id"])
-    cell = read_open_effect_value(expression, probe["operand"], before, cache,
-                                  numeric_scope=numeric_scope, inspect_empty=True)
-    scope_fields = [probe["definition"], probe["evidence"], domain, action, cell]
+    unseen = probe["cell"] is not None
+    computed = read_open_effect_value(expression, probe["operand"], before, cache,
+                                      numeric_scope=numeric_scope, inspect_empty=unseen)
+    if computed != (probe["cell"] if unseen else probe.get("expected")):
+        raise ValueError("Output observation changed its closed input class or known port")
+    query = dict(expression=expression, operand=probe["operand"], window="final", phase=-1)
+    after = response["frame"][-1]
+    if aligned and "output_after_groups" not in cache:
+        cache["output_after_groups"] = components(after)
     if quantity:
-        scope_fields.append(numeric_scope["instance"])
+        value = scoped_read(numeric_scope, after, cache["output_after_groups"])[0] if aligned else None
+    else:
+        value = scoped_visual_value(query, event, prior, response,
+            lambda i: cache["groups"] if i == -1 else cache["output_after_groups"], aligned=aligned)
+    return value, expression
+
+
+def checked_output_observation(c, row, decision, event, prior, response, prediction, proofs, observations, *,
+                               receipt=None, joint_certificate=None):
+    probe = c["output_observation"]
+    joint = "ports" in probe
+    reason = "observe_unseen_joint_output_class" if joint else "observe_unseen_output_class"
+    action = event["action"]
+    before = prior["frame"][-1]
+    domain = [prior["game_id"], prior["levels_completed"], [len(before), len(before[0])]]
+    identity = [probe["scope"], probe["previous"]]
+    arbitration = decision.get("task_arbitration") or {}
+    candidates = arbitration.get("candidates", ())
+    if (proofs is None or prediction is None or c["source"] != "effect_discrimination"
+            or c["reason"] != reason or c["queries"]
+            or event.get("completion") != "confirmed" or (arbitration.get("choice") or {}).get("action") != action
+            or c["question"] not in arbitration.get("served", ())
+            or c["action"] != probe["action"] or action != probe["action"]
+            or c["before_ref"] != probe["before"] or event["before_ref"] != probe["before"]
+            or row["question"] != c["question"] or row["event"] != event["event_id"]
+            or row["before_ref"] != probe["before"] or row["action"] != action
+            or row.get("attempted") is not True or row["source"] != c["source"] or row["queries"] != c["queries"]
+            or c["subject"] != identity or c["question"] != semantic_digest([c["source"], identity])
+            or probe["domain"] != domain or not set(probe["previous"]) <= set(probe["reads"])
+            or action["id"] not in prior["available_actions"]
+            or action["id"] == 6 and not (0 <= action["x"] < 64 and 0 <= action["y"] < 64)
+            or not any(p["question"] == c["question"] and p["source"] == c["source"] and p["action"] == action
+                       and p.get("ready") and p.get("control") is False and p.get("output_observation") == probe
+                       for p in candidates)
+            or prediction["predicted_values"].get("question-" + c["question"]) != c
+            or not set(probe["reads"]) <= set(prediction["event_reads"])):
+        raise ValueError("Output observation changed its frozen question or before scope")
+    aligned = all(len(frame) == len(before) and all(len(a) == len(b) for a, b in zip(frame, before))
+                  for frame in response["frame"])
+    aligned = aligned and receipt_boundary(event, prior, response) == "continuous"
+    cache = dict(previous_action=prior["action_input"]["id"])
+    port_values = None
+    if joint:
+        original = joint_certificate(probe["certificate"]) if joint_certificate is not None else None
+        if (original is None or original["version"] not in (2, 3)
+                or original["owner"] != probe["rule"] or original["action"] != action or original["domain"] != domain
+                or original["compiled"]["definition"]["stable_id"] != probe["definition"]
+                or original["compiled"]["widths"] != probe["widths"]
+                or [p["port"] for p in probe["ports"]] != list(joint_required_ports(original))
+                or [p["definition"] for p in probe["ports"]] != original["definitions"]
+                or not {s[k] for s in original["sources"] for k in ("before", "event")} <= set(probe["reads"])
+                or not any(p["cell"] is not None for p in probe["ports"])):
+            raise ValueError("Joint output observation changed its published ports")
+        tables, keys, port_values = {}, [], []
+        role_bound = original["version"] == 3
+        for p, raw in zip(probe["ports"], original["expressions"], strict=True):
+            if not set(p["reads"]) <= set(probe["reads"]):
+                raise ValueError("Joint output observation lost a port's supporting reads")
+            value, expression = read_output_observation_port(p, event, prior, response, proofs, receipt, cache, aligned)
+            if any(raw.get(k) != expression.get(k) for k in ("family", "definition", "selectors", "role_layout")):
+                raise ValueError("Joint output observation switched a parent's role")
+            add_joint_input_tables(tables, expression, cache["selected_relation_tables"],
+                                   slot=p["port"]-1 if role_bound else None)
+            keys.append([p["definition"], p["evidence"], p["origin"], p["cell"], (p.get("numeric_scope") or {}).get("instance")])
+            port_values.append(value)
+        if (joint_input_records(tables) != probe["inputs"]
+                or joint_result_rows(joint_compiled_program(original), tables, role_bound=role_bound)):
+            raise ValueError("Joint output observation did not have its original closed, empty result")
+        scope_fields = [probe["definition"], probe["certificate"], domain, action, keys]
+        value = None if any(v is None for v in port_values) else [
+            item for v, width in zip(port_values, probe["widths"], strict=True) for item in joint_port_row(v, width)]
+    else:
+        if probe["cell"] is None or probe["family"] not in ("translation", "pigment", *QUANTITY_OUTPUT_ATOMS):
+            raise ValueError("Output observation lacks its original closed input class")
+        value, _ = read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned)
+        scope_fields = [probe["definition"], probe["evidence"], domain, action, probe["cell"]]
+        if "numeric_scope" in probe:
+            scope_fields.append(probe["numeric_scope"]["instance"])
     scope = semantic_digest(scope_fields)
-    if semantic_digest(probe["cell"]) != semantic_digest(cell) or scope != probe["scope"]:
+    if scope != probe["scope"]:
         raise ValueError("Output observation changed its closed input class")
     earlier = observations.get(scope, [])
     if probe["previous"] != earlier or len(earlier) >= 2 or event["event_id"] in earlier:
         raise ValueError("Output observation changed its earlier confirmed receipts")
-    query = dict(expression=expression, operand=probe["operand"], window="final", phase=-1)
-    aligned = all(len(frame) == len(before) and all(len(a) == len(b) for a, b in zip(frame, before))
-                  for frame in response["frame"])
-    if quantity:
-        after = response["frame"][-1]
-        value = scoped_read(numeric_scope, after, components(after))[0] if (
-            aligned and receipt_boundary(event, prior, response) == "continuous") else None
-    else:
-        value = scoped_visual_value(query, event, prior, response,
-                                   lambda i: components(before if i == -1 else response["frame"][i]), aligned=aligned)
     expected = dict(question=c["question"], scope=scope, event=event["event_id"], before=probe["before"], value=value)
+    if joint:
+        expected["ports"] = port_values
     if semantic_digest(row.get("output_answer")) != semantic_digest(expected):
         raise ValueError("Output-class observation disagrees with the original receipt")
     verdict = ("pending", "output_class_unobserved") if value is None else ("resolved", "output_class_observed")
@@ -3376,7 +3494,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               receipt=None, comparisons=None, first_binding=None, binding_visits=None,
                               prediction=None, question_effects=None, circuit_answer=None, history_answer=None,
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
-                              output_proofs=None, output_observations=None):
+                              output_proofs=None, output_observations=None, joint_certificate=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -3401,7 +3519,8 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             expected=checked_repair_answer(c,row,event,prior,response,open_waiting or {})
         elif c.get("output_observation"):
             expected=checked_output_observation(c,row,decision,event,prior,response,prediction,output_proofs,
-                                               {} if output_observations is None else output_observations,receipt=receipt)
+                                               {} if output_observations is None else output_observations,
+                                               receipt=receipt,joint_certificate=joint_certificate)
         elif evidence := c.get("evidence"):
             outputs=evidence["outputs"]
             refs={p["query_ref"] for p in outputs}
@@ -5742,8 +5861,8 @@ def audit_game(public, game):
     def receipt(ref):
         source=json.loads((public/"events"/(ref+".json")).read_bytes())
         return source, public_response(public,source)
-    joint_certificate=typed_joint_certificate_reader(public,receipt)
     read_output_proof=output_observation_proofs(public)
+    joint_certificate=typed_joint_certificate_reader(public,receipt,output_proofs=read_output_proof)
     @lru_cache(maxsize=32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
@@ -5945,7 +6064,7 @@ def audit_game(public, game):
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
                     interface_confirmation=interface_confirmation,program_refutation=program_refutation,
-                    output_proofs=read_output_proof,output_observations=output_observations)
+                    output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:

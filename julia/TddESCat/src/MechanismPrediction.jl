@@ -469,10 +469,8 @@ function disputed_control_channels(supports,forecasts)
     return disputed
 end
 
-function output_observation(knowledge,rule,selected,frame,groups,enclosure,action,history,domain,before;
-                            meters,observed_click,trained_click,role_index)
-    selected.reason=="incomplete_effect_binding" && length(rule.effects)==1 || return nothing
-    effect=only(rule.effects)
+function output_observation_port(knowledge,effect,part,groups,role_index,domain,before,expected)
+    (isnothing(part) || !hasproperty(part,:output_inputs)) && return nothing
     quantity=quantity_output(effect.family)
     (quantity || effect.family in (:translation,:pigment)) || return nothing
     relation=effect.output_relation
@@ -485,15 +483,10 @@ function output_observation(knowledge,rule,selected,frame,groups,enclosure,actio
     get(task,:domain,nothing)==domain ||
         (isnothing(get(task,:domain,nothing)) &&
          all(ref->any(t->t.sample.event_id==ref,knowledge.trials),relation.sources)) || return nothing
-    binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;
-        meters,observed_click,trained_click,role_index,history,before_ref=before,output_binding_only=true)
-    part=only(binding.fragments)
-    (isnothing(part) || !hasproperty(part,:output_inputs)) && return nothing
     effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return nothing
-    cell=unobserved_output_cell(relation,part.output_inputs,before)
-    isnothing(cell) && return nothing
+    cell=isnothing(expected) ? unobserved_output_cell(relation,part.output_inputs,before) : nothing
+    isnothing(expected) && isnothing(cell) && return nothing
     definition=relation.structure.definition["stable_id"]
-    scope_fields=Any[definition,relation.certificate.evidence_ref,domain,action,cell]
     reads=copy(relation.reads)
     numeric_scope=nothing
     interface_rows=nothing
@@ -502,7 +495,8 @@ function output_observation(knowledge,rule,selected,frame,groups,enclosure,actio
         same_source(s)=!isnothing(s) && s.instance==numeric_scope.instance && s.unit==numeric_scope.unit &&
             s.capacity==numeric_scope.capacity && s.source==numeric_scope.source
         any(s->s.event in relation.sources && same_source(get(s,:numeric_scope,nothing)),task.front.sources) || return nothing
-        push!(scope_fields,numeric_scope.instance)
+        !isnothing(expected) && (expected<0 || !isnothing(numeric_scope.capacity) && expected>numeric_scope.capacity) &&
+            return nothing
         union!(reads,quantity_scope_reads(numeric_scope))
     else
         other=selected_before_role(only(relation.structure.selectors),part.basis,groups,role_index;
@@ -510,16 +504,62 @@ function output_observation(knowledge,rule,selected,frame,groups,enclosure,actio
         isnothing(other) && return nothing
         interface_rows=[interface_component_count(other,groups)]
     end
+    operand=quantity ? program_input(part) : sort(part.basis)
+    probe=(;definition,evidence=relation.certificate.evidence_ref,origin,cell,operand,family=effect.family,reads)
+    isnothing(numeric_scope) || (probe=merge(probe,(;numeric_scope)))
+    return (;probe,inputs=part.output_inputs,interface_rows)
+end
+
+function output_observation(knowledge,rule,selected,frame,groups,enclosure,action,history,domain,before;
+                            meters,observed_click,trained_click,role_index)
+    selected.reason in ("incomplete_effect_binding","unresolved_joint_output") || return nothing
+    joint=typed_joint_image(rule)
+    length(rule.effects)==1 || !isnothing(joint) || return nothing
+    binding=evaluate_joint_rule(rule,frame,groups,enclosure,action;
+        meters,observed_click,trained_click,role_index,history,before_ref=before,output_binding_only=true)
+    !isnothing(joint) && return joint_output_observation(knowledge,rule,joint,selected,binding,groups,role_index,action,domain,before)
+    observation=output_observation_port(knowledge,only(rule.effects),only(binding.fragments),groups,role_index,domain,before,nothing)
+    isnothing(observation) && return nothing
+    p=observation.probe
+    scope_fields=Any[p.definition,p.evidence,domain,action,p.cell]
+    hasproperty(p,:numeric_scope) && push!(scope_fields,p.numeric_scope.instance)
     scope=semantic_hash(scope_fields)
     earlier=get(knowledge.constructions.output_observations,scope,())
     length(earlier)>=2 && return nothing
     previous=getproperty.(earlier,:event)
-    union!(reads,[r.before for r in earlier],previous)
-    operand=quantity ? program_input(part) : sort(part.basis)
-    probe=(;rule=rule.id,definition,evidence=relation.certificate.evidence_ref,origin,domain,scope,cell,
-        before,action,operand,family=effect.family,previous=collect(previous),reads)
-    isnothing(numeric_scope) || (probe=merge(probe,(;numeric_scope)))
-    return (;probe,inputs=part.output_inputs,interface_rows)
+    reads=union(p.reads,[r.before for r in earlier],previous)
+    return merge(observation,(probe=merge(p,(;rule=rule.id,domain,scope,before,action,previous=collect(previous),reads)),))
+end
+
+function joint_output_observation(knowledge,rule,image,selected,binding,groups,role_index,action,domain,before)
+    composition=typed_joint_proof(first(rule.effects))
+    isnothing(composition) && return nothing
+    owner_key=semantic_hash([domain,action,Tuple(typed_joint_port_key.(rule.effects))])
+    # The original composition's displayed rule can itself be a prior refinement.
+    owner=get(knowledge.constructions.joint_problems,get(composition,:problem,owner_key),nothing)
+    isnothing(owner) && return nothing
+    inputs=joint_input_tables(rule.effects,binding.fragments,image)
+    !isnothing(inputs) && all(t->t.complete,inputs) && allunique(scope_key.(binding.fragments)) || return nothing
+    observations=NamedTuple[]
+    for (i,(effect,part,forecast)) in enumerate(zip(rule.effects,binding.fragments,selected.fragments))
+        expected=isnothing(forecast) ? nothing : forecast.expected
+        observation=output_observation_port(knowledge,effect,part,groups,role_index,domain,before,expected)
+        isnothing(observation) && return nothing
+        push!(observations,merge(observation,(probe=merge(observation.probe,(;port=i,expected)),)))
+    end
+    ports=getproperty.(observations,:probe)
+    any(p->!isnothing(p.cell),ports) || return nothing
+    keys=[(p.definition,p.evidence,p.origin,p.cell,get(get(p,:numeric_scope,(;)),:instance,nothing)) for p in ports]
+    definition=composition.definition
+    certificate=composition.certificate
+    scope=semantic_hash([definition,certificate,domain,action,keys])
+    earlier=get(knowledge.constructions.output_observations,scope,())
+    length(earlier)>=2 && return nothing
+    previous=collect(getproperty.(earlier,:event))
+    reads=unique([String[r for s in composition.sources for r in (s.before,s.event)];
+        [r for p in ports for r in p.reads];[r.before for r in earlier];previous])
+    probe=(;rule=rule.id,definition,certificate,domain,scope,before,action,ports,image.widths,inputs,previous,reads)
+    return (;probe,observations)
 end
 
 function ranked_public_actions(knowledge, observation, history, attempts, max_action_coordinates;
