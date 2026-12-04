@@ -440,6 +440,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         settle_circuit_prediction!(responses,store,decision_record["circuit_prediction"],relations;
             event,declarations=get(item,:forecasts,()),checks=query_checks,control,
             experiment_sources=get(decision_record,"control_experiment_sources",()),
+            change_process=circuit_change_process(config),
             control_readable=query_window(boundary,:final,-1;global_extent=true).readable,
             worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing)))
     end
@@ -1344,7 +1345,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             !isnothing(get(backends,"policy_synthesis",nothing)) || error("Missing original policy backend")
             pending_synthesis = start_policy_synthesis(source,backends["policy_synthesis"])
         end
-        restore_response_artifacts!(responses,rec.store,relations,get(backends,"circuit_python",nothing);refs=restored.response_refs)
+        restore_response_artifacts!(responses,rec.store,relations,get(backends,"circuit_python",nothing);
+            refs=restored.response_refs,change_process=circuit_change_process(config))
         knowledge.receipt.event == entry.event["event_id"] == rec.before_ref || error("Restored observation watermark mismatch")
     end
     frozen_version = frozen ? frozen_knowledge_digest(knowledge) : nothing
@@ -2085,7 +2087,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 preparation=get(selected,:preparation_probe,nothing))
             circuit_prediction = freeze_circuit_prediction(responses,relations,context,decision,item,
                 backends["circuit_query"],rec.before_ref,id,selected_designs;
-                preference=get(selected,:output_distinction,nothing),control,experiment_sources)
+                preference=get(selected,:output_distinction,nothing),control,experiment_sources,
+                change_process=circuit_change_process(config))
             isnothing(circuit_prediction) || (decision_record["circuit_prediction"] = circuit_prediction)
             isempty(experiment_sources) || (decision_record["control_experiment_sources"] = experiment_sources)
         end

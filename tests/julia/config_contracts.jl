@@ -4,7 +4,7 @@ using TddESCat
 root = normpath(joinpath(@__DIR__, "../.."))
 @testset "Run configuration" begin
     cfg = load_run_config(joinpath(root, "config/real_public.toml"))
-    @test cfg.run_root == joinpath(root, "runs")
+    @test cfg.run_root == joinpath(TddESCat.runtime_home(root), "runs")
     @test cfg.environment["credentials_file"] == joinpath(root, "config/secrets.local.toml")
     @test cfg.learning["engine"] == joinpath(root, "target/release/tddesc-stitch")
     @test !haskey(load_run_config(joinpath(root, "config/bench_agent.toml")).environment, "credentials_file")
@@ -23,6 +23,30 @@ root = normpath(joinpath(@__DIR__, "../.."))
             @test_throws ArgumentError load_run_config(path)
         end
         write(path, base * "\nunknown_field = 1\n")
+        @test_throws ArgumentError load_run_config(path)
+    end
+    @test TddESCat.circuit_change_process(cfg)===nothing
+    mktempdir() do folder
+        data=TddESCat.TOML.parsefile(cfg.path)
+        data["learning"]["policy_file"]=cfg.learning["policy_file"]
+        policy=get!(data["learning"],"circuit_policy",Dict{String,Any}())
+        process=Dict{String,Any}("kind"=>"reset_prospective_structure_scores","probability"=>0.25)
+        policy["change_process"]=process
+        path=joinpath(folder,"agent.toml")
+        save()=open(io->TddESCat.TOML.print(io,data),path,"w")
+        for rate in (0,0.25,1)
+            process["probability"]=rate
+            save()
+            @test TddESCat.circuit_change_process(load_run_config(path))==process
+        end
+        for rate in (-0.05,1.1,true,Inf,"automatic")
+            process["probability"]=rate
+            save()
+            @test_throws ArgumentError load_run_config(path)
+        end
+        process["probability"]=0.25
+        process["kind"]="unspecified_change"
+        save()
         @test_throws ArgumentError load_run_config(path)
     end
 end

@@ -115,7 +115,123 @@ def confidence_surprise_from_receipt(prediction, feedback, label):
     return value, "structure_only", "structure_marginal"
 
 
+def probability(value):
+    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1
+
+
+def change_weight_logs(members, hypothesis, *, legacy=False):
+    from tests.bench.v14_computation_process import log_sum
+
+    if not hypothesis or hypothesis["status"] != "declared":
+        return None
+    changed = {m["id"]: m["log_weight"] for m in hypothesis["members"]}
+    if len(changed) != len(hypothesis["members"]) or len(members) != len({m["id"] for m in members}):
+        return None
+    old, reset = [], []
+    for member in members:
+        if legacy:
+            identity, weight = member["id"], member.get("weight")
+            b = changed.get(identity)
+            if (identity not in changed or not probability(weight) or
+                    b is not None and (type(b) not in (int, float) or not math.isfinite(b))):
+                return None
+            old.append(math.log(weight) if weight else -math.inf)
+            reset.append(b if b is not None else -math.inf)
+            continue
+        identity, state, forecast = (member[k] for k in ("id", "weight_status", "forecast"))
+        if state == "excluded" and forecast["status"] == "excluded_by_evidence" and identity not in changed:
+            old.append(-math.inf)
+            reset.append(-math.inf)
+            continue
+        a, b = member.get("log_weight"), changed.get(identity)
+        if (state != "supported" or forecast["status"] != "supported" or
+                any(type(v) not in (int, float) or not math.isfinite(v) for v in (a, b))):
+            return None
+        old.append(a)
+        reset.append(b)
+    if (len(changed) != (len(old) if legacy else sum(math.isfinite(v) for v in reset)) or
+            any(abs(log_sum(values)) > 1e-6 for values in (old, reset))):
+        return None
+    return old, reset
+
+
+def checked_frozen_change_rate(prediction, config):
+    from tests.bench.v14_computation_process import digest
+
+    process = config.get("learning", {}).get("circuit_policy", {}).get("change_process")
+    expected = None
+    if process is not None and prediction["provenance"] == "live_decision":
+        if (not isinstance(process, dict) or set(process) != {"kind", "probability"}
+                or process["kind"] != "reset_prospective_structure_scores"
+                or not probability(process["probability"])):
+            raise ValueError("Unrecognized conditional change process")
+        p = prediction
+        hypothesis = p["change_hypothesis"]
+        status = hypothesis["status"]
+        if status == "declared":
+            if hypothesis["kind"] != process["kind"]:
+                raise ValueError("Frozen change hypothesis differs from the declared process")
+            status = "qualified" if change_weight_logs(p["members"], hypothesis) is not None else "unresolved_member_weights"
+        expected = dict(source="configured_conditional_prior", kind=process["kind"],
+                        probability=float(process["probability"]), status=status,
+                        input=digest([p[k] for k in ("schema_digest", "conditions", "random", "targets", "weight_events", "reads")]),
+                        members=digest([[m[k] for k in ("id", "weight_status", "log_weight", "posterior_ref")]
+                                        for m in p["members"]]), hypothesis=digest(hypothesis))
+        expected.update({k: p[k] for k in ("before_ref", "command", "action", "model_ref", "scope", "stratum", "weight_version")})
+    if prediction.get("change_rate") != expected:
+        raise ValueError("Frozen change rate differs from the declared run process or original prediction")
+
+
+def qualified_change_rate(prediction):
+    rate = prediction.get("change_rate")
+    if rate is None:
+        return None
+    c = rate.get("probability")
+    if (rate.get("before_ref") == prediction["before_ref"] and rate.get("model_ref") == prediction["model_ref"]
+            and rate.get("status") == "qualified" and probability(c)):
+        return c
+    return None
+
+
+def change_terms(old, reset, c):
+    from tests.bench.v14_computation_process import log_sum
+
+    a = -math.inf if c == 1 else math.log1p(-c) + old
+    b = -math.inf if c == 0 else math.log(c) + reset
+    return b, log_sum((a, b))
+
+
+def checked_change_probability(prediction, record):
+    from tests.bench.v14_computation_process import close
+
+    c = qualified_change_rate(prediction)
+    expected, log_probability, status = None, None, "no_qualified_change_rate"
+    if c is not None:
+        scores = record["layers"][-1]
+        old, reset = (-math.inf if scores[k] is None else scores[k] for k in ("old", "changed"))
+        numerator, normalizer = change_terms(old, reset, c)
+        if normalizer == -math.inf:
+            status = "zero_observation_support"
+        elif numerator == -math.inf:
+            expected, status = 0.0, "zero_change_prior"
+        else:
+            log_probability = min(0., numerator - normalizer)
+            expected = math.exp(log_probability)
+            status = "qualified" if expected else "numeric_underflow"
+    def matches(value, measured):
+        return measured is None if value is None else type(measured) in (int, float) and close(value, measured)
+    measured = record["change_probability"]
+    probability_matches = (type(measured) in (int, float) and measured == expected
+                           if expected in (0., 1.) else matches(expected, measured))
+    if (record["change_probability_status"] != status or not probability_matches
+            or ("change_log_probability" in record) != (c is not None)
+            or not matches(log_probability, record.get("change_log_probability"))):
+        raise ValueError("Change posterior differs from the frozen prior and receipt likelihoods")
+
+
 def checked_surprise(p, feedback, decision=None):
+    from tests.bench.v14_computation_process import log_sum
+
     catalog = feedback["surprise"]
     if (catalog["version"] != "surprise-definitions/v1" or catalog["comparison"] != "original_action_conditional_prediction"
             or [catalog[k] for k in ("before","prediction","model","command","targets","weight_version")] !=
@@ -142,35 +258,36 @@ def checked_surprise(p, feedback, decision=None):
             raise ValueError(f"{key} differs from the qualified original comparison")
 
     def divergence(a,b):
-        if any(v and not q for v,q in zip(a,b)):
+        if any(math.isfinite(v) and not math.isfinite(q) for v,q in zip(a,b,strict=True)):
             return "positive_infinity"
-        return max(0.,sum(v*math.log(v/q) for v,q in zip(a,b) if v))
+        return max(0.,math.fsum(math.exp(v)*(v-q) for v,q in zip(a,b,strict=True) if math.isfinite(v)))
 
     def kl(comparison):
         return "positive_infinity" if comparison.get("status") == "support_excluded" else comparison.get("kl")
 
-    rate = p.get("change_rate") or {}
-    reset = p.get("change_hypothesis") or {}
-    c = rate.get("probability")
+    c = qualified_change_rate(p)
     old = [m["weight"] for m in p["members"]]
-    mixed = posterior = None
-    if (rate.get("before_ref") == p["before_ref"] and rate.get("model_ref") == p["model_ref"]
-            and rate.get("status") == "qualified" and type(c) in (float,int) and 0 <= c <= 1
-            and reset.get("status") == "declared" and all(v is not None for v in old)):
-        alt = {m["id"]:0 if m["log_weight"] is None else math.exp(m["log_weight"]) for m in reset["members"]}
-        if (set(alt) == {m["id"] for m in p["members"]} and math.isclose(sum(alt.values()),1,abs_tol=1e-8)
-                and math.isclose(sum(old),1,abs_tol=1e-8)):
-            weights = [(1-c)*w+c*alt[m["id"]] for w,m in zip(old,p["members"])]
-            if (len(feedback["members"]) == len(weights) and all(m["id"] == o["id"] and
-                    (not w or o["status"] in ("scored","structural_conflict"))
-                    for w,m,o in zip(weights,p["members"],feedback["members"]))):
-                mixed = weights
-                logs = [math.log(w)+o["log_probability"] if w and o["status"]=="scored" else -math.inf
-                        for w,o in zip(mixed,feedback["members"])]
-                maximum = max(logs,default=-math.inf)
-                mixture = maximum+math.log(sum(math.exp(v-maximum) for v in logs)) if math.isfinite(maximum) else None
-                if mixture is not None:
-                    posterior = [math.exp(v-mixture) for v in logs]
+    mixed = mixed_logs = old_logs = posterior = mixture = None
+    mixed_status = "unresolved"
+    prior = (change_weight_logs(p["members"], p.get("change_hypothesis"), legacy="source" not in p["change_rate"])
+             if c is not None else None)
+    if prior is not None:
+        old_logs, reset_logs = prior
+        mixed_logs = [change_terms(a, b, c)[1] for a,b in zip(old_logs,reset_logs,strict=True)]
+        mixed = [math.exp(w) for w in mixed_logs]
+        if (len(feedback["members"]) == len(mixed_logs) and all(m["id"] == o["id"] and
+                (w == -math.inf or o["status"] == "structural_conflict" or o["status"] == "scored"
+                 and type(o["log_probability"]) in (int, float) and math.isfinite(o["log_probability"]))
+                for w,m,o in zip(mixed_logs,p["members"],feedback["members"],strict=True))):
+            logs = [w+o["log_probability"] if math.isfinite(w) and o["status"] == "scored" else -math.inf
+                    for w,o in zip(mixed_logs,feedback["members"],strict=True)]
+            mass = log_sum(logs)
+            if mass == -math.inf:
+                mixed_status = "structural_zero"
+            else:
+                mixture = min(0., mass)
+                mixed_status = "supported" if math.exp(mixture) else "numeric_underflow"
+                posterior = [v-mass for v in logs]
 
     numeric = p.get("numeric_encoding")
     ports = p.get("numeric_ports", [])
@@ -182,8 +299,7 @@ def checked_surprise(p, feedback, decision=None):
             check(name+"."+suffix, value, unit, unavailable)
         at("unsigned_reward_error", None, unavailable="unsupported" if p.get("reward_contract") is not None else "inapplicable")
         missing_rate = suffix == "mixed" and weights is None
-        mass = "unsupported" if missing_rate else feedback["mass_status"] if suffix == "old" else (
-            "structural_zero" if mixture is None else "supported")
+        mass = "unsupported" if missing_rate else feedback["mass_status"] if suffix == "old" else mixed_status
         logp = feedback["log_probability"] if suffix == "old" else None if missing_rate else mixture
         finite_mass = mass in ("supported","numeric_underflow") and logp is not None
         if mass == "structural_zero":
@@ -195,6 +311,9 @@ def checked_surprise(p, feedback, decision=None):
         else:
             for name in ("shannon","state_prediction_error"):
                 at(name,None,unavailable="unsupported" if missing_rate else incomplete)
+        if suffix == "mixed" and (finite_mass or mass == "structural_zero"):
+            if any(entries[name+".mixed"]["reason"] != mass for name in ("shannon", "state_prediction_error")):
+                raise ValueError("Mixed surprise changed the receipt mass qualification")
         unavailable = None
         if ports:
             numeric_errors = [] if missing_rate else checked_numeric_effect_errors(p, feedback["actual"], ports, weights)
@@ -247,19 +366,24 @@ def checked_surprise(p, feedback, decision=None):
         else:
             forecasts = [m["forecast"] for m in p["members"]]
             width = math.prod(len(t["domain"]) for t in p["targets"])
-            valid = posterior is not None and all(len(f.get("structural_support",()))==width and
-                all(not present or value is not None for present,value in zip(f["structural_support"],f["log_probabilities"]))
-                for f in forecasts)
+            valid = posterior is not None and all(w == previous == -math.inf or len(f.get("structural_support", ())) ==
+                len(f.get("log_probabilities", ())) == width and
+                all(not present or type(value) in (int, float) and math.isfinite(value)
+                    for present,value in zip(f["structural_support"],f["log_probabilities"],strict=True))
+                for w,previous,f in zip(mixed_logs,old_logs,forecasts,strict=True))
             def project(ws, models):
-                return [sum(w*math.exp(f["log_probabilities"][i]) for w,f in zip(ws,models,strict=True)
-                            if w and f["structural_support"][i]) for i in range(width)]
+                return [log_sum(w+f["log_probabilities"][i] for w,f in zip(ws,models,strict=True)
+                                if math.isfinite(w) and f["structural_support"][i]) for i in range(width)]
             after = [(o.get("direct") or {}).get("receipt_prediction") for o in feedback["members"]]
             full = valid and p.get("receipt_parameter_conditioning") and all(
-                not w or a and a["status"] == "supported" for w,a in zip(posterior,after,strict=True))
-            updated = [{**f, "log_probabilities":after[i]["log_probabilities"]} if posterior[i] else f
+                w == -math.inf or a and a["status"] == "supported" for w,a in zip(posterior,after,strict=True))
+            updated = [{**f, "log_probabilities":after[i]["log_probabilities"]} if math.isfinite(posterior[i]) else f
                        for i,f in enumerate(forecasts)] if full else forecasts
-            at("bayesian",divergence(weights,posterior) if valid else None)
-            at("postdictive",divergence(project(weights,forecasts),project(posterior,updated)) if valid else None)
+            prior_logs = old_logs if suffix == "old" else mixed_logs
+            at("bayesian",divergence(prior_logs,posterior) if valid else None)
+            at("postdictive",divergence(project(prior_logs,forecasts),project(posterior,updated)) if valid else None)
+            if valid and entries["bayesian."+suffix]["scope"] != "structure_only":
+                raise ValueError("Propagated Bayesian comparison misstates its structure scope")
             if entries["postdictive."+suffix]["value"] is not None:
                 scope = "structure_and_parameters_on_original_input" if full else "same_input_frozen_parameters"
                 if entries["postdictive."+suffix]["scope"] != scope:

@@ -3064,8 +3064,38 @@ function circuit_confidence_references(job,members,random)
              reset=circuit_structure_reference(job,members,random))
 end
 
+"""Bind a configured conditional prior to the same action, input and competing distributions."""
+function frozen_circuit_change_rate(prediction,process)
+    (isnothing(process) || response_field(prediction,:provenance)!="live_decision") && return nothing
+    probability=process["probability"]
+    process["kind"]=="reset_prospective_structure_scores" && valid_probability(probability) ||
+        throw(ArgumentError("Invalid configured circuit change process"))
+    p(k)=response_field(prediction,k)
+    hypothesis=p(:change_hypothesis)
+    status=response_field(hypothesis,:status)
+    if status=="declared"
+        response_field(hypothesis,:kind)==process["kind"] ||
+            error("Frozen change hypothesis differs from the declared process")
+        status=isnothing(circuit_change_weight_logs(p(:members),hypothesis)) ? "unresolved_member_weights" : "qualified"
+    end
+    input=response_digest([p(k) for k in (:schema_digest,:conditions,:random,:targets,:weight_events,:reads)])
+    members=response_digest([[response_field(m,k) for k in (:id,:weight_status,:log_weight,:posterior_ref)]
+        for m in p(:members)])
+    return (source="configured_conditional_prior",kind=process["kind"],probability=Float64(probability),status,
+        before_ref=p(:before_ref),command=p(:command),action=p(:action),model_ref=p(:model_ref),
+        scope=p(:scope),stratum=p(:stratum),weight_version=p(:weight_version),input,members,
+        hypothesis=response_digest(hypothesis))
+end
+
+function verify_frozen_change_rate(ticket,process)
+    expected=frozen_circuit_change_rate(ticket,process)
+    get(ticket,"change_rate",nothing)==parse_json(JSON.json(expected)) ||
+        error("Frozen change rate differs from the declared run process or original prediction")
+    return
+end
+
 function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,before_ref,command,designs;
-        provenance="live_decision",preference=nothing,control=nothing,experiment_sources=())
+        provenance="live_decision",preference=nothing,control=nothing,experiment_sources=(),change_process=nothing)
     isnothing(memory.ensemble) && return nothing
     key = action_key(item.action)
     design = get(designs,key,nothing)
@@ -3109,6 +3139,8 @@ function freeze_circuit_prediction(memory,agenda,context,decision,item,worker,be
         extended_surprise_contract=1,query_views,query_information,numeric_ports)
     isnothing(control) || (prediction=merge(prediction,(;control_views)))
     isempty(experiment_views) || (prediction=merge(prediction,(;experiment_views)))
+    change_rate=frozen_circuit_change_rate(prediction,change_process)
+    isnothing(change_rate) || (prediction=merge(prediction,(;change_rate)))
     return (;prediction...,digest=response_digest(prediction))
 end
 
@@ -3158,8 +3190,8 @@ function circuit_change_comparison(p,actual,previous)
           exact_given_joint=compare(current_map.exact_given_joint,reset_map.exact_given_joint),
           joint_given_public=compare(current_map.joint_given_public,reset_map.joint_given_public))
     end
-    result=(;status=last(layers).status,unit="nats",layers,coarse,
-        change_probability=nothing,change_probability_status="no_qualified_change_rate")
+    posterior=circuit_change_probability(p,last(layers))
+    result=(;status=last(layers).status,unit="nats",layers,coarse,posterior...)
     isnothing(partitions) && return result
     views=map(previous.mapped.views,alternative.mapped.views) do old,changed
         old.value==changed.value && old.status==changed.status || error("Change hypothesis used another output partition")
@@ -3236,7 +3268,7 @@ function circuit_confidence_comparison(references,active,bayesian;extended=true)
 end
 
 function settle_circuit_prediction!(memory,store,ticket,agenda;event,declarations=(),checks=(),worker=nothing,
-                                    control=nothing,control_readable=true,experiment_sources=())
+                                    control=nothing,control_readable=true,experiment_sources=(),change_process=nothing)
     isnothing(ticket) && return nothing
     p = parse_json(JSON.json(ticket))
     checksum = pop!(p,"digest")
@@ -3247,6 +3279,7 @@ function settle_circuit_prediction!(memory,store,ticket,agenda;event,declaration
     id = event["event_id"]
     p["command"]==event["command_ref"] && p["before_ref"]==event["before_ref"] && p["action"]==event["action"] ||
         error("Circuit prediction does not belong to the confirmed public action")
+    verify_frozen_change_rate(p,change_process)
     if haskey(memory.evaluations,id)
         r = memory.evaluations[id]
         r["prediction"]==checksum || error("Conflicting predictions for one intervention")
@@ -4688,7 +4721,7 @@ function recover_response_observations!(memory,store,agenda)
     end
 end
 
-function restore_circuit_evaluations!(memory,store,agenda,refs)
+function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=nothing)
     saved=response_field(refs,:evaluation_refs,Dict())
     observed=Set(relation_ref.(agenda.samples))
     all(in(observed),keys(saved)) || error("Circuit evaluation lost its confirmed intervention")
@@ -4705,6 +4738,8 @@ function restore_circuit_evaluations!(memory,store,agenda,refs)
         frozen=get(decision,"circuit_prediction",nothing)
         !isnothing(frozen) && frozen["digest"]==recovered["prediction"] &&
             frozen["model_ref"]==recovered["model_ref"] || error("Missing frozen source of circuit score")
+        verify_frozen_change_rate(frozen,change_process)
+        isnothing(get(frozen,"change_rate",nothing)) || confirmed_circuit_ticket(store,recovered)
         contract=get(frozen,"effect_projection_contract",nothing)
         if contract in (5,6,7,8)
             job=if contract==8 || haskey(recovered,"effect_scope")
@@ -4858,7 +4893,7 @@ function restore_history_protocols!(fit,store,agenda,refs)
     return nothing
 end
 
-function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
+function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing,change_process=nothing)
     recover_response_observations!(memory,store,agenda)
     isnothing(refs) && return (;circuit=:absent,history=:absent)
     response_field(refs,:format)=="response-refs/v3" || return (;circuit=:rebuild,history=:rebuild)
@@ -4912,7 +4947,7 @@ function restore_response_artifacts!(memory,store,agenda,worker;refs=nothing)
     end
     all(saved.record["status"]!="continuation" || haskey(memory.history.future_tests,id)
         for (id,saved) in memory.history.protocols) || error("Saved history protocol lost its remaining actions")
-    restore_circuit_evaluations!(memory,store,agenda,refs)
+    restore_circuit_evaluations!(memory,store,agenda,refs;change_process)
     for (request,id) in pairs(response_field(refs,:revision_jobs,Dict()))
         job=read_circuit_job(store,id)["job"]
         revision=job["output_revision"]

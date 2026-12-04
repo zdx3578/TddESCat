@@ -12,6 +12,7 @@ import statistics
 import struct
 import subprocess
 import tempfile
+import tomllib
 
 from tddesc_tools.contracts import Contracts
 from tddesc_tools.public_run import retained_search_roots, search_obligation_handoff
@@ -2582,9 +2583,10 @@ def checked_change_comparison(prediction, job, actual, member_logs, conditioning
         child = [j for j in parent if outputs[j][prefix[-1]] == actual[prefix[-1]]]
         status = verify(layer, child, parent)
         parent = child
-    insist(record["status"] == status and record["unit"] == "nats"
-           and record["change_probability"] is None and record["change_probability_status"] == "no_qualified_change_rate",
-           "Change comparison coverage or its prior-rate qualification differs")
+    insist(record["status"] == status and record["unit"] == "nats", "Change comparison coverage differs")
+    from tests.bench.v14_surprise_evidence import checked_change_probability
+
+    checked_change_probability(prediction, record)
     response = next((i for i, t in enumerate(targets) if t["id"] == "public-action-response"
                      and t["kind"] == "response" and t["domain"] == [0, 1, 2, 3]), None)
     coarse = record["coarse"]
@@ -2739,7 +2741,7 @@ def checked_mixed_bayesian_update(prediction, feedback):
 
 
 def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
-    from tests.bench.v14_surprise_evidence import checked_surprise, extended_surprise
+    from tests.bench.v14_surprise_evidence import checked_frozen_change_rate, checked_surprise, extended_surprise
 
     extended = extended_surprise(p)
     event, _ = ledger[eid]
@@ -2747,6 +2749,11 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
            (p["before_ref"],p["command"],p["action"],p["digest"],p["weight_version"]) ==
            (event["before_ref"],event["command_ref"],event["action"],feedback["prediction"],feedback["weight_version"]),
            "Circuit forecast does not match its public receipt")
+    config_path = public / "agent.toml"
+    config_key = ("circuit_change_config", config_path)
+    if config_key not in cache:
+        cache[config_key] = tomllib.loads(config_path.read_text()) if config_path.is_file() else {}
+    checked_frozen_change_rate(p, cache[config_key])
     report = blob(p["model_ref"])
     job = report["job"]
     if report["id"] not in cache:

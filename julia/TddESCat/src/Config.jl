@@ -15,6 +15,13 @@ positive_integer(value) = strict_integer(value) && 0 < value <= typemax(Int)
 seconds(value) = value isa Real && !(value isa Bool) && isfinite(value) && value > 0
 nonempty_string(value) = value isa String && !isempty(value)
 valid_id(value) = nonempty_string(value) && occursin(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\z", value)
+valid_probability(value) = value isa Real && !(value isa Bool) && isfinite(value) && 0<=value<=1
+
+function circuit_change_process(config::RunConfig)
+    isnothing(config.learning) && return nothing
+    policy=get(config.learning,"circuit_policy",nothing)
+    return isnothing(policy) ? nothing : get(policy,"change_process",nothing)
+end
 
 function require_keys(table, required; optional=(), at="config")
     table isa AbstractDict || throw(ArgumentError("$at must be an object"))
@@ -157,11 +164,17 @@ function load_run_config(path::AbstractString)
         require_keys(learning, ("engine", "policy_file", "batch_confirmed_events");
             optional=("prior_evidence","association","sequences","background_search","competing_role_backend","circuit_policy"), at="learning")
         if haskey(learning,"circuit_policy")
-            policy = require_keys(learning["circuit_policy"],();optional=("steps","structure_work","threads","seed","rate","checkpoint_steps"),at="learning.circuit_policy")
+            policy = require_keys(learning["circuit_policy"],();
+                optional=("steps","structure_work","threads","seed","rate","checkpoint_steps","change_process"),at="learning.circuit_policy")
             all(k->positive_integer(get(policy,k,1)),("steps","structure_work","threads","checkpoint_steps")) &&
                 strict_integer(get(policy,"seed",0)) && get(policy,"seed",0)>=0 &&
                 seconds(get(policy,"rate",1.0)) ||
                 throw(ArgumentError("Invalid learning.circuit_policy"))
+            if haskey(policy,"change_process")
+                change=require_keys(policy["change_process"],("kind","probability");at="learning.circuit_policy.change_process")
+                change["kind"]=="reset_prospective_structure_scores" && valid_probability(change["probability"]) ||
+                    throw(ArgumentError("Invalid learning.circuit_policy.change_process"))
+            end
         end
         all(get(learning,key,false) isa Bool for key in ("association","sequences","background_search")) ||
             throw(ArgumentError("Invalid association, sequence, or background learning option"))

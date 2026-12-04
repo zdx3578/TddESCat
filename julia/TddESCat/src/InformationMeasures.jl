@@ -454,56 +454,126 @@ function input_partition_information(rows)
 end
 
 
-# All entries share one original event and before-action comparison domain.
-# Log-space values retain structural zeros separately from numerical underflow.
-# A change-point rate is a separately declared pre-action quantity. A reset
-# reference alone supplies an alternative likelihood, never a mixing rate.
-function propagated_surprise(ticket,feedback)
+function qualified_change_rate(ticket)
     rate=get(ticket,"change_rate",nothing)
     isnothing(rate) && return nothing
     rate["before_ref"]==ticket["before_ref"] && rate["model_ref"]==ticket["model_ref"] &&
         rate["status"]=="qualified" || return nothing
-    c=rate["probability"]
-    c isa Real && !(c isa Bool) && isfinite(c) && 0<=c<=1 || return nothing
-    reference=get(ticket,"change_hypothesis",nothing)
-    isnothing(reference) && return nothing
-    reference["status"]=="declared" || return nothing
-    reset=Dict(m["id"]=>m["log_weight"] for m in reference["members"])
+    probability=rate["probability"]
+    return valid_probability(probability) ? Float64(probability) : nothing
+end
+
+function circuit_change_weight_logs(members,reference; legacy=false)
+    (isnothing(reference) || response_field(reference,:status)!="declared") && return nothing
+    ids=[response_field(m,:id) for m in members]
+    allunique(ids) || return nothing
+    alternatives=response_field(reference,:members)
+    changed=Dict(response_field(m,:id)=>response_field(m,:log_weight) for m in alternatives)
+    length(changed)==length(alternatives) || return nothing
+    old=Union{Float64,Nothing}[]
+    reset=Union{Float64,Nothing}[]
+    for m in members
+        id=response_field(m,:id)
+        if legacy
+            weight=response_field(m,:weight)
+            b=get(changed,id,nothing)
+            haskey(changed,id) && valid_probability(weight) &&
+                (isnothing(b) || b isa Real && isfinite(b)) || return nothing
+            push!(old,iszero(weight) ? nothing : log(weight))
+            push!(reset,b)
+            continue
+        end
+        status=response_field(m,:weight_status)
+        forecast=response_field(m,:forecast)
+        if status=="excluded" && forecast["status"]=="excluded_by_evidence" && !haskey(changed,id)
+            push!(old,nothing)
+            push!(reset,nothing)
+            continue
+        end
+        a=response_field(m,:log_weight)
+        b=get(changed,id,nothing)
+        status=="supported" && forecast["status"]=="supported" &&
+            a isa Real && isfinite(a) && b isa Real && isfinite(b) || return nothing
+        push!(old,a)
+        push!(reset,b)
+    end
+    (legacy ? length(ids) : count(!isnothing,reset))==length(changed) || return nothing
+    for weights in (old,reset)
+        total=circuit_logsumexp(Float64[w for w in weights if !isnothing(w)])
+        (isnothing(total) || abs(total)>1e-6) && return nothing
+    end
+    return (;old,reset)
+end
+
+function circuit_change_terms(old,changed,probability)
+    steady=probability==1 || isnothing(old) ? nothing : log1p(-probability)+old
+    reset=probability==0 || isnothing(changed) ? nothing : log(probability)+changed
+    return (;reset,total=circuit_logsumexp(Float64[value for value in (steady,reset) if !isnothing(value)]))
+end
+
+function circuit_change_probability(ticket,comparison)
+    prior=qualified_change_rate(ticket)
+    isnothing(prior) && return (change_probability=nothing,change_probability_status="no_qualified_change_rate")
+    terms=circuit_change_terms(comparison.old,comparison.changed,prior)
+    isnothing(terms.total) && return (change_probability=nothing,change_log_probability=nothing,
+        change_probability_status="zero_observation_support")
+    isnothing(terms.reset) && return (change_probability=0.0,change_log_probability=nothing,
+        change_probability_status="zero_change_prior")
+    log_probability=min(0.0,terms.reset-terms.total)
+    probability=exp(log_probability)
+    return (change_probability=probability,change_log_probability=log_probability,
+        change_probability_status=iszero(probability) ? "numeric_underflow" : "qualified")
+end
+
+# Every forecast and update uses the same ordered receipt carrier. Do not
+# turn an unread observation or an underflowed probability into a support zero.
+function propagated_surprise(ticket,feedback)
+    probability=qualified_change_rate(ticket)
+    isnothing(probability) && return nothing
     members=ticket["members"]
-    Set(keys(reset))==Set(m["id"] for m in members) || return nothing
-    all(m->!isnothing(m["weight"]),members) || return nothing
-    length(members)==length(feedback.members) || return nothing
-    old=[m["weight"] for m in members]
-    alt=[isnothing(reset[m["id"]]) ? 0.0 : exp(reset[m["id"]]) for m in members]
-    any(isnothing,(normalized_probability_total(old),normalized_probability_total(alt))) && return nothing
-    mix=(1-c).*old.+c.*alt
+    prior=circuit_change_weight_logs(members,get(ticket,"change_hypothesis",nothing);
+        legacy=!haskey(ticket["change_rate"],"source"))
+    isnothing(prior) && return nothing
+    mixed=[circuit_change_terms(a,b,probability).total for (a,b) in zip(prior.old,prior.reset)]
+    weights=[isnothing(v) ? 0.0 : exp(v) for v in mixed]
+    incomplete=(;logp=nothing,weights,posterior=nothing,mass_status="unresolved")
+    length(members)==length(feedback.members) || return incomplete
     terms=Union{Float64,Nothing}[]
-    for (m,o,w) in zip(members,feedback.members,mix)
-        m["id"]==o.id || return nothing
-        w>0 && o.status ∉ ("scored","structural_conflict") && return nothing
-        push!(terms,w==0 || o.status!="scored" ? nothing : log(w)+o.log_probability)
+    for (m,o,w) in zip(members,feedback.members,mixed)
+        m["id"]==o.id || return incomplete
+        if isnothing(w) || o.status=="structural_conflict"
+            push!(terms,nothing)
+        elseif o.status=="scored" && o.log_probability isa Real && isfinite(o.log_probability)
+            push!(terms,w+o.log_probability)
+        else
+            return incomplete
+        end
     end
     event=circuit_logsumexp(Float64[t for t in terms if !isnothing(t)])
-    logweights(p)=[v>0 ? log(v) : nothing for v in p]
-    isnothing(event) && return (;logp=nothing,weights=mix,posterior=nothing)
+    isnothing(event) && return merge(incomplete,(mass_status="structural_zero",))
+    logp=min(0.0,event)
+    mass_status=iszero(exp(logp)) ? "numeric_underflow" : "supported"
     post=[isnothing(t) ? nothing : t-event for t in terms]
     forecasts=[m["forecast"] for m in members]
     width=prod(length(t["domain"]) for t in ticket["targets"])
-    any(f->!haskey(f,"structural_support") || length(f["structural_support"])!=width ||
-        any(i->f["structural_support"][i] && !(f["log_probabilities"][i] isa Real),1:width),forecasts) &&
-        return (;logp=event,weights=mix,posterior=nothing)
+    for (f,w,old) in zip(forecasts,mixed,prior.old)
+        isnothing(w) && isnothing(old) && continue
+        length(get(f,"structural_support",()))==length(get(f,"log_probabilities",()))==width &&
+            all(i->!f["structural_support"][i] || f["log_probabilities"][i] isa Real &&
+                isfinite(f["log_probabilities"][i]),1:width) ||
+            return (;logp,weights,mass_status,posterior=nothing)
+    end
     retained=findall(!isnothing,post)
     updated=[receipt_conditioned_forecast(members[i],feedback.members[i]) for i in retained]
     full = get(ticket,"receipt_parameter_conditioning",false) && all(!isnothing,updated)
     predictions = full ? circuit_predictive_logs(post[retained],updated,width) : circuit_predictive_logs(post,forecasts,width)
     prediction_scope = full ? "structure_and_parameters_on_original_input" : "same_input_frozen_parameters"
-    compare(p)=begin
-        logs=logweights(p)
+    compare(logs)=begin
         structure=compared_log_distributions(logs,post)
         prediction=compared_log_distributions(circuit_predictive_logs(logs,forecasts,width),predictions)
         (;structure,prediction)
     end
-    return (;logp=event,weights=mix,posterior=(old=compare(old),mixed=compare(mix)),prediction_scope)
+    return (;logp,weights,mass_status,posterior=(old=compare(prior.old),mixed=compare(mixed)),prediction_scope)
 end
 
 function numeric_effect_quantity(channel)
@@ -569,7 +639,7 @@ function surprise_catalog(ticket,feedback)
         mixed=variant=="mixed"
         rate_missing=mixed && isnothing(propagated)
         logp=mixed && !rate_missing ? propagated.logp : old
-        mass_status=mixed && !rate_missing ? (isnothing(logp) ? "structural_zero" : "supported") : status
+        mass_status=mixed && !rate_missing ? propagated.mass_status : status
         numeric_errors = if !isempty(ports) && !rate_missing
             weights=mixed ? propagated.weights : [m["weight"] for m in ticket["members"]]
             typed_numeric_surprise(ticket,feedback.actual,weights)

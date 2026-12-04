@@ -852,7 +852,8 @@ function recover_cognitive_watermarks!(store,sources,config;frozen)
     end
     model_status = with_compute(config) do backends
         worker = get(backends,"circuit_python",nothing)
-        status = restore_response_artifacts!(responses,store,state.relations,worker;refs=saved.manifest["response_refs"])
+        status = restore_response_artifacts!(responses,store,state.relations,worker;
+            refs=saved.manifest["response_refs"],change_process=circuit_change_process(config))
         if !isnothing(work)
             isnothing(ticket) && isempty(saved.remaining) &&
                 saved.manifest["changes"]["phase"] in ("source_semantics","event_fit","cognitive_failure","cognitive_timeout") ||
