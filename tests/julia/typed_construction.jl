@@ -146,6 +146,88 @@ end
     end
 end
 
+@testset "Joint before attributes separate residuals without filling an unobserved combination" begin
+    # Each complete input has two original receipts. Neither role color nor
+    # preceding command alone determines its displacement correction.
+    examples=[motion_source("joint-$color-$action-$d",d;marker=color,previous_action=action,residual)
+        for (color,action,residual) in ((4,2,2),(4,3,4),(6,2,4)) for d in (3,5)]
+    held=motion_source("joint-held",7;marker=6,previous_action=2,residual=4)
+    absent=motion_source("joint-absent",7;marker=6,previous_action=3,residual=2)
+    k=T.OnlineKnowledge()
+    append!(k.trials,[r.trial for r in examples])
+    corpus_pairs=[(r.origin,r.result) for r in examples]
+    corpus=T.relation_corpus(corpus_pairs;library=T.LibrarySnapshot())
+    limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
+    mktempdir() do dir
+        library=T.publish_constructed_definitions!(dir,corpus.schemas,corpus.signature)
+        T.activate_constructed_schemas!(k,corpus,corpus_pairs,limits;library)
+        tasks=filter(k.constructions.queue) do key
+            task=k.constructions.tasks[key]
+            task.family==:translation && any(s->s.input_partition.version==2,
+                T.residual_output_seeds(task.front,task.family))
+        end
+        @test !isempty(tasks)
+        key=first(tasks)
+        task=k.constructions.tasks[key]
+        candidate=only(T.residual_output_seeds(task.front,task.family))
+        part=candidate.input_partition
+        @test part.version==2
+        @test part.attributes==[(atom="open-role-pair",column=4,sort="Color"),
+            (atom="before-public-action",column=0,sort="Integer")]
+        @test part.cases==[(values=(4,2),residual=(2,0)),(values=(4,3),residual=(4,0)),
+            (values=(6,2),residual=(4,0))]
+        @test parse(Float64,part.information.recovered)≈log(3)-2log(2)/3
+        @test iszero(parse(Float64,part.information.after))
+        k.constructions.tasks[key]=merge(task,(;residual_seeded=true))
+        focused=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+        adopted=T.advance_output_constructions!(focused,4length(focused.constructions.queue),dir,limits)
+        @test focused.constructions.tasks[key].residual_seeded==T.RESIDUAL_OUTPUT_SEED_VERSION
+        current=T.current_learning_library(dir)
+        record=only(e for e in current.evidence if get(get(e,"typed_evidence",Dict()),"question",nothing)==key &&
+            get(get(e["typed_evidence"],"input_partition",Dict()),"version",nothing)==2)
+        accepted=only(a for a in adopted if a.definition==record["stable_id"] && a.question==key)
+        @test Set(accepted.evidence.supported)==Set(r.example.event for r in examples)
+        @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==accepted.definition,current.evidence)
+        active=only(m for m in focused.active if m.rule.id==accepted.model)
+        function forecast(r)
+            before=r.example.before
+            groups=T.public_components(before)
+            T.candidate_evaluation(active,before,groups,T.enclosure_pairs(groups),r.example.command,
+                [r.example.previous_action];source=r.example.before_ref,components=T.color_components(before))
+        end
+        predicted=forecast(held)
+        @test only(predicted.fragments).expected==(11,0)
+        @test forecast(absent).truth!=T.proven && all(isnothing,forecast(absent).fragments)
+        boundary=T.receipt_query_boundary(held.origin.observation,held.result.observation)
+        declarations=T.frozen_effect_queries(active,predicted,held.example.before,[held.example.previous_action],
+            T.relation_context(held.origin.observation),Dict();source=held.example.before_ref,transients=nothing,
+            components=T.color_components(held.example.before),action=held.example.command)
+        group=(;choice=(model=active.rule,fragments=predicted.fragments),claims=declarations)
+        after=last(held.result.observation.frames)
+        checks=T.settle_effect_queries!(focused,[group],after,held.trial.effects,T.public_components(after);boundary)
+        @test any(r->r.status==:supported && r.raw_value==(11,0),checks)
+        if haskey(ENV,"TD_TEST_JOINT_RESIDUAL")
+            packets=map([p for r in [examples;held;absent] for p in (r.origin,r.result)]) do p
+                o=p.observation
+                event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                    frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                (;event,response)
+            end
+            T.atomic_json(ENV["TD_TEST_JOINT_RESIDUAL"],(;proof=record,packets,held=held.example.event,unseen=absent.example.event))
+        end
+    end
+
+    # A wider finite scope still searches exact minimal projections.
+    full=[(a,b,c) for a in (0,1) for b in (0,1) for c in (0,1)]
+    inputs=vcat(full,full)
+    parity=[(sum(row)%2,) for row in inputs]
+    @test only(T.residual_input_partitions(inputs,parity)).columns==BitSet([1,2,3])
+    contradictory=copy(parity)
+    contradictory[end]=(1-only(contradictory[end]),)
+    @test isempty(T.residual_input_partitions(inputs,contradictory))
+end
+
 @testset "A learned scalar predicts source-external motion through the ordinary joint model" begin
     examples=[motion_source("first",3;intermediate=true),motion_source("second",4)]
     src=[r.example for r in examples]

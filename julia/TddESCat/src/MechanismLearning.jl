@@ -1225,6 +1225,8 @@ function advance_output_judgment!(bank,key,task,image,work)
     return (;state.image,state.observation)
 end
 
+const RESIDUAL_OUTPUT_SEED_VERSION=2
+
 function advance_output_constructions!(knowledge,work,directory,limits;query_work=64)
     positive_integer(query_work) || throw(ArgumentError("Invalid output evaluation slice"))
     bank=knowledge.constructions
@@ -1234,10 +1236,12 @@ function advance_output_constructions!(knowledge,work,directory,limits;query_wor
         key=popfirst!(bank.queue)
         push!(bank.queue,key)
         task=bank.tasks[key]
-        if !get(task,:residual_seeded,false) && isempty(task.inherited) && !haskey(bank.evaluations,key)
+        if get(task,:residual_seeded,0)!=RESIDUAL_OUTPUT_SEED_VERSION &&
+                isempty(task.inherited) && !haskey(bank.evaluations,key)
             candidates=residual_output_seeds(task.front,task.family)
-            prepend!(task.seeds,[c for c in candidates if !haskey(task.front.tested,c.program)])
-            task=bank.tasks[key]=merge(task,(;residual_seeded=true))
+            pending=Set(s.program for s in task.seeds)
+            prepend!(task.seeds,[c for c in candidates if c.program ∉ pending && !haskey(task.front.tested,c.program)])
+            task=bank.tasks[key]=merge(task,(;residual_seeded=RESIDUAL_OUTPUT_SEED_VERSION))
         end
         image=if haskey(bank.evaluations,key)
             bank.evaluations[key].image

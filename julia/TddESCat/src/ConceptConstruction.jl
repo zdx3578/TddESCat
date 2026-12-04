@@ -1312,25 +1312,33 @@ function output_construction_seeds(front,family)
     return seeds
 end
 
-function residual_output_image(base,columns,attribute,cases,information)
+function residual_output_image(base,columns,attributes,cases,information)
     signature=deepcopy(base.signature)
     registry,_=registry_from(signature,[])
     body=decode_program(base.program,registry)
     layout=registry[body["operator"]]["descriptor"]["layout"]
     input=only(registry[body["operator"]]["inputs"])
     operands=[(term=registered_pattern(only(body["args"])),sort=input)]
-    index=attribute.column
-    if attribute.atom!="open-role-pair"
-        header=fill(("Integer","before"),attribute.atom=="before-public-action" ? 1 : 3)
-        push!(operands,relation_atom!(signature,attribute.atom,header))
-        index+=length(layout["parameter_sorts"])
+    offsets=Dict("open-role-pair"=>0)
+    width=length(layout["parameter_sorts"])
+    for atom in unique(a.atom for a in attributes)
+        haskey(offsets,atom) && continue
+        header=fill(("Integer","before"),atom=="before-public-action" ? 1 : 3)
+        push!(operands,relation_atom!(signature,atom,header))
+        offsets[atom]=width
+        width+=length(header)
     end
-    integers=Int[c.value for c in cases if attribute.sort=="Integer"]
+    integers=Int[v for c in cases for (v,a) in zip(c.values,attributes) if a.sort=="Integer"]
     append!(integers,[v for c in cases for (v,(sort,_)) in zip(c.residual,columns) if sort=="Integer"])
     merge_semantic_signature!(signature,typed_motion_signature([(n,) for n in integers]))
-    equal=pure_scalar_operator!(signature,"equal",fill(attribute.sort,2))
+    equalities=[pure_scalar_operator!(signature,"equal",fill(a.sort,2)) for a in attributes]
+    both=pure_scalar_operator!(signature,"and",["Boolean","Boolean"])
     either=pure_scalar_operator!(signature,"or",["Boolean","Boolean"])
-    tests=[wire_call(equal,[wire_parameter(index),wire_const(attribute.sort,c.value)]) for c in cases]
+    tests=map(cases) do c
+        comparisons=[wire_call(eq,[wire_parameter(offsets[a.atom]+a.column),wire_const(a.sort,v)])
+            for (a,eq,v) in zip(attributes,equalities,c.values)]
+        foldl((a,b)->wire_call(both,[a,b]),comparisons)
+    end
     constraint=foldl((a,b)->wire_call(either,[a,b]),tests)
     head=map(eachindex(columns)) do i
         sort=first(columns[i])
@@ -1351,8 +1359,52 @@ function residual_output_image(base,columns,attribute,cases,information)
     end
     image=expected_rows_operator!(signature,operands,columns,head,constraint)
     scores=(;before=string(information.before),after=string(information.after),recovered=string(information.recovered))
-    partition=(;version=1,attribute,cases,information=scores)
+    partition=if length(attributes)==1
+        (;version=1,attribute=only(attributes),cases=[(;value=only(c.values),c.residual) for c in cases],information=scores)
+    else
+        (;version=2,attributes,cases,information=scores)
+    end
     return (;signature,program=render_term(image.term),library=Dict{String,Any}[],input_partition=partition)
+end
+
+"""Search the minimal input projections that separate all differing residuals."""
+function residual_input_partitions(fine,residuals)
+    original=Dict{Tuple,Tuple}()
+    all(get!(original,row,residual)==residual for (row,residual) in zip(fine,residuals)) || return NamedTuple[]
+    queue=[BitSet()]
+    seen=Set(queue)
+    sufficient=NamedTuple[]
+    next=1
+    while next<=length(queue)
+        columns=queue[next]
+        next+=1
+        any(parent->issubset(parent.columns,columns),sufficient) && continue
+        cells=Dict{Tuple,Int}()
+        conflict=nothing
+        for (i,row) in pairs(fine)
+            key=Tuple(row[j] for j in columns)
+            first_seen=get!(cells,key,i)
+            if residuals[first_seen]!=residuals[i]
+                conflict=(fine[first_seen],row)
+                break
+            end
+        end
+        if isnothing(conflict)
+            push!(sufficient,(;columns,cells))
+            continue
+        end
+        # Every sufficient extension must distinguish these two readings.
+        # Visit only attributes that do so, in increasing projection size.
+        left,right=conflict
+        for j in eachindex(left)
+            left[j]==right[j] && continue
+            child=union(columns,BitSet([j]))
+            child in seen && continue
+            push!(seen,child)
+            push!(queue,child)
+        end
+    end
+    return sufficient
 end
 
 """Propose a typed output whose existing expression has a shared residual within each observed input class."""
@@ -1377,34 +1429,33 @@ function residual_output_seeds(front,family)
         end)
     end
     allequal(residuals) && return NamedTuple[]
-    function columns(atom,rows,sorts)
+    function source_columns(atom,rows,sorts)
         return [(;attribute=(;atom,column=i-1,sort),values=[r[i] for r in rows]) for (i,sort) in enumerate(sorts)]
     end
-    attributes=columns("open-role-pair",bindings,first.(headers))
+    attributes=source_columns("open-role-pair",bindings,first.(headers))
     if all(s->!isnothing(s.previous_action),sources)
-        append!(attributes,columns("before-public-action",[(s.previous_action,) for s in sources],["Integer"]))
+        append!(attributes,source_columns("before-public-action",[(s.previous_action,) for s in sources],["Integer"]))
     end
     if all(s->!isnothing(s.interface_rows) && length(s.interface_rows)==1,sources)
-        append!(attributes,columns("interface-component-count",[only(s.interface_rows) for s in sources],fill("Integer",3)))
+        append!(attributes,source_columns("interface-component-count",[only(s.interface_rows) for s in sources],fill("Integer",3)))
     end
     fine=[Tuple(a.values[i] for a in attributes) for i in eachindex(sources)]
     candidates=NamedTuple[]
-    for (;attribute,values) in attributes
-        cells=Dict{Int,Tuple}()
-        all(get!(cells,value,residual)==residual for (value,residual) in zip(values,residuals)) || continue
+    for (;columns,cells) in residual_input_partitions(fine,residuals)
         # Leave event-sized lookup tables to the ordinary grammar. This path
         # identifies a correction shared by at least two source readings.
         1<length(cells)<length(sources) || continue
-        rows=[(;s.event,weight=1,action=action_key(s.command),fine=f,old=0,refined=value,output=residual)
-            for (s,f,value,residual) in zip(sources,fine,values,residuals)]
+        rows=[(;s.event,weight=1,action=action_key(s.command),fine=f,old=0,
+            refined=Tuple(f[j] for j in columns),output=residual) for (s,f,residual) in zip(sources,fine,residuals)]
         information=input_partition_information(rows)
         information.recovered>information.tolerance || continue
-        cases=[(;value,residual=cells[value]) for value in sort!(collect(keys(cells)))]
+        cases=[(;values,residual=residuals[cells[values]]) for values in sort!(collect(keys(cells)))]
         scores=(;information.before,information.after,information.recovered)
-        push!(candidates,(;attribute,cases,information=scores))
+        push!(candidates,(;attributes=[attributes[j].attribute for j in columns],cases,information=scores))
     end
-    sort!(candidates;by=c->(-c.information.recovered,length(c.cases),c.attribute.atom,c.attribute.column))
-    return [residual_output_image(base,front.output,c.attribute,c.cases,c.information) for c in candidates]
+    sort!(candidates;by=c->(-c.information.recovered,length(c.attributes),length(c.cases),
+        Tuple((a.atom,a.column) for a in c.attributes)))
+    return [residual_output_image(base,front.output,c.attributes,c.cases,c.information) for c in candidates]
 end
 
 function stage_output_catalogs!(knowledge,library,added)

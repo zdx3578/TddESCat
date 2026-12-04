@@ -239,10 +239,18 @@ def verified_residual_partition(expression, samples, proof):
     supported = {"open-role-pair": ("Integer", "Integer", "Integer", "Integer", "Color"),
                  "before-public-action": ("Integer",),
                  "interface-component-count": ("Integer", "Integer", "Integer")}
-    attribute = proof["attribute"]
-    name, column, sort = (attribute[k] for k in ("atom", "column", "sort"))
-    if (proof["version"] != 1 or name not in supported or type(column) is not int or
-            not 0 <= column < len(supported[name]) or supported[name][column] != sort):
+    version = proof["version"]
+    if type(version) is not int:
+        raise ValueError("Unsupported residual input partition")
+    if version == 1:
+        attributes = [proof["attribute"]]
+    elif version == 2 and len(proof["attributes"]) > 1:
+        attributes = proof["attributes"]
+    else:
+        raise ValueError("Unsupported residual input partition")
+    columns = [(a["atom"], a["column"], a["sort"]) for a in attributes]
+    declared = [(name, column, sort) for name, sorts in supported.items() for column, sort in enumerate(sorts)]
+    if any(type(column) is not int for _, column, _ in columns) or columns != [c for c in declared if c in columns]:
         raise ValueError("Residual partition does not read a declared before column")
     def readings(sample):
         role, = sample["rows"]
@@ -255,7 +263,7 @@ def verified_residual_partition(expression, samples, proof):
 
     inputs = [readings(s) for s in samples]
     shared = [p for p in supported if all(p in row for row in inputs)]
-    if name not in shared:
+    if any(name not in shared for name, _, _ in columns):
         raise ValueError("Residual partition omitted an unread input")
     pigment = expression["family"] == "pigment"
     rows, cases = [], {}
@@ -264,16 +272,23 @@ def verified_residual_partition(expression, samples, proof):
         expected = sample["expected"]
         residual = ((None if expected[0] == color else expected[0],) if pigment else
                     (expected[0]-(other_x-x), expected[1]-(other_y-y)))
-        value = data[name][column]
-        if cases.setdefault(value, residual) != residual:
+        values = tuple(data[name][column] for name, column, _ in columns)
+        if cases.setdefault(values, residual) != residual:
             raise ValueError("One conditioned output class has conflicting original residuals")
         command = sample["command"]
         action = (command["id"], command.get("x", -1), command.get("y", -1))
         fine = tuple(v for p in shared for v in data[p])
-        rows.append((action, fine, value, residual))
-    expected_cases = [dict(value=v, residual=list(r)) for v, r in sorted(cases.items())]
+        rows.append((action, fine, values, residual))
+    expected_cases = [dict(residual=list(r), **(dict(value=v[0]) if version == 1 else dict(values=list(v))))
+                      for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
+    if version == 2:
+        for removed in range(len(columns)):
+            coarser = {}
+            if all(coarser.setdefault(key[:removed]+key[removed+1:], residual) == residual
+                   for key, residual in cases.items()):
+                raise ValueError("Residual partition contains an unnecessary before column")
 
     def entropy(field):
         masses = Counter((r[0], r[field]) for r in rows)
@@ -293,7 +308,7 @@ def verified_residual_partition(expression, samples, proof):
     ops, defs = guard_registry({"signature": expression["signature"], "definition_library": expression["library"]}, entry)
     body = defs[entry["stable_id"]]["body"]
     op = ops[body["operator"]]["descriptor"]
-    operands = ["open-role-pair"] + ([] if name == "open-role-pair" else [name])
+    operands = list(dict.fromkeys(["open-role-pair", *(name for name, _, _ in columns)]))
     if (op["kind"] != "ExpectedRows" or len(body["args"]) != len(operands) or any(
             ops[arg["operator"]]["descriptor"] != dict(kind="Atom",layout=dict(name=p,phase="before")) or
             arg["args"] != [dict(kind="Param",index=0)]
@@ -310,8 +325,19 @@ def verified_residual_partition(expression, samples, proof):
             raise ValueError("Residual image used a different callable")
         return (desc["operation"], *(scalar(a) for a in node["args"]))
 
-    index = column if name == "open-role-pair" else len(supported["open-role-pair"]) + column
-    tests = [("equal", ("parameter", index), ("constant", sort, v)) for v in sorted(cases)]
+    offsets = {}
+    width = 0
+    for name in operands:
+        offsets[name] = width
+        width += len(supported[name])
+    tests = []
+    for values in sorted(cases):
+        comparisons = [("equal", ("parameter", offsets[name]+column), ("constant", sort, value))
+                       for (name, column, sort), value in zip(columns, values, strict=True)]
+        combined = comparisons[0]
+        for comparison in comparisons[1:]:
+            combined = ("and", combined, comparison)
+        tests.append(combined)
     constraint = tests[0]
     for match in tests[1:]:
         constraint = ("or", constraint, match)
