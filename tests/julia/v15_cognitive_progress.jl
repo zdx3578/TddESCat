@@ -66,17 +66,26 @@ end
     design=T.circuit_design_members(m->forecasts[m.id],memory,"scope","stratum",models,[1])
     ticket=(;model_ref="model",scope="scope",stratum="stratum",design.members,weight_version=design.version,
         weight_events=String[],random=[1],targets=[(;domain=[0,1])])
+    same_law=T.circuit_design_members(memory,"scope","stratum",models,[1]) do model
+        forecast(0.8,model.id=="first" ? 0.75 : 0.25)
+    end
+    same_ticket=merge(ticket,(;same_law.members,weight_version=same_law.version))
     likelihoods=[Dict("id"=>id,"status"=>"scored","log_probability"=>log(p)) for (id,p) in zip(("first","second"),(0.8,0.2))]
     feedback=Dict("event"=>"new","scope"=>"scope","stratum"=>"stratum","prediction"=>"original-dispatch",
         "qualification"=>"frozen_forecast_on_confirmed_intervention","members"=>likelihoods,"mass_status"=>"supported")
     memory.evaluations["new"]=feedback
-    gain=T.circuit_weight_learning(memory,ticket,feedback)
+    learning_changes=NamedTuple[]
+    gain=T.circuit_weight_learning(memory,ticket,feedback;changes=learning_changes)
     @test exp.(getproperty.(gain.before,:log_weight))≈[0.75,0.25]
     @test exp.(getproperty.(gain.after,:log_weight))≈[12/13,1/13]
     @test exp.(gain.current_prediction)≈[49/65,16/65]
     @test gain.weight_events==["new"] && gain.before_version!=gain.after_version
     next=T.circuit_design_members(m->forecasts[m.id],memory,"scope","stratum",models,[1])
     @test next.version==gain.after_version
+    unchanged=NamedTuple[]
+    still=T.circuit_weight_learning(memory,same_ticket,feedback;changes=unchanged)
+    @test still.before_version!=still.after_version && isempty(unchanged)
+    @test !T.circuit_prediction_changed(still.prior_prediction,still.current_prediction)
     likelihoods[2]["log_probability"]=likelihoods[1]["log_probability"]
     @test isnothing(T.circuit_weight_learning(memory,ticket,feedback))
 
@@ -84,10 +93,43 @@ end
         store=T.RunStore(path)
         state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
         fit=(;roots=(),check="original",control=["adopted"],required_endpoints=String[],
-            circuit_gain=gain,learning_primary=true)
+            circuit_gain=gain,learning_primary=true,learning_changes)
         work=(;fit,fit.required_endpoints,source=(;learned=false),ticket=(;decision_sha256="original"),frozen=false)
-        proof=T.adjudicate_intervention!(store,state,Dict("event_id"=>"new"),work)
+        event=Dict("event_id"=>"new","before_ref"=>"predecessor","sequence"=>5,"completion"=>"confirmed",
+            "action"=>Dict("id"=>1),"response_blob"=>"checked-response")
+        resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(work))))
+        proof=T.adjudicate_intervention!(store,state,event,resumed)
         @test proof.verdict=="L" && proof.control==["adopted"] && proof.circuit_gain==gain
+        @test proof.learning==T.receipt_learning_ledger(copy(learning_changes),event;frozen=false)
+        @test length(resumed.fit.learning_changes)==1
+        if haskey(ENV,"TD_TEST_RECEIPT_LEARNING")
+            T.atomic_json(ENV["TD_TEST_RECEIPT_LEARNING"],(;event,proof))
+        end
+        state=merge(state,(intervention_closure=T.InterventionClosure(),))
+        same_fit=merge(fit,(circuit_gain=still,learning_changes=unchanged))
+        unchanged_proof=T.adjudicate_intervention!(store,state,event,merge(work,(fit=same_fit,)))
+        @test unchanged_proof.verdict=="R" && isempty(unchanged_proof.learning.changes)
+    end
+end
+
+@testset "An independently checked owner can establish learning on its original receipt" begin
+    T=V15Progress
+    changes=NamedTuple[]
+    event=Dict("event_id"=>"event","before_ref"=>"predecessor","sequence"=>3,"completion"=>"confirmed",
+        "action"=>Dict("id"=>1),"response_blob"=>"checked-response")
+    T.record_learning_change!(changes,"event","distinct_observation_reader","query","binding",nothing,4,(value=4,))
+    @test_throws ErrorException T.record_learning_change!(changes,"event","reader","query","binding",4,4,())
+    @test_throws ErrorException T.receipt_learning_ledger([changes;changes],event;frozen=false)
+    @test_throws ErrorException T.receipt_learning_ledger(copy(changes),event;frozen=true)
+    @test_throws ErrorException T.receipt_learning_ledger(copy(changes),merge(event,Dict("event_id"=>"other"));frozen=false)
+    mktempdir() do path
+        store=T.RunStore(path)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        fit=(;roots=(),check="original",control=String[],required_endpoints=String[],
+            learning_changes=changes,learning_primary=true)
+        work=(;fit,fit.required_endpoints,source=(;learned=false),ticket=(;decision_sha256="original"),frozen=false)
+        proof=T.adjudicate_intervention!(store,state,event,work)
+        @test proof.verdict=="L" && proof.learning.changes==changes
     end
 end
 
@@ -100,9 +142,11 @@ end
     matrix=(rows=[(cells=[(reads=["right"],status=:observed)],)],)
     refinement=(;context="same-before",status="refined",input_information_loss=information,
         evidence=["left","right"],response_matrix=matrix)
-    gain=T.history_input_gain((;history_refinement=refinement),event)
+    changes=NamedTuple[]
+    gain=T.history_input_gain((;history_refinement=refinement),event;changes)
     @test gain.consumer=="frontier_response_matrix" && gain.witnesses==["left","right"]
     @test gain.original_interventions==2 && gain.matrix_sha256==T.semantic_hash(T.parse_json(T.JSON.json(matrix)))
+    @test only(changes).before!=only(changes).after && only(changes).evidence==T.response_digest(gain)
     @test isnothing(T.history_input_gain((;history_refinement=merge(refinement,(status="unresolved",))),event))
     @test_throws ErrorException T.history_input_gain((;history_refinement=merge(refinement,(response_matrix=(rows=[],),))),event)
 end
@@ -917,8 +961,10 @@ end
     query=(;query_ref="query",event="event",observable=true,independent=true,window=:final,applicability=:applicable,
         agreement=:refuted)
     row=(;key="endpoint",revision,queries=[query])
-    gain=only(T.endpoint_scope_learning(memory,[row],"event"))
+    changes=NamedTuple[]
+    gain=only(T.endpoint_scope_learning(memory,[row],"event";changes))
     @test gain.consumer=="transition_trials" && gain.refuted_queries==["query"]
+    @test only(changes).scope==T.response_digest(("endpoint","signature","context"))
     @test gain.withdrawn!=gain.replacement && T.endpoint_scope_excluded(candidate,("signature","context"))
     @test !T.endpoint_scope_excluded(candidate,("signature","other"))
     @test isempty(T.endpoint_scope_learning(memory,[row],"later-event"))

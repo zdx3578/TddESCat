@@ -405,13 +405,15 @@ end
     @test T.question_result(contract,Dict(),(;program_interface=positive.proof);event="some-other-event") ==
         (:pending,:awaiting_repaired_program_observation)
     c=positive.proof
-    gain=(;c.event,c.interface,c.version,confirmation=c.digest,consumer="program_interface_view")
-    raw=Dict("event_id"=>c.event,"before_ref"=>c.before,"action"=>action,"completion"=>"confirmed")
+    learning_changes=NamedTuple[]
+    gain=T.program_interface_learning!(learning_changes,c)
+    raw=Dict("event_id"=>c.event,"before_ref"=>c.before,"action"=>action,"completion"=>"confirmed","sequence"=>3,
+        "response_blob"=>positive.stamp.response)
     settlement=T.settle_service!(T.ServiceRound(),merge(selected,(;contracts)),raw;
         observations=(;program_interface=c))
     check=Dict("event_ref"=>c.event,"action"=>action,"effect_query_checks"=>[],
         "question_settlement"=>settlement,"program_interface_gain"=>gain)
-    fit=T.intervention_fit(check,(),(),selected.choice,contracts,raw;frozen=false,compact=true)
+    fit=T.intervention_fit(check,(),(),selected.choice,contracts,raw;frozen=false,compact=true,learning_changes)
     @test fit.program_interface_gain==gain && isempty(fit.control)
     mktempdir() do dir
         store=T.RunStore(dir)
@@ -420,6 +422,7 @@ end
             ticket=(;positive.stamp.decision_sha256),frozen=false)
         proof=T.adjudicate_intervention!(store,state,raw,work)
         @test proof.verdict=="L" && proof.program_interface_gain==gain
+        @test only(proof.learning.changes).consumer=="program_interface_view"
     end
     control=T.current_program_step(cursor(equivalent),decision())
     @test control.program_interface.confirmation==(;positive.proof.event,positive.proof.digest)
@@ -610,7 +613,8 @@ end
             use_scope="original-scope",training_event=step["event_ref"],queries=adopted)
         required_program=(;root,cursor,judgment,original,application,state_history=nothing)
         push!(state.knowledge.programs,program)
-        fit=(;roots=(),check="check",control=String[],required_endpoints=String[],required_program,open_limits=(;guard_work=1))
+        fit=(;roots=(),check="check",control=String[],required_endpoints=String[],required_program,open_limits=(;guard_work=1),
+            learning_changes=NamedTuple[])
         work=(;fit,event=id,original.before,original.response,fit.required_endpoints,source=(;learned=false),frozen=false,
             ticket=(;original.decision_sha256))
         state.intervention_closure.unfinished[id]=work
@@ -627,6 +631,7 @@ end
         saved=restored.intervention_closure.unfinished[id]
         fit=T.adjudicate_intervention!(store,restored,after.event,saved)
         @test fit.verdict=="L" && fit.program_condition.root==root
+        @test only(fit.learning.changes).evidence==T.response_digest(fit.program_condition)
         @test !fit.program_condition.consumer.ready && !fit.program_condition.consumer.qualified
         @test restored.program_refutations[root.use_scope].suspended.repair.version==fit.program_condition.version
         @test length(T.records(store,"commands"))==4
@@ -807,7 +812,7 @@ end
             relations=(;transitions=T.TransitionMemory()),program_refutations=Dict{String,NamedTuple}())
         push!(state.knowledge.programs,counter.program)
         fit=(;roots=(),check="check",control=String[],required_endpoints=String[],open_limits=(;guard_work=1),
-            required_recovered_programs=duties)
+            required_recovered_programs=duties,learning_changes=NamedTuple[])
         work=(;fit,fit.required_endpoints,event=duty.root.recovered_at,before=duty.root.event,
             response=counter.later.event["response_blob"],source=(;learned=false),frozen=false,
             ticket=(decision_sha256="later-decision",))
@@ -826,6 +831,7 @@ end
         proof=T.adjudicate_intervention!(counter.store,restored,counter.later.event,saved)
         revision=only(only(restored.knowledge.programs).interfaces).second
         @test proof.verdict=="F" && !hasproperty(proof,:program_condition)
+        @test isempty(proof.learning.changes)
         @test only(proof.recovered_program_conditions).root==duty.root
         @test revision.parent==prior.version && revision.origin.recovered_at==duty.root.recovered_at
         @test duty.root.recovered_at in revision.reads && duty.root.event in revision.failures

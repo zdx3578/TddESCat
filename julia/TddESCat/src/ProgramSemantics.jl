@@ -1268,6 +1268,23 @@ function confirm_program_interface!(cursor,item,judgment,dispatch,note,observati
     return confirmation
 end
 
+function program_interface_learning!(changes,confirmation)
+    c=confirmation
+    gain=(;c.event,c.interface,c.version,confirmation=c.digest,consumer="program_interface_view")
+    query=map(p->p.query,c.ports)
+    scope=(c.definition,c.publication,c.interface,c.version,c.domain,c.cell)
+    record_learning_change!(changes,c.event,gain.consumer,query,scope,:unqualified,:qualified,gain)
+    return gain
+end
+
+function program_condition_learning!(changes,result)
+    r=result.root
+    isnothing(get(r,:recovered_at,nothing)) || return
+    scope=(r.program,r.publication,r.step,r.use_scope)
+    record_learning_change!(changes,r.event,result.consumer.kind,r.queries,scope,:qualified,
+        (result.version,result.consumer.ready,result.consumer.qualified),result)
+end
+
 function current_program_step(cursor, decision;inspect_interface=false)
     isnothing(cursor.binding_gap) || return nothing
     cursor.next_step <= length(cursor.program.steps) || return nothing

@@ -389,6 +389,36 @@ function confirmed_control_outputs(check,proofs,choice,endpoints)
     return sort!(required)
 end
 
+"""Record a verified change returned by the owner of an ordinary query."""
+function record_learning_change!(changes,event,consumer,query,scope,previous,current,evidence)
+    isnothing(changes) && return
+    before,after=response_digest(previous),response_digest(current)
+    before!=after && !isnothing(query) && !isnothing(scope) ||
+        error("Learning evidence requires a changed query in its original scope")
+    push!(changes,(;event,consumer,query=response_digest(query),scope=response_digest(scope),
+        before,after,evidence=response_digest(evidence)))
+    return
+end
+
+function receipt_learning_ledger(changes,event;frozen)
+    frozen && !isempty(changes) && error("A frozen receipt cannot publish learning")
+    ref=event["event_id"]
+    identity(r)=(r.consumer,r.query,r.scope)
+    all(r->r.event==ref && r.before!=r.after,changes) && allunique(identity.(changes)) ||
+        error("Receipt learning reused a prior action, unchanged query or duplicated an owner")
+    event["before_ref"] isa String && event["sequence"]>0 &&
+        event["completion"]=="confirmed" && event["action"]["id"]>0 ||
+        error("Receipt learning requires an original ordinary confirmation")
+    return (;version=1,event=ref,before=event["before_ref"],cutoff=event["sequence"],action=event["action"],
+        response=event["response_blob"],changes=sort!(changes;by=identity))
+end
+
+function receipt_source_learning!(changes,source,event)
+    source.learned || return
+    signature=source.signature
+    record_learning_change!(changes,event,source.consumer,signature,signature,:unobserved,(:observed,signature),source)
+end
+
 function record_minimum_pattern!(store,state,event,work)
     ref=event["event_id"]
     source=read_json(store_path(store,"grounding",ref * ".json"))["source_semantics"]
@@ -539,7 +569,7 @@ function finish_required_program_condition!(store,state,duty,work,limits;advance
     return (;root,version=gap.version,certificate=digest,consumer=record.consumer)
 end
 
-function endpoint_scope_learning(transitions,endpoints,event)
+function endpoint_scope_learning(transitions,endpoints,event;changes=nothing)
     gains = NamedTuple[]
     for row in endpoints
         revision = response_field(row,:revision)
@@ -564,13 +594,16 @@ function endpoint_scope_learning(transitions,endpoints,event)
         candidate = get(transitions.candidates,key,nothing)
         isnothing(candidate) && error("A revised endpoint lost its registered domain")
         endpoint_scope_excluded(candidate,location) || error("A revised endpoint did not exclude the observed scope")
-        push!(gains,(;key,signature=first(location),context=last(location),withdrawn=source(:withdrawn),
-            replacement=source(:replacement),refuted_queries=rejected,consumer="transition_trials"))
+        gain=(;key,signature=first(location),context=last(location),withdrawn=source(:withdrawn),
+            replacement=source(:replacement),refuted_queries=rejected,consumer="transition_trials")
+        push!(gains,gain)
+        record_learning_change!(changes,event,gain.consumer,gain.refuted_queries,(key,location...),
+            (gain.withdrawn,:applicable),(gain.replacement,:excluded),gain)
     end
     return sort!(gains;by=r->(r.key,r.withdrawn,r.replacement))
 end
 
-function history_input_gain(relation,event)
+function history_input_gain(relation,event;changes=nothing)
     isnothing(relation) && return nothing
     refinement = response_field(relation,:history_refinement)
     isnothing(refinement) && return nothing
@@ -592,15 +625,19 @@ function history_input_gain(relation,event)
         before_scope=response_field(information,:before_scope),after_scope=response_field(information,:after_scope),
         original_interventions=length(reads),witnesses,matrix_sha256=semantic_hash(parse_json(JSON.json(matrix))))
     carrier=response_field(information,:carrier_sha256)
-    isnothing(carrier) && return gain
-    cutoff=response_field(information,:cutoff)
-    domain=response_field(information,:fine_domain)
-    response_field(information,:complete)===true && cutoff==ref &&
-        domain=="common_refinement_of_observed_history_scopes" || error("History gain changed its empirical carrier")
-    return merge(gain,(carrier_sha256=carrier,fine_domain=domain,cutoff=cutoff))
+    if !isnothing(carrier)
+        cutoff=response_field(information,:cutoff)
+        domain=response_field(information,:fine_domain)
+        response_field(information,:complete)===true && cutoff==ref &&
+            domain=="common_refinement_of_observed_history_scopes" || error("History gain changed its empirical carrier")
+        gain=merge(gain,(carrier_sha256=carrier,fine_domain=domain,cutoff=cutoff))
+    end
+    record_learning_change!(changes,ref,gain.consumer,(gain.context,gain.before_scope),gain.context,
+        gain.before_scope,gain.after_scope,gain)
+    return gain
 end
 
-function changed_context_gain(settlement,comparison,event)
+function changed_context_gain(settlement,comparison,event;changes=nothing)
     isnothing(comparison) && return nothing
     for row in settlement.questions
         query = get(row,:public_query,nothing)
@@ -609,12 +646,18 @@ function changed_context_gain(settlement,comparison,event)
         end
         row.event==event && row.observed==comparison.response_changed ||
             error("Context comparison gained evidence from another receipt")
-        return (;event,question=row.question,comparison,consumer="changed_context_probes")
+        gain=(;event,question=row.question,comparison,consumer="changed_context_probes")
+        if !isnothing(changes)
+            scope=(comparison.previous_context,comparison.context,comparison.appearance)
+            record_learning_change!(changes,event,gain.consumer,row.question,scope,:unobserved,row.observed,gain)
+        end
+        return gain
     end
     return nothing
 end
 
-function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing,scientific_questions=())
+function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,compact,transitions=nothing,
+                          scientific_questions=(),learning_changes=nothing)
     check["event_ref"]==event["event_id"] && check["action"]==event["action"] ||
         error("Receipt fit belongs to a different intervention")
     roots = check_receipt_contracts(check["effect_query_checks"],claims,check["question_settlement"],contracts,event;
@@ -623,13 +666,13 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     feedback = isnothing(relation) ? nothing : response_field(relation,:feedback)
     endpoints = isnothing(feedback) ? () : response_field(feedback,:transition_checks,())
     required_endpoints = frozen ? String[] : required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts,event["event_id"])
-    history_gain = compact && !frozen ? history_input_gain(relation,event) : nothing
+    history_gain = compact && !frozen ? history_input_gain(relation,event;changes=learning_changes) : nothing
     endpoint_gains = !frozen && !isnothing(transitions) ?
-        endpoint_scope_learning(transitions,endpoints,event["event_id"]) : NamedTuple[]
+        endpoint_scope_learning(transitions,endpoints,event["event_id"];changes=learning_changes) : NamedTuple[]
     comparison = response_field(something(relation,(;)),:context_comparison,
         response_field(something(feedback,(;)),:comparison))
     context_gain = compact && !frozen ?
-        changed_context_gain(check["question_settlement"],comparison,event["event_id"]) : nothing
+        changed_context_gain(check["question_settlement"],comparison,event["event_id"];changes=learning_changes) : nothing
     binding_gain=compact && !frozen ? response_field(something(relation,(;)),:frontier_binding_gain,nothing) : nothing
     circuit_gain=compact && !frozen ? get(check,"circuit_weight_gain",nothing) : nothing
     circuit_effect_gain=compact && !frozen ? get(check,"circuit_effect_projection_gain",nothing) : nothing
@@ -651,7 +694,7 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
         receipt_effect_reads(claims,check["effect_query_checks"],proofs,contracts,event) : NamedTuple[]
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
         history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
-        joint_output_gains,output_observation_gains,effect_reads,learning_primary=compact)
+        joint_output_gains,output_observation_gains,effect_reads,learning_primary=compact,learning_changes)
 end
 
 function archived_intervention_fit(store,event,work;transitions=nothing)
@@ -669,6 +712,15 @@ function archived_intervention_fit(store,event,work;transitions=nothing)
     return (;fit...,check=write_blob(store,check_bytes))
 end
 
+function archived_receipt_learned(source,fit,program_condition,open_repairs,continued,observation_gains)
+    return source.learned || !isnothing(get(fit,:history_gain,nothing)) || !isempty(get(fit,:endpoint_gains,())) ||
+        !isnothing(get(fit,:context_gain,nothing)) || !isnothing(get(fit,:binding_gain,nothing)) ||
+        !isnothing(program_condition) || !isnothing(get(fit,:circuit_gain,nothing)) ||
+        !isnothing(get(fit,:circuit_effect_gain,nothing)) || !isnothing(get(fit,:program_interface_gain,nothing)) ||
+        !isempty(get(fit,:joint_output_gains,())) || !isempty(observation_gains) ||
+        any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
+end
+
 function adjudicate_intervention!(store,state,event,work;advance=()->nothing,optimize=run->run(),
         optimize_open=run->run(),optimize_program=run->run(),remember=_->nothing)
     mark_cognitive_write!(:intervention_closure)
@@ -677,6 +729,9 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     !haskey(closure.verdicts,ref) || error("The intervention was already adjudicated")
     fit = hasproperty(work,:fit) ? work.fit : archived_intervention_fit(store,event,work)
     (;roots,control,check) = fit
+    pending_changes=get(fit,:learning_changes,nothing)
+    changes=isnothing(pending_changes) ? nothing : copy(pending_changes)
+    isnothing(changes) || receipt_source_learning!(changes,work.source,ref)
     endpoints = fit.required_endpoints
     endpoints==work.required_endpoints && allunique(endpoints) ||
         error("The scope of required endpoint fitting differs from the receipt")
@@ -711,6 +766,9 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         remember((completed_program_condition=program_condition,program_condition_frontier=nothing))
         advance()
     end
+    if !isnothing(changes) && !isnothing(program_condition)
+        program_condition_learning!(changes,program_condition)
+    end
     open_repairs=NamedTuple[get(work,:completed_open_repairs,())...]
     length(open_repairs)<=length(required_open) &&
         getproperty.(open_repairs,:parent)==[r.parent for r in required_open[1:length(open_repairs)]] ||
@@ -727,6 +785,11 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         push!(open_repairs,result)
         remember((completed_open_repairs=copy(open_repairs),))
         advance()
+    end
+    if !isnothing(changes)
+        for result in open_repairs
+            record_open_learning!(changes,result)
+        end
     end
     continued=NamedTuple[get(work,:continued_open,())...]
     continuations=get(fit,:continuations,())
@@ -770,6 +833,11 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         push!(continued,isnothing(evaluation) ? record : merge(record,(;evaluation)))
         remember((continued_open=copy(continued),))
         advance()
+    end
+    if !isnothing(changes)
+        for result in continued
+            record_open_continuation_learning!(changes,result)
+        end
     end
     fallback=get(work,:fallback_endpoint,nothing)
     (isnothing(fallback) || !isempty(remaining) && fallback==first(remaining)) ||
@@ -821,16 +889,16 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     joint_output_gains = get(fit,:joint_output_gains,())
     observation_gains=get(fit,:output_observation_gains,())
     if !isempty(observation_gains)
-        observation_gains=verified_output_observation_gains(state.knowledge.constructions,observation_gains)
+        observation_gains=verified_output_observation_gains(state.knowledge.constructions,observation_gains;changes)
     end
-    learned = work.source.learned || !isnothing(history_gain) || !isempty(endpoint_gains) || !isnothing(context_gain) ||
-        !isnothing(binding_gain) || !isnothing(program_condition) || !isnothing(circuit_gain) || !isnothing(circuit_effect_gain) ||
-        !isnothing(program_interface_gain) || !isempty(joint_output_gains) || !isempty(observation_gains) ||
-        any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
+    learning=isnothing(changes) ? nothing : receipt_learning_ledger(changes,event;work.frozen)
+    learned=isnothing(learning) ? archived_receipt_learned(work.source,fit,program_condition,open_repairs,continued,observation_gains) :
+        !isempty(learning.changes)
     verdict = learned && get(fit,:learning_primary,false) ? "L" : !isempty(control) ? "R" : learned ? "L" : "F"
     proof = (;event=ref,stage="event_fit",verdict,necessary_complete=true,
         work.source,
         control,roots,repairs,history_gain,endpoint_gains,context_gain,frozen=work.frozen,decision=work.ticket.decision_sha256,check)
+    isnothing(learning) || (proof=merge(proof,(;learning)))
     isnothing(binding_gain) || (proof=merge(proof,(;binding_gain)))
     isempty(open_repairs) || (proof=merge(proof,(;open_repairs)))
     isempty(continued) || (proof=merge(proof,(continued_open=continued,)))

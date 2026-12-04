@@ -196,10 +196,12 @@ end
     @test T.active_id(only(knowledge.active))==parent
     closure=T.InterventionClosure()
     state=(;knowledge,intervention_closure=closure,relations=(;transitions=T.TransitionMemory()))
-    fit=(;roots=(),control=String[],check="original",required_endpoints=String[],required_open,open_limits=limits)
+    fit=(;roots=(),control=String[],check="original",required_endpoints=String[],required_open,open_limits=limits,
+        learning_changes=NamedTuple[])
     work=(;fit,required_endpoints=String[],source=(;learned=false),frozen=false,ticket=(;decision_sha256="original"))
     closure.unfinished[sample.event]=work
-    original=merge(sample.post.event,Dict("action"=>action,"sequence"=>3))
+    original=merge(sample.post.event,Dict("action"=>action,"sequence"=>3,"completion"=>"confirmed",
+        "response_blob"=>"negative-response"))
     @testset "A refutation reaches only the matching frozen effect use" begin
         indexed=T.OnlineKnowledge()
         positive=first(sources)
@@ -270,7 +272,8 @@ end
         @test c.repair_probe.request==wait.next_query && !packet.choice.control
         fragments=packet.repair_bindings[c.question]
         effects=T.observed_effects(outside.pre,outside.post)
-        event=merge(outside.post.event,Dict("action"=>action,"sequence"=>4))
+        event=merge(outside.post.event,Dict("action"=>action,"sequence"=>4,"completion"=>"confirmed",
+            "response_blob"=>"supporting-response"))
         answer=T.read_open_repair(wk,c,fragments,event,effects,outside.after,T.public_components(outside.after),
             T.receipt_query_boundary(observed,outside.post.observation))
         @test answer.truth==T.proven && answer.origin==sample.event
@@ -285,6 +288,8 @@ end
         @test sample.event in resumed_fit.result.counterexamples && isempty(restored.knowledge.open_repairs)
         @test isempty(resumed_fit.result.gains)
         @test finished.verdict=="L" && resumed_fit.gain.consumer=="candidate_evaluation"
+        @test only(finished.learning.changes).consumer=="candidate_evaluation"
+        @test only(finished.learning.changes).event==outside.event
         @test !resumed_fit.gain.prior.feasible && resumed_fit.gain.revised.truth==T.proven
         @test resumed_fit.result.original_domain==wait.original_domain && resumed_fit.result.domain.support==[outside.event]
         @test resumed_fit.gain.revised.meaning==T.mechanism_digest(only(restored.knowledge.active))
@@ -312,6 +317,7 @@ end
         checked=only(final.open_repairs)
         @test final.necessary_complete && checked.counterexamples==[sample.event] && checked.status=="finite_scope_evaluated"
         @test final.verdict=="L" && only(checked.gains).after.event==sample.event
+        @test only(final.learning.changes).evidence==T.response_digest(only(checked.gains))
         @test length(checked.branches)>=2 && only(resumed.knowledge.active).condition.complete
         @test all(b->T.read_json(T.store_path(store,"learning","guard-proofs",b.scope,b.proof*".json"))["complete"],checked.branches)
     end

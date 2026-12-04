@@ -13,6 +13,7 @@ from scripts.v14_public_validation import (
     checked_program_interface_use, checked_query_contracts, checked_question_outcomes, read_public_program_input,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     output_observation_proofs, receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
+    checked_receipt_learning, circuit_prediction_changed, record_learning_change,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_construction_process import checked_guard_input_information
@@ -37,6 +38,33 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_learning_ledger_requires_the_original_query_change_and_receipt(self):
+        event = dict(event_id="receipt", before_ref="predecessor", sequence=4, action={"id": 2},
+                     completion="confirmed", response_blob="original-bytes")
+        reading = dict(before="unknown", after="observed", value=2)
+        checked = []
+        record_learning_change(checked,"receipt","reader","query","scope","unknown","observed",reading)
+        ledger = dict(version=1,event="receipt",before="predecessor",cutoff=4,action=event["action"],
+                      response="original-bytes",changes=deepcopy(checked))
+        self.assertTrue(checked_receipt_learning(event,ledger,checked))
+        self.assertFalse(checked_receipt_learning(event,dict(ledger,changes=[]),[],frozen=True))
+        for field,replacement in (("response","other"), ("cutoff",3), ("changes",[])):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                checked_receipt_learning(event,dict(ledger,**{field:replacement}),checked)
+        incorrect = deepcopy(ledger)
+        incorrect["changes"][0]["scope"] = digest("other")
+        with self.assertRaises(ValueError):
+            checked_receipt_learning(event,incorrect,checked)
+        with self.assertRaises(ValueError):
+            checked_receipt_learning(event,ledger,checked+checked)
+        with self.assertRaises(ValueError):
+            checked_receipt_learning(event,ledger,checked,frozen=True)
+        with self.assertRaises(ValueError):
+            record_learning_change(checked,"receipt","reader","query","scope","same","same",reading)
+        self.assertFalse(circuit_prediction_changed([-0.2,None],[-0.2+1e-14,None]))
+        self.assertTrue(circuit_prediction_changed([-0.2,None],[-0.21,None]))
+        self.assertTrue(circuit_prediction_changed([-0.2,None],None))
+
     def test_bound_effect_receipt_cannot_supply_another_questions_required_port(self):
         before = [[0]*6 for _ in range(6)]
         before[1][1], before[3][3] = 1, 2

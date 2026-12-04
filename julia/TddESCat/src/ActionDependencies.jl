@@ -149,6 +149,13 @@ function register_learning_evaluation!(knowledge,answer,trial,revised,event)
     return (;id,origin...)
 end
 
+function record_open_continuation_learning!(changes,result)
+    isnothing(result.gain) && return
+    gain=result.gain
+    record_learning_change!(changes,result.event,gain.consumer,result.request,(result.origin,result.scope),
+        (gain.prior.meaning,gain.prior.truth),(gain.revised.meaning,gain.revised.truth),gain)
+end
+
 """Read the repaired definition on the original query's public input and operand."""
 function recheck_open_queries!(knowledge,model,trial,duty,event)
     bindings=get(duty,:bindings,())

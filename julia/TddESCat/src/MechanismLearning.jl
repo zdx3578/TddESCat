@@ -480,7 +480,7 @@ function record_typed_output_refutation!(feedback,head,event,query,sequence;depe
     end
 end
 
-function learn_joint_output!(access,observation,claims,effects)
+function learn_joint_output!(access,observation,claims,effects;changes=nothing)
     prediction=observation.prediction
     all(q->q.before_ref==effects.before_id && q.action==effects.action,claims) ||
         error("Joint observation changed its original action or before scene")
@@ -496,12 +496,16 @@ function learn_joint_output!(access,observation,claims,effects)
     alternative=joint_alternatives(prior)
     queries=sort!(unique([q.query_ref for q in claims if q.guard=="proven" && (alternative || q.holds===true)]))
     previous=alternative ? prior.revision : joint_output_revision(prior.scope,[prior.row])
-    return (;receipt...,prediction.definition,prediction.scope,queries,previous,revision=revised.revision,
+    gain=(;receipt...,prediction.definition,prediction.scope,queries,previous,revision=revised.revision,
         consumer="joint_prediction_with_observations")
+    record_learning_change!(changes,receipt.event,gain.consumer,queries,(gain.definition,gain.scope),
+        previous,gain.revision,gain)
+    return gain
 end
 
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
-                                original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing)
+                                original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
+                                learning_changes=nothing)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -544,7 +548,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         if learn && covered && !isnothing(observation) && !isnothing(observation.row) &&
                 hasproperty(observation.prediction,:scope)
             prediction=observation.prediction
-            gain=learn_joint_output!(knowledge.access,observation,group.claims,effects)
+            gain=learn_joint_output!(knowledge.access,observation,group.claims,effects;changes=learning_changes)
             (isnothing(gain) || isnothing(joint_output_gains)) || push!(joint_output_gains,gain)
             if alternatives
                 status=joint==:established ? :supported : :refuted
@@ -1182,6 +1186,13 @@ function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance
     result=(;parent=duty.parent,rule=duty.rule.id,event,queries=duty.queries,status,branches,gains,original_domain=duty.domain,domain=open_condition_domain(current),
         counterexamples=sort!(copy(current.counterexamples)),replacement=active_id(current),meaning=mechanism_meaning(current))
     return status=="awaiting_supporting_response" ? merge(result,(next_query=request(status,Int[]),)) : result
+end
+
+function record_open_learning!(changes,result)
+    for gain in result.gains
+        record_learning_change!(changes,result.event,gain.consumer,gain.query_ref,(gain.definition,gain.qualification),
+            response_field(something(gain.prior,(;)),:status,:unobserved),gain.after.status,gain)
+    end
 end
 
 function watch_open_repair!(knowledge,r)

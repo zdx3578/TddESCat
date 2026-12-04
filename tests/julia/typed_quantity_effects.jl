@@ -46,7 +46,7 @@ function observation_closure(knowledge,prior,result,out,ar,contracts,settlement,
         question_settlement=settlement,output_observation_gains=gains)
     fields=Dict{String,Any}(string(k)=>v for (k,v) in pairs(check))
     decision=merge(decision,(;action=event["action"],effect_declarations=NamedTuple[],adopted_proofs=NamedTuple[]))
-    fit=T.intervention_fit(fields,(),(),ar.choice,contracts,event;frozen=false,compact=true)
+    fit=T.intervention_fit(fields,(),(),ar.choice,contracts,event;frozen=false,compact=true,learning_changes=NamedTuple[])
     closure=T.InterventionClosure()
     state=(;knowledge,relations=(transitions=nothing,),intervention_closure=closure)
     run=(;state,ticket=(kind=:action,),enforce_ordinary_closure=true)
@@ -82,6 +82,7 @@ function observation_closure(knowledge,prior,result,out,ar,contracts,settlement,
         proof=T.adjudicate_intervention!(store,restored,event,restored.intervention_closure.unfinished[ref])
         @test proof.verdict==(isempty(gains) ? "F" : "L")
         @test get(proof,:output_observation_gains,NamedTuple[])==gains
+        @test Set(r.evidence for r in proof.learning.changes)==Set(T.response_digest(g) for g in gains)
         completed=T.cognitive_progress(event,"settled",T.parse_json(opening),T.content_hash(opening),replay_run,nothing)
         completed_epoch=(;event=ref,sequence=event["sequence"],build="fixture",parent=T.content_hash(opening),
             changes=(phase="settled",),cognitive_progress=completed)

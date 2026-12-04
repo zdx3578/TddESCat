@@ -218,6 +218,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     decision = ticket.decision
     entry,obs,event = before,before.observation,resulting.event
     id = event["command_ref"]
+    compact_fit=get(ticket,:fit_format,1)==2
+    learning_changes=compact_fit ? NamedTuple[] : nothing
     decision_record["command_id"] == id && decision_record["action"] == event["action"] &&
         before.event["event_id"] == decision_record["before_ref"] == event["before_ref"] ||
         error("Frozen decision and confirmed intervention differ")
@@ -339,7 +341,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     effect_updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
-        dependency_updates=effect_updates)
+        dependency_updates=effect_updates,learning_changes)
     effect_read_impacts=apply_effect_read_impacts!(knowledge,effect_updates,event)
     if !isempty(effect_read_impacts)
         mark_cognitive_write!(:knowledge)
@@ -378,7 +380,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             frontier_options!(exploration_frontier,relation_context(obs),decision.ranked,intervention)
             refined = frontier_observe!(exploration_frontier,relations)
             coverage=get(decision_record,"context_coverage",nothing)
-            gain=frontier_binding_gain(exploration_frontier,relations,coverage)
+            gain=frontier_binding_gain(exploration_frontier,relations,coverage;changes=learning_changes)
             isnothing(gain) || (observation=merge(observation,(frontier_binding_gain=gain,)))
             if !isnothing(refined)
                 observation = merge(observation,(history_refinement=refined,))
@@ -424,9 +426,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             control_readable=query_window(boundary,:final,-1;global_extent=true).readable,
             worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing)))
     end
-    circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),circuit_feedback)
+    circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),
+        circuit_feedback;changes=learning_changes)
     circuit_effect_gain=frozen ? nothing : circuit_effect_projection_learning(responses,
-        get(decision_record,"circuit_prediction",nothing),circuit_feedback)
+        get(decision_record,"circuit_prediction",nothing),circuit_feedback;changes=learning_changes)
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
     model_comparison=compare_frozen_response_models(get(decision_record,"circuit_prediction",nothing),
@@ -526,7 +529,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             if !isnothing(program_interface_confirmation)
                 c=program_interface_confirmation
                 program_note["repaired_interface"]=c
-                program_interface_gain=(;c.event,c.interface,c.version,confirmation=c.digest,consumer="program_interface_view")
+                program_interface_gain=program_interface_learning!(learning_changes,c)
                 if haskey(program_refutations,repaired.scope)
                     previous=program_refutations[repaired.scope]
                     program_refutations[repaired.scope]=(;previous.event,previous.queries,repaired_event=sample.event_id)
@@ -825,7 +828,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
     isempty(effect_read_impacts) || (check_record["effect_read_impacts"]=effect_read_impacts)
-    compact_fit = get(ticket,:fit_format,1)==2
     check_path = store_path(store,"checks",id * ".json")
     check_digest = atomic_json(check_path,check_record;digest=compact_fit)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
@@ -840,7 +842,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     fit = if compact_fit || !isempty(required_recovered_programs)
         results = intervention_fit(check_record,claims,decision_record["adopted_proofs"],
             arbitration.choice,arbitration.contracts,event;frozen,compact=compact_fit,transitions=relations.transitions,
-            scientific_questions=keys(get(arbitration,:scientific_readers,Dict())))
+            scientific_questions=keys(get(arbitration,:scientific_readers,Dict())),learning_changes)
         effect_trace=if !isempty(results.effect_reads)
             mark_cognitive_write!(:knowledge)
             mark_cognitive_write!(:relations)

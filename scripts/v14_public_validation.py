@@ -5967,6 +5967,42 @@ def checked_effect_read_impacts(event, decision, check, earlier_reads, read_chec
             raise ValueError("A preserved effect impact has no supporting receipt for its proof")
 
 
+def record_learning_change(changes, event, consumer, query, scope, previous, current, evidence):
+    from tests.bench.v14_computation_process import digest
+
+    before, after = digest(previous), digest(current)
+    if before == after or query is None or scope is None:
+        raise ValueError("Learning evidence requires a changed query in its original scope")
+    changes.append(dict(event=event, consumer=consumer, query=digest(query), scope=digest(scope),
+                        before=before, after=after, evidence=digest(evidence)))
+
+
+def checked_receipt_learning(event, reported, changes, *, frozen=False):
+    def identity(change):
+        return change["consumer"], change["query"], change["scope"]
+
+    ref = event["event_id"]
+    if (event["completion"] != "confirmed" or not event["action"]["id"] or event["sequence"] <= 0 or
+            not isinstance(event["before_ref"], str) or (frozen and changes) or
+            len({identity(c) for c in changes}) != len(changes) or any(
+                c["event"] != ref or c["before"] == c["after"] for c in changes)):
+        raise ValueError("Receipt learning reused a prior action, unchanged query or duplicated an owner")
+    expected = dict(version=1, event=ref, before=event["before_ref"], cutoff=event["sequence"],
+                    action=event["action"], response=event["response_blob"], changes=sorted(changes, key=identity))
+    if expected != reported:
+        raise ValueError("Learning ledger differs from the independently re-read query changes")
+    return bool(changes)
+
+
+def circuit_prediction_changed(previous, current):
+    if previous is None or current is None:
+        return previous is not current
+    if len(previous) != len(current):
+        raise ValueError("Circuit learning changed its output carrier")
+    return any(a is not b if a is None or b is None else not math.isclose(a, b, rel_tol=0, abs_tol=1e-12)
+               for a, b in zip(previous, current))
+
+
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
                           circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
@@ -5980,6 +6016,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     proof=json.loads(public_blob(public,latest["proof"]))
     command=event["command_ref"]+".json"
     session=json.loads((public/"learning/session.json").read_bytes())
+    signed_learning=session["cognitive_closure_version"]>=28 or "learning" in proof
+    learning_changes=[]
     compact=session["cognitive_closure_version"]>=4
     if compact:
         verified_check=read_public_file(public,Path("checks")/command,digest=True)[0]==proof["check"]
@@ -6024,6 +6062,9 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         raise ValueError("Claimed semantic gain does not follow from the original read and prior source corpus")
     if learned:
         seen[signature]=ref
+        if signed_learning:
+            record_learning_change(learning_changes,ref,"receipt_pixel_query",signature,signature,
+                                   "unobserved",["observed",signature],proof["source"])
     repairs_learned=False
     if session["cognitive_closure_version"] >= 3:
         checked_revised_endpoint_fits(public,ref,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
@@ -6038,10 +6079,27 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
             changes.extend(checked_open_continuations(public,event,decision,check,proof,
                 parent["cognitive_progress"]["open"][ref],open_waiting,require_recomputations=effect_dependencies==1))
         repairs_learned=repairs_learned or bool(changes)
+        if signed_learning:
+            for repair in proof.get("open_repairs", []):
+                for gain in repair["gains"]:
+                    record_learning_change(learning_changes,ref,gain["consumer"],gain["query_ref"],
+                        [gain["definition"],gain["qualification"]],(gain["prior"] or {}).get("status","unobserved"),
+                        gain["after"]["status"],gain)
+            for result in proof.get("continued_open", []):
+                if gain := result["gain"]:
+                    prior, revised = gain["prior"], gain["revised"]
+                    record_learning_change(learning_changes,ref,gain["consumer"],result["request"],
+                        [result["origin"],result["scope"]], [prior["meaning"],prior["truth"]],
+                        [revised["meaning"],revised["truth"]],gain)
     program_condition=None
     if session["cognitive_closure_version"] >= 12:
         program_condition=checked_program_condition(public,event,decision,check,proof,parent["cognitive_progress"]["open"][ref],
             allow_readable_waiting=session["cognitive_closure_version"]<25)
+        if signed_learning and program_condition is not None:
+            r, consumer = program_condition["root"], program_condition["consumer"]
+            record_learning_change(learning_changes,ref,consumer["kind"],r["queries"],
+                [r["program"],r["publication"],r["step"],r["use_scope"]], "qualified",
+                [program_condition["version"],consumer["ready"],consumer["qualified"]],program_condition)
     recovered_program_conditions=checked_recovered_program_conditions(public,event,recovered_refutations or {},
         proof,parent["cognitive_progress"]["open"][ref])
     interface_gain=None if not interface_confirmation else dict(
@@ -6049,6 +6107,11 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         confirmation=interface_confirmation["digest"],consumer="program_interface_view")
     if proof.get("program_interface_gain")!=interface_gain or check.get("program_interface_gain")!=interface_gain:
         raise ValueError("Interface learning did not reach the ordinary program consumer")
+    if signed_learning and interface_gain is not None:
+        c = interface_confirmation
+        scope = [c[k] for k in ("definition","publication","interface","version","domain","cell")]
+        record_learning_change(learning_changes,ref,interface_gain["consumer"],[p["query"] for p in c["ports"]],
+                               scope,"unqualified","qualified",interface_gain)
     history_learned=False
     if session["cognitive_closure_version"] >= 5:
         expected_history = None if not history_input or frozen else {
@@ -6057,6 +6120,10 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         if proof["history_gain"] != expected_history:
             raise ValueError("History learning certificate has no matching original response matrix")
         history_learned = expected_history is not None
+        if signed_learning and history_learned:
+            g=expected_history
+            record_learning_change(learning_changes,ref,g["consumer"],[g["context"],g["before_scope"]],g["context"],
+                                   g["before_scope"],g["after_scope"],g)
     endpoint_gains=[]
     if session["cognitive_closure_version"] >= 6:
         if not frozen:
@@ -6067,24 +6134,54 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
                 for r in endpoint_changes),key=lambda r:(r["key"],r["withdrawn"],r["replacement"]))
         if proof["endpoint_gains"] != endpoint_gains:
             raise ValueError("Endpoint learning does not match an independently verified change of domain")
+        if signed_learning:
+            for g in endpoint_gains:
+                record_learning_change(learning_changes,ref,g["consumer"],g["refuted_queries"],
+                    [g["key"],g["signature"],g["context"]],[g["withdrawn"],"applicable"],[g["replacement"],"excluded"],g)
     if session["cognitive_closure_version"] >= 7 and proof["context_gain"] != (None if frozen else context_gain):
         raise ValueError("Changed-context gain did not reach its measured comparison consumer")
+    if signed_learning and not frozen and context_gain is not None:
+        c=context_gain["comparison"]
+        scope=[c["previous_context"],c["context"],c["appearance"]]
+        record_learning_change(learning_changes,ref,context_gain["consumer"],context_gain["question"],scope,
+                               "unobserved",c["response_changed"],context_gain)
     if session["cognitive_closure_version"] >= 9:
         reported_binding=(check.get("public_relation_feedback") or {}).get("frontier_binding_gain")
         if reported_binding!=binding_gain or proof.get("binding_gain")!=binding_gain:
             raise ValueError("New action binding did not reach the original frontier query")
+        if signed_learning and binding_gain is not None:
+            g=binding_gain
+            record_learning_change(learning_changes,ref,g["consumer"],g["action"],[g["context"],g["history"]],
+                                   "unobserved",g["outcome"],g)
     learning_primary=session["cognitive_closure_version"]>=13
     if learning_primary and (proof.get("circuit_gain")!=circuit_gain or frozen and circuit_gain is not None):
         raise ValueError("Circuit learning certificate differs from independently verified ordinary design use")
+    circuit_learned = circuit_gain is not None and (not signed_learning or circuit_prediction_changed(
+        circuit_gain["prior_prediction"], circuit_gain["current_prediction"]))
+    if signed_learning and circuit_learned:
+        g=circuit_gain
+        record_learning_change(learning_changes,ref,g["consumer"],g["source_prediction"],
+            [g["scope"],g["stratum"],g["model_ref"]],g["prior_prediction"],g["current_prediction"],g)
     if session["cognitive_closure_version"]>=21 and (
             proof.get("circuit_effect_gain")!=circuit_effect_gain or frozen and circuit_effect_gain is not None):
         raise ValueError("Effect projection learning did not reach the verified current forecast consumer")
+    if signed_learning and circuit_effect_gain is not None:
+        g=circuit_effect_gain
+        record_learning_change(learning_changes,ref,g["consumer"],g["forecast"],[g["scope"],g["stratum"]],
+                               g["parent"],g.get("mapping",g.get("positions")),g)
     verified_joint_gains=sorted(joint_output_gains,key=lambda r:r["scope"])
     if (proof.get("joint_output_gains", [])!=verified_joint_gains or
             check.get("joint_output_gains", [])!=verified_joint_gains or frozen and verified_joint_gains):
         raise ValueError("Closure certificate differs from the verified joint prediction revision")
     verified_observations = check_output_observation_gains(
         check, parent["cognitive_progress"]["open"][ref], () if frozen else output_observation_gains, proof)
+    if signed_learning:
+        for g in verified_joint_gains:
+            record_learning_change(learning_changes,ref,g["consumer"],g["queries"],[g["definition"],g["scope"]],
+                                   g["previous"],g["revision"],g)
+        for g in verified_observations:
+            record_learning_change(learning_changes,ref,g["consumer"]["kind"],g["question"],g["scope"],
+                                   g["observations"][:-1],g["observations"],g)
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     adopted=sorted(p["query_ref"] for p in decision.get("adopted_proofs",()))
     measured={q["query_ref"] for q in check["effect_query_checks"] if q["status"]=="supported"}
@@ -6100,9 +6197,12 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
-    learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
-              or program_condition or circuit_gain or circuit_effect_gain or interface_gain or verified_joint_gains
-              or verified_observations)
+    if signed_learning:
+        learning=checked_receipt_learning(event,proof.get("learning"),learning_changes,frozen=frozen)
+    else:
+        learning=(learned or repairs_learned or history_learned or endpoint_gains or context_gain or binding_gain
+                  or program_condition or circuit_gain or circuit_effect_gain or interface_gain or verified_joint_gains
+                  or verified_observations)
     verdict="L" if learning and learning_primary else "R" if control else "L" if learning else "F"
     if proof["verdict"]!=verdict or proof["control"]!=control:
         raise ValueError("Verdict does not match jointly checked adopted outputs or real semantic gain")
@@ -6130,8 +6230,10 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["recovered_program_conditions"]=recovered_program_conditions
     if interface_gain is not None:
         result["program_interface_gain"]=interface_gain
-    if circuit_gain is not None:
+    if circuit_learned:
         result["circuit_weight_learning"]=True
+    elif circuit_gain is not None:
+        result["circuit_weight_update"]=True
     if circuit_effect_gain is not None:
         result["circuit_effect_projection_learning"]=True
     if verified_joint_gains:

@@ -2336,7 +2336,13 @@ function confirm_effect_projection(memory,p,actual;mass_status=nothing,confirmed
     return (;refinement,observation=(;source=published.event,result,log_probability,status))
 end
 
-function circuit_effect_projection_learning(memory,ticket,feedback)
+function record_projection_learning!(changes,gain,mapping)
+    record_learning_change!(changes,gain.event,gain.consumer,gain.forecast,(gain.scope,gain.stratum),
+        gain.parent,mapping,gain)
+    return gain
+end
+
+function circuit_effect_projection_learning(memory,ticket,feedback;changes=nothing)
     (isnothing(ticket) || isnothing(feedback)) && return nothing
     refinement=response_field(feedback,:effect_refinement)
     isnothing(refinement) && return nothing
@@ -2367,8 +2373,9 @@ function circuit_effect_projection_learning(memory,ticket,feedback)
         log_probability=projected_output_logs(logs,output_partition_classes(sizes,state.mapping))
         !isnothing(before) && !isnothing(after) && !isnothing(log_probability[after+1]) ||
             error("The ordinary effect partition did not read the witnessed distinction")
-        return (;event,scope=p["scope"],stratum=p["stratum"],forecast,
+        gain=(;event,scope=p["scope"],stratum=p["stratum"],forecast,
             parent,mapping=state.mapping,before,after,consumer="published_effect_projection")
+        return record_projection_learning!(changes,gain,gain.mapping)
     end
     published=published_effect_projection(memory,[event],targets,weights,forecasts,parent;contract)
     isnothing(published) && error("Confirmed effect distinction did not reach the ordinary forecast")
@@ -2377,8 +2384,9 @@ function circuit_effect_projection_learning(memory,ticket,feedback)
     !isnothing(before) && !isnothing(after) && published.forecast==forecast &&
         isfinite(something(published.log_probabilities[after+1],-Inf)) ||
         error("Ordinary effect projection did not read the witnessed distinction")
-    return (;event,scope=p["scope"],stratum=p["stratum"],forecast,position=refinement["position"],
+    gain=(;event,scope=p["scope"],stratum=p["stratum"],forecast,position=refinement["position"],
         parent,positions=published.positions,before,after,consumer="published_effect_projection")
+    return record_projection_learning!(changes,gain,gain.positions)
 end
 
 function published_output_projection(memory,prior_events,targets,weights,forecasts)
@@ -2846,7 +2854,15 @@ function circuit_fit_predictive_comparison(store,worker,job,results,id)
         members,weight_version=read.version,before_prediction=before,after_prediction=after,change...)
 end
 
-function circuit_weight_learning(memory,ticket,feedback)
+function circuit_prediction_changed(previous,current)
+    (isnothing(previous) || isnothing(current)) && return previous!==current
+    length(previous)==length(current) || error("Circuit learning changed its output carrier")
+    return any(zip(previous,current)) do (a,b)
+        (isnothing(a) || isnothing(b)) ? a!==b : !isapprox(a,b;atol=1e-12,rtol=0)
+    end
+end
+
+function circuit_weight_learning(memory,ticket,feedback;changes=nothing)
     (isnothing(ticket) || isnothing(feedback)) && return nothing
     feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
         feedback["mass_status"] in ("supported","numeric_underflow","structural_zero") || return nothing
@@ -2880,10 +2896,15 @@ function circuit_weight_learning(memory,ticket,feedback)
         isempty(active) && return nothing
         return circuit_predictive_logs(getproperty.(active,:log_weight),[forecasts[m.id] for m in active],width)
     end
-    return (;event,scope,stratum,model_ref,source_prediction=feedback["prediction"],
+    gain=(;event,scope,stratum,model_ref,source_prediction=feedback["prediction"],
         before_version=response_field(ticket,:weight_version),after_version=read.version,weight_events=read.prior_events,
         before,after,prior_prediction=predictive(before),current_prediction=predictive(after),
         consumer="circuit_design_members")
+    if !isnothing(changes) && circuit_prediction_changed(gain.prior_prediction,gain.current_prediction)
+        record_learning_change!(changes,event,gain.consumer,gain.source_prediction,(scope,stratum,model_ref),
+            gain.prior_prediction,gain.current_prediction,gain)
+    end
+    return gain
 end
 
 function evaluate_circuit_designs(memory,agenda,context,decision,worker;before_ref,declarations=())

@@ -124,11 +124,14 @@ function output_observation_gain(bank,scope,event,task)
     return (;event,question,scope,observations,consumer)
 end
 
-function verified_output_observation_gains(bank,gains)
+function verified_output_observation_gains(bank,gains;changes=nothing)
     allunique(g.scope for g in gains) || error("Repeated output observation gain")
     verified=map(gains) do claim
         measured=output_observation_gain(bank,claim.scope,claim.event,get(claim.consumer,:task,nothing))
         measured==claim || error("Output observation gain differs from its current consumer")
+        observations=measured.observations
+        record_learning_change!(changes,measured.event,measured.consumer.kind,measured.question,measured.scope,
+            observations[1:end-1],observations,measured)
         measured
     end
     return verified

@@ -343,7 +343,7 @@ function frontier_untried(search,node;options=get(search.options,first(node),Pub
     return isnothing(tried) ? options : filter(key->!haskey(tried,key),options)
 end
 
-function frontier_binding_gain(search,agenda,frozen)
+function frontier_binding_gain(search,agenda,frozen;changes=nothing)
     isnothing(frozen) && return nothing
     index=length(agenda.samples)
     row=agenda.samples[index]
@@ -358,8 +358,10 @@ function frontier_binding_gain(search,agenda,frozen)
     bucket==[index] && isempty(frontier_untried(search,node;options=[action])) ||
         error("New frontier observation did not close its previously unmeasured binding")
     outcome=(;context=row.next_context,state=row.state,advanced=row.advanced)
-    return (;event=relation_ref(row),before=row.effects.before_id,context=row.context,
+    gain=(;event=relation_ref(row),before=row.effects.before_id,context=row.context,
         history=cell,action,outcome,consumer="frontier_untried")
+    record_learning_change!(changes,gain.event,gain.consumer,action,(gain.context,cell),:unobserved,outcome,gain)
+    return gain
 end
 
 function frontier_new_configuration(search,node,available)
