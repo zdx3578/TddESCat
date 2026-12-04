@@ -727,10 +727,86 @@ def check_frozen_joint_outputs(claims, checks, marker, prediction, proof, before
         observed = [v for i in range(1, len(widths)+1) for v in actual[i][1]] if len(actual) == len(widths) else None
         if any(checks[q["query_ref"]].get("joint_row") != observed for q in claims):
             raise ValueError("Joint receipt does not contain the original observed tuple")
+        return observed
+    return None
+
+
+def checked_joint_alternatives(claims, checks, prediction, observed, tables, ledger, receipt, adopted, earlier):
+    alternatives = prediction.get("alternatives")
+    if "scope" not in prediction:
+        if alternatives is not None:
+            raise ValueError("Joint alternatives have no before scope")
+        return
+    scopes = {q["port"]: q["operand"] for q in claims}
+    if receipt is not None and len(scopes) == 2:
+        prior, event, response, outcomes, learn = receipt
+        frame = prior["frame"][-1]
+        height, width = len(frame), len(frame[0])
+        frame_ref = hashlib.sha256(bytes(frame[y][x] for x in range(width) for y in range(height))).hexdigest()
+        inputs = {}
+        for q in claims:
+            add_joint_input_tables(inputs, q["expression"], tables[q["query_ref"]])
+        operators = [dict(name=name, rows=sorted(inputs[name]), complete=True) for name in sorted(inputs)]
+        domain = [prior["game_id"], prior["levels_completed"], [height, width]]
+        exact = semantic_digest([claims[0]["open_owner"], domain, frame_ref, event["action"],
+                                 [scopes[1], scopes[2]], operators])
+        if exact != prediction["scope"]:
+            raise ValueError("Joint alternatives changed their measured input scope")
+        if observed is not None and receipt_boundary(event, prior, response) != "continuous":
+            raise ValueError("Scoped joint output was observed across a scene boundary")
+
+    key = ("joint-output", prediction["scope"])
+    previous = [] if ledger is None else ledger.get(key, [])
+    expected = (sorted(previous, key=lambda row: row["row"])
+                if len(previous) > 1 and any(r["row"] == prediction["row"] for r in previous) else None)
+    if ledger is not None and alternatives != expected:
+        raise ValueError("Joint alternatives differ from earlier complete receipts at this scope")
+    if alternatives is not None:
+        if not isinstance(alternatives, list) or any(
+                not isinstance(row, dict) or not isinstance(row.get("row"), list) or
+                len(row["row"]) != len(prediction["row"]) or any(type(v) is not int for v in row["row"]) or
+                not isinstance(row.get("before"), str) or not isinstance(row.get("event"), str)
+                for row in alternatives):
+            raise ValueError("Joint alternatives lack complete measured rows")
+        allowed = [r["row"] for r in alternatives]
+        tuples = list(map(tuple, allowed))
+        reads = {r[k] for r in alternatives for k in ("event", "before")}
+        if len(scopes) != 2 or not reads <= earlier or any(not reads <= set(q["reads"]) for q in claims):
+            raise ValueError("Joint alternatives lack one common set of earlier receipt reads")
+        if (len(allowed) < 2 or tuples != sorted(set(tuples))
+                or prediction["row"] not in allowed
+                or prediction.get("revision") != semantic_digest([prediction["scope"], allowed])
+                or any(q["query_ref"] in adopted or q["holds"] is not None for q in claims)):
+            raise ValueError("Joint alternatives changed their ordered rows or claimed deterministic control")
+        status = "unresolved" if observed is None else "established" if observed in allowed else "refuted"
+        widths = claims[0]["expression"]["joint_output"]["widths"]
+        for q in claims:
+            ref = q["query_ref"]
+            result = checks[ref]
+            start, stop = sum(widths[:q["port"]-1]), sum(widths[:q["port"]])
+            raw = result["raw_value"]
+            projected = [row[start:stop] for row in allowed]
+            member = "unknown" if raw is None else "supported" if [raw] in projected else "refuted"
+            if result["joint_port_status"] != member or result["joint_status"] != status:
+                raise ValueError("Joint settlement disagrees with its original correlated rows")
+            abstention = "inapplicable" if q["guard"] == "disproven" and q["semantics"] == "sufficient" else "unknown"
+            baseline = None if raw is None else raw == q["value"]
+            if (result["status"] != abstention or result["agreement"] != abstention or
+                    result["raw_effect"] is not baseline):
+                raise ValueError("Joint alternatives claimed a deterministic port result")
+            if receipt is not None and outcomes is not None:
+                outcomes[ref] = "joint_" + status
+
+    covered = {q["port"] for q in claims if q["guard"] == "proven" and
+               (alternatives is not None or q["holds"] is True)} == {1, 2}
+    if ledger is not None and receipt is not None and covered and observed is not None and learn:
+        if all(r["row"] != observed for r in previous):
+            ledger[key] = [*previous, dict(event=event["event_id"], before=event["before_ref"],
+                                         binding=prediction["binding"], row=observed)]
 
 
 def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, ledger, *, read_certificate=None,
-                                before_inputs=None):
+                                before_inputs=None, receipt=None):
     groups = defaultdict(list)
     for q in queries.values():
         expr = q.get("expression")
@@ -774,7 +850,9 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
         if compiled:
             if proof is not None and proof["compiled"]["definition"]["stable_id"] != marker["definition"]:
                 raise ValueError("Frozen joint output changed its published definition")
-            check_frozen_joint_outputs(claims, rows, marker, frozen_joint, proof, before_inputs)
+            observed = check_frozen_joint_outputs(claims, rows, marker, frozen_joint, proof, before_inputs)
+            if frozen_joint is not None:
+                checked_joint_alternatives(claims, rows, frozen_joint, observed, before_inputs, ledger, receipt, adopted, earlier)
         positive = [q for q in claims if q["holds"] is True and q["guard"] == "proven"]
         verified = set()
         for q in positive:
@@ -979,6 +1057,12 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         check_open_effect_value(q,prior["frame"][-1],open_reads,require_image=require_image,numeric_scope=numeric_scope)
         if q.get("joint_prediction") is not None:
             joint_inputs[ref] = open_reads["selected_relation_tables"]
+            if "scope" in q["joint_prediction"]:
+                from tests.bench.v14_numeric_process import compare_numeric
+                if not typed_quantity or not row.get("observable") and row.get("raw_value") is not None:
+                    raise ValueError("Scoped joint output lacks its original quantity observation")
+                compare_numeric(q,row,prediction,earlier,prior,response,event["action"],
+                                open_reads["previous_action"],numeric_groups,numeric_scopes)
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
             required=require_typed_output_reads)
@@ -1037,7 +1121,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             if question_effects is not None and row.get("independent") is True:
                 question_effects[ref] = row["status"]
     joint = checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, typed_output_feedback,
-                                        read_certificate=read_joint_certificate,before_inputs=joint_inputs)
+                                        read_certificate=read_joint_certificate,before_inputs=joint_inputs,
+                                        receipt=(prior,event,response,question_effects,learn_typed_outputs))
     if typed_output_feedback is not None:
         typed_updates.update(joint_updates[ref] for ref in joint if ref in joint_updates)
         typed_output_feedback.update(typed_updates)
@@ -3259,6 +3344,29 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if refs and refs<=facts.keys() and all(isinstance(declarations[r].get("expression"),dict)
                     and declarations[r]["expression"].get("kind","").startswith("unique_before_role_") for r in refs):
                 expected=("resolved","constructed_output_observed")
+        elif source == "effect_discrimination" and c["reason"] == "test_joint_effect_output":
+            refs = set(c["queries"])
+            observed = question_effects or {}
+            if (not legal or len(c["queries"]) != 2 or len(refs) != 2 or
+                    not refs <= declarations.keys() or not refs <= observed.keys()):
+                raise ValueError("Joint question lacks its original pair of observations")
+            pair = [declarations[ref] for ref in sorted(refs)]
+            joint = pair[0].get("joint_prediction") or {}
+            if (not joint.get("alternatives") or {q["port"] for q in pair} != {1, 2}
+                    or sorted(q["definition"] for q in pair) != subject
+                    or c["question"] != semantic_digest([source, joint["revision"]])
+                    or any(q.get("joint_prediction") != joint or q["semantics"] != "sufficient" or
+                           q["guard"] != "proven" for q in pair)):
+                raise ValueError("Joint question changed its frozen scope or pair of outputs")
+            readings = {observed[r] for r in refs}
+            if readings == {"joint_established"}:
+                expected = ("resolved", "joint_output_observed")
+            elif readings == {"joint_refuted"}:
+                expected = ("resolved", "joint_output_refuted")
+            elif readings == {"joint_unresolved"}:
+                expected = ("pending", "requires_further_evidence")
+            else:
+                raise ValueError("Joint question mixed evidence from different outcomes")
         elif source == "effect_discrimination":
             by_channel = defaultdict(set)
             votes = {ref: facts[ref]["status"] for ref in set(c["queries"]) & facts.keys()}

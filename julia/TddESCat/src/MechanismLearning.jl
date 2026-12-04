@@ -502,16 +502,36 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
         joint=any(==("refuted"),values(assessments)) ? :refuted : incomplete ? :unresolved : :established
         composed=any(e->!isnothing(typed_joint_proof(e)),group.choice.model.effects)
         observation=compiled_joint_observation(group.choice.fragments,receipt_actual)
+        alternatives=!isnothing(observation) && joint_alternatives(observation.prediction)
         if !isnothing(observation)
             all(q->get(q,:joint_prediction,nothing)==observation.prediction,group.claims) ||
                 error("Joint effect queries changed their frozen prediction")
-            joint=observation.status==:unresolved ? joint : observation.status
+            (alternatives || observation.status!=:unresolved) && (joint=observation.status)
         elseif joint==:established && !isnothing(typed_joint_image(group.choice.model))
             joint=:unresolved
         end
-        if composed && joint==:established
-            ports=Set(q.port for q in group.claims if q.guard=="proven" && q.holds===true)
-            length(ports)==length(group.choice.model.effects) || (joint=:unresolved)
+        covered = if composed
+            ports=Set(q.port for q in group.claims if q.guard=="proven" && (alternatives || q.holds===true))
+            length(ports)==length(group.choice.model.effects)
+        else
+            false
+        end
+        if composed && joint==:established && !covered
+            joint=:unresolved
+        end
+        if learn && covered && !isnothing(observation) && !isnothing(observation.row) &&
+                hasproperty(observation.prediction,:scope)
+            prediction=observation.prediction
+            all(q->q.before_ref==effects.before_id && q.action==effects.action,group.claims) ||
+                error("Joint observation changed its original action or before scene")
+            samples=get!(Vector{NamedTuple},knowledge.access.joint_output_events,prediction.scope)
+            if all(r->r.row!=observation.row,samples)
+                push!(samples,(;event=effects.event_id,before=effects.before_id,prediction.binding,observation.row))
+            end
+            if alternatives
+                status=joint==:established ? :supported : :refuted
+                knowledge.query_feedback[(prediction.definition,prediction.revision)]=(;status,event=effects.event_id)
+            end
         end
         for q in group.claims
             reread=get(original_program_outputs,get(q,:query_ref,nothing),nothing)
@@ -537,6 +557,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 actual,raw_value=actual,raw_effect=effect,observable,observation_reason=reason,
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             isnothing(observation) || (row=merge(row,(;joint_row=observation.row)))
+            alternatives && (row=merge(row,(;joint_port_status=Symbol(get(assessments,q.channel,"unknown")))))
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)

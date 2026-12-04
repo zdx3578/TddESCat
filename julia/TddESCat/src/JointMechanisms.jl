@@ -886,7 +886,7 @@ function plan_channels(fragments)
     scope = Dict{String,Any}()
     for part in fragments
         key = scope_key(part)
-        (haskey(scope,key) || isnothing(part.expected)) && return nothing
+        (haskey(scope,key) || isnothing(part.expected) || joint_alternatives(get(part,:joint_prediction,nothing))) && return nothing
         scope[key] = part.expected
     end
     return scope
@@ -919,6 +919,8 @@ function joint_query_truth(assessments)
     return !isempty(checks) && all(==("supported"),checks) ? proven : unknown_truth
 end
 
+joint_alternatives(prediction) = hasproperty(prediction,:alternatives)
+
 function compiled_joint_observation(fragments,actual)
     isempty(fragments) && return nothing
     first_part=first(fragments)
@@ -928,7 +930,8 @@ function compiled_joint_observation(fragments,actual)
         error("Joint output observations changed their frozen binding")
     values=[get(actual,scope_key(part),nothing) for part in fragments]
     row=any(isnothing,values) ? nothing : Tuple(Iterators.flatten(v isa Tuple ? v : (v,) for v in values))
-    return (;prediction,row,status=isnothing(row) ? :unresolved : row==prediction.row ? :established : :refuted)
+    matching = joint_alternatives(prediction) ? any(r->r.row==row,prediction.alternatives) : row==prediction.row
+    return (;prediction,row,status=isnothing(row) ? :unresolved : matching ? :established : :refuted)
 end
 
 function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=nothing,window=:final,phase=-1)

@@ -38,7 +38,7 @@ function source_packet(entry)
     return (;entry.event,response)
 end
 
-function quantity_trace(knowledge,model,pair,context;ranked=false)
+function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothing)
     prior,result=pair
     before=last(prior.observation.frames)
     after=last(result.observation.frames)
@@ -52,10 +52,21 @@ function quantity_trace(knowledge,model,pair,context;ranked=false)
     queries=T.frozen_effect_queries(model,predicted,before,history,T.relation_context(prior.observation),
         knowledge.query_feedback;source=prior.event["event_id"],transients=nothing,
         components=T.color_components(before),action,output_domain=T.trial_domain(prior.observation))
+    ticket=nothing
     forecasts=if ranked
         ranking=T.ranked_public_actions(knowledge,prior.observation,history,Dict(),0;
             meters,guard_source=prior.event["event_id"])
         item=only(r for r in ranking.ranked if r.action==action)
+        if !isnothing(service)
+            options=filter(q->get(q,:reason,nothing)=="test_joint_effect_output",
+                T.open_effect_questions(ranking,knowledge.query_feedback))
+            arbitration=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,
+                continuing_contact=false,conditional=false,object_probes=false,open_questions=options,service)
+            @test arbitration.choice.action==action
+            contracts=T.freeze_question_contracts(arbitration,item,prior.event["event_id"],NamedTuple[],nothing)
+            @test any(c->c.reason=="test_joint_effect_output" && length(c.queries)==2,contracts)
+            ticket=merge(arbitration,(;contracts))
+        end
         filter(g->g.choice.model.id==model.rule.id,item.forecasts)
     else
         [(;choice=(;model=model.rule,fragments=predicted.fragments),claims=queries)]
@@ -66,9 +77,18 @@ function quantity_trace(knowledge,model,pair,context;ranked=false)
     checks=T.settle_effect_queries!(knowledge,forecasts,after,output,T.public_components(after);
         boundary,sequence=result.event["sequence"])
     frozen=T.freeze_effect_values!(Dict{String,Any}(),forecasts)
-    return (;before=prior.event["event_id"],event=result.event["event_id"],predicted=predicted.fragments,
-        decision=(;adopted_proofs=NamedTuple[],effect_declarations=queries),
-        prediction=(;predicted_values=frozen),check=(;effect_query_checks=checks))
+    decision=(;adopted_proofs=NamedTuple[],effect_declarations=queries)
+    check=(;effect_query_checks=checks)
+    if !isnothing(ticket)
+        settlement=T.settle_service!(service,ticket,result.event;checks)
+        for c in ticket.contracts
+            frozen["question-"*c.question]=c
+        end
+        decision=merge(decision,(;question_contracts=ticket.contracts,task_arbitration=(;ticket.choice)))
+        check=merge(check,(;question_settlement=settlement))
+    end
+    return (;before=prior.event["event_id"],event=result.event["event_id"],predicted=only(forecasts).choice.fragments,
+        decision,prediction=(;predicted_values=frozen),check)
 end
 
 function check_quantity_output(family,frame;calibration=())
@@ -259,8 +279,59 @@ end
         @test all(r->r.joint_status==:refuted,contradicted.check.effect_query_checks)
         @test any(r->r.status==:supported && r.raw_value==2,contradicted.check.effect_query_checks)
         @test any(r->r.status==:refuted && r.raw_value==4,contradicted.check.effect_query_checks)
+        incomplete=quantity_pair(game,11,2,joint_quantity_frame(1,6),dirty)
+        alternative=quantity_pair(game,12,2,joint_quantity_frame(1,6),joint_quantity_frame(2,4))
+        separate=quantity_pair(game,13,2,joint_quantity_frame(1,6),joint_quantity_frame(3,4))
+        crossed=quantity_pair(game,14,2,joint_quantity_frame(1,6),joint_quantity_frame(3,5))
+        repeat=quantity_pair(game,15,2,joint_quantity_frame(1,6),joint_quantity_frame(3,5))
+        unrelated=quantity_pair(game,16,3,joint_quantity_frame(1,6),joint_quantity_frame(0,7))
+        restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(restored))))
+        compound=only(m for m in restored.active if m.rule.id==compound.rule.id)
+        function rank_before(pair)
+            prior=first(pair)
+            T.ranked_public_actions(restored,prior.observation,[2],Dict(),0;
+                meters=collect(values(context.bindings)),guard_source=prior.event["event_id"])
+        end
+        rank=rank_before(incomplete)
+        offer=only(q for q in T.open_effect_questions(rank,restored.query_feedback)
+            if get(q,:reason,nothing)=="test_joint_effect_output")
+        @test offer.definition==composition.definition
+        incomplete_item=only(r for r in rank.ranked if r.action["id"]==1)
+        contested=Set(q.channel for f in incomplete_item.forecasts if f.choice.model.id==compound.rule.id for q in f.claims)
+        @test length(contested)==2
+        @test isnothing(incomplete_item.chosen) || (incomplete_item.chosen.model.rule.id!=compound.rule.id &&
+            isdisjoint(keys(incomplete_item.chosen.expected),contested))
+        service=T.ServiceRound()
+        partial_joint=quantity_trace(restored,compound,incomplete,context;ranked=true,service)
+        @test all(r->r.joint_status==:unresolved && isnothing(r.joint_row),partial_joint.check.effect_query_checks)
+        @test any(q->q.status==:pending && q.reason==:requires_further_evidence,
+            partial_joint.check.question_settlement.questions)
+        @test any(q->get(q,:identity,nothing)==offer.identity,T.open_effect_questions(rank_before(alternative),restored.query_feedback))
+        supported_joint=quantity_trace(restored,compound,alternative,context;ranked=true,service)
+        @test all(r->r.joint_status==:established && r.joint_port_status==:supported && r.status==:unknown,
+            supported_joint.check.effect_query_checks)
+        @test any(q->q.status==:resolved && q.reason==:joint_output_observed,supported_joint.check.question_settlement.questions)
+        @test !any(q->get(q,:identity,nothing)==offer.identity,T.open_effect_questions(rank_before(separate),restored.query_feedback))
+
+        # Update one tuple at a time. The new row qualifies both marginal values of the crossed outcome.
+        fresh_joint=quantity_trace(restored,compound,separate,context;ranked=true)
+        @test all(r->r.joint_status==:refuted,fresh_joint.check.effect_query_checks)
+        final_joint=quantity_trace(restored,compound,crossed,context;ranked=true,service)
+        before_crossed=first(final_joint.decision.effect_declarations).joint_prediction
+        @test getproperty.(before_crossed.alternatives,:row)==[(4,2),(4,3),(5,2)]
+        @test all(r->r.joint_status==:refuted && r.joint_port_status==:supported && r.joint_row==(5,3),
+            final_joint.check.effect_query_checks)
+        @test any(q->q.status==:resolved && q.reason==:joint_output_refuted,final_joint.check.question_settlement.questions)
+        @test Set(r.event for r in before_crossed.alternatives)==Set([confirmed.event,contradicted.event,fresh_joint.event])
+        confirmed_new=quantity_trace(restored,compound,repeat,context;ranked=true)
+        @test all(r->r.joint_status==:established,confirmed_new.check.effect_query_checks)
+        @test length(first(confirmed_new.decision.effect_declarations).joint_prediction.alternatives)==4
+        independent=quantity_trace(restored,compound,unrelated,context;ranked=true)
+        @test all(q->!hasproperty(q.joint_prediction,:alternatives),independent.decision.effect_declarations)
+        @test first(independent.decision.effect_declarations).joint_prediction.scope!=before_crossed.scope
         if haskey(ENV,"TD_TEST_TYPED_JOINT")
-            records=[source_packet(x) for x in [[full,calibrated];[p for pair in [sources;[partial,held,next,wrong]] for p in pair]]]
+            pairs=[sources;[partial,held,next,wrong,incomplete,alternative,separate,crossed,repeat,unrelated]]
+            records=[source_packet(x) for x in [[full,calibrated];[p for pair in pairs for p in pair]]]
             published=[e for e in release.evidence if get(e,"stable_id",nothing) in composition.definitions]
             qualified=[q.query_ref for q in values(eligible.proofs)]
             selected=isnothing(item.chosen) ? nothing : item.chosen.model.rule.id
@@ -268,7 +339,8 @@ end
             certificates=Dict(ref=>T.read_json(joinpath(dir,"joint-compositions",ref*".json"))
                 for ref in [r["joint_evidence"]["certificate"] for r in release.evidence if haskey(r,"joint_evidence")])
             T.atomic_json(ENV["TD_TEST_TYPED_JOINT"],(;composition,certificate,certificates,published,packets=records,
-                traces=[unread,confirmed,used,contradicted],qualified,selected,publication))
+                traces=[unread,confirmed,used,contradicted],qualified,selected,publication,
+                alternatives=[partial_joint,supported_joint,fresh_joint,final_joint,confirmed_new,independent]))
         end
     end
 end

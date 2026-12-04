@@ -12,6 +12,30 @@ function effect_key_values(model)
     return model.family in (:selection,:count,:measurement) ? Int[] : model.values
 end
 
+"""Extend the published prediction with whole responses measured at the same scope."""
+function observed_joint_alternatives(selected,rule,access,domain,frame_ref,action)
+    parts=selected.fragments
+    isempty(parts) && return selected
+    first_part=first(parts)
+    hasproperty(first_part,:joint_prediction) && all(p->quantity_output(p.family),parts) || return selected
+    input=joint_input_tables(rule.effects,parts)
+    operators=[(;r.name,r.rows,r.complete) for r in input]
+    scope=semantic_hash([rule.id,domain,frame_ref,action,program_input.(parts),operators])
+    prediction=merge(first_part.joint_prediction,(;scope))
+    observed=get(access.joint_output_events,scope,())
+    if length(observed)>1 && any(r->r.row==prediction.row,observed)
+        alternatives=sort!(copy(observed);by=r->r.row)
+        revision=semantic_hash([scope,getproperty.(alternatives,:row)])
+        prediction=merge(prediction,(;alternatives,revision))
+        fragments=map(enumerate(parts)) do (i,part)
+            projection=unique([(r.row[i],) for r in alternatives])
+            merge(part,(;joint_prediction=prediction,expected_rows=projection))
+        end
+        return (;truth=unknown_truth,fragments,reason="competing_joint_outputs")
+    end
+    return merge(selected,(;fragments=[merge(p,(joint_prediction=prediction,)) for p in parts]))
+end
+
 function candidate_evaluation(active, before, groups, enclosure, action, history; transients=nothing,meters=(),components=nothing,
                               observed_click=nothing,trained_click=nothing,role_index=nothing,relative_transfer=false,source=nothing,rule=active.rule)
     binding_guard = isempty(active.condition.atoms) || !active.condition.feasible ? nothing :
@@ -78,7 +102,7 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             cause=effect_qualification_withdrawal(feedback,definition,qualification)
             revoked=!isnothing(cause)
             revoked && isnothing(retired) && continue
-            holds = isnothing(outcome.value) ? nothing : combined==proven ? true :
+            holds = isnothing(outcome.value) || joint_alternatives(p.joint_prediction) ? nothing : combined==proven ? true :
                 combined==disproven && semantics==:total ? false : nothing
             query_ref = frozen_query_ref(p.frozen_scope,definition)
             query = (;definition,definition_version=version,semantic_digest=digest,qualification,query_ref,before_ref,
@@ -113,9 +137,10 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
                                output_domain=nothing,output_plans=Dict(),sequences=nothing)
     parts, rule = selected.fragments, active.rule
-    active.condition.feasible && length(parts)==length(rule.effects) || return NamedTuple[]
+    joint=selected.reason=="competing_joint_outputs"
+    (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
     partial = selected.reason in ("incomplete_effect_binding","unresolved_joint_output")
-    partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
+    joint || partial || (!any(isnothing,parts) && selected.reason in ("published_joint_effects","learned_condition_false",
         "learned_condition_unknown","competing_measurement_successors","measurement_interaction_unproved")) || return NamedTuple[]
     default = default_effect_port(rule.effects)
     local_slices() = [independent_effect_slice(rule,slot,origin,source_frame) for slot in eachindex(parts)]
@@ -170,6 +195,17 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
             definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
             qualification_tail=sha_input(string(qual_scope,canonical_bytes(operand),"]")),
             frozen_scope=frozen_port_scope(version,operand,before_ref,action,context,slot))
+    end
+    if joint
+        prediction=first(parts).joint_prediction
+        evidence=String[ref for row in prediction.alternatives for ref in (row.event,row.before)]
+        guard=JSON.json(Vector{UInt8},["joint_output",prediction.revision])
+        predicate=content_hash(guard)
+        for p in ports
+            reads=unique([rule.training_event;p.reads;p.slice_reads;evidence])
+            append_effect_port_queries!(queries,retired,feedback,p,reads,guard,predicate,proven,(),scope)
+        end
+        return queries
     end
     for terms in guard_alternatives(active.condition.atoms)
         witnesses_for_guard=guard_witnesses(active.condition,terms)
@@ -459,6 +495,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     slice_cache = Dict{String,Any}()
     output_plans = Dict{String,Any}()
     output_domain = hasproperty(observation,:game_id) && hasproperty(observation,:levels_completed) ? trial_domain(observation) : nothing
+    joint_frame_ref = Ref{Union{Nothing,String}}(nothing)
     source_frames = Ref{Union{Nothing,Dict}}(nothing)
     function source_frame(rule,selected)
         (length(rule.effects)>1 || selected.reason=="incomplete_effect_binding") && any(!isnothing,selected.fragments) || return nothing
@@ -488,6 +525,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
             selected = candidate_evaluation(model,values.frame,values.groups,values.enclosure,action,history;
                 transients,meters,observed_click,trained_click,role_index,
                 source=guard_source,components=guard_components)
+            if !isnothing(output_domain) && !isnothing(guard_source) && !isnothing(typed_joint_image(model.rule))
+                isnothing(joint_frame_ref[]) && (joint_frame_ref[]=content_hash(vec(values.frame)))
+                selected=observed_joint_alternatives(selected,model.rule,knowledge.access,output_domain,joint_frame_ref[],action)
+            end
             selected.truth == disproven || append!(meter_predictions,measurement_trials(model.rule,selected.fragments;freeze_read=true))
             retired = NamedTuple[]
             claims = frozen_effect_queries(model,selected,values.frame,history,context,knowledge.query_feedback;

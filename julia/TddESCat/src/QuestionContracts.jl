@@ -147,10 +147,17 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             distinction.view.queries
         elseif !isnothing(observation)
             [q.query_ref for q in observation.predictions]
+        elseif p.source == :effect_discrimination && p.reason=="test_joint_effect_output"
+            definitions=Set(p.subject)
+            queries=[q for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions &&
+                q.semantics==:sufficient && q.guard=="proven" && joint_alternatives(get(q,:joint_prediction,nothing))]
+            length(queries)==2 && Set(getproperty.(queries,:port))==Set([1,2]) &&
+                all(q->q.joint_prediction==first(queries).joint_prediction && q.before_ref==before_ref &&
+                    q.action==item.action,queries) || error("Joint question lost its common frozen output")
+            getproperty.(queries,:query_ref)
         elseif p.source == :effect_discrimination
             definitions = Set(p.subject)
-            [q.query_ref for f in get(item,:forecasts,()) for q in f.claims
-                if !isnothing(q.holds) && q.definition in definitions]
+            [q.query_ref for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions && !isnothing(q.holds)]
         elseif hasproperty(p,:evidence) && !isempty(p.evidence.roles)
             String[]
         elseif hasproperty(p,:model_outputs) || hasproperty(p,:evidence)
@@ -411,6 +418,15 @@ function question_result(contract,checks,observations;event=nothing)
     elseif source == :effect_discrimination && contract.reason=="test_constructed_effect_output"
         if !isempty(rows) && length(rows)==length(contract.queries) && all(s->s in (:supported,:refuted),verdicts)
             return (:resolved,:constructed_output_observed)
+        end
+    elseif source == :effect_discrimination && contract.reason=="test_joint_effect_output"
+        if !isempty(rows) && length(rows)==length(contract.queries)
+            first_status=get(first(rows),:joint_status,:unresolved)
+            first_row=get(first(rows),:joint_row,nothing)
+            all(r->get(r,:joint_status,:unresolved)==first_status && get(r,:joint_row,nothing)==first_row,rows) ||
+                error("A joint question settled with different original tuples")
+            first_status==:established && return (:resolved,:joint_output_observed)
+            first_status==:refuted && return (:resolved,:joint_output_refuted)
         end
     elseif source == :effect_discrimination || source == :endpoint
         # Two outcomes on different ports can coexist. Only opposing forecasts

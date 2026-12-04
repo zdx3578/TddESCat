@@ -61,7 +61,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     for q in open_questions
-        add(:effect_discrimination,q.action,"test_constructed_effect_output",[q.definition];
+        add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity)
     end
     repair_blocked=Dict{String,NamedTuple}()
@@ -473,18 +473,31 @@ end
 
 function open_effect_questions(decision,feedback)
     questions = NamedTuple[]
-    for row in decision.ranked, forecast in row.forecasts, q in forecast.claims
-        output = forecast.choice.model.effects[q.port].output_relation
-        isnothing(output) && continue
-        q.semantics==:sufficient && q.holds===true && q.guard=="proven" || continue
-        prior=get(feedback,(q.definition,q.qualification),nothing)
-        pending=get(q,:output_revalidation,())
-        !isnothing(prior) && (prior.status==:refuted || isempty(pending)) && continue
-        # A real binding already visited under another vocabulary remains
-        # eligible for this prospectively frozen output question.
-        identity=isempty(pending) ? (q.definition,q.qualification) :
-            (q.definition,q.qualification,[(r.definition,r.scope,r.event) for r in pending])
-        push!(questions,(;row.action,definition=q.definition,identity))
+    for row in decision.ranked, forecast in row.forecasts
+        claims=[q for q in forecast.claims if q.semantics==:sufficient && q.guard=="proven"]
+        isempty(claims) && continue
+        joint=get(first(claims),:joint_prediction,nothing)
+        if joint_alternatives(joint)
+            length(unique(getproperty.(claims,:port)))==length(forecast.choice.fragments) || continue
+            haskey(feedback,(joint.definition,joint.revision)) && continue
+            definitions=sort!(unique(getproperty.(claims,:definition)))
+            push!(questions,(;row.action,definition=joint.definition,identity=joint.revision,definitions,
+                reason="test_joint_effect_output"))
+            continue
+        end
+        for q in claims
+            output = forecast.choice.model.effects[q.port].output_relation
+            isnothing(output) && continue
+            q.holds===true || continue
+            prior=get(feedback,(q.definition,q.qualification),nothing)
+            pending=get(q,:output_revalidation,())
+            !isnothing(prior) && (prior.status==:refuted || isempty(pending)) && continue
+            # A real binding already visited under another vocabulary remains
+            # eligible for this prospectively frozen output question.
+            identity=isempty(pending) ? (q.definition,q.qualification) :
+                (q.definition,q.qualification,[(r.definition,r.scope,r.event) for r in pending])
+            push!(questions,(;row.action,definition=q.definition,identity))
+        end
     end
     return unique!(questions)
 end

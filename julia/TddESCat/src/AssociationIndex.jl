@@ -547,8 +547,9 @@ mutable struct KnowledgeAccess
     languages::Dict{Tuple{String,Symbol},NamedTuple}
     role_count::Int
     output_events::Dict{String,Vector{NamedTuple}}
+    joint_output_events::Dict{String,Vector{NamedTuple}}
 end
-KnowledgeAccess()=KnowledgeAccess(AssociationOrders(),Dict(),Set(),Dict(),nothing,Dict(),-1,Dict())
+KnowledgeAccess()=KnowledgeAccess(AssociationOrders(),Dict(),Set(),Dict(),nothing,Dict(),-1,Dict(),Dict())
 
 function typed_output_interface(effect)
     rel=effect.output_relation
