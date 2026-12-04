@@ -89,14 +89,18 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
-                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing)
+                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,
+                          literal_worker=nothing,literal_available=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
     scientific_sources = Dict{String,Set{String}}()
+    literal_evaluations = Dict{String,Union{Nothing,NamedTuple}}()
+    literal_markers = Dict{String,NamedTuple}()
     function add(source,action,reason,question;separation=0,control=false,contrast=false,unvisited=false,information=0.0,
                  measure=nothing,identity=question,available=true,scientific=nothing)
         vote=nothing
+        marker=nothing
         if !isnothing(scientific)
             request=scientific.request
             digest=response_digest(request)
@@ -109,6 +113,17 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             end
             identity=(action_key(action),digest)
             measure=(;request.kind,target=digest)
+            if !isnothing(literal_available) && action["id"] in literal_available &&
+                    (action["id"]!=6 || all(k->strict_integer(action[k]) && 0<=action[k]<64,("x","y")))
+                evaluated=get!(() -> bound_literal_comparison(record,literal_worker),literal_evaluations,vote)
+                if !isnothing(evaluated)
+                    separation=evaluated.separation
+                    measure=evaluated.domain
+                    literal=only(p for p in evaluated.literals if p.bit==evaluated.bit)
+                    marker=(proof=response_digest(evaluated),literal.bit,literal.reader,literal.value)
+                    literal_markers[vote]=marker
+                end
+            end
         end
         q = service_question_key(source,identity)
         unit = source==:circuit || information>0 ? :nats : separation>0 ? :excluded_models : control ? :control :
@@ -118,6 +133,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         p=(;source,action,reason,question=q,subject=question,separation,control,contrast,unvisited,
             information,unit,comparison_domain,comparison_scope,ready=available && (source!=:circuit || information>0))
         push!(proposals,isnothing(vote) ? p : merge(p,(scientific_question=vote,)))
+        isnothing(marker) || (proposals[end]=merge(last(proposals),(literal_count=marker,)))
     end
     function add_circuit(offers)
         for c in as_offers(offers)
@@ -541,7 +557,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
         if haskey(repair_tickets,(q,action_key(choice.action))))
     scientific_readers=Dict(p.scientific_question=>(;record=scientific_questions[p.scientific_question],
-            tests=scientific_tests[p.scientific_question],reads=sort!(collect(scientific_sources[p.scientific_question])))
+            tests=scientific_tests[p.scientific_question],reads=sort!(collect(scientific_sources[p.scientific_question])),
+            literal_count=get(literal_markers,p.scientific_question,nothing))
         for p in group
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
@@ -549,7 +566,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
-        served,scientific_questions,scientific_readers,control_use=get(control_tickets,ticket_key(choice),nothing),
+        served,scientific_questions,scientific_readers,
+        literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),
+        control_use=get(control_tickets,ticket_key(choice),nothing),
         without_comparison=without_source(:effect_comparison),
         without_circuit=without_source(:circuit))
 end

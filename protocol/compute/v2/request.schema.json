@@ -651,6 +651,7 @@
         "condition_bool",
         "project_bool",
         "count_models",
+        "count_literals",
         "contract_rational",
         "evaluate_bool",
         "evaluate_bool_batch",
@@ -918,6 +919,39 @@
               "value"
             ],
             "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {"properties": {"operation": {"const": "count_literals"}}},
+      "then": {
+        "required": ["payload"],
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "value": {"$ref": "#/$defs/lease"},
+              "target": {"$ref": "#/$defs/lease"},
+              "semiring": {"enum": ["natural_count", "rational_sum_product"]},
+              "bits": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 0}},
+              "weights": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "prefixItems": [
+                    {"type": "integer", "minimum": 0},
+                    {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/rationalCoefficient"}}
+                  ],
+                  "items": false,
+                  "minItems": 2
+                }
+              }
+            },
+            "required": ["value", "target", "semiring", "bits", "weights"],
+            "additionalProperties": false,
+            "if": {"properties": {"semiring": {"const": "natural_count"}}},
+            "then": {"properties": {"weights": {"maxItems": 0}}}
           }
         }
       }

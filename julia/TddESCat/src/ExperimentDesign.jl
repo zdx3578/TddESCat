@@ -21,3 +21,123 @@ function distinguish_predictions(predictions; max_work=nothing)
     end
     return (;witnesses,separated,complete=true,work)
 end
+
+literal_reader(p) = response_digest((;p.family,p.channel,p.operand,p.layout,p.reader))
+
+function literal_prediction_cases(request)
+    request.premise.comparison==:distinguish_concrete_effects && get(request,:window,nothing)==:final &&
+        get(request,:phase,nothing)==-1 || return nothing
+    cases=Dict{String,Dict{String,NamedTuple}}()
+    for h in request.hypotheses
+        h.scope in (:bound,:replicated) || return nothing
+        model=response_digest((;h.mechanism,h.definition,h.scope,h.conditions))
+        ports=Dict{String,NamedTuple}()
+        for p in h.ports
+            r=p.reader
+            r.complete && isnothing(r.expected_rows) && !isnothing(p.operand) || continue
+            p.family in (:pigment,:translation,:count,:measurement,:selection) || continue
+            p.family in (:count,:measurement) && isnothing(r.numeric) && continue
+            value=h.expected[p.channel]
+            exact=p.family in (:translation,:selection) ?
+                value isa Union{Tuple,AbstractVector} && length(value)==2 && all(strict_integer,value) : strict_integer(value)
+            exact || continue
+            key=literal_reader(p)
+            haskey(ports,key) && return nothing
+            ports[key]=(;p.family,p.channel,value)
+        end
+        existing=get!(cases,model,ports)
+        existing===ports || response_digest(existing)==response_digest(ports) || return nothing
+    end
+    return cases
+end
+
+function bound_literal_plan(record)
+    cases=literal_prediction_cases(record.request)
+    (isnothing(cases) || length(cases)<2) && return nothing
+    census=sort!(collect(keys(cases)))
+    reference=first(census)
+    shared=intersect((keys(cases[id]) for id in census)...)
+    model_width=ndigits(length(census)-1;base=2)
+    literals=NamedTuple[]
+    for reader in sort!(collect(shared))
+        predictions=[cases[id][reader] for id in census]
+        values=Dict(response_digest(p.value)=>p.value for p in predictions)
+        length(values)>1 || continue
+        for stamp in sort!(collect(keys(values)))
+            port=first(predictions)
+            bit=model_width+length(literals)
+            push!(literals,(;bit,reader,port.family,port.channel,value=values[stamp]))
+        end
+    end
+    isempty(literals) && return nothing
+    layout=(order=collect(0:(model_width+length(literals)-1)),style="balanced")
+    bits=0:(model_width-1)
+    rows=map(enumerate(census)) do (i,model)
+        observed=[(p.bit,response_digest(cases[model][p.reader].value)==response_digest(p.value)) for p in literals]
+        (;op="cube",literals=[bit_literals(bits,i-1);observed])
+    end
+    formula=factor_or(rows)
+    target=(;op="cube",literals=bit_literals(bits,0))
+    domain=(;kind="bound_effect_literal_count",record.before_ref,record.context,
+        history=get(record.request.premise,:history,nothing),census,reference)
+    return (;layout,formula,target,rows,literals,domain)
+end
+
+function count_measure(total,joint)
+    exact(n,d)=iszero(d) ? nothing : begin
+        value=BigInt(n)//BigInt(d)
+        (string(numerator(value)),string(denominator(value)))
+    end
+    return (;total=exact(total,1),joint=exact(joint,1),conditional=exact(joint,total))
+end
+
+function count_bound_literal_rows(plan)
+    rows=plan.rows
+    unconditional=count_measure(length(rows),1)
+    literals=map(plan.literals) do literal
+        bit=literal.bit
+        matches=[row.literals[bit+1][2] for row in rows]
+        yes=count(identity,matches)
+        (;bit,negative=count_measure(length(rows)-yes,first(matches) ? 0 : 1),
+            positive=count_measure(yes,first(matches) ? 1 : 0))
+    end
+    return parse_json(JSON.json((;semiring="natural_count",unconditional,literals)))
+end
+
+function scored_bound_literal(row,model_count)
+    function quantities(cell)
+        total,joint=(parse(BigInt,cell[k][1]) for k in ("total","joint"))
+        all(k->cell[k][2]=="1",("total","joint")) && 0<=joint<=total<=model_count &&
+            parse_json(JSON.json(count_measure(total,joint)))==cell ||
+            error("Literal count has inconsistent joint or normalized values")
+        return (;total,joint)
+    end
+    no,yes=quantities(row["negative"]),quantities(row["positive"])
+    no.total+yes.total==model_count && no.joint+yes.joint==1 ||
+        error("Literal partitions do not conserve the frozen model census")
+    # Count opposite answers between the reference model and its rivals.
+    return Int(yes.joint*(no.total-no.joint)+no.joint*(yes.total-yes.joint))
+end
+
+function bound_literal_comparison(record,worker)
+    plan=bound_literal_plan(record)
+    isnothing(plan) && return nothing
+    id=response_digest(record)
+    queried=isnothing(worker) || !worker.available || !isnothing(worker.capabilities) &&
+        "count_literals" ∉ worker.capabilities["operations"] ? nothing :
+        factor_literal_counts!(worker,id,plan.layout,plan.formula,plan.target,getproperty.(plan.literals,:bit);
+            evidence_cutoff=record.before_ref)
+    computed=!isnothing(queried) && compute_has_value(queried)
+    values=computed ? queried.value : count_bound_literal_rows(plan)
+    count=length(plan.rows)
+    values["semiring"]=="natural_count" && values["unconditional"]==parse_json(JSON.json(count_measure(count,1))) &&
+        [row["bit"] for row in values["literals"]]==getproperty.(plan.literals,:bit) ||
+        error("Literal evaluation changed its frozen domain or semiring")
+    scores=[scored_bound_literal(row,count) for row in values["literals"]]
+    best=argmax(scores)
+    compile_inputs=[response_digest((;layout=plan.layout,formula)) for formula in (plan.formula,plan.target)]
+    return (;plan.domain,layout=plan.layout,formula=response_digest(plan.formula),target=response_digest(plan.target),
+        compile_inputs,semantics="one_per_frozen_model",literals=plan.literals,values,bit=plan.literals[best].bit,
+        separation=scores[best],backend=computed ? "factor_kernel" : "finite_rows",
+        computation=computed ? (scope=queried.requested_scope,compiled=queried.compiled) : nothing)
+end

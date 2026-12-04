@@ -1748,7 +1748,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 get(something(policy_note,Dict()),"status",nothing) == "ready",
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
             continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,
-            comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use)
+            comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
+            literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -2152,7 +2153,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_questions,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
-                arbitration.scientific_questions)
+                arbitration.scientific_questions,arbitration.literal_comparisons)
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)

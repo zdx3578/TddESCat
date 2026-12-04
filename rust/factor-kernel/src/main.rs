@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diagram::{Artifact, Combine, Diagram, Formula, Layout};
+use diagram::{Artifact, Combine, CountingSemiring, Diagram, Formula, Layout, LiteralWeights};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -56,6 +56,13 @@ enum Operation {
     },
     CountModels {
         value: Lease,
+    },
+    CountLiterals {
+        value: Lease,
+        target: Lease,
+        semiring: CountingSemiring,
+        bits: Vec<usize>,
+        weights: LiteralWeights,
     },
     EvaluateBool {
         value: Lease,
@@ -173,7 +180,7 @@ impl Session {
                 "tree_conversion":"checked_local_rotation",
                 "operations":[
                     "capabilities","contract_rational","compile_bool","apply_bool","negate_bool",
-                    "condition_bool","project_bool","count_models","evaluate_bool",
+                    "condition_bool","project_bool","count_models","count_literals","evaluate_bool",
                     "evaluate_bool_batch","equal_bool","entails_bool","rotate_bool",
                     "describe","export_canonical","import_canonical","acquire","release"
                 ],
@@ -217,6 +224,17 @@ impl Session {
                 self.put(diagram)
             }
             CountModels { value } => json!(self.get(&value)?.count()),
+            CountLiterals {
+                value,
+                target,
+                semiring,
+                bits,
+                weights,
+            } => json!(
+                self.get(&value)?
+                    .count_literals(self.get(&target)?, semiring, bits, weights)
+                    .map_err(compatibility_error)?
+            ),
             EvaluateBool { value, assignment } => {
                 json!(
                     self.get(&value)?
@@ -422,7 +440,7 @@ fn outcome(
         "count_models" => "Integer",
         "contract_rational" => "Rational",
         "entails_bool" | "evaluate_bool" | "equal_bool" => "Boolean",
-        "evaluate_bool_batch" | "describe" => "Relation",
+        "evaluate_bool_batch" | "count_literals" | "describe" => "Relation",
         "export_canonical" => "Artifact",
         "compile_bool" | "apply_bool" | "negate_bool" | "condition_bool" | "project_bool"
         | "rotate_bool" | "import_canonical" | "acquire" => "Handle",

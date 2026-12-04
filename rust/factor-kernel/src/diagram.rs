@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use atddc::atdd::canonical::{Pivot, canonicalize};
 use atddc::atdd::combine::{hadamard, term};
-use atddc::atdd::contract::{Partial, equal_funcs, point_eval};
+use atddc::atdd::contract::{Partial, equal_funcs, ones_contract, point_eval};
 use atddc::atdd::linalg::{Mat, Q};
 use atddc::atdd::minimize::minimize;
 use atddc::atdd::{Atdd, NodeData, ops, pipeline, rotate};
@@ -107,6 +107,47 @@ pub enum Combine {
     Or,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountingSemiring {
+    NaturalCount,
+    RationalSumProduct,
+}
+
+type RationalWire = (String, String);
+pub type LiteralWeights = Vec<(usize, [RationalWire; 2])>;
+
+#[derive(Serialize)]
+pub struct CountMeasure {
+    total: RationalWire,
+    joint: RationalWire,
+    conditional: Option<RationalWire>,
+}
+
+fn count_measure(total: Q, joint: Q) -> CountMeasure {
+    let wire = |q: &Q| (q.numer().to_string(), q.denom().to_string());
+    let conditional = (!total.is_zero()).then(|| wire(&(&joint / &total)));
+    CountMeasure {
+        total: wire(&total),
+        joint: wire(&joint),
+        conditional,
+    }
+}
+
+#[derive(Serialize)]
+struct LiteralMeasure {
+    bit: usize,
+    negative: CountMeasure,
+    positive: CountMeasure,
+}
+
+#[derive(Serialize)]
+pub struct LiteralCounts {
+    semiring: CountingSemiring,
+    unconditional: CountMeasure,
+    literals: Vec<LiteralMeasure>,
+}
+
 impl Diagram {
     pub fn compile(layout: Layout, formula: Formula) -> Result<Self> {
         let tree = layout.tree()?;
@@ -139,6 +180,89 @@ impl Diagram {
                 count.numer().to_string()
             }
         }
+    }
+
+    fn weighted_count(&self, weights: &BTreeMap<usize, [Q; 2]>, fixed: Option<(usize, bool)>) -> Q {
+        let leaf = |var, value| {
+            if fixed.is_some_and(|(bit, selected)| var == bit && value != selected) {
+                return Q::zero();
+            }
+            weights
+                .get(&var)
+                .map(|pair| pair[usize::from(value)].clone())
+                .unwrap_or_else(Q::one)
+        };
+        match &self.function {
+            Function::Constant(false) => Q::zero(),
+            Function::Constant(true) => self
+                .variables()
+                .iter()
+                .map(|&var| leaf(var, false) + leaf(var, true))
+                .product(),
+            Function::Canonical(data, _) => {
+                let tree = self.tree.as_ref().unwrap();
+                let mut weighted = data.clone();
+                for (index, block) in weighted.node.iter_mut().enumerate() {
+                    if let NodeData::Leaf(matrix) = block {
+                        let var = tree.node(index).var.unwrap();
+                        let labels = [leaf(var, false), leaf(var, true)];
+                        *matrix = Mat::from_fn(matrix.r, 2, |i, j| matrix.at(i, j) * &labels[j]);
+                    }
+                }
+                ones_contract(&weighted, tree, tree.root()).swap_remove(0)
+            }
+        }
+    }
+
+    pub fn count_literals(
+        &self,
+        target: &Self,
+        semiring: CountingSemiring,
+        bits: Vec<usize>,
+        weights: LiteralWeights,
+    ) -> Result<LiteralCounts> {
+        let vars: BTreeSet<_> = self.variables().iter().copied().collect();
+        let requested: BTreeSet<_> = bits.iter().copied().collect();
+        if requested.len() != bits.len() || !requested.is_subset(&vars) {
+            return Err("literal queries require distinct active variables");
+        }
+        let supplied: BTreeSet<_> = weights.iter().map(|(bit, _)| *bit).collect();
+        let valid_weights = match semiring {
+            CountingSemiring::NaturalCount => weights.is_empty(),
+            CountingSemiring::RationalSumProduct => {
+                supplied == vars && supplied.len() == weights.len()
+            }
+        };
+        if !valid_weights {
+            return Err("weights do not match the declared semiring and variables");
+        }
+        let weights = weights
+            .into_iter()
+            .map(|(bit, [negative, positive])| {
+                Ok((bit, [coefficient(negative)?, coefficient(positive)?]))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let joint = self.combine(target, Combine::And)?;
+        let measure = |fixed| {
+            count_measure(
+                self.weighted_count(&weights, fixed),
+                joint.weighted_count(&weights, fixed),
+            )
+        };
+        let unconditional = measure(None);
+        let literals = bits
+            .into_iter()
+            .map(|bit| LiteralMeasure {
+                bit,
+                negative: measure(Some((bit, false))),
+                positive: measure(Some((bit, true))),
+            })
+            .collect();
+        Ok(LiteralCounts {
+            semiring,
+            unconditional,
+            literals,
+        })
     }
 
     pub fn evaluate(&self, assignment: &[(usize, bool)]) -> Result<bool> {

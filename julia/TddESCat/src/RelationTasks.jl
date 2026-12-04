@@ -374,7 +374,19 @@ function read_scientific_questions(ticket,before,event,effects,after;groups,boun
                 checked[row.hypothesis]=test
             end
         end
-        responses[id]=(;event=effects.event_id,response_blob=event["response_blob"],hypotheses=rows,status,reason)
+        observed=(;event=effects.event_id,response_blob=event["response_blob"],hypotheses=rows,status,reason)
+        literal=get(reader,:literal_count,nothing)
+        if !isnothing(literal)
+            readings=Any[]
+            for (hypothesis,row) in zip(request.hypotheses,rows)
+                i=only(i for (i,port) in pairs(hypothesis.ports) if literal_reader(port)==literal.reader)
+                push!(readings,row.ports[i].value)
+            end
+            value=!isempty(readings) && allequal(response_digest.(readings)) ? first(readings) : nothing
+            truth=isnothing(value) ? nothing : response_digest(value)==response_digest(literal.value)
+            observed=merge(observed,(;literal_count=(;literal,value,truth)))
+        end
+        responses[id]=observed
     end
     return (;responses,measurements,checked)
 end

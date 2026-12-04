@@ -189,6 +189,97 @@ end
     end
 end
 
+@testset "Literal counts select a distinguishable legal command and read its original port" begin
+    basis=T.ColorCell[(2,2,0x01),(3,2,0x01)]
+    frame=zeros(UInt8,8,9)
+    after_frame=copy(frame)
+    for (x,y,c) in basis
+        frame[y+1,x+1]=c
+        after_frame[y+1,x+2]=c
+    end
+    base=(action=Dict("id"=>1),reason="ordinary")
+    weak=Dict("id"=>6,"x"=>2,"y"=>2)
+    strong=Dict("id"=>6,"x"=>3,"y"=>2)
+    function entry(ref,previous,seq,action,pixels)
+        observation=T.PublicObservation("fixture","same-session",[pixels],"NOT_FINISHED",0,1,action,[1,6],nothing)
+        event=Dict{String,Any}("event_id"=>ref,"before_ref"=>previous,"sequence"=>seq,"action"=>action,
+            "command_ref"=>"command-"*string(seq),"completion"=>"confirmed","response_blob"=>T.content_hash(ref))
+        return (;event,observation)
+    end
+    before=entry("before",nothing,3,Dict("id"=>0),frame)
+    after=entry("after","before",4,strong,after_frame)
+    scope=(before_ref="before",cutoff=3,context=T.relation_context(before.observation))
+    keys=["first","second","third","fourth"]
+    order=sort(keys;by=k->T.response_digest((mechanism=k,definition=k,scope=:bound,conditions=())))
+    function hypothesis(key,expected)
+        part=(;family=:translation,basis,value=T.anchor(basis),expected,joint_prediction=(;scope=:declared))
+        model=T.EffectModel(:translation,T.shape_template(basis),nothing,collect(expected),T.ColorCell[],false)
+        rule=T.JointMechanism(key,6,[model],["before"],"before",T.Pixel[],T.Pixel[],UInt8[],nothing,nothing)
+        return (;key,rule,scope=:bound,fragments=[part],expected=T.plan_channels([part]),relations=["move"],reads=["before"])
+    end
+    weak_cases=hypothesis.(order,[(1,0),(1,0),(1,0),(0,1)])
+    strong_cases=hypothesis.(order,[(1,0),(0,1),(0,1),(0,1)])
+    purpose=(;comparison=:distinguish_concrete_effects,producers=keys,history=(0,))
+    relation(action,tests)=(;action,intent=:test_concrete_effect,tests,obligation=purpose,reads=String[])
+    duplicate=(action=weak,goal=nothing,reason="extend_observed_object_effect",tests=reverse(weak_cases),effect_experiment=purpose)
+
+    path=get(ENV,"TD_TEST_FACTOR_KERNEL",nothing)
+    worker=isnothing(path) ? nothing : T.ComputeWorker(Cmd([path]))
+    try
+        isnothing(worker) || T.declare_compute_backend!(worker,"factor fixture","atddc",["count_literals"])
+        function choose(service,other;literal_worker=worker)
+            T.task_arbitration(base,nothing,duplicate,[relation(weak,weak_cases),relation(strong,other)],nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=true,service,science_scope=scope,
+                literal_worker,literal_available=before.observation.available_actions)
+        end
+        first_offer=choose(T.ServiceRound(),strong_cases)
+        comparison_scope=only(unique(p.comparison_scope for p in first_offer.candidates if hasproperty(p,:literal_count)))
+        scopes=sort!(unique(p.comparison_scope for p in first_offer.candidates))
+        function ready_service()
+            state=T.ServiceRound()
+            union!(state.receipts,["earlier-$i" for i in 1:(findfirst(==(comparison_scope),scopes)-1)])
+            return state
+        end
+        service=ready_service()
+        arb=choose(service,strong_cases)
+        @test arb.choice.action==strong && arb.choice.separation==3
+        @test choose(ready_service(),weak_cases).choice.action==weak
+        evaluations=arb.literal_comparisons
+        @test length(evaluations)==2 && sort([v.separation for v in values(evaluations)])==[1,3]
+        @test length(Set(p.scientific_question for p in arb.candidates if p.action==weak))==1
+        @test all(v->v.backend==(isnothing(worker) ? "finite_rows" : "factor_kernel"),values(evaluations))
+        native_rows=choose(ready_service(),strong_cases;literal_worker=nothing)
+        @test all(p[2].values==native_rows.literal_comparisons[p[1]].values for p in evaluations)
+        @test native_rows.choice.action==arb.choice.action
+        contracts=T.freeze_question_contracts(arb,(action=strong,),"before",(),nothing)
+        @test only(contracts).literal_count==arb.choice.literal_count
+        ticket=merge(arb,(;contracts))
+        effects=T.observed_effects(before,after)
+        boundary=T.receipt_query_boundary(before.observation,after.observation)
+        result=T.read_scientific_questions(ticket,before,after.event,effects,after_frame;
+            groups=T.public_components(after_frame),boundary)
+        measured=only(values(result.responses))
+        @test measured.status==:resolved
+        @test measured.literal_count.value==(1,0)
+        @test measured.literal_count.truth==(arb.choice.literal_count.value==(1,0))
+        verdict=T.settle_service!(service,ticket,after.event;observations=(;scientific=result.responses))
+        @test only(verdict.questions).reason==:bound_effects_distinguished
+
+        if haskey(ENV,"TD_TEST_LITERAL_DESIGN")
+            raw(e)=(;e.observation.game_id,e.observation.guid,e.observation.state,e.observation.levels_completed,
+                e.observation.available_actions,full_reset=false,action_input=e.observation.action,
+                frame=[[collect(row) for row in eachrow(f)] for f in e.observation.frames])
+            task_arbitration=(;arb.choice,arb.candidates,arb.scientific_questions,arb.literal_comparisons,
+                arb.ready,arb.served,arb.blocked,arb.round,arb.service_index,arb.history_continuations,arb.history_starts)
+            dispatch=(;task_arbitration,question_contracts=contracts)
+            T.atomic_json(ENV["TD_TEST_LITERAL_DESIGN"],(;dispatch,event=after.event,
+                before=raw(before),response=raw(after),settled=verdict))
+        end
+    finally
+        isnothing(worker) || close(worker)
+    end
+end
+
 @testset "Scoped spatial and public goal control validate before adoption and withdraw locally" begin
     action=Dict("id"=>2)
     function frame(x, color=2)

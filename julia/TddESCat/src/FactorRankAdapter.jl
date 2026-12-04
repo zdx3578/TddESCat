@@ -100,6 +100,25 @@ function factor_compile!(worker,snapshot,encoding::FiniteEncoding,formula)
     return compute_request!(worker,snapshot,"compile_bool",(;encoding.layout,formula))
 end
 
+function factor_literal_counts!(worker,snapshot,layout,formula,target,bits;
+                                semiring="natural_count",weights=(),evidence_cutoff=snapshot)
+    compiled = NamedTuple[]
+    try
+        for expression in (formula,target)
+            result=compute_request!(worker,snapshot,"compile_bool",(;layout,formula=expression);evidence_cutoff)
+            compute_has_value(result) || return result
+            push!(compiled,(scope=result.requested_scope,handle=result.value))
+        end
+        result=compute_request!(worker,snapshot,"count_literals",
+            (;value=compiled[1].handle,target=compiled[2].handle,semiring,bits,weights);evidence_cutoff)
+        return merge(result,(;compiled))
+    finally
+        for c in compiled
+            compute_request!(worker,snapshot,"release",(value=c.handle,);evidence_cutoff)
+        end
+    end
+end
+
 function decode_factor_binding(encoding,assignment)
     bits = Dict(Int(bit)=>value for (bit,value) in assignment)
     length(bits)==length(assignment) && Set(keys(bits))==Set(encoding.layout.order) &&

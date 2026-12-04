@@ -201,6 +201,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 error("A scientific question changed its original action or prefix")
             record=merge(record,(;p.scientific_question))
         end
+        hasproperty(p,:literal_count) && (record=merge(record,(;p.literal_count)))
         isnothing(distinction) || (record=merge(record,(;output_distinction=distinction)))
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))

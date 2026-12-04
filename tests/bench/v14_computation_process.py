@@ -1,6 +1,7 @@
 """Audit installed computation against confirmed original public interventions."""
 from collections import Counter, defaultdict
 from functools import lru_cache
+from fractions import Fraction
 import hashlib
 import itertools
 import json
@@ -50,6 +51,88 @@ def wire(x):
 
 def digest(x):
     return hashlib.sha256(wire(x)).hexdigest()
+
+
+def literal_reader(port):
+    return digest({k: port[k] for k in ("family", "channel", "operand", "layout", "reader")})
+
+
+def checked_literal_model_evaluation(record):
+    """Count each frozen hypothesis once, independently of the compiled indicator."""
+    request = record["request"]
+    if (request["premise"]["comparison"] != "distinguish_concrete_effects"
+            or request.get("window") != "final" or request.get("phase") != -1):
+        return None
+    cases = {}
+    for h in request["hypotheses"]:
+        if h["scope"] not in ("bound", "replicated"):
+            return None
+        model = digest({name: h[name] for name in ("mechanism", "definition", "scope", "conditions")})
+        ports = {}
+        for port in h["ports"]:
+            r, family, channel = port["reader"], port["family"], port["channel"]
+            if not r["complete"] or r["expected_rows"] is not None or port["operand"] is None:
+                continue
+            value = h["expected"][channel]
+            if family in ("translation", "selection"):
+                if not isinstance(value, list) or len(value) != 2 or any(type(v) is not int for v in value):
+                    continue
+            elif family in ("pigment", "count", "measurement"):
+                if type(value) is not int or (family != "pigment" and r["numeric"] is None):
+                    continue
+            else:
+                continue
+            reader = literal_reader(port)
+            if reader in ports:
+                return None
+            ports[reader] = dict(family=family, channel=channel, value=value)
+        if cases.setdefault(model, ports) != ports:
+            return None
+    if len(cases) < 2:
+        return None
+    census = sorted(cases)
+    width = (len(census) - 1).bit_length()
+    literals = []
+    for reader in sorted(set.intersection(*(set(cases[m]) for m in census))):
+        predictions = [cases[m][reader] for m in census]
+        values = {digest(p["value"]): p for p in predictions}
+        if len(values) > 1:
+            for code in sorted(values):
+                literals.append(dict(bit=width+len(literals), reader=reader, **values[code]))
+    if not literals:
+        return None
+
+    def selector(ordinal):
+        return [[i, bool(ordinal & (1 << (width-i-1)))] for i in range(width)]
+
+    def count(total, joint):
+        q = Fraction(joint, total) if total else None
+        return dict(total=[str(total), "1"], joint=[str(joint), "1"],
+                    conditional=None if q is None else [str(q.numerator), str(q.denominator)])
+
+    rows, measures, scores = [], [], []
+    for i, model in enumerate(census):
+        tests = [[p["bit"], cases[model][p["reader"]]["value"] == p["value"]] for p in literals]
+        rows.append(dict(op="cube", literals=selector(i)+tests))
+    for literal in literals:
+        bit = literal["bit"]
+        positive = sum(row["literals"][bit][1] for row in rows)
+        reference = int(rows[0]["literals"][bit][1])
+        negative = len(census) - positive
+        measures.append(dict(bit=bit, negative=count(negative, 1-reference), positive=count(positive, reference)))
+        scores.append(negative if reference else positive)
+    best = max(range(len(scores)), key=scores.__getitem__)
+    target = dict(op="cube", literals=selector(0))
+    formula = dict(op="or", args=rows)
+    layout = dict(order=list(range(width+len(literals))), style="balanced")
+    domain = dict(kind="bound_effect_literal_count", before_ref=record["before_ref"], context=record["context"],
+                  history=request["premise"].get("history"), census=census, reference=census[0])
+    return dict(domain=domain, layout=layout, formula=digest(formula), target=digest(target),
+                compile_inputs=[digest(dict(layout=layout, formula=expr)) for expr in (formula,target)],
+                semantics="one_per_frozen_model",
+                literals=literals, values=dict(semiring="natural_count", unconditional=count(len(census),1),
+                                               literals=measures),
+                bit=literals[best]["bit"], separation=scores[best])
 
 
 def close(x, y):

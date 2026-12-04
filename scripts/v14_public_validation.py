@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import statistics
@@ -3720,7 +3721,7 @@ def bound_effect_outcome(request, hypotheses):
 
 
 def checked_bound_effect_responses(registry, contracts, settled, event, prior, response):
-    from tests.bench.v14_computation_process import digest
+    from tests.bench.v14_computation_process import digest, literal_reader
     from tests.bench.v14_numeric_process import components
 
     requests = {key: registry[key] for c in contracts.values()
@@ -3780,6 +3781,22 @@ def checked_bound_effect_responses(registry, contracts, settled, event, prior, r
         outcome = bound_effect_outcome(request, rows)
         if outcome != (result["status"], result["reason"]):
             raise ValueError("Scientific response was settled without its required readings")
+        selected = [c.get("literal_count") for c in contracts.values() if c.get("scientific_question") == key]
+        if selected and any(mark != selected[0] for mark in selected):
+            raise ValueError("One scientific question received different selected literals")
+        literal = selected[0] if selected else None
+        expected_literal = None
+        if literal is not None:
+            readings = []
+            for case, row in zip(cases, rows, strict=True):
+                matching, = [r["value"] for p,r in zip(case["ports"], row["ports"], strict=True)
+                             if literal_reader(p) == literal["reader"]]
+                readings.append(matching)
+            value = readings[0] if all(digest(v)==digest(readings[0]) for v in readings) else None
+            expected_literal = dict(literal=literal, value=value,
+                                    truth=None if value is None else digest(value)==digest(literal["value"]))
+        if result.get("literal_count") != expected_literal:
+            raise ValueError("Selected literal disagrees with the measured response")
         checked[key] = outcome, verified
     return checked
 
@@ -4218,14 +4235,18 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
     return verified
 
 
-def checked_scientific_questions(arbitration, event, prior, cutoff=None, relation_task=None):
-    from tests.bench.v14_computation_process import digest
+def checked_scientific_questions(arbitration, event, prior, cutoff=None, relation_task=None, *, require_literals=False):
+    from tests.bench.v14_computation_process import checked_literal_model_evaluation, digest
 
     registry = arbitration.get("scientific_questions", {})
+    comparisons = arbitration.get("literal_comparisons")
+    if require_literals and comparisons is None:
+        raise ValueError("Scientific arbitration lost its literal counting registry")
     offers = [p for p in arbitration.get("candidates", ()) if "scientific_question" in p]
     if set(registry) != {p["scientific_question"] for p in offers}:
         raise ValueError("Scientific question votes differ from their frozen requests")
     context = response_context(prior) if offers else None
+    evaluated = {}
     for p in offers:
         key = p["scientific_question"]
         record = registry[key]
@@ -4256,8 +4277,59 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
         else:
             raise ValueError("An unrelated proposal claimed the same scientific question")
         domain = dict(unit=p["unit"], target=dict(kind=request["kind"], target=digest(request)))
+        if comparisons is not None:
+            action = p["action"]
+            legal = action["id"] in prior["available_actions"] and (action["id"] != 6 or
+                    all(type(action.get(c)) is int and 0<=action[c]<64 for c in ("x","y")))
+            if key not in evaluated:
+                evaluated[key] = checked_literal_model_evaluation(record) if legal else None
+            expected = evaluated[key]
+            counted = comparisons.get(key)
+            if expected is not None:
+                if counted is None or {k:v for k,v in counted.items() if k not in ("backend","computation")} != expected:
+                    raise ValueError("Literal model count differs from the unique frozen hypotheses")
+                backend, computed = counted["backend"], counted["computation"]
+                if backend == "factor_kernel":
+                    if not isinstance(computed, dict):
+                        raise ValueError("Literal count lost its native computation receipt")
+                    scope, compiled = computed["scope"], computed["compiled"]
+                    binding = dict(protocol="compute/v2", snapshot=key, evidence_cutoff=record["before_ref"])
+                    if (len(compiled)!=2 or any(scope[k]!=v for k,v in binding.items())
+                            or scope.get("operation")!="count_literals" or type(scope.get("request_id")) is not int
+                            or any(not re.fullmatch(r"[0-9a-f]{64}",str(scope.get(k)))
+                                   for k in ("backend_pin","config_digest"))):
+                        raise ValueError("Literal count lost its native computation receipt")
+                    previous_request = 0
+                    for receipt, input_ in zip(compiled, expected["compile_inputs"], strict=True):
+                        prior_scope = receipt["scope"]
+                        if (any(prior_scope[k]!=v for k,v in binding.items()) or prior_scope["operation"]!="compile_bool"
+                                or prior_scope["input_digest"]!=input_ or
+                                any(prior_scope[k]!=scope[k] for k in ("backend_pin","config_digest"))
+                                or type(prior_scope.get("request_id")) is not int
+                                or not previous_request<prior_scope["request_id"]<scope["request_id"]):
+                            raise ValueError("Native literal count compiled a different frozen formula")
+                        previous_request = prior_scope["request_id"]
+                    count_input=dict(value=compiled[0]["handle"], target=compiled[1]["handle"],
+                                     semiring="natural_count", bits=[x["bit"] for x in expected["literals"]],
+                                     weights=[])
+                    if scope["input_digest"]!=digest(count_input):
+                        raise ValueError("Native literal count read different formula handles")
+                elif backend != "finite_rows" or computed is not None:
+                    raise ValueError("Unknown literal counting evaluation")
+                picked, = [x for x in expected["literals"] if x["bit"] == expected["bit"]]
+                marker = dict(proof=digest(counted), bit=picked["bit"], reader=picked["reader"], value=picked["value"])
+                if (p.get("literal_count") != marker or p["unit"] != "excluded_models"
+                        or p["separation"] != expected["separation"] or p["information"] != 0):
+                    raise ValueError("Arbitration did not use its frozen literal distinction")
+                domain = dict(unit="excluded_models", target=expected["domain"])
+            elif counted is not None or p.get("literal_count") is not None:
+                raise ValueError("Unqualified literal question entered arbitration")
+        elif p.get("literal_count") is not None:
+            raise ValueError("Literal score has no frozen evaluation registry")
         if p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain):
             raise ValueError("Scientific vote used a different comparison domain")
+    if comparisons is not None and set(comparisons) != {k for k,v in evaluated.items() if v is not None}:
+        raise ValueError("Literal registry contains an unserved prediction design")
     selected = arbitration["choice"].get("scientific_question")
     if (selected and arbitration["choice"]["source"] == "relation" and relation_task
             and relation_task["intent"] == "test_concrete_effect"):
@@ -4273,7 +4345,7 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
 
 
 def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
-                 recovered_refutations=None, prior_sequence=None):
+                 recovered_refutations=None, prior_sequence=None, require_literals=False):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
@@ -4284,7 +4356,12 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     old_task = decision.get("relation_task") or {}
     if relation_task is None and "contracts" in old_task:
         relation_task = old_task
-    checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=relation_task)
+    checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=relation_task,
+                                 require_literals=require_literals)
+    if ready["choice"].get("literal_count"):
+        from tests.bench.check_real_public import frozen_public_experiment
+        if frozen_public_experiment(decision,event,prior,check) is None:
+            raise ValueError("Literal distinction did not control the recorded comparison round")
     frozen = {c["question"]:c for c in decision["question_contracts"]}
     outcomes = {r["question"]:r for r in settled["questions"]}
     pending = set(settled["before"])
@@ -4343,6 +4420,8 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     pending.difference_update(expected)
     candidate_votes = {p["question"]:p.get("scientific_question") for p in ready.get("candidates", ())
                        if p["ready"] and p["action"] == event["action"] and p["question"] in frozen}
+    candidate_literals = {p["question"]:p.get("literal_count") for p in ready.get("candidates", ())
+                          if p["ready"] and p["action"] == event["action"] and p["question"] in frozen}
     for key, contract in frozen.items():
         row = outcomes[key]
         if (row["attempted"] is not True or row["event"] != event["event_id"] or
@@ -4352,6 +4431,8 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
         if contract.get("scientific_question") != row.get("scientific_question") or (
                 "scientific_questions" in ready and contract.get("scientific_question") != candidate_votes.get(key)):
             raise ValueError("Scientific question settlement changed its original vote")
+        if contract.get("literal_count") != candidate_literals.get(key):
+            raise ValueError("Frozen scientific question changed its selected literal")
         if row["status"] == "pending":
             pending.add(key)
         elif row["status"] == "resolved":
@@ -7013,6 +7094,9 @@ def audit_game(public, game):
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
     if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1):
         raise ValueError("Unsupported projected distinction version")
+    literal_distinction_version=closure_session.get("literal_distinction_version",0)
+    if type(literal_distinction_version) is not int or literal_distinction_version not in (0,1):
+        raise ValueError("Unsupported literal distinction version")
     prepared_experiments={}
     final_progress = None
     if closure_tracked:
@@ -7348,7 +7432,8 @@ def audit_game(public, game):
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
-                                             prior_sequence=previous[0]["sequence"])
+                                             prior_sequence=previous[0]["sequence"],
+                                             require_literals=literal_distinction_version==1 and not closure_session["frozen"])
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
             if (control or scoped_control is not None) and not frozen_public_experiment(

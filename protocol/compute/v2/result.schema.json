@@ -164,6 +164,42 @@
     {
       "if": {
         "properties": {
+          "execution_status": {"const": "completed"},
+          "requested_scope": {"properties": {"operation": {"const": "count_literals"}}}
+        }
+      },
+      "then": {
+        "properties": {
+          "result_kind": {"const": "Relation"},
+          "semantic_status": {"const": "available"},
+          "value": {
+            "type": "object",
+            "properties": {
+              "semiring": {"enum": ["natural_count", "rational_sum_product"]},
+              "unconditional": {"$ref": "#/$defs/countMeasure"},
+              "literals": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "bit": {"type": "integer", "minimum": 0},
+                    "negative": {"$ref": "#/$defs/countMeasure"},
+                    "positive": {"$ref": "#/$defs/countMeasure"}
+                  },
+                  "required": ["bit", "negative", "positive"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["semiring", "unconditional", "literals"],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "execution_status": {
             "const": "completed"
           },
@@ -209,6 +245,25 @@
   ],
   "additionalProperties": false,
   "$defs": {
+    "rationalPair": {
+      "type": "array",
+      "prefixItems": [
+        {"type": "string", "pattern": "^(0|-?[1-9][0-9]*)$"},
+        {"type": "string", "pattern": "^[1-9][0-9]*$"}
+      ],
+      "items": false,
+      "minItems": 2
+    },
+    "countMeasure": {
+      "type": "object",
+      "properties": {
+        "total": {"$ref": "#/$defs/rationalPair"},
+        "joint": {"$ref": "#/$defs/rationalPair"},
+        "conditional": {"anyOf": [{"$ref": "#/$defs/rationalPair"}, {"type": "null"}]}
+      },
+      "required": ["total", "joint", "conditional"],
+      "additionalProperties": false
+    },
     "scope": {
       "type": "object",
       "properties": {
@@ -232,6 +287,7 @@
             "condition_bool",
             "project_bool",
             "count_models",
+            "count_literals",
             "contract_rational",
             "evaluate_bool",
             "evaluate_bool_batch",
