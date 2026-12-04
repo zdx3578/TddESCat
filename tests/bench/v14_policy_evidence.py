@@ -232,6 +232,9 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
     nodes = {n["id"]: n for n in proof["nodes"]}
     root, target = proof["root"], proof["target"]
     comparison = (note.get("comparisons") or [note])[0]
+    version = proof.get("receipt_transition_contract", 0)
+    if type(version) is not int or version not in (0, 1):
+        raise ValueError("Unknown preparation receipt contract")
     if (proof["scope"] != "declared_projected_model" or proof["level"] != prior["levels_completed"]
             or len(states) != len(proof["states"]) or list(nodes) != list(range(1, len(proof["nodes"]) + 1))
             or root != 1 or nodes[root]["belief"] != [1] or nodes[root]["rank"] <= 0
@@ -368,20 +371,25 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         if previous is not None or mark["phase"] != "preparation" or mark["node"] != proof["root"]:
             raise ValueError("Invalid origin for preparation policy")
         states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt)
+        input_scope = nodes[mark["node"]]["belief"]
         origin = event["event_id"]
         original = note
     else:
-        proof, states, nodes, refs, original, _ = prepared[origin]
+        if origin not in prepared:
+            raise ValueError("Distinction lost its confirmed preparation origin")
+        proof, states, nodes, refs, original, _, _ = prepared[origin]
         if (previous != event["before_ref"] or previous not in prepared or
-                prepared[previous][-1] != mark["node"] or prepared[previous][0] is not proof or
+                prepared[previous][-2] != mark["node"] or prepared[previous][0] is not proof or
                 "preparation" in note or not {"command", "question", "operation", "goal"} <= original.keys() or
                 any(v != note.get(k) for k, v in original.items()
                     if k not in ("preparation", "phase", "event_reads", "preparation_node"))):
             raise ValueError("Distinction did not continue its own confirmed preparation")
+        input_scope = prepared[previous][-1] if proof.get("receipt_transition_contract") == 1 else nodes[mark["node"]]["belief"]
         refs = refs | {origin, previous}
     if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):
         raise ValueError("Distinction changed its frozen preparation or original event reads")
     node = nodes[mark["node"]]
+    conditioned = proof.get("receipt_transition_contract") == 1
 
     def measured(s, ref, raw, version):
         if not projected_state_observed(states[s], ref, raw, receipt):
@@ -389,7 +397,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         frozen = states[s]["history_version"]
         return True if frozen is None else None if version is None else version == frozen
 
-    inputs = [s for s in node["belief"] if measured(s, event["before_ref"], prior, before_version) is True]
+    readings = {s: measured(s, event["before_ref"], prior, before_version) for s in input_scope}
+    inputs = [s for s, value in readings.items() if value is True]
     if prior["state"] != "NOT_FINISHED" or prior["levels_completed"] != proof["level"] or not inputs:
         raise ValueError("Prepared action escaped its frozen before-state")
     live = transition_condition_continuous(event, prior, response)
@@ -398,22 +407,36 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     if mark["phase"] == "preparation":
         if command != node["action"]:
             raise ValueError("Preparation changed its selected command")
-        answers = {b["next"]: [measured(s, event["event_id"], response, after_version)
-                                for s in nodes[b["next"]]["belief"]] for b in node["branches"]
-                   } if live and response["state"] == "NOT_FINISHED" else {}
-        matches = [i for i, answers_ in answers.items() if True in answers_]
-        unknown = any(None in answers_ for answers_ in answers.values())
-        successor = matches[0] if len(matches) == 1 and not unknown else None
+        possible = {t for row in node["scopes"] if readings.get(row["state"], False) is not False for t in row["targets"]}
+        certain = {t for row in node["scopes"] if row["state"] in inputs for t in row["targets"]}
+        matches = defaultdict(set)
+        unknown = False
+        if live and response["state"] == "NOT_FINISHED":
+            for branch in node["branches"]:
+                next_node = branch["next"]
+                for s in nodes[next_node]["belief"]:
+                    if conditioned and s not in possible:
+                        continue
+                    answer = measured(s, event["event_id"], response, after_version)
+                    if answer is True and (not conditioned or s in certain):
+                        matches[next_node].add(s)
+                    elif answer is not False:
+                        unknown = True
+        successor = next(iter(matches)) if len(matches) == 1 and not unknown else None
         status = "confirmed" if successor is not None else "unread" if unknown or matches else "refuted"
+        successor_scope = sorted(matches[successor]) if successor is not None else []
         expected = dict(event=event["event_id"], before_ref=event["before_ref"], question=mark["question"],
                         preparation_sha256=mark["digest"], node=mark["node"], inputs=inputs, next_node=successor,
                         frame=frame_digest(frame), actions=sorted(response["available_actions"]), status=status)
+        if conditioned:
+            expected["next_states"] = successor_scope
         if found != expected:
             raise ValueError("Preparation feedback disagrees with the confirmed public successor")
-        prepared[event["event_id"]] = (proof, states, nodes, refs, original, successor)
+        prepared[event["event_id"]] = (proof, states, nodes, refs, original, successor, successor_scope)
         outcome = ("pending" if status == "unread" else "resolved", "experiment_preparation_" + status)
     else:
-        if mark["phase"] != "intervention" or node["action"] is not None or command != note["command"]:
+        if (mark["phase"] != "intervention" or node["action"] is not None or command != note["command"]
+                or conditioned and proof["target"] not in inputs):
             raise ValueError("Prepared experiment ran before reaching its original target")
         actual = frame_digest(frame)
         if note["operation"] == "test_control_abstraction":

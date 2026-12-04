@@ -49,15 +49,15 @@ end
     projection(e=effects)=M.GoalProjection(M.PlanningModel(Set(eachindex(states)),enabled,e,labels,versions),
         states,Dict(),Set([6]),[gap],0,0)
     sem=M.ObservedGoal(0x01,[(0,0)],[(2,2,0x07)],nothing,0)
-    function raw(i,command;state="NOT_FINISHED")
+    function raw(i,command;state="NOT_FINISHED",actions=available)
         return (game_id="fixture",guid="one-session",levels_completed=0,full_reset=command==0,
-            frames=[frames[i]],available_actions=available[i],state,action=Dict("id"=>command))
+            frames=[frames[i]],available_actions=actions[i],state,action=Dict("id"=>command))
     end
-    function decision(i)
-        ranked=map(available[i]) do a
-            scope=get(effects,(i,key(a)),nothing)
+    function decision(i;actions=available,transitions=effects)
+        ranked=map(actions[i]) do a
+            scope=get(transitions,(i,key(a)),nothing)
             contract=isnothing(scope) ? nothing : (status="witnessed_base",frame=frames[first(sort!(collect(scope.states)))],
-                coverage=(frame_complete=true,action_complete=true,next_actions=available[first(sort!(collect(scope.states)))]))
+                coverage=(frame_complete=true,action_complete=true,next_actions=actions[first(sort!(collect(scope.states)))]))
             (action=Dict("id"=>a),reason="ordinary",projection_contract=contract)
         end
         return (;ranked)
@@ -81,8 +81,8 @@ end
         Dict{String,Any}("event_id"=>ref,"before_ref"=>before,"action"=>Dict("id"=>command),
             "sequence"=>sequence,"completion"=>"confirmed")
     end
-    function packet(ref,before,i,a,sequence)
-        o=raw(i,a)
+    function packet(ref,before,i,a,sequence;actions=available)
+        o=raw(i,a;actions)
         response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,
             action_input=o.action,frame=[[collect(line) for line in eachrow(f)] for f in o.frames])
         return (;event=event(ref,before,a,sequence),response)
@@ -107,7 +107,8 @@ end
         feedback=if marker.phase=="preparation"
             M.settle_experiment_preparation!(memory,proposal.note,marker,e,previous,after,history)
         else
-            M.observe_abstraction_trial!(memory,proposal.note,item.action,e["event_id"],previous,after,history)
+            M.observe_abstraction_trial!(memory,proposal.note,item.action,e["event_id"],previous,after,history;
+                before_ref=e["before_ref"])
         end
         public=(;event=e["event_id"],window=:final,after.state,after.available_actions,advanced=false)
         result=M.settle_service!(service,merge(picked,(;contracts)),e;observations=(;abstraction=feedback,public))
@@ -146,10 +147,71 @@ end
     right=packet("prepare-right","r2",3,1,13)
     confirm!(other.projections,M.ServiceRound(),offer,right,raw(1,0),[0])
     @test M.abstraction_followup(other,decision(3),raw(3,1),[0,1],"prepare-right").item.action==Dict("id"=>3)
+
+    # The projected observation groups states 2 and 3 under one label, with
+    # a common action but different successors. The original frame selects 2.
+    shared_actions=copy(available)
+    shared_actions[3]=[2]
+    shared_history=copy(histories)
+    shared_history[5]=[2]
+    shared_states=[M.ProjectedState(frames[i],shared_actions[i],shared_history[i]) for i in eachindex(frames)]
+    shared_enabled=Dict(i=>Set(key.(shared_actions[i])) for i in eachindex(frames))
+    shared_labels=merge(labels,Dict(2=>Set(["coarse"]),3=>Set(["coarse"])))
+    shared_effects=copy(effects)
+    delete!(shared_effects,(3,key(3)))
+    shared_effects[(3,key(2))]=effect([5],["rb2","right-rule"])
+    shared_versions=merge(versions,Dict("right-rule"=>"right-version"))
+    model=M.PlanningModel(Set(eachindex(states)),shared_enabled,shared_effects,shared_labels,shared_versions)
+    shared_projection=M.GoalProjection(model,shared_states,Dict(),Set([6]),[gap],0,0)
+    shared=M.abstraction_experiment(shared_projection,decision(1),sem;obs=raw(1,0))
+    shared_proof=shared.note["preparation"]
+    shared_node=only(first(shared_proof["nodes"])["branches"])["next"]
+    @test shared_proof["nodes"][shared_node]["belief"]==[2,3]
+    updated_prefix=[prefix[1:6];[packet("rb1","r1",3,1,7;actions=shared_actions),
+        packet("rb2","rb1",5,2,8;actions=shared_actions)];prefix[9:end]]
+    restore=M.OnlineKnowledge()
+    service=M.ServiceRound()
+    shared_start=packet("shared-prepare-1","r2",2,1,13;actions=shared_actions)
+    shared_first,_=confirm!(restore.projections,service,shared,shared_start,raw(1,0),[0])
+    @test shared_first.check.abstraction_feedback["next_states"]==[2]
+    restore.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(restore.projections))))
+    @test isnothing(M.abstraction_followup(restore,decision(3;actions=shared_actions,transitions=shared_effects),
+        raw(3,1;actions=shared_actions),[0,1],"shared-prepare-1"))
+    unrelated=merge(shared_effects,Dict((2,key(2))=>effect([5],["rb2"])))
+    @test isnothing(M.abstraction_followup(restore,decision(2;actions=shared_actions,transitions=unrelated),
+        raw(2,1),[0,1],"shared-prepare-1"))
+    correct=M.abstraction_followup(restore,decision(2;actions=shared_actions,transitions=shared_effects),
+        raw(2,1),[0,1],"shared-prepare-1")
+    @test correct.item.action==Dict("id"=>2)
+    foreign=packet("shared-refuted","shared-prepare-1",5,2,14;actions=shared_actions)
+    refute_review=deepcopy(restore.projections)
+    rejected_step,answer=confirm!(refute_review,deepcopy(service),correct,foreign,raw(2,1),[0,1])
+    @test answer.reason==:experiment_preparation_refuted
+    @test rejected_step.check.abstraction_feedback["inputs"]==[2]
+    @test isempty(rejected_step.check.abstraction_feedback["next_states"])
+    @test M.disproved_projection(refute_review,raw(2,1),shared_states[2],
+        key(2),"ra2","ra2",frames[4])=="shared-refuted"
+    @test isnothing(M.disproved_projection(refute_review,raw(3,1;actions=shared_actions),shared_states[3],
+        key(2),"right-rule","right-version",frames[5]))
+    ordinary=packet("shared-prepare-2","shared-prepare-1",4,2,14;actions=shared_actions)
+    accepted_step,answer=confirm!(restore.projections,service,correct,ordinary,raw(2,1),[0,1])
+    @test answer.reason==:experiment_preparation_confirmed
+    @test accepted_step.check.abstraction_feedback["next_states"]==[4]
+    unread_versions=merge(shared_versions,Dict(M.planning_history_dependency(2)=>"unread-history"))
+    unread_projection=M.GoalProjection(M.PlanningModel(model.states,shared_enabled,shared_effects,shared_labels,
+        unread_versions),shared_states,Dict(),Set([6]),[gap],0,0)
+    unread=M.abstraction_experiment(unread_projection,decision(1),sem;obs=raw(1,0))
+    unread_state=M.OnlineKnowledge()
+    unread_feedback=M.settle_experiment_preparation!(unread_state.projections,unread.note,
+        M.projected_distinction_marker(unread.note),shared_start.event,raw(1,0),raw(2,1),[0])
+    @test unread_feedback["status"]=="unread" && isempty(unread_feedback["next_states"])
+    @test isnothing(M.abstraction_followup(unread_state,decision(2),raw(2,1),[0,1],"shared-prepare-1"))
     if haskey(ENV,"TD_TEST_PROJECTED_DISTINCTION")
         M.atomic_json(ENV["TD_TEST_PROJECTED_DISTINCTION"],
             [(raw=[prefix;run],steps=[first_step,second_step,third_step,final]),
-             (raw=[prefix;[rejected]],steps=[refuted])])
+             (raw=[prefix;[rejected]],steps=[refuted]),
+             (raw=[updated_prefix;shared_start;foreign],steps=[shared_first,rejected_step]),
+             (raw=[updated_prefix;shared_start;ordinary],steps=[shared_first,accepted_step])])
     end
 end
 

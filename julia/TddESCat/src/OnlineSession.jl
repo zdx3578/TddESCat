@@ -513,7 +513,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             before_history=get(decision,:state_history,nothing),after_history=resulting_history)
     elseif isnothing(marker) || boundary.reason==:continuous
         observe_abstraction_trial!(knowledge.projections,policy_note,item.action,
-            sample.event_id,obs,resulting.observation,history)
+            sample.event_id,obs,resulting.observation,history;before_ref=event["before_ref"],
+            before_history=get(decision,:state_history,nothing))
     end
     isnothing(abstraction_feedback) || mark_cognitive_write!(:knowledge)
     projection_feedback = if !isnothing(projected)

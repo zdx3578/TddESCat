@@ -640,7 +640,7 @@ function experiment_policy_record(projection,policy,target)
         return id
     end
     root=add(policy)
-    return parse_json(canonical_bytes((scope="declared_projected_model",projection.level,target,root,
+    return parse_json(canonical_bytes((scope="declared_projected_model",receipt_transition_contract=1,projection.level,target,root,
         states=experiment_state.(Ref(projection),sort!(collect(states))),nodes)))
 end
 
@@ -816,6 +816,35 @@ function experiment_state_match(s,obs,history,state_history)
     return planning_history_version(state_history)==version ? proven : disproven
 end
 
+function preparation_input_states(memory,note,proof,before_ref)
+    node=proof["nodes"][note["preparation_node"]]
+    version=get(proof,"receipt_transition_contract",0)
+    version===0 && return node["belief"]
+    version===1 || error("Unknown preparation receipt contract")
+    previous=get(note,"preparation_previous",nothing)
+    if isnothing(previous)
+        note["preparation_node"]==proof["root"] && isnothing(get(note,"preparation_origin",nothing)) ||
+            error("Preparation started outside its declared root")
+        return node["belief"]
+    end
+    previous==before_ref || error("Preparation did not continue its confirmed predecessor")
+    saved=get(memory.abstraction_trials,previous,nothing)
+    !isnothing(saved) && get(saved,"phase",nothing)=="preparation" && saved["status"]=="confirmed" ||
+        error("Preparation predecessor has no confirmed successor")
+    result=saved["result"]
+    inputs=result["next_states"]
+    original=get(saved["note"],"preparation_origin",previous)
+    note["preparation_origin"]==original && result["question"]==note["question"] &&
+        result["preparation_sha256"]==note["preparation_sha256"] && result["next_node"]==node["id"] &&
+        !isempty(inputs) && allunique(inputs) && issubset(inputs,node["belief"]) ||
+        error("Preparation changed the confirmed successor scope")
+    return inputs
+end
+
+function preparation_targets(node,inputs)
+    return Set{Int}(t for row in node["scopes"] for t in row["targets"] if row["state"] in inputs)
+end
+
 function settle_experiment_preparation!(memory,note,marker,event,before,after,history;before_history=nothing,after_history=nothing)
     projected_distinction_marker(note)==marker && marker.phase=="preparation" || error("Changed the frozen experiment preparation")
     proof=declared_experiment_policy(memory,note)
@@ -823,27 +852,38 @@ function settle_experiment_preparation!(memory,note,marker,event,before,after,hi
     node=proof["nodes"][marker.node]
     Tuple(node["action"])==action_key(event["action"]) || error("Experiment preparation received another command")
     states=Dict(s["id"]=>s for s in proof["states"])
-    inputs=[s for s in node["belief"] if experiment_state_match(states[s],before,history,before_history)==proven]
+    input_scope=preparation_input_states(memory,note,proof,event["before_ref"])
+    measured=[(s,experiment_state_match(states[s],before,history,before_history)) for s in input_scope]
+    inputs=[s for (s,truth) in measured if truth==proven]
     before.levels_completed==proof["level"] && !isempty(inputs) ||
         error("Experiment preparation left its frozen input scope")
     boundary=receipt_query_boundary(before,after)
     next_history=[history;event["action"]["id"]]
-    matched=Int[]
+    conditioned=get(proof,"receipt_transition_contract",0)==1
+    known=conditioned ? preparation_targets(node,inputs) : nothing
+    possible=conditioned ? preparation_targets(node,[s for (s,truth) in measured if truth!=disproven]) : nothing
+    matched=Dict{Int,Set{Int}}()
     unknown=false
     if boundary.reason==:continuous && after.state=="NOT_FINISHED"
         for branch in node["branches"]
-            truths=[experiment_state_match(states[t],after,next_history,after_history)
-                for t in proof["nodes"][branch["next"]]["belief"]]
-            proven in truths && push!(matched,branch["next"])
-            unknown |= unknown_truth in truths
+            next=branch["next"]
+            for t in proof["nodes"][next]["belief"]
+                conditioned && t ∉ possible && continue
+                truth=experiment_state_match(states[t],after,next_history,after_history)
+                if truth==proven && (!conditioned || t in known)
+                    push!(get!(Set{Int},matched,next),t)
+                elseif truth!=disproven
+                    unknown=true
+                end
+            end
         end
     end
-    unique!(matched)
-    next_node=length(matched)==1 && !unknown ? only(matched) : nothing
+    next_node=length(matched)==1 && !unknown ? only(keys(matched)) : nothing
     status=!isnothing(next_node) ? "confirmed" : unknown || !isempty(matched) ? "unread" : "refuted"
     result=Dict{String,Any}("event"=>event["event_id"],"before_ref"=>event["before_ref"],"question"=>marker.question,
         "preparation_sha256"=>marker.digest,"node"=>marker.node,"inputs"=>inputs,"next_node"=>next_node,
         "frame"=>frame_key(last(after.frames)),"actions"=>sort(after.available_actions),"status"=>status)
+    conditioned && (result["next_states"]=isnothing(next_node) ? Int[] : sort!(collect(matched[next_node])))
     saved=get!(memory.abstraction_trials,event["event_id"]) do
         Dict{String,Any}("phase"=>"preparation","game"=>before.game_id,"level"=>before.levels_completed,
             "question"=>marker.question,"status"=>status,"separator"=>nothing,"note"=>copy(note),"result"=>result)
@@ -876,39 +916,7 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     node=proof["nodes"][index]
     isnothing(remaining) || node["rank"]+1<=remaining || return nothing
     states=Dict(s["id"]=>s for s in proof["states"])
-    any(s->experiment_state_match(states[s],obs,history,get(decision,:state_history,nothing))==proven,node["belief"]) ||
-        return nothing
-    active=Dict(a.rule.id=>active_id(a) for a in knowledge.active)
-    valid_versions(versions)=all(ref==v || get(active,ref,nothing)==v for (ref,v) in versions)
-    if haskey(original,"comparisons")
-        all(row->valid_versions(row["versions"]),original["comparisons"]) || return nothing
-    else
-        get(active,original["rule"],nothing)==original["version"] || return nothing
-    end
-    pending=[index]
-    visited=Set([index])
-    for id in pending
-        step=proof["nodes"][id]
-        all(r->valid_versions(r["versions"]),step["scopes"]) || return nothing
-        for branch in step["branches"]
-            next=branch["next"]
-            next in visited && continue
-            push!(visited,next)
-            push!(pending,next)
-        end
-    end
     preparing=!isnothing(node["action"])
-    command=Tuple(preparing ? node["action"] : original["command"])
-    selected=findfirst(it->action_key(it.action)==command,decision.ranked)
-    isnothing(selected) && return nothing
-    if preparing
-        width=maximum(s->length(states[s]["history"]),node["belief"])
-        contract=live_distinction_projection(knowledge,decision.ranked[selected],obs,last(history,min(width,length(history))))
-        projection_allowed(contract;require_actions=true) || return nothing
-        next=union((Set(r["targets"]) for r in node["scopes"])...)
-        any(s->frame_key(contract.frame)==states[s]["frame"] && size(contract.frame)==Tuple(states[s]["shape"]) &&
-            sort(contract.coverage.next_actions)==states[s]["actions"],next) || return nothing
-    end
     note=copy(original)
     pop!(note,"preparation",nothing)
     note["preparation_origin"]=get(original,"preparation_origin",before_ref)
@@ -916,6 +924,47 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     note["preparation_node"]=index
     note["phase"]=preparing ? "preparation" : "intervention"
     note["event_reads"]=union(original["event_reads"],[before_ref,note["preparation_origin"]])
+    state_history=get(decision,:state_history,nothing)
+    scope=preparation_input_states(memory,note,proof,before_ref)
+    evaluated=[(s,experiment_state_match(states[s],obs,history,state_history)) for s in scope]
+    inputs=Set{Int}(s for (s,truth) in evaluated if truth==proven)
+    isempty(inputs) && return nothing
+    active=Dict(a.rule.id=>active_id(a) for a in knowledge.active)
+    valid_versions(versions)=all(ref==v || get(active,ref,nothing)==v for (ref,v) in versions)
+    if haskey(original,"comparisons")
+        all(row->valid_versions(row["versions"]),original["comparisons"]) || return nothing
+    else
+        get(active,original["rule"],nothing)==original["version"] || return nothing
+    end
+    conditioned=get(proof,"receipt_transition_contract",0)==1
+    possible=conditioned ? Set{Int}(s for (s,truth) in evaluated if truth!=disproven) : Set{Int}(node["belief"])
+    pending=[(index,possible)]
+    visited=Dict{Int,Set{Int}}()
+    for (id,admitted) in pending
+        seen=get!(Set{Int},visited,id)
+        fresh=setdiff(admitted,seen)
+        isempty(fresh) && continue
+        union!(seen,fresh)
+        step=proof["nodes"][id]
+        all(r->!(r["state"] in fresh) || valid_versions(r["versions"]),step["scopes"]) || return nothing
+        targets=preparation_targets(step,fresh)
+        for branch in step["branches"]
+            next=branch["next"]
+            allowed=intersect(targets,proof["nodes"][next]["belief"])
+            isempty(allowed) || push!(pending,(next,allowed))
+        end
+    end
+    command=Tuple(preparing ? node["action"] : original["command"])
+    selected=findfirst(it->action_key(it.action)==command,decision.ranked)
+    isnothing(selected) && return nothing
+    if preparing
+        width=maximum(s->length(states[s]["history"]),possible)
+        contract=live_distinction_projection(knowledge,decision.ranked[selected],obs,last(history,min(width,length(history))))
+        projection_allowed(contract;require_actions=true) || return nothing
+        next=preparation_targets(node,conditioned ? inputs : possible)
+        any(s->frame_key(contract.frame)==states[s]["frame"] && size(contract.frame)==Tuple(states[s]["shape"]) &&
+            sort(contract.coverage.next_actions)==states[s]["actions"],next) || return nothing
+    end
     reason=note["operation"]=="test_joint_interface" ? "test_joint_interface" : "abstract_intervention_disagreement"
     return (;item=merge(decision.ranked[selected],(;reason)),cursor=nothing,note)
 end
@@ -984,7 +1033,22 @@ function abstraction_separator(rows)
     return nothing
 end
 
-function observe_abstraction_trial!(memory, note, command, event, before, after, history)
+function observe_abstraction_trial!(memory, note, command, event, before, after, history;
+        before_ref=nothing,before_history=nothing)
+    marker=projected_distinction_marker(note)
+    if !isnothing(marker) && marker.phase=="intervention"
+        proof=declared_experiment_policy(memory,note)
+        !isnothing(proof) && semantic_hash(proof)==marker.digest || error("Changed the frozen preparation policy")
+        if get(proof,"receipt_transition_contract",0)!=0
+            scope=preparation_input_states(memory,note,proof,before_ref)
+            target=proof["target"]
+            state=only(s for s in proof["states"] if s["id"]==target)
+            action_key(command)==Tuple(note["command"]) && before.levels_completed==proof["level"] &&
+                target in scope && isnothing(proof["nodes"][marker.node]["action"]) &&
+                experiment_state_match(state,before,history,before_history)==proven ||
+                error("Distinction did not reach its confirmed target")
+        end
+    end
     if !isnothing(note) && get(note,"operation",nothing)=="test_joint_interface"
         get(note,"phase",nothing)=="intervention" && Tuple(note["command"])==action_key(command) || return nothing
         return get!(memory.abstraction_trials,event) do
