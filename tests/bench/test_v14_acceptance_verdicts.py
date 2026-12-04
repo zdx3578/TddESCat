@@ -4,7 +4,7 @@ from unittest.mock import patch
 from scripts import v14_public_validation as validation
 from tests.bench import v14_public_acceptance as acceptance
 from tests.bench.v14_acceptance_verdicts import campaign_core, campaign_gate, dimensions
-from tests.bench.v14_program_process import Evidence, REQUIRED
+from tests.bench.v14_program_process import Evidence, REQUIRED, public_context
 
 
 class OriginalGateTests(unittest.TestCase):
@@ -179,6 +179,46 @@ class OriginalGateTests(unittest.TestCase):
                             for r in result["later_adoptions"]))
         self.assertEqual({r["impact"]:r["uses_surviving_proof"] for r in result["later_adoptions"]},
                          {preserved["id"]:True,denied["id"]:None})
+
+    def test_same_action_choice_reports_the_new_forecast_and_its_actual_proof(self):
+        action = {"id": 1}
+        prior = dict(frame=[[[0]]], available_actions=[1], levels_completed=0, action_input={"id": 0})
+        inputs = dict(scene=public_context(prior), history=[0], cell=None)
+        context = validation.semantic_digest([inputs["scene"],inputs["history"],inputs["cell"]])
+        event = dict(event_id="next", before_ref="before", command_ref="command", action=action, completion="confirmed")
+        basis = dict(definition="replacement", qualification="new-scope", definition_version="second", port=1,
+                     context=context, channel="motion", window="final", phase=-1, operand=[[0,0,1]],
+                     before_ref="before", action=action, guard="proven", value=[2,0], holds=True)
+        ref = validation.semantic_digest(dict(definition_version="second",
+            obligation=dict(definition="replacement",port=1), binding=basis["operand"], before_ref="before",
+            action=action, context=context, window="final", phase=-1))
+        basis["query_ref"] = ref
+        scope = validation.effect_read_scope(basis)
+        choice = dict(action=action, source="base", question="a"*64, control=True,
+                      separation=0, contrast=False, information=0, reason="published_joint_effects")
+        arbitration = dict(choice=choice, candidates=[choice], ready=[choice["question"]],
+                           served=[choice["question"]], blocked=[], round=1)
+        decision = dict(candidates=[dict(action=action, rank=[1,0])], task_arbitration=arbitration,
+                        adopted_proofs=[dict(kind="effect",query_ref=ref,definition_version="second")],
+                        effect_choice_context=inputs,
+                        effect_choice_rechecks=[dict(impact="impact", action=action, original=None, basis=basis)])
+        original = dict(query="old-query", definition="earlier", qualification="old-scope", status="supported",operands=[])
+        audit = validation.EffectDependencyAudit(track_choices=True)
+        audit.readers["original"] = dict(action=action, scope=scope, choice=original), {"old-query"}
+        audit.reader_predictions["original"] = [1,0], True
+        audit.awaiting_choices["impact"] = dict(id="impact", source="original", scope=scope, event="counter",
+            causes=[dict(space=["effect-qualification","earlier"], values=["old-scope"])])
+        audit.feedback = {("earlier","old-scope"):dict(status="refuted",event="counter"),
+                          ("replacement","new-scope"):dict(status="supported",event="separate-confirmation")}
+        audit.measured = {key:True for key in audit.feedback}
+        audit.recheck_choices(event,decision,dict(action=action),{ref:basis},prior,[0])
+        actual, = audit.result()["next_choices"]
+        self.assertFalse(actual["changed_action"])
+        self.assertTrue(actual["basis_verified"])
+        self.assertEqual(actual["blockers"][0]["event"],"counter")
+        self.assertEqual(actual["comparable_adoptions"],[dict(query=ref,version="second",
+                                                              changed_output=True,uses_candidate_basis=True)])
+        self.assertEqual(audit.result()["awaiting_next_choice"],[])
 
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)

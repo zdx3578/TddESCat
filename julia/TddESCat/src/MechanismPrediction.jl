@@ -590,7 +590,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
-        observe_unseen_outputs=true,confirmation_groups=nothing)
+        observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -614,7 +614,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     scene = hasproperty(observation,:levels_completed) ? relation_context(observation) :
         content_hash(JSON.json([frame_key(values.frame),sort(observation.available_actions)]))
     history_key = history_read_binding(qualified_state_history)
-    context = content_hash(JSON.json([scene,last(history,min(length(history),goal_history_width(knowledge))),history_key]))
+    effect_choice_context=(;scene,history=last(history,min(length(history),goal_history_width(knowledge))),cell=history_key)
+    context = content_hash(JSON.json([effect_choice_context.scene,effect_choice_context.history,effect_choice_context.cell]))
+    pending=trace_effect_choices && has_pending_effect_choices(knowledge.dependencies) ?
+        pending_effect_choices(knowledge.dependencies,context) : nothing
     versions = Dict{String,String}()
     version(model) = get!(() -> active_id(model),versions,model.rule.id)
     digests = Dict{String,String}()
@@ -649,6 +652,10 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         blocked_resources = Set{Tuple}()
         rejected = false
         relation_reads = []
+        key=action_key(action)
+        pending_choices=isnothing(pending) ? () : get(pending,key,())
+        recheck_scopes=isempty(pending_choices) ? () : Set(impact.scope for impact in pending_choices)
+        rechecked_queries=isempty(pending_choices) ? () : NamedTuple[]
         first_comparison = length(role_index.comparisons)+1
         models = get(models_by_action,action["id"],no_models)
         observed_click = action["id"] == 6 && any(model->!isnothing(model.rule.click),models) ?
@@ -684,6 +691,17 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = with_history.(claims)
                 retired = [merge(r,(;query=with_history(r.query))) for r in retired]
+            end
+            if !isempty(recheck_scopes)
+                for q in Iterators.flatten((claims,(r.query for r in retired)))
+                    effect_read_scope(q) in recheck_scopes || continue
+                    if !isnothing(q.numeric_scope)
+                        numeric=numeric_read_contract(model.rule.effects[q.port],selected.fragments[q.port];
+                            value_only=hasproperty(q,:open_owner))
+                        q=merge(q,(candidate_numeric=numeric,))
+                    end
+                    push!(rechecked_queries,q)
+                end
             end
             isempty(claims) || push!(forecasts,(choice=(model=model.rule,fragments=selected.fragments),claims,qualification=selected.reason))
             for term in model.condition.atoms, atom in guard_leaves(term)
@@ -754,7 +772,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         follow = nothing
         priority = agreed ? 1 : rejected ? 4 : 3
-        trial_count = get(attempts,action_key(action),0)
+        trial_count = get(attempts,key,0)
         experiment = nothing
         if isnothing(chosen) && length(supports) > 1
             split = distinguish_predictions([choice.expected for choice in supports])
@@ -779,16 +797,18 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         end
         # All declarations in this ranking share the fixed public context.
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
+        effect_rechecks=isempty(pending_choices) ? () :
+            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen)
         return (;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,output_observations,
             role_comparisons=role_index.comparisons[first_comparison:end],
-            rank=(priority,trial_count))
+            rank=(priority,trial_count),effect_rechecks)
     end
     judged = [evaluate_action(action) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)
     return (;ranked=judged,values.click_count,values.groups,evaluate_action,
-        public_observation=observation,public_history=history,state_history)
+        public_observation=observation,public_history=history,state_history,effect_choice_context)
 end
 
 function recovery_reads(rec, model)

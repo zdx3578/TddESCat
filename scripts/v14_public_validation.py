@@ -6060,7 +6060,7 @@ def checked_effect_read_impacts(event, decision, check, earlier_reads, read_chec
 class EffectDependencyAudit:
     """Reconstruct affected prior reads and associate later adoption on the same bound use."""
 
-    def __init__(self):
+    def __init__(self, *, track_choices=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -6070,6 +6070,10 @@ class EffectDependencyAudit:
         self.adoptions = []
         self.checked_impacts = 0
         self.unverified_impacts = []
+        self.track_choices = track_choices
+        self.awaiting_choices = {}
+        self.choices = []
+        self.reader_predictions = {}
 
     @staticmethod
     def query_key(query):
@@ -6188,12 +6192,121 @@ class EffectDependencyAudit:
                     definition=q["definition"], qualification=q["qualification"], version=q["definition_version"],
                     outcome=verified.get(q["query_ref"]), validation=proof.get("control_validation")))
 
-    def check(self, event, decision, check, reads, verified, groups):
+    def checked_choice_query(self, q, origin, event, prior):
+        ref = semantic_digest(dict(definition_version=q["definition_version"],
+            obligation=dict(definition=q["definition"], port=q["port"]), binding=q["operand"],
+            before_ref=event["before_ref"], action=origin["action"], context=origin["scope"]["context"],
+            window=q["window"], phase=q["phase"]))
+        if (q["query_ref"] != ref or q["before_ref"] != event["before_ref"] or q["action"] != origin["action"]
+                or effect_read_scope(q) != origin["scope"]):
+            raise ValueError("Effect choice recheck changed its bound query")
+        if q["holds"] is not True:
+            return
+        if q["guard"] != "proven":
+            raise ValueError("Effect choice recheck has no proven before-action guard")
+        cache = {"previous_action": prior["action_input"]["id"]}
+        check_open_effect_value(q, prior["frame"][-1], cache, numeric_scope=q.get("candidate_numeric"))
+        if q.get("output_reads") and q["output_reads"] != typed_output_read_scopes(q, prior, cache):
+            raise ValueError("Effect choice recheck changed its original operand dependencies")
+
+    def recheck_choices(self, event, decision, check, queries, prior, history):
+        from tests.bench.check_real_public import frozen_public_experiment
+        from tests.bench.v14_program_process import public_context
+
+        inputs = decision.get("effect_choice_context")
+        if not isinstance(inputs, dict):
+            raise ValueError("Pending effect choice lost its original before-state context")
+        tail = inputs["history"]
+        state = decision.get("state_definition") or {}
+        cell = ([state["definition"], state["value"]]
+                if state.get("qualification") in ("observed_public_prefix", "witnessed_successor") else None)
+        context = semantic_digest([inputs["scene"], tail, inputs["cell"]])
+        if (inputs["scene"] != public_context(prior) or not tail or history[-len(tail):] != tail
+                or cell != inputs["cell"]):
+            raise ValueError("Effect choice context differs from the original before state")
+        candidates = {semantic_digest(p["action"]): p for p in decision["candidates"]}
+        expected = {}
+        for identity, impact in self.awaiting_choices.items():
+            if impact["scope"]["context"] != context:
+                continue
+            command = self.readers[impact["source"]][0]["action"]
+            if semantic_digest(command) in candidates:
+                expected[identity] = impact
+            elif command["id"] != 6 and command["id"] in prior["available_actions"]:
+                raise ValueError("Effect choice recheck lost a legal ranked command")
+        rows = decision.get("effect_choice_rechecks", ())
+        if [row["impact"] for row in rows] != sorted(expected):
+            raise ValueError("Effect choice rechecks omitted an affected candidate")
+        if not rows:
+            return
+        winner = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
+        if winner is None:
+            raise ValueError("Effect choice recheck lacks the actual frozen winner")
+        active = decision["adopted_proofs"]
+        for row in rows:
+            impact = expected[row["impact"]]
+            origin, observed = self.readers[impact["source"]]
+            action = origin["action"]
+            if (row["action"] != action or action["id"] not in prior["available_actions"]
+                    or (action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64
+                                                  for k in ("x", "y")))):
+                raise ValueError("Effect choice recheck changed the legal candidate command")
+            original, basis = row["original"], row["basis"]
+            for q in (original, basis):
+                if q is not None:
+                    self.checked_choice_query(q, origin, event, prior)
+            if original is not None and self.query_key(original) != self.query_key(origin["choice"]):
+                raise ValueError("Effect choice recheck substituted the original proof")
+            basis_verified = None
+            if basis is not None:
+                witness = dict(query=basis["query_ref"], definition=basis["definition"],
+                               qualification=basis["qualification"], operands=basis.get("output_reads", ()), status="supported")
+                live, basis_verified = self.surviving_proof(witness, observed, control=True)
+                validation = active_effect_control(self.feedback.get(self.query_key(basis)))
+                if (basis["holds"] is not True or live is None or (basis.get("qualification_origin")
+                        and basis.get("control_validation") != validation)):
+                    raise ValueError("Effect choice recheck relies on a withdrawn proof")
+            if basis is None and (original is None or original["holds"] is not True):
+                continue
+            blockers = []
+            survivor, _ = self.surviving_proof(origin["choice"], observed, control=True)
+            if survivor is None:
+                for cause in impact["causes"]:
+                    key = cause["space"][1], cause["values"][0]
+                    state = self.feedback.get(key)
+                    if state is not None and state["status"] == "refuted" and self.measured[key]:
+                        blockers.append(dict(definition=key[0], scope=key[1], event=state["event"]))
+            prior_prediction = self.reader_predictions[impact["source"]]
+            actual_predictions = []
+            if action == event["action"]:
+                for proof in active:
+                    if proof["kind"] != "effect":
+                        continue
+                    q = queries[proof["query_ref"]]
+                    if effect_read_scope(q) != origin["scope"]:
+                        continue
+                    actual_predictions.append(dict(query=q["query_ref"], version=q["definition_version"],
+                        changed_output=tuple(q[k] for k in ("value","holds")) != prior_prediction,
+                        uses_candidate_basis=basis is not None and self.query_key(q)==self.query_key(basis)))
+            self.choices.append(dict(impact=impact["id"], counterexample=impact["event"], event=event["event_id"],
+                before=event["before_ref"], candidate=action, rank=candidates[semantic_digest(action)]["rank"],
+                original=None if original is None else original["query_ref"],
+                surviving_basis=None if basis is None else basis["query_ref"], basis_verified=basis_verified, blockers=blockers,
+                actual=event["action"], source=winner["source"], question=winner["question"],
+                changed_action=action != event["action"],
+                comparable_adoptions=actual_predictions,
+                adopted=[dict(query=p["query_ref"], version=p["definition_version"]) for p in active]))
+            del self.awaiting_choices[impact["id"]]
+
+    def check(self, event, decision, check, reads, verified, groups, *, prior=None, history=None):
         declarations = decision.get("effect_declarations", ())
         rows = check["effect_query_checks"]
         queries = {q["query_ref"]: q for q in declarations}
         if len(queries) != len(declarations) or sorted(queries) != sorted(r["query_ref"] for r in rows):
             raise ValueError("An effect dependency lost its original query settlement")
+        if self.track_choices and (self.awaiting_choices or "effect_choice_context" in decision or
+                                   "effect_choice_rechecks" in decision):
+            self.recheck_choices(event, decision, check, queries, prior, history)
         self.later_adoptions(event, decision, queries, verified)
         changes = self.settle(event, queries, rows, verified, groups)
         affected = defaultdict(list)
@@ -6226,6 +6339,8 @@ class EffectDependencyAudit:
                 self.unverified_impacts.append(impact["id"])
             if any(self.feedback[key]["status"] == "refuted" for key in causes):
                 self.awaiting_adoption[self.use_key(origin["action"], origin["scope"])].append(impact)
+                if self.track_choices and control:
+                    self.awaiting_choices[impact["id"]] = impact
         if check.get("effect_read_impacts", []) != expected:
             raise ValueError("Effect impact ledger omitted a watched binding or changed its surviving proof")
         for read in reads:
@@ -6233,12 +6348,17 @@ class EffectDependencyAudit:
             witnesses = [origin["choice"], *origin["equivalent"]]
             observed = {row["query"] for row in witnesses if verified.get(row["query"]) == row["status"]}
             self.readers[read["id"]] = origin, observed
+            if self.track_choices and any(use["kind"] == "control" for use in origin["uses"]):
+                self.reader_predictions[read["id"]] = tuple(queries[origin["query"]][k] for k in ("value","holds"))
             for watch in read["watches"]:
                 self.watches[watch["space"][1], watch["pattern"][0]].add(read["id"])
 
     def result(self):
-        return dict(independently_read=self.checked_impacts, unverified=self.unverified_impacts, later_adoptions=self.adoptions,
-                    awaiting_later_adoption=sorted(r["id"] for rs in self.awaiting_adoption.values() for r in rs))
+        result = dict(independently_read=self.checked_impacts, unverified=self.unverified_impacts, later_adoptions=self.adoptions,
+                      awaiting_later_adoption=sorted(r["id"] for rs in self.awaiting_adoption.values() for r in rs))
+        if self.track_choices:
+            result.update(next_choices=self.choices, awaiting_next_choice=sorted(self.awaiting_choices))
+        return result
 
 
 def record_learning_change(changes, event, consumer, query, scope, previous, current, evidence):
@@ -6744,7 +6864,11 @@ def audit_game(public, game):
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
-    effect_impact_audit=EffectDependencyAudit() if effect_dependencies==2 and not closure_session["frozen"] else None
+    effect_choices=closure_session.get("effect_choice_rechecks_version",0)
+    if type(effect_choices) is not int or effect_choices not in (0,1) or effect_choices and effect_dependencies!=2:
+        raise ValueError("Unsupported effect choice recheck version")
+    effect_impact_audit=EffectDependencyAudit(track_choices=effect_choices==1) if effect_dependencies==2 and not closure_session["frozen"] else None
+    effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     final_progress = None
     if closure_tracked:
@@ -6974,7 +7098,8 @@ def audit_game(public, game):
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
             if effect_impact_audit is not None:
                 effect_reads=receipt_effect_reads(event,decision,check)
-                effect_impact_audit.check(event,decision,check,effect_reads,verified_effects,control_groups)
+                effect_impact_audit.check(event,decision,check,effect_reads,verified_effects,control_groups,
+                                         prior=prior,history=effect_choice_history)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
@@ -7089,6 +7214,10 @@ def audit_game(public, game):
                 assert all(q["definition"] in declared and q["event"] == ref for q in rows)
                 verified_predictions.append({"event": ref, "outcomes": dict(Counter(q["status"] for q in rows)),
                                              "definitions": sorted({q["definition"] for q in rows})})
+        if effect_choices:
+            if action["id"] == 0:
+                effect_choice_history.clear()
+            effect_choice_history.append(action["id"])
         transitions.append(ref)
         expected_sources[ref] = response["levels_completed"]
         previous = event, response

@@ -19,6 +19,62 @@ function effect_operand_digest(query)
     return isnothing(digest) ? semantic_hash(response_field(query,:operand)) : digest
 end
 
+effect_read_scope(q) = (context=response_field(q,:context),channel=response_field(q,:channel),
+    window=Symbol(response_field(q,:window)),phase=response_field(q,:phase),binding=effect_operand_digest(q))
+
+effect_choice_watch(context) = (kind=:interest,space=("effect-choice",),pattern=(context,))
+has_pending_effect_choices(index) = haskey(index.watches,(:interest,("effect-choice",),:all))
+
+function pending_effect_choices(index,context)
+    grouped=Dict{PublicActionKey,Vector{NamedTuple}}()
+    ids=get(index.watches,watch_keys(effect_choice_watch(context)),())
+    for id in sort!(collect(ids))
+        impact=index.owners[id].origin
+        origin=index.owners[impact.source].origin
+        push!(get!(Vector{NamedTuple},grouped,action_key(origin.action)),(;id,impact...))
+    end
+    return grouped
+end
+
+function effect_choice_rechecks(index,pending,queries,chosen)
+    isempty(pending) && return NamedTuple[]
+    proofs=isnothing(chosen) ? () : values(chosen.proofs)
+    return map(pending) do impact
+        origin=index.owners[impact.source].origin
+        matches(q,p)=q.definition==p.definition && q.qualification==p.qualification
+        original=findfirst(q->effect_read_scope(q)==origin.scope && matches(q,origin.choice),queries)
+        candidates=[q for q in proofs if effect_read_scope(q)==origin.scope]
+        sort!(candidates;by=q->q.query_ref)
+        basis=isempty(candidates) ? nothing : first(candidates)
+        if !isnothing(basis) && !isnothing(get(basis,:numeric_scope,nothing))
+            reread=findfirst(q->q.query_ref==basis.query_ref,queries)
+            isnothing(reread) || (basis=merge(basis,(candidate_numeric=queries[reread].candidate_numeric,)))
+        end
+        (;impact=impact.id,action=origin.action,
+            original=isnothing(original) ? nothing : queries[original],
+            basis)
+    end
+end
+
+function effect_choice_readable(recheck)
+    original=response_field(recheck,:original)
+    return !isnothing(response_field(recheck,:basis)) ||
+        !isnothing(original) && response_field(original,:holds)===true
+end
+
+function confirm_effect_choice_rechecks!(index,rechecks)
+    changed=false
+    for row in rechecks
+        effect_choice_readable(row) || continue
+        id=response_field(row,:impact)
+        owner=index.owners[id]
+        isempty(owner.watches) && continue
+        register_consumer!(index,id,owner.origin;reads=owner.reads,proofs=owner.proofs)
+        changed=true
+    end
+    return changed
+end
+
 function effect_use_versions(query)
     definitions=String[response_field(query,:definition_version)]
     append!(definitions,response_field(query,:definition_reads,()))
@@ -64,9 +120,7 @@ function receipt_effect_reads(claims,checks,proofs,contracts,event)
         choice=effect_reader_proof(q,status)
         origin=(kind=:effect_adjudication,event=event["event_id"],before=event["before_ref"],
             cutoff=event["sequence"],action=event["action"],query=ref,version=response_field(q,:definition_version),
-            scope=(;context=response_field(q,:context),channel=response_field(q,:channel),
-                window=Symbol(response_field(q,:window)),phase=response_field(q,:phase),
-                binding=effect_operand_digest(q)),
+            scope=effect_read_scope(q),
             uses=unique(uses[ref]),choice,equivalent)
         refs=String[event["before_ref"],event["event_id"],ref]
         for p in basis
@@ -149,7 +203,9 @@ function apply_effect_read_impacts!(knowledge,changes,event)
         id=semantic_hash(["effect-impact",event["event_id"],hit.id])
         read=(kind=:effect_impact,event=event["event_id"],cutoff=event["sequence"],
             source=hit.id,source_event=origin.event,origin.query,origin.version,origin.scope,status,survivor,causes=hit.causes)
-        register_consumer!(index,id,read;reads=[hit.id,origin.event,origin.version,event["event_id"]])
+        counterexample=control && any(c->knowledge.query_feedback[(c.space[2],only(c.values))].status==:refuted,hit.causes)
+        watches=counterexample ? (effect_choice_watch(origin.scope.context),) : ()
+        register_consumer!(index,id,read;reads=[hit.id,origin.event,origin.version,event["event_id"]],watches)
         push!(reports,(;id,read...))
     end
     return reports

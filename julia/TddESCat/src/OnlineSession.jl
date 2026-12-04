@@ -167,7 +167,7 @@ end
 function receipt_dispatch_inputs(record, content, before, prediction, choice)
     keys_read = ("command_id", "before_ref", "action", "definition_refs", "circuit_prediction",
                  "history_prediction", "context_coverage", "public_relation_task", "adopted_proofs",
-                 "control_experiment_sources")
+                 "control_experiment_sources", "effect_choice_rechecks")
     compact = content isa AbstractString
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
@@ -341,6 +341,10 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     joint_output_gains=NamedTuple[]
     typed_control_gains=NamedTuple[]
     effect_updates=Set{Pair{Tuple{String,String},Tuple{String}}}()
+    if !frozen && confirm_effect_choice_rechecks!(knowledge.dependencies,get(decision_record,"effect_choice_rechecks",()))
+        mark_cognitive_write!(:knowledge)
+        mark_cognitive_write!(:relations)
+    end
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains)
@@ -1429,6 +1433,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,
+            trace_effect_choices=!frozen,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
@@ -2005,6 +2010,11 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["state_definition"] = live_history
         end
         decision_record["adopted_proofs"] = adopted_control_proofs(selected,item,rec.before_ref,policy_note,relation_task)
+        if !frozen && has_pending_effect_choices(knowledge.dependencies)
+            decision_record["effect_choice_context"]=decision.effect_choice_context
+            rechecks=sort!(collect(Iterators.flatten(p.effect_rechecks for p in decision.ranked));by=r->r.impact)
+            isempty(rechecks) || (decision_record["effect_choice_rechecks"]=rechecks)
+        end
         if !isempty(decision_record["adopted_proofs"])
             isnothing(prediction) && error("Adopted control has no frozen prediction")
             for proof in decision_record["adopted_proofs"]

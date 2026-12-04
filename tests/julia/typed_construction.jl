@@ -32,7 +32,7 @@ const T=TddESCat
 end
 
 function motion_source(id,distance;intermediate=false,residual=distance,marker=4,previous_action=0,offset=0,paint=nothing,
-                       row=5,rise=0)
+                       row=5,rise=0,action_id=1,available=[action_id])
     before=zeros(UInt8,20,24)
     x=3+offset
     before[row,x:x+1].=0x01
@@ -45,9 +45,9 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
     else
         after[row,x:x+1].=UInt8(paint)
     end
-    action=Dict("id"=>1)
+    action=Dict("id"=>action_id)
     origin=(event=Dict{String,Any}("event_id"=>id*"-before","before_ref"=>nothing),
-        observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>previous_action),[1],false))
+        observation=T.PublicObservation("game","guid",[before],"NOT_FINISHED",0,1,Dict("id"=>previous_action),available,false))
     origin.event["sequence"]=1
     frames=[after]
     if intermediate
@@ -56,7 +56,7 @@ function motion_source(id,distance;intermediate=false,residual=distance,marker=4
         frames=[stage,before,after]
     end
     result=(event=Dict("event_id"=>id,"before_ref"=>origin.event["event_id"],"sequence"=>2),
-        observation=T.PublicObservation("game","guid",frames,"NOT_FINISHED",0,1,action,[1],false))
+        observation=T.PublicObservation("game","guid",frames,"NOT_FINISHED",0,1,action,available,false))
     output=T.observed_effects(origin,result)
     family=isnothing(paint) ? :translation : :pigment
     e=only(e for e in output.effects if e.family==family && first(e.before)[3]==0x01)
@@ -158,34 +158,44 @@ function check_heterogeneous_predictions(dir,limits,translation,earlier_sources,
 end
 
 function check_scoped_prediction_revalidation(parent,child;training_proofs=())
-    repeated=motion_source("scope-repeat-training",7;marker=6,previous_action=2,residual=5)
-    supporting=motion_source("scope-support",7;marker=6,previous_action=2,residual=5)
-    later_use=motion_source("scope-adopted",7;marker=6,previous_action=2,residual=5)
-    other=motion_source("scope-other",7;marker=4,previous_action=2,residual=3)
-    contrary=motion_source("scope-parent-refuted",7;marker=6,previous_action=2,residual=3)
-    revisit=motion_source("scope-revalidate",7;marker=6,previous_action=2,residual=5)
-    after_revalidation=motion_source("scope-adopted-again",7;marker=6,previous_action=2,residual=5)
-    both=motion_source("scope-independent-support",7;marker=6,previous_action=2,residual=5)
-    samples=[repeated,supporting,later_use,other,contrary,revisit,after_revalidation,both]
+    scoped_source(id;kwargs...)=motion_source(id,7;previous_action=2,available=[1,2],kwargs...)
+    repeated=scoped_source("scope-repeat-training";marker=6,residual=5)
+    supporting=scoped_source("scope-support";marker=6,residual=5)
+    later_use=scoped_source("scope-adopted";marker=6,residual=5)
+    other=scoped_source("scope-other";marker=4,residual=3)
+    contrary=scoped_source("scope-parent-refuted";marker=6,residual=3)
+    switched=scoped_source("scope-changed-command";marker=6,residual=5,action_id=2)
+    revisit=scoped_source("scope-revalidate";marker=6,residual=5)
+    after_revalidation=scoped_source("scope-adopted-again";marker=6,residual=5)
+    both=scoped_source("scope-independent-support";marker=6,residual=5)
+    samples=[repeated,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both]
     sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
     training=first(only(child.rule.effects).output_relation.sources)
     groups=Dict(repeated.example.event=>training)
-    function decide(k,r;live=true)
-        return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],Dict(),1;
+    function decide(k,r;live=true,attempts=Dict())
+        return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],attempts,1;
             guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing,
-            confirmation_groups=live ? groups : nothing)
+            confirmation_groups=live ? groups : nothing,trace_effect_choices=true)
     end
+    motion_item(decision)=only(r for r in decision.ranked if r.action==Dict("id"=>1))
     function claims(decision)
-        return [q for f in only(decision.ranked).forecasts for q in f.claims if q.semantics==:sufficient && q.holds===true]
+        return [q for f in motion_item(decision).forecasts for q in f.claims if q.semantics==:sufficient && q.holds===true]
     end
     function settle(k,r,decision)
-        item=only(decision.ranked)
-        choice=(;source=:base,control=!isnothing(item.chosen),item.action,item.reason,question="scoped-output")
+        item=first(decision.ranked)
+        arb=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false)
+        @test arb.choice.action==r.result.observation.action
+        choice=arb.choice
         adopted=T.adopted_control_proofs(choice,item,r.example.before_ref,nothing,nothing)
         declarations=[q for f in item.forecasts for q in f.claims]
         values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
         foreach(q->(values["control-proof-"*q.query_ref]=q),adopted)
-        wire=(;effect_declarations=declarations,adopted_proofs=adopted,question_contracts=(),task_arbitration=(;choice))
+        rechecks=sort!([row for p in decision.ranked for row in p.effect_rechecks];by=row->row.impact)
+        wire=(;effect_declarations=declarations,adopted_proofs=adopted,question_contracts=(),
+            decision.effect_choice_context,effect_choice_rechecks=rechecks,
+            candidates=[(;p.action,p.rank) for p in decision.ranked],task_arbitration=(;choice,arb.candidates,
+                arb.ready,arb.served,arb.blocked,arb.round,arb.service_index,arb.history_starts,arb.history_continuations))
         compact=T.receipt_action_item(item)
         after=last(r.result.observation.frames)
         boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
@@ -195,6 +205,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
             sequence=sequences[r.example.event],boundary,confirmation_groups=groups,typed_control_gains,
             dependency_updates=updates)
         event=merge(r.result.event,Dict("sequence"=>sequences[r.example.event],"action"=>item.action))
+        T.confirm_effect_choice_rechecks!(k.dependencies,rechecks)
         effect_read_impacts=T.apply_effect_read_impacts!(k,updates,event)
         compact_claims=Iterators.flatten(f.claims for f in compact.forecasts)
         effect_reads=T.receipt_effect_reads(compact_claims,checks,adopted,(),event)
@@ -202,7 +213,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
         refs=Set{String}(ref for q in declarations for ref in q.reads)
         union!(refs,(q.control_validation.event for q in adopted if hasproperty(q,:control_validation)))
         return (;event=r.example.event,decision=wire,effect_reads,
-            check=(;effect_query_checks=checks,typed_control_gains,effect_read_impacts),
+            check=(;item.action,effect_query_checks=checks,typed_control_gains,effect_read_impacts),
             prediction=(;predicted_values=values,event_reads=sort!(collect(refs))))
     end
 
@@ -211,13 +222,13 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     shared_group=settle(k,repeated,decide(k,repeated))
     @test any(row->row.status==:supported,shared_group.check.effect_query_checks)
     @test isempty(shared_group.check.typed_control_gains)
-    @test isnothing(only(decide(k,supporting).ranked).chosen)
+    @test isnothing(motion_item(decide(k,supporting)).chosen)
     first_validation=settle(k,supporting,decide(k,supporting))
     @test !isempty(first_validation.check.typed_control_gains) &&
         all(g->g.current.event==supporting.example.event,first_validation.check.typed_control_gains)
-    @test !isnothing(only(decide(k,supporting).ranked).chosen)
+    @test !isnothing(motion_item(decide(k,supporting)).chosen)
     first_use=decide(k,later_use)
-    confirmation=only(values(only(first_use.ranked).chosen.proofs)).control_validation
+    confirmation=only(values(motion_item(first_use).chosen.proofs)).control_validation
     @test confirmation.event==supporting.example.event
     qualified=first(claims(first_use))
     shadowed=merge(qualified,(;definition="unavailable-alternative",output_revalidation=[(;event="counterexample")]))
@@ -228,7 +239,10 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     @test isempty(actual_use.check.typed_control_gains)
     @test any(row->row.status==:supported,actual_use.check.effect_query_checks)
     traces=[shared_group,first_validation,actual_use,settle(k,other,decide(k,other))]
-    @test !isnothing(only(decide(k,other).ranked).chosen)
+    @test !isnothing(motion_item(decide(k,other)).chosen)
+    attempts=Dict(T.action_key(Dict("id"=>1))=>1)
+    initial=decide(k,switched;attempts)
+    @test first(initial.ranked).action==Dict("id"=>1) && !isnothing(first(initial.ranked).chosen)
 
     k.active=[parent]
     parent_decision=decide(k,contrary)
@@ -240,12 +254,23 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     @test k.query_feedback[(root.definition,root.scope)].event==contrary.example.event
     k.active=[child]
     resumed=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(k))))
+    old_choice=decide(k,switched;attempts)
+    sifted=decide(resumed,switched;attempts)
+    @test first(sifted.ranked).action==Dict("id"=>2)
+    looked=only(motion_item(sifted).effect_rechecks)
+    @test looked==only(motion_item(old_choice).effect_rechecks)
+    @test looked.impact==impact.id && isnothing(looked.basis) && looked.original.holds===true
+    @test isempty(first(sifted.ranked).forecasts)
+    changed=settle(resumed,switched,sifted)
+    @test isempty(changed.decision.effect_declarations) && isempty(changed.decision.adopted_proofs)
+    @test isempty(motion_item(decide(resumed,switched;attempts)).effect_rechecks)
+    push!(traces,changed)
     blocked=decide(resumed,revisit)
     q=first(claims(blocked))
     @test length(q.output_reads)==2 && last(q.output_reads)==root
     @test only(q.output_revalidation).event==contrary.example.event && contrary.example.event in q.reads
-    @test isnothing(only(blocked.ranked).chosen)
-    @test !isnothing(only(decide(resumed,other).ranked).chosen)
+    @test isnothing(motion_item(blocked).chosen)
+    @test !isnothing(motion_item(decide(resumed,other)).chosen)
     @test any(r->r.definition==q.definition,T.open_effect_questions(blocked,resumed.query_feedback))
 
     recovery=settle(resumed,revisit,blocked)
@@ -253,11 +278,11 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     @test reopened.source==impact.source && reopened.status==:preserved && reopened.survivor.event==revisit.example.event
     push!(traces,recovery)
     restored=decide(resumed,revisit)
-    @test !isnothing(only(restored.ranked).chosen)
-    @test !isnothing(only(decide(resumed,revisit;live=false).ranked).chosen)
+    @test !isnothing(motion_item(restored).chosen)
+    @test !isnothing(motion_item(decide(resumed,revisit;live=false)).chosen)
     q=first(claims(restored))
     @test isempty(q.output_revalidation) && all(in(q.reads),[contrary.example.event,revisit.example.event])
-    @test only(values(only(restored.ranked).chosen.proofs)).control_validation.event==revisit.example.event
+    @test only(values(motion_item(restored).chosen.proofs)).control_validation.event==revisit.example.event
     actual_use=settle(resumed,after_revalidation,decide(resumed,after_revalidation))
     @test only(actual_use.decision.adopted_proofs).control_validation.event==revisit.example.event
     push!(traces,actual_use)
@@ -266,7 +291,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     independent.active=[parent,child]
     push!(traces,settle(independent,both,decide(independent,both)))
     independent.active=[child]
-    @test !isnothing(only(decide(independent,both).ranked).chosen)
+    @test !isnothing(motion_item(decide(independent,both)).chosen)
     @test all(q->isempty(q.output_revalidation),claims(decide(independent,both)))
 
     if haskey(ENV,"TD_TEST_PREDICTION_REVALIDATION")
@@ -274,13 +299,13 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
             o=p.observation
             id=p.event["event_id"]
             sequence=get(sequences,id,0)
-            event=merge(p.event,Dict("sequence"=>sequence,"action"=>o.action,"completion"=>"confirmed"))
+            event=merge(p.event,Dict("sequence"=>sequence,"action"=>o.action,"completion"=>"confirmed","command_ref"=>id))
             response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
-                frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+                frame=[[collect(row) for row in eachrow(f)] for f in o.frames],o.available_actions)
             (;event,response)
         end
         T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,
-            restored=claims(restored),restored_proof=only(values(only(restored.ranked).chosen.proofs))))
+            restored=claims(restored),restored_proof=only(values(motion_item(restored).chosen.proofs))))
     end
 end
 
