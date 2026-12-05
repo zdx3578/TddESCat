@@ -395,6 +395,16 @@ function confirmed_control_outputs(check,proofs,choice,endpoints)
         !isnothing(goal) && string(response_field(goal,:query_status)) in ("preparation_observed","public_goal_observed") ||
             return String[]
     end
+    receipt_goal=response_field(choice,:receipt_goal,nothing)
+    if !isnothing(receipt_goal)
+        policy=something(get(check,"policy",nothing),Dict())
+        projection=something(get(check,"projection",nothing),(;))
+        response_digest(get(policy,"receipt_goal",nothing))==response_digest(receipt_goal) &&
+            get(policy,"feedback",nothing) in ("supported","achieved") &&
+            response_field(projection,:contract,nothing)==response_field(receipt_goal,:contract) &&
+            response_field(projection,:version,nothing)==response_field(receipt_goal,:version) &&
+            response_field(projection,:matching,false)===true || return String[]
+    end
     return sort!(required)
 end
 

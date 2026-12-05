@@ -393,7 +393,76 @@ function joint_quantity_frame(count,meter)
     return frame
 end
 
-function check_qualified_joint_successor(knowledge,model,supported,current,context,groups)
+function check_receipt_goal_use(knowledge,plan,chosen,before,after,context,program,cursor)
+    item=merge(chosen,(reason="observed_goal_policy",))
+    marker=T.projected_receipt_goal(plan.cursor,item)
+    forecast=(contract="observed_route_waypoint",target=nothing,path=program)
+    program_offer=(;item=first(program).item,note=Dict("use_scope"=>"same-action"),cursor,forecast)
+    service=T.ServiceRound()
+    arb=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=true,object_probes=false,service,receipt_goal=marker,program_offers=[program_offer])
+    @test arb.choice.source==:base && arb.choice.receipt_goal==marker
+    @test any(p->p.source==:program && p.action==arb.choice.action,arb.candidates)
+    @test isnothing(arb.program_offer)
+    prior=before.observation
+    origin=before.event["event_id"]
+    action=after.observation.action
+    steps=T.projected_trace(plan.cursor)
+    policy=Dict{String,Any}("operation"=>"freeze_observed_goal_policy","status"=>"ready",
+        "receipt_goal"=>marker,"projected_state"=>plan.cursor.state,"projected_steps_sha256"=>T.semantic_hash(steps))
+    proofs=T.adopted_control_proofs(arb.choice,item,origin,policy,nothing)
+    @test length(proofs)==2 && Set(p.port for p in proofs)==Set([1,2])
+    contracts=T.freeze_question_contracts(arb,item,origin,proofs,nothing)
+    @test only(contracts).queries==sort(getproperty.(proofs,:query_ref))
+    claims=[q for f in item.forecasts for q in f.claims]
+    projected=item.projection_contract
+    projection=T.projection_record(projected,last(prior.frames))
+    decision=Dict{String,Any}("command_id"=>marker.root_command,"before_ref"=>origin,"action"=>action,
+        "effect_declarations"=>claims,"policy"=>policy,"projection"=>projection,"adopted_proofs"=>proofs,
+        "question_contracts"=>contracts,"task_arbitration"=>(;arb.choice,arb.baseline,arb.candidates))
+    frozen=T.receipt_dispatch_inputs(decision,T.content_hash(T.JSON.json(Vector{UInt8},decision)),origin,nothing,arb.choice)
+    portable=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(frozen.choice))))
+    @test portable.receipt_goal==marker
+
+    function settle(outcome)
+        next=outcome.observation
+        final=last(next.frames)
+        boundary=T.receipt_query_boundary(prior,next)
+        effects=T.observed_effects(before,outcome;meters=context)
+        measured=T.measure_joint((model=item.chosen.model.rule,fragments=item.chosen.fragments),final;effects,boundary)
+        checks=T.settle_effect_queries!(knowledge,T.receipt_action_item(item;contracts).forecasts,
+            final,effects,T.public_components(final);learn=false,boundary,sequence=outcome.event["sequence"])
+        settled=T.confirm_goal_step(plan.cursor,next,measured)
+        reread=T.check_projection!(knowledge.projections,projected,last(prior.frames),final,effects,measured,();
+            frozen=false,previous=prior,next)
+        result=merge(policy,Dict("feedback"=>settled.status))
+        service_result=T.settle_service!(deepcopy(service),merge(arb,(;contracts)),outcome.event;checks)
+        check=Dict("policy"=>result,"projection"=>reread,"action"=>action,"event_ref"=>effects.event_id,
+            "effect_query_checks"=>checks,"question_settlement"=>service_result)
+        @test all(p->any(q->q.query_ref==p.query_ref && q.status==:supported,checks),proofs)
+        fit=T.intervention_fit(check,claims,proofs,portable,contracts,outcome.event;frozen=false,compact=true)
+        return (;check,confirmation=fit.control)
+    end
+    positive=settle(after)
+    @test positive.check["policy"]["feedback"]=="achieved"
+    @test positive.confirmation==sort(getproperty.(proofs,:query_ref))
+    contradicted=deepcopy(after)
+    pop!(contradicted.observation.available_actions)
+    negative=settle(contradicted)
+    @test negative.check["policy"]["feedback"]=="withdrawn_public_transition"
+    @test !negative.check["projection"].matching && isempty(negative.confirmation)
+    claims=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
+    for proof in proofs
+        claims["control-proof-"*proof.query_ref]=proof
+    end
+    reads=projection["coverage"].reads
+    return (;decision=merge(decision,Dict("policy"=>merge(policy,Dict("steps"=>steps)))),
+        prior=source_packet(before).response,actual=source_packet(after).response,
+        counterexample=source_packet(contradicted).response,positive,negative,
+        prediction=(;event_reads=reads,predicted_values=claims))
+end
+
+function check_qualified_joint_successor(knowledge,model,supported,current,context,groups;validation=nothing)
     knowledge=deepcopy(knowledge)
     knowledge.active=[model]
     @test isnothing(model.rule.patch)
@@ -417,6 +486,7 @@ function check_qualified_joint_successor(knowledge,model,supported,current,conte
     end
     effects=add_observation!(supported)
     before,after=record_input!(current[1]),current[2]
+    after.event["command_ref"]=T.command_id(after.event["sequence"])
     observation=before.observation
     history=[2]
     reads(from,cutoff=after.event["sequence"])=T.receipt_successor_reader(
@@ -444,7 +514,7 @@ function check_qualified_joint_successor(knowledge,model,supported,current,conte
     goal=T.PublicPreparation("published-joint-successor",0,observation.available_actions,action,
         (kind=:observed_context,context=T.relation_context(after.observation)),String[],nothing)
     planning_evidence=(;confirmation_groups=groups,receipt_successors=reader)
-    plan=T.search_observed_goal(knowledge,observation,history,goal,1,0,"public-joint-test";
+    plan=T.search_observed_goal(knowledge,observation,history,goal,1,0,after.event["command_ref"];
         meters=collect(values(context.bindings)),effect_evidence=planning_evidence)
     @test !isnothing(plan.cursor)
     restored=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(plan.cursor))))
@@ -458,6 +528,8 @@ function check_qualified_joint_successor(knowledge,model,supported,current,conte
         effect_evidence=planning_evidence,guard_source=before.event["event_id"])
     @test !isnothing(forecast) && length(forecast)==1 &&
         first(forecast).successor.available_actions==after.observation.available_actions
+    live=T.live_goal_step(restored,knowledge,actual,observation)
+    goal_use=check_receipt_goal_use(knowledge,plan,live.item,before,after,context,forecast,cursor)
 
     agreed=deepcopy(agenda)
     menu=quantity_pair(observation.game_id,21,2,last(observation.frames),last(after.observation.frames))
@@ -479,7 +551,7 @@ function check_qualified_joint_successor(knowledge,model,supported,current,conte
         frozen=T.goal_program_record((;contract="observed_joint_successor",target=nothing,role=nothing,path=forecast,
             continuation=nothing))
         T.atomic_json(ENV["TD_TEST_RECEIPT_SUCCESSOR"],(;proof,frozen,packets=source_packet.(witnesses),
-            dispatch=after.event))
+            dispatch=after.event,goal_use,validation))
     end
 end
 
@@ -585,13 +657,15 @@ end
         unread_validation=quantity_control_validation!(validated,compound,partial,context,validation_groups)
         @test isempty(unread_validation.gains) && isempty(unread_validation.proofs)
         @test only(values(unread_validation.answers))==(:pending,:effect_control_unread)
-        independent_validation=quantity_control_validation!(validated,compound,next,context,validation_groups)
+        record_successor=haskey(ENV,"TD_TEST_RECEIPT_SUCCESSOR")
+        independent_validation=quantity_control_validation!(validated,compound,next,context,validation_groups;record=record_successor)
         @test isempty(independent_validation.proofs)
         @test only(values(independent_validation.answers))==(:resolved,:effect_control_validated)
         @test count(g->!isnothing(g.current) && g.current.event==independent_validation.event,
             independent_validation.gains)>=2
         following=quantity_pair(game,17,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
-        check_qualified_joint_successor(validated,compound,next,following,context,validation_groups)
+        check_qualified_joint_successor(validated,compound,next,following,context,validation_groups;
+            validation=record_successor ? independent_validation.decision : nothing)
         adopted=quantity_control_validation!(validated,compound,following,context,validation_groups)
         @test isempty(adopted.answers) && length(adopted.proofs)==2
         @test all(p->p.control_validation.event==independent_validation.event,adopted.proofs)

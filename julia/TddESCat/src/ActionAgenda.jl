@@ -90,7 +90,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
                           science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
-                          literal_worker=nothing,literal_available=nothing)
+                          literal_worker=nothing,literal_available=nothing,receipt_goal=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
     scientific_tests = Dict{String,Vector{NamedTuple}}()
@@ -176,7 +176,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         end
     end
     base = program ? :program : :base
-    model_outputs = if base==:base && item.reason=="published_joint_effects" && !isnothing(get(item,:chosen,nothing))
+    model_outputs = if !isnothing(receipt_goal)
+        control_service_outputs((;item.action,item.chosen),nothing)
+    elseif base==:base && item.reason=="published_joint_effects"
         control_service_outputs(item,nothing)
     else
         NamedTuple[]
@@ -184,9 +186,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     subject=(item.reason,action_key(item.action))
     identity=isempty(model_outputs) ? subject :
         (subject,[(q.port,q.channel,q.definition,q.definition_version,q.semantic_digest) for q in model_outputs])
+    if !isnothing(receipt_goal)
+        !program && !isempty(model_outputs) || error("A receipt goal has no frozen joint control outputs")
+        identity=(identity,(receipt_goal.root_command,receipt_goal.state,receipt_goal.contract,receipt_goal.version))
+    end
     add(base,item.action,item.reason,subject;identity,control=program || conditional || !isempty(model_outputs),
         unvisited=get(item,:unvisited,false),separation=isnothing(get(item,:experiment,nothing)) ? 0 : length(item.experiment["witnesses"]))
     isempty(model_outputs) || (proposals[end]=merge(last(proposals),(;model_outputs)))
+    isnothing(receipt_goal) || (proposals[end]=merge(last(proposals),(;receipt_goal)))
     baseline = last(proposals)
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     ticket_key(p) = (p.question,action_key(p.action))
@@ -564,8 +571,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 source == :program && !isnothing(t.forecast) ? -length(t.forecast.path) : 0)
         end
     end
-    program_ticket,goal_ticket = ticket_for(:program),ticket_for(:public_goal)
-    if isnothing(program_ticket)
+    selected_receipt_goal=hasproperty(choice,:receipt_goal)
+    program_ticket,goal_ticket = selected_receipt_goal ? (nothing,nothing) : (ticket_for(:program),ticket_for(:public_goal))
+    if !selected_receipt_goal && isnothing(program_ticket)
         eligible_numeric = filter(p->p.source==:program && p.reason=="test_program_numeric_step" &&
             haskey(tickets,ticket_key(p)),group)
         if !isempty(eligible_numeric)

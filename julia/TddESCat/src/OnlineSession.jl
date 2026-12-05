@@ -170,10 +170,12 @@ function receipt_dispatch_inputs(record, content, before, prediction, choice)
                  "control_experiment_sources", "effect_choice_rechecks", "effect_control_alternatives",
                  "effect_control_primary")
     compact = content isa AbstractString
+    chosen=(;choice.action,choice.source,choice.question,choice.control)
+    hasproperty(choice,:receipt_goal) && (chosen=merge(chosen,(;choice.receipt_goal)))
     return (;decision_record=Dict(k=>record[k] for k in keys_read if haskey(record,k)),
             decision_sha256=compact ? String(content) : content_hash(content),fit_format=compact ? 2 : 1,
             read_events=isnothing(prediction) ? [before] : prediction.payload["event_reads"],
-            choice=(;choice.action,choice.source,choice.question,choice.control))
+            choice=chosen)
 end
 
 """The original decision carries the full declaration. Retain the fields read by receipt settlement."""
@@ -1344,7 +1346,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     qualify_projected_effects=typed_control_sources && get(session_contract,"projected_effect_qualification_version",0)==1
-    read_projected_receipts=qualify_projected_effects && get(session_contract,"projected_receipt_successor_version",0)==1
+    projected_receipt_successor_version=get(session_contract,"projected_receipt_successor_version",0)
+    read_projected_receipts=qualify_projected_effects && projected_receipt_successor_version in (1,2)
+    adopt_projected_receipts=read_projected_receipts && projected_receipt_successor_version==2
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1828,6 +1832,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 return isnothing(use) ? offer : merge(offer,(control_use=use,))
             end
         end
+        receipt_goal=adopt_projected_receipts ? projected_receipt_goal(goal_cursor,item) : nothing
         arbitration = task_arbitration(item,spatial_choice,interventions,relation_offers,experiment_offers;
             contrast=contrast_rows,circuit=circuit_offers,distinguish_outputs,
             qualify=p->declared_proofs(p).admitted,assess_use=declared_proofs,evidence_frame=last(obs.frames),
@@ -1838,7 +1843,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,
             comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
             control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
-            literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing)
+            literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing,
+            receipt_goal)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
         selected = arbitration.choice
@@ -1933,6 +1939,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state
                 policy_note["projected_steps_sha256"]=semantic_hash(trace)
+                hasproperty(selected,:receipt_goal) && (policy_note["receipt_goal"]=selected.receipt_goal)
             end
             for step in trace, proof in get(step,"control_proofs",())
                 push!(plan_reads,proof.control_validation.event)

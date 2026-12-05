@@ -608,6 +608,15 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     return (reason="ready",item=chosen)
 end
 
+function projected_receipt_goal(cursor,item)
+    isnothing(cursor) && return nothing
+    edge=cursor.projection.edges[(cursor.state,cursor.node.action)]
+    projection=get(item,:projection_contract,nothing)
+    isnothing(edge.receipt_successor) && return nothing
+    hasproperty(projection,:receipt_successor) && projection_allowed(projection;require_actions=true) || return nothing
+    return (;cursor.root_command,cursor.state,contract=projection.id,version=projection.version)
+end
+
 function confirm_goal_step(cursor::GoalCursor, obs, assessment;state_history=nothing)
     p = cursor.projection
     edge = p.edges[(cursor.state,cursor.node.action)]

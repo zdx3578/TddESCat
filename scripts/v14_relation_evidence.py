@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "3bfa39efbe8eb3fc1bf4670044e6165da63feac3"
+IMPLEMENTATION = "bf8cb7533e317efa38624b996c8c8e447ec0f2c5"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -31,6 +31,8 @@ DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
 AGENDA = "julia/TddESCat/src/ActionAgenda.jl"
 PROGRAM = "julia/TddESCat/src/ProgramSemantics.jl"
 PLANNING = "julia/TddESCat/src/ProjectedPlanning.jl"
+PROJECTION = "julia/TddESCat/src/ProjectionRevision.jl"
+GOAL = "julia/TddESCat/src/GoalLearning.jl"
 CURRENT = {
     1: (RECEIPTS, "function submit_action!("),
     2: (RECEIPTS, "function submit_action!("),
@@ -50,6 +52,9 @@ CURRENT = {
     55: (PROGRAM, "function collect_program_learning!("),
     61: (PREDICTION, "function predict_public("),
     74: (PLANNING, "function goal_program("),
+    75: (PLANNING, "function project_goal_model("),
+    76: (PLANNING, "function forecast_program("),
+    78: (PLANNING, "function choose_observed_goal_step("),
     90: (DEPENDENCIES, "function receipt_effect_reads("),
     93: ("julia/TddESCat/src/InterventionClosure.jl", "function adjudicate_intervention!("),
     164: (DEPENDENCIES, "function record_open_query_read!("),
@@ -59,6 +64,7 @@ CURRENT = {
     492: (PREDICTION, "function predict_public("),
     578: (CIRCUIT, "function freeze_circuit_prediction("),
     667: (CONTRACTS, "function freeze_question_contracts("),
+    759: (PROJECTION, "function project_qualified_receipt("),
     777: (CIRCUIT, "function freeze_circuit_prediction("),
     783: (RECEIPTS, "function recover_public_frame("),
     963: ("julia/TddESCat/src/MechanismLearning.jl", "function settle_parent_predictions("),
@@ -85,6 +91,7 @@ CURRENT = {
     1151: (AGENDA, "function task_arbitration("),
     1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),
+    1156: (GOAL, "function projected_preparation("),
     1175: (PROGRAM, "function current_program_step("),
     1176: (PROGRAM, "function frozen_step_confirmation("),
     1177: (PROGRAM, "function confirm_program_interface!("),

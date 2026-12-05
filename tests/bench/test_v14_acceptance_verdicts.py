@@ -107,7 +107,7 @@ class ReceiptSuccessorTests(unittest.TestCase):
     def add(self, ref, sequence, before, action, frame, legal=(1, 6)):
         self.packets[ref] = (dict(event_id=ref, sequence=sequence, before_ref=before, action=action),
                              dict(game_id="public", guid="original-session", levels_completed=0, state="NOT_FINISHED",
-                                  frame=[frame], available_actions=list(legal)))
+                                  frame=[frame], available_actions=list(legal), win_levels=1))
 
     def check(self, witness=None, *, live_before=None):
         return validation.checked_receipt_successor(
@@ -136,6 +136,55 @@ class ReceiptSuccessorTests(unittest.TestCase):
         self.assertEqual(self.check(), (self.before, self.after))
         with self.assertRaisesRegex(ValueError, "omitted its comparable original evidence"):
             self.check(dict(self.witness, cutoff=8))
+
+    def test_receipt_goal_checks_adoption_and_the_observed_successor(self):
+        from tests.bench.v14_computation_process import action_key
+
+        dispatch = dict(sequence=10, before_ref="before", command_ref="c000000010", action=self.action)
+        held = dict(event="support", query="source-query", sequence=3, group="independent")
+        proof = dict(port=1, channel="pigment", definition="effect", qualification="qualified",
+                     definition_version="mechanism", semantic_digest="semantics", output_reads=[], control_validation=held)
+        source = dict(proof, action=self.action, query_ref="source-query", semantics="sufficient", holds=True, value=3)
+        step = dict(before=1, after=2, action=action_key(self.action), expected={"pigment": 3},
+                    control_proofs=[proof], receipt_successor=self.witness)
+        projection = dict(contract="full", status="witnessed_receipt", receipt_successor=self.witness,
+                          mechanism="mechanism", receipt_control_proofs=[proof], history=[2],
+                          version=validation.semantic_digest(["full", self.witness]),
+                          base_sha256=self.witness["after"], projected_sha256=self.witness["after"],
+                          base_writes=[[1, 0, 2, 3]], projected_writes=[[1, 0, 2, 3]],
+                          coverage=dict(frame_complete=True, action_complete=True))
+        marker = dict(root_command=dispatch["command_ref"], state=1, contract="full", version=projection["version"])
+        policy = dict(operation="freeze_observed_goal_policy", projected_state=1, receipt_goal=marker,
+                      projected_steps_sha256=validation.semantic_digest([step]), steps=[step])
+        choice = dict(source="base", reason="observed_goal_policy", control=True, receipt_goal=marker, action=self.action)
+        adopted = dict(proof, kind="effect", consumer="base")
+        decision = dict(projection=projection, policy=policy, task_arbitration=dict(choice=choice),
+                        effect_declarations=[source], adopted_proofs=[adopted])
+        prior = self.packets["before"][1]
+        actual = self.packets["support"][1]
+        settled = dict(policy=dict(receipt_goal=marker, feedback="achieved"),
+                       projection=dict(contract="full", version=projection["version"], matching=True))
+        ledger = {("effect", "qualified"): dict(status="supported", control_validation=held)}
+
+        def checker(witness, action, *, live=False):
+            return validation.checked_receipt_successor(
+                witness, action, dispatch, self.packets.__getitem__, self.visits, live=live)
+
+        def check(chosen=decision, outcome=actual, receipt=settled):
+            validation.checked_projected_effect_controls(
+                Path("."), chosen, dict(event_reads=["before", "support"]), dispatch, ledger,
+                lambda _: dict(effect_declarations=[source]), include_head=True, receipt_checker=checker,
+                receipt_goal_outcome=(prior, outcome, receipt))
+
+        check()
+        with self.assertRaisesRegex(ValueError, "adopt every necessary port"):
+            check(dict(decision, adopted_proofs=[]))
+        with self.assertRaisesRegex(ValueError, "complete policy transition"):
+            check(dict(decision, task_arbitration=dict(choice=dict(choice, receipt_goal=None))))
+        counterexample = dict(actual, available_actions=[6])
+        with self.assertRaisesRegex(ValueError, "settlement differs"):
+            check(outcome=counterexample)
+        check(outcome=counterexample, receipt=dict(settled, projection=dict(settled["projection"], matching=False)))
 
 
 class EffectControlEvidenceTests(unittest.TestCase):

@@ -443,8 +443,19 @@ function adopted_control_proofs(selected,item,before_ref,goal_note,relation_task
     end
     selected.source in (:base,:program,:public_goal) || return result
     if selected.source == :base
-        selected.reason in ("published_joint_effects","establishes_observed_condition","revalidated_policy_step") ||
-            return result
+        goal=get(selected,:receipt_goal,nothing)
+        if isnothing(goal)
+            selected.reason in ("published_joint_effects","establishes_observed_condition","revalidated_policy_step") ||
+                return result
+        else
+            projection=get(item,:projection_contract,nothing)
+            hasproperty(projection,:receipt_successor) && projection.id==goal.contract && projection.version==goal.version &&
+                !isnothing(goal_note) && get(goal_note,"receipt_goal",nothing)==goal &&
+                get(goal_note,"projected_state",nothing)==goal.state || error("The selected goal changed its frozen successor")
+            control_service_outputs((;item.action,item.chosen),nothing)==selected.model_outputs &&
+                projected_effect_proofs(item.chosen)==projection.receipt_control_proofs ||
+                error("The selected goal changed its necessary effect ports")
+        end
     elseif selected.source == :public_goal
         (operation=="regress_public_goal" ||
             operation=="observe_goal_preimage" && hasproperty(selected,:control_use)) || return result

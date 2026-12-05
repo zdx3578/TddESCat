@@ -697,7 +697,7 @@ def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at
 
 
 def checked_projected_effect_controls(public, decision, prediction, event, ledger, decision_at, *, include_head,
-                                      receipt_checker=None):
+                                      receipt_checker=None, receipt_goal_outcome=None):
     projection = decision.get("projection") or {}
     if projection.get("status") == "witnessed_receipt" and not projection.get("receipt_successor"):
         raise ValueError("Receipt projection omitted its original successor")
@@ -739,7 +739,11 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
             checked_projected_effect_steps([producer], prediction, event, ledger, decision_at,
                                            include_head=include_head, receipt_checker=receipt_checker)
     policy = decision.get("policy") or {}
+    choice = (decision.get("task_arbitration") or {}).get("choice") or {}
+    goal_use = choice.get("receipt_goal")
     if "projected_state" not in policy:
+        if goal_use is not None:
+            raise ValueError("The selected receipt goal lost its frozen policy step")
         return
     steps = policy.get("steps")
     if steps is None:
@@ -758,6 +762,42 @@ def checked_projected_effect_controls(public, decision, prediction, event, ledge
         raise ValueError("Projected goal changed its frozen continuation")
     checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head,
                                    receipt_checker=receipt_checker)
+    head = steps[0].get("receipt_successor")
+    uses_goal = (choice.get("source") == "base" and choice.get("reason") in
+                 ("observed_goal_policy", "revalidated_goal_policy") and head is not None)
+    if goal_use is not None or receipt_goal_outcome is not None and uses_goal:
+        root = (policy.get("parent_command") if policy["operation"] == "revalidate_goal_suffix"
+                else event["command_ref"])
+        expected = dict(root_command=root, state=policy["projected_state"],
+                        contract=projection.get("contract"), version=projection.get("version"))
+        coverage = projection.get("coverage") or {}
+        if (not uses_goal or goal_use != expected or policy.get("receipt_goal") != expected
+                or choice.get("control") is not True or choice.get("action") != event["action"]
+                or not coverage.get("frame_complete") or not coverage.get("action_complete")
+                or not (live_witness := projection.get("receipt_successor"))
+                or any(head[k] != live_witness[k] for k in ("before", "action", "after", "next_actions"))):
+            raise ValueError("The selected receipt goal changed its complete policy transition")
+        columns = ("port", "channel", "definition", "qualification", "definition_version", "semantic_digest",
+                   "control_validation")
+        adopted = decision.get("adopted_proofs", ())
+        required = projection["receipt_control_proofs"]
+        ordered = sorted(adopted, key=lambda p: p["port"])
+        if (not required or any(p["kind"] != "effect" or p["consumer"] != "base" for p in ordered)
+                or [[p[k] for k in columns] for p in required] != [[p[k] for k in columns] for p in ordered]):
+            raise ValueError("The selected receipt goal did not adopt every necessary port")
+        if receipt_goal_outcome is not None:
+            prior, response, check = receipt_goal_outcome
+            _, predicted = receipt_checker(live_witness, event["action"], live=True)
+            matching = (transition_condition_continuous(event, prior, response) and response["state"] == "NOT_FINISHED"
+                        and response["win_levels"] == prior["win_levels"] and response["frame"][-1] == predicted
+                        and sorted(response["available_actions"]) == live_witness["next_actions"])
+            settled = check.get("policy") or {}
+            observed = check.get("projection") or {}
+            feedback = settled.get("feedback")
+            if (settled.get("receipt_goal") != expected or observed.get("matching") is not matching
+                    or (observed.get("contract"), observed.get("version")) != (expected["contract"], expected["version"])
+                    or matching and feedback in ("supported", "achieved") and (feedback == "achieved") != (len(steps) == 1)):
+                raise ValueError("Receipt goal settlement differs from its original public successor")
 
 
 def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required, include_head=False):
@@ -1431,22 +1471,28 @@ def checked_typed_joint_queries(queries, contracts, facts, adopted, earlier, led
 
 
 def check_base_model_service(arbitration, contract, declarations, event, *, required=False):
-    if contract["source"] != "base" or contract.get("reason") != "published_joint_effects":
+    if contract["source"] != "base":
         return
     base=arbitration.get("baseline") or {}
+    goal=base.get("receipt_goal")
+    if contract.get("reason") != "published_joint_effects" and goal is None:
+        return
     outputs=base.get("model_outputs")
     if outputs is None and not required:
         return
     from tests.bench.v14_computation_process import action_key
 
-    subject=["published_joint_effects",action_key(event["action"])]
+    subject=[contract["reason"],action_key(event["action"])]
     if (not outputs or base.get("source")!="base" or base.get("control") is not True or
             base.get("action")!=event["action"] or base.get("subject")!=subject or contract["subject"]!=subject or
             base.get("reason")!=subject[0] or base not in arbitration["candidates"]):
         raise ValueError("Published base service lost its original model proposal")
     columns=("port","channel","definition","definition_version","semantic_digest")
     identity=[[r[k] for k in columns] for r in outputs]
-    question=semantic_digest(["base",[subject,identity]])
+    identity=[subject,identity]
+    if goal is not None:
+        identity=[identity,[goal[k] for k in ("root_command","state","contract","version")]]
+    question=semantic_digest(["base",identity])
     refs=[r["query_ref"] for r in outputs]
     owners={(r["definition_version"],r["semantic_digest"]) for r in outputs}
     required_ports={q["port"] for q in declarations.values() if (q["definition_version"],q["semantic_digest"]) in owners}
@@ -8146,6 +8192,13 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         goal=(check.get("policy") or {}).get("public_goal_feedback") or {}
         if goal.get("query_status") not in ("preparation_observed","public_goal_observed"):
             control=[]
+    if goal_use := chosen.get("receipt_goal"):
+        policy = check.get("policy") or {}
+        projection = check.get("projection") or {}
+        if (policy.get("receipt_goal") != goal_use or policy.get("feedback") not in ("supported", "achieved")
+                or projection.get("matching") is not True
+                or (projection.get("contract"), projection.get("version")) != (goal_use["contract"], goal_use["version"])):
+            control=[]
     if control_use is not None:
         r=control_use["receipt"]
         control=sorted({r["scope"],*(p["query"] for p in r["ports"])}) if r["grant"] and r["status"]=="supported" else []
@@ -8438,7 +8491,7 @@ def audit_game(public, game):
     if type(projected_qualification_version) is not int or projected_qualification_version not in (0,1):
         raise ValueError("Unsupported projected effect qualification version")
     receipt_successor_version=closure_session.get("projected_receipt_successor_version",0)
-    if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1):
+    if type(receipt_successor_version) is not int or receipt_successor_version not in (0,1,2):
         raise ValueError("Unsupported projected receipt successor version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
@@ -8716,7 +8769,8 @@ def audit_game(public, game):
                                 witness, action, event, receipt, frontier_visits, live=live)
                         return witnessed_successors[key]
                 checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,decision_at,
-                    include_head=typed_outputs_version>=2,receipt_checker=receipt_checker)
+                    include_head=typed_outputs_version>=2,receipt_checker=receipt_checker,
+                    receipt_goal_outcome=(prior,response,check) if receipt_successor_version>=2 else None)
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())
