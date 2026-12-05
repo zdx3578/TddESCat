@@ -152,9 +152,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         add(:effect_discrimination,c.action,"distinguish_effect_definitions",ids;separation=c.separation,measure=ids)
     end
     for q in open_questions
+        probe=get(q,:residual_omission_probe,nothing)
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
-            contrast=true,measure=q.definition,identity=q.identity)
+            contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
+        isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
     end
     repair_blocked=Dict{String,NamedTuple}()
     repair_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -626,8 +628,9 @@ function open_repair_offers(knowledge,decision,obs,history,meters,before)
     return offers
 end
 
-function open_effect_questions(decision,feedback)
+function open_effect_questions(decision,feedback;residual_observations=nothing)
     questions = NamedTuple[]
+    residual_questions=Dict{String,NamedTuple}()
     for row in decision.ranked, forecast in row.forecasts
         claims=[q for q in forecast.claims if q.semantics==:sufficient && q.guard=="proven"]
         isempty(claims) && continue
@@ -645,6 +648,18 @@ function open_effect_questions(decision,feedback)
             output = forecast.choice.model.effects[q.port].output_relation
             isnothing(output) && continue
             q.holds===true || continue
+            if !isnothing(residual_observations) && hasproperty(q,:residual_omissions) &&
+                    (length(forecast.choice.model.effects)==1 || independent_effect_port(q))
+                probe=residual_omission_probe(q)
+                if !haskey(residual_observations,probe.scope)
+                    existing=get(residual_questions,probe.scope,nothing)
+                    if isnothing(existing) || probe.query<existing.residual_omission_probe.query
+                        residual_questions[probe.scope]=(;row.action,probe.definition,
+                            identity=("residual_omission",probe.scope),reason="test_residual_omission",residual_omission_probe=probe)
+                    end
+                    continue
+                end
+            end
             prior=get(feedback,(q.definition,q.qualification),nothing)
             pending=get(q,:output_revalidation,())
             !isnothing(prior) && (prior.status==:refuted || isempty(pending)) && continue
@@ -655,6 +670,7 @@ function open_effect_questions(decision,feedback)
             push!(questions,(;row.action,definition=q.definition,identity))
         end
     end
+    append!(questions,(residual_questions[k] for k in sort!(collect(keys(residual_questions)))))
     for row in decision.ranked, o in get(row,:output_observations,())
         p=o.probe
         identity=output_observation_identity(p.scope,p.previous)

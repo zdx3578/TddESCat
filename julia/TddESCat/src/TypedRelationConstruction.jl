@@ -243,8 +243,9 @@ mutable struct RelationConstructionBank
     scenes::Dict{String,RelationEvaluation}
     joint_problems::Dict{String,NamedTuple}
     output_observations::Dict{String,Vector{NamedTuple}}
+    residual_omission_observations::Dict{String,String}
 end
-RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict())
+RelationConstructionBank()=RelationConstructionBank(Dict(),String[],Dict(),Dict(),Dict(),Dict(),Dict(),Dict())
 
 
 """Freeze just the operators and definitions actually read by the given typed expressions."""

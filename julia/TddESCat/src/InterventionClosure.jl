@@ -472,11 +472,16 @@ function required_endpoint_repairs(transitions,endpoints,proofs,choice,contracts
 end
 
 function required_open_effect_repairs(knowledge,forecasts,checks,proofs,choice,contracts,event)
-    active=Set(response_field(p,:query_ref) for p in proofs)
+    active=Set{String}(response_field(p,:query_ref) for p in proofs)
     for contract in contracts
-        if response_field(contract,:question)==response_field(choice,:question) &&
-                response_field(contract,:reason)=="test_constructed_effect_output"
+        response_field(contract,:question)==response_field(choice,:question) || continue
+        reason=response_field(contract,:reason)
+        if reason=="test_constructed_effect_output"
             union!(active,response_field(contract,:queries))
+        elseif reason=="test_residual_omission"
+            queries=response_field(contract,:queries)
+            union!(active,(r.query_ref for r in checks if r.query_ref in queries &&
+                get(r,:observation_reason,nothing)==:residual_omission_observation))
         end
     end
     refuted=Dict(q.query_ref=>q for q in checks if q.query_ref in active && q.event==event &&

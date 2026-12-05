@@ -319,7 +319,7 @@ function unpack_cognition(wire;store=nothing,epoch=nothing)
                 DependencyIndex((unpack(v) for v in fields)...)
             elseif T===KnowledgeAccess && length(fields) in (fieldcount(T)-2,fieldcount(T)-1)
                 KnowledgeAccess((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
-            elseif T===RelationConstructionBank && length(fields) in (3,5,6)
+            elseif T===RelationConstructionBank && length(fields) in (3,5,6,7)
                 RelationConstructionBank((unpack(v) for v in fields)...,(Dict() for _ in length(fields)+1:fieldcount(T))...)
             elseif T===OnlineKnowledge && fieldcount(T)-4<=length(fields)<fieldcount(T)
                 values=Any[unpack(v) for v in fields]

@@ -527,7 +527,8 @@ end
 
 function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
-                                learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing)
+                                learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing,
+                                residual_omission_queries=(),remember_residual_omissions=false)
     checks = NamedTuple[]
     for group in forecasts
         isempty(group.claims) && continue
@@ -590,10 +591,32 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 actual=reread.value
                 reason=:original_program_output
             end
+            settled=nothing
+            residual_read=false
+            if hasproperty(q,:residual_omissions)
+                isnothing(before_frame) && error("Residual comparison lacks its frozen before frame")
+                settled=settle_residual_omissions(q,group.choice.model.effects[q.port],group.choice.fragments[q.port],
+                    before_frame,after,groups,boundary,effects,confirmation_groups)
+                if !isnothing(settled.actual)
+                    if learn && remember_residual_omissions
+                        scope=residual_omission_probe(q).scope
+                        readings=knowledge.constructions.residual_omission_observations
+                        if !haskey(readings,scope)
+                            readings[scope]=effects.event_id
+                            mark_cognitive_write!(:knowledge)
+                        end
+                    end
+                    if isnothing(reread) && q.query_ref in residual_omission_queries
+                        actual=settled.actual
+                        reason=:residual_omission_observation
+                        residual_read=true
+                    end
+                end
+            end
             observable=!isnothing(actual)
             effect=observable && !isnothing(q.value) ? actual==q.value : nothing
             applicability=q.guard=="proven" ? :applicable : q.guard=="disproven" ? :inapplicable : :unknown
-            independent=!isnothing(reread) || length(group.choice.model.effects)==1 || independent_effect_port(q)
+            independent=residual_read || !isnothing(reread) || length(group.choice.model.effects)==1 || independent_effect_port(q)
             status = isnothing(q.holds) ? (applicability==:inapplicable && q.semantics==:sufficient ? :inapplicable : :unknown) :
                 isnothing(effect) || incomplete && !independent ? :unknown : effect==q.holds ? :supported : :refuted
             row=(;q.definition,q.channel,q.context,qualification=get(q,:qualification,q.context),query_ref=get(q,:query_ref,nothing),
@@ -602,12 +625,7 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             isnothing(observation) || (row=merge(row,(;joint_row=observation.row)))
             alternatives && (row=merge(row,(;joint_port_status=Symbol(get(assessments,q.channel,"unknown")))))
-            if hasproperty(q,:residual_omissions)
-                isnothing(before_frame) && error("Residual comparison lacks its frozen before frame")
-                settled=settle_residual_omissions(q,group.choice.model.effects[q.port],group.choice.fragments[q.port],
-                    before_frame,after,groups,boundary,effects,confirmation_groups)
-                row=merge(row,(residual_omissions=settled,))
-            end
+            isnothing(settled) || (row=merge(row,(residual_omissions=settled,)))
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)

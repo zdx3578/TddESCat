@@ -153,6 +153,12 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
                 any(o->o.probe==probe,get(item,:output_observations,())) ||
                 error("Output observation lost its original input class")
             String[]
+        elseif p.source == :effect_discrimination && p.reason=="test_residual_omission"
+            probe=p.residual_omission_probe
+            q=only(q for f in item.forecasts for q in f.claims if q.query_ref==probe.query)
+            q.before_ref==before_ref && q.action==item.action && residual_omission_probe(q)==probe ||
+                error("Residual omission question changed its original bound predictions")
+            [q.query_ref]
         elseif p.source == :effect_discrimination && p.reason=="test_joint_effect_output"
             definitions=Set(p.subject)
             queries=[q for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions &&
@@ -206,6 +212,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:evidence) && (record=merge(record,(;p.evidence)))
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
+        hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
         hasproperty(p,:projected_distinction) && (record=merge(record,(;p.projected_distinction)))
         if hasproperty(p,:frontier_preparation)
@@ -447,6 +454,14 @@ function question_result(contract,checks,observations;event=nothing)
         answer=isnothing(routes) ? nothing : get(routes,contract.question,nothing)
         isnothing(answer) && return (:pending,:needs_history_preparation_receipt)
         return (:resolved,answer.matched ? :history_preparation_observed : :history_preparation_refuted)
+    elseif source == :effect_discrimination && contract.reason=="test_residual_omission"
+        row=only(rows)
+        row.query_ref==contract.residual_omission_probe.query && row.event==event ||
+            error("Residual omission question changed its original confirmed receipt")
+        answer=row.residual_omissions
+        isnothing(answer.actual) || return (:resolved,:residual_omission_observed)
+        training=all(r->r.status==:training_group,answer.results)
+        return (:pending,training ? :residual_omission_training_group : :residual_omission_unread)
     elseif source == :effect_discrimination && contract.reason=="test_constructed_effect_output"
         if !isempty(rows) && length(rows)==length(contract.queries) && all(s->s in (:supported,:refuted),verdicts)
             return (:resolved,:constructed_output_observed)

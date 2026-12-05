@@ -7,7 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scripts.v14_public_validation import (
-    EffectDependencyAudit, checked_query_contracts, read_open_effect_value, receipt_effect_reads, semantic_digest,
+    EffectDependencyAudit, checked_query_contracts, checked_question_outcomes, checked_residual_omission_offers,
+    read_open_effect_value, receipt_effect_reads, required_open_refutations, residual_omission_probe, semantic_digest,
 )
 from tests.bench.v14_numeric_process import verified_typed_source
 
@@ -267,7 +268,79 @@ def replay_residual_omissions(packet):
                 source.write_bytes(saved)
             elif status == "training_group":
                 rejected += reject(lambda: audit(record, {}), "original receipt or confirmation group")
-    return dict(receipts=results, corruptions_rejected=rejected)
+
+        outcomes = []
+        if "experiments" in packet:
+            release = public / "publication"
+            release.mkdir()
+            content = json.dumps(dict(evidence=[publication])).encode()
+            identity = sha256(content).hexdigest()
+            (release / ("construction-" + identity + ".json")).write_bytes(content)
+            (release / "current.json").write_text(json.dumps(dict(construction=identity)))
+            observed = set()
+            for record, status in zip(packet["experiments"], (statuses[3], *statuses[:3]), strict=True):
+                ref = record["event"]
+                response = receipts[ref][1]
+                event = json.loads((public / "events" / (ref + ".json")).read_bytes())
+                _, prior = receipts[event["before_ref"]]
+                earlier = set(receipts) - {ref}
+                groups = {ref: packet["training_group"]} if status == "training_group" else {}
+                decision = record["decision"]
+                check = dict(effect_query_checks=record["checks"], question_settlement=record["settlement"])
+                prediction = dict(predicted_values=record["values"],
+                                  event_reads={r for q in decision["effect_declarations"] for r in q["reads"]})
+
+                def audit_experiment(d, c):
+                    checked_residual_omission_offers(d, event, prior, observed)
+                    readings = {}
+                    facts, _ = checked_query_contracts(d, c, prediction, event, prior, response, earlier,
+                        require_image=True, require_typed_output_reads=True, typed_output_feedback={},
+                        learn_typed_outputs=False, control_groups=groups, read_training=proofs,
+                        residual_receipt=receipts.__getitem__, validate_residual_proof=verify,
+                        residual_omission_readings=readings)
+                    settled = checked_question_outcomes(d, c, event, prior, response, (), facts,
+                        prediction=prediction, residual_omission_readings=readings)
+                    return readings, settled
+
+                readings, settled = audit_experiment(decision, check)
+                contract, = decision["question_contracts"]
+                probe = contract["residual_omission_probe"]
+                actual = readings[probe["query"]]["actual"]
+                if [r["status"] for r in readings[probe["query"]]["results"]] != [status]:
+                    raise ValueError("Original active omission question lost its comparison")
+                repairs = required_open_refutations(public, event, decision, check)
+                expected = [probe["query"]] if status in ("both_refuted", "omitted_supported") else []
+                if [q["query_ref"] for queries in repairs.values() for q in queries] != expected:
+                    raise ValueError("Residual omission refutation did not reach its original condition owner")
+                if status == "training_group":
+                    changed = deepcopy(check)
+                    changed["question_settlement"]["questions"][0].update(status="resolved", reason="residual_omission_observed")
+                    rejected += reject(lambda: audit_experiment(decision, changed), "contradicts its own public observations")
+                elif status == "retained_supported":
+                    lost = deepcopy(decision)
+                    lost["task_arbitration"]["candidates"].remove(lost["task_arbitration"]["choice"])
+                    rejected += reject(lambda: audit_experiment(lost, check), "was never offered")
+                    doubled = deepcopy(decision)
+                    doubled["task_arbitration"]["candidates"].append(doubled["task_arbitration"]["choice"])
+                    rejected += reject(lambda: audit_experiment(doubled, check), "scope, eligibility")
+                    moved = deepcopy(decision)
+                    moved["question_contracts"][0]["residual_omission_probe"]["query"] = "unfrozen-query"
+                    rejected += reject(lambda: audit_experiment(moved, check), "original bound predictions")
+                elif status == "omitted_supported":
+                    changed = deepcopy(check)
+                    row = next(r for r in changed["effect_query_checks"] if r["query_ref"] == probe["query"])
+                    row.update(status="supported", agreement="supported")
+                    rejected += reject(lambda: audit_experiment(decision, changed), "effect verdict differs")
+                declarations = {q["query_ref"]: q for q in decision["effect_declarations"]}
+                observed.update(residual_omission_probe(declarations[q])["scope"]
+                                for q, result in readings.items() if result["actual"] is not None)
+                if status == "retained_supported":
+                    rejected += reject(lambda: audit_experiment(decision, check), "scope, eligibility")
+                outcomes.append(dict(event=ref, value=actual, outcome=settled[contract["question"]], required_repairs=len(repairs)))
+    report = dict(receipts=results, corruptions_rejected=rejected)
+    if "experiments" in packet:
+        report["experiments"] = outcomes
+    return report
 
 
 if __name__=="__main__":

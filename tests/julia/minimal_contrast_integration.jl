@@ -112,11 +112,14 @@ end
 @testset "Required confirmation keeps one arbitration owner" begin
     base = (;action=Dict("id"=>2),reason="ordinary")
     recovery = (;action=Dict("id"=>3),intent=:recover_confirmed_progress)
-    confirmation = (;action=Dict("id"=>6,"x"=>17,"y"=>29))
+    confirmation = (;action=Dict("id"=>6,"x"=>17,"y"=>29),origin="source-confirmation")
+    service=TC.ServiceRound()
+    push!(service.remaining,TC.service_question_key(:repeat_confirmation,(confirmation.origin,nothing,nothing)))
     selected = TC.task_arbitration(base,nothing,nothing,recovery,nothing;
-        program=true,continuing_contact=false,conditional=false,object_probes=true,confirmation)
+        program=true,continuing_contact=false,conditional=false,object_probes=true,confirmation,service)
     @test selected.choice.source == :repeat_confirmation
     @test selected.choice.action == confirmation.action
-    @test selected.baseline.source == :relation
+    @test selected.baseline.source == :program && selected.baseline.action==base.action
+    @test any(p->p.source==:relation && p.action==recovery.action,selected.candidates)
     @test count(row->row.source == :repeat_confirmation,selected.candidates) == 1
 end

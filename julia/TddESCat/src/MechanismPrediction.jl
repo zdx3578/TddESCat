@@ -90,11 +90,21 @@ end
 
 control_training_reads(claim) = view(claim.reads,1:claim.qualification_origin.read_count)
 
+function residual_omission_probe(q)
+    comparison=q.residual_omissions
+    head=first(q.output_reads)
+    # Other guards or receipts supporting this same bound comparison do not add votes.
+    scope=semantic_hash(["residual_omission",q.definition_version,q.context,q.port,head.scope,q.value,
+        comparison.values,comparison.baseline,[(r.column,r.expected) for r in comparison.rivals]])
+    return (;scope,query=q.query_ref,head.definition)
+end
+
 function freeze_residual_omissions(item,knowledge,observation,groups)
     domain=trial_domain(observation)
     action=action_key(item.action)
     forecasts=map(item.forecasts) do group
         claims=map(group.claims) do q
+            hasproperty(q,:residual_omissions) && return q
             q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
                 q.before_ref ∉ control_training_reads(q) || return q
             part=group.choice.fragments[q.port]
@@ -631,7 +641,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         composing=false, required_action=nothing,sequence_by_event=nothing, programs_pending=false, program_cursor=nothing,meters=(),
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
-        observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false)
+        observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
+        compare_residual_omissions=false)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -847,11 +858,13 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         separation = query_disagreement(Iterators.flatten(group.claims for group in forecasts),q->q.definition,String)
         effect_rechecks=isempty(pending_choices) ? () :
             effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;complete_uses=complete_effect_choices)
-        return (;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
+        item=(;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
             projection_probe,projection_conflicts,relation_reads,output_observations,
             role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count),effect_rechecks)
+        return compare_residual_omissions && !isnothing(output_domain) ?
+            freeze_residual_omissions(item,knowledge,observation,values.groups) : item
     end
     judged = [evaluate_action(action) for action in values.actions]
     sort!(judged;by=row->row.rank,alg=Base.Sort.MergeSort)

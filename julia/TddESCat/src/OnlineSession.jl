@@ -351,9 +351,11 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         mark_cognitive_write!(:knowledge)
         mark_cognitive_write!(:relations)
     end
+    residual_omission_queries=Set(c.residual_omission_probe.query for c in arbitration.contracts if hasproperty(c,:residual_omission_probe))
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
-        dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains)
+        dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
+        residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false))
     claims = Iterators.flatten(f.claims for f in item.forecasts)
     effect_reads=compact_fit && !frozen ?
         receipt_effect_reads(claims,query_checks,decision_record["adopted_proofs"],arbitration.contracts,event;
@@ -1326,7 +1328,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
-    residual_omissions=typed_control_sources && get(session_contract,"residual_omission_contract",0)==1
+    residual_omission_version=get(session_contract,"residual_omission_contract",0)
+    residual_omissions=typed_control_sources && residual_omission_version in (1,2)
+    residual_omission_experiments=residual_omissions && residual_omission_version==2
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
@@ -1481,7 +1485,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,
-            trace_effect_choices=!frozen,complete_effect_choices,
+            trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
@@ -1766,7 +1770,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         endpoint = relation_tasks ? transition_experiments(relations,obs,decision,context;service,before_ref=rec.before_ref) : NamedTuple[]
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
-        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback) : ()
+        residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
+        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;residual_observations) : ()
         repair_offers=frozen || isempty(knowledge.open_repairs) ? () :
             open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
         spatial_offer=spatial_choice
@@ -2292,7 +2297,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,decision=decision_input,
+        conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

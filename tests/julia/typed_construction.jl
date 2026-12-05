@@ -333,10 +333,11 @@ end
 
 @testset "Shared before classes construct a guarded residual on the original typed output" begin
     examples=[motion_source("residual-$marker-$d",d;marker,residual=marker-2) for marker in (4,6) for d in (3,5)]
-    held=motion_source("residual-held",7;marker=6,residual=4)
+    held=motion_source("residual-held",7;marker=6,residual=4,available=[1,2])
+    repeated=motion_source("residual-held-repeat",7;marker=6,residual=4,available=[1,2])
     unknown=motion_source("residual-unknown",7;marker=5,residual=2)
-    contrary=motion_source("residual-contrary",6;marker=6,residual=3)
-    rival=motion_source("residual-rival",8;marker=6,residual=2)
+    contrary=motion_source("residual-contrary",6;marker=6,residual=3,available=[1,2])
+    rival=motion_source("residual-rival",8;marker=6,residual=2,available=[1,2])
     k=T.OnlineKnowledge()
     append!(k.trials,[r.trial for r in examples])
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
@@ -382,6 +383,12 @@ end
         @test length(adoption.evidence.supported)==4
         @test !any(e->get(get(e,"derived_head",Dict()),"output",nothing)==adoption.definition,current.evidence)
         active=only(m for m in checkpoint.active if m.rule.id==adoption.model)
+        experiments=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(checkpoint))))
+        experiments.active=[active]
+        empty!(experiments.observed_conditions)
+        saved_bank=T.parse_json(T.JSON.json(T.pack_cognition(T.RelationConstructionBank())))
+        pop!(saved_bank["nodes"][saved_bank["root"][2]][3])
+        @test isempty(T.unpack_cognition(saved_bank).residual_omission_observations)
         function forecast(r)
             before=r.example.before
             components=T.public_components(before)
@@ -439,11 +446,83 @@ end
         repairs=T.required_open_effect_repairs(checkpoint,[counterexample.group],counterexample.checks,
             counterexample.group.claims,choice,(),contrary.example.event)
         @test only(repairs).parent==T.active_id(active)
+
+        function eligible(r)
+            decision=T.ranked_public_actions(experiments,r.origin.observation,[0],Dict(),2;
+                guard_source=r.example.before_ref,confirmation_groups=Dict(),compare_residual_omissions=true,
+                observe_unseen_outputs=false)
+            readings=experiments.constructions.residual_omission_observations
+            questions=T.open_effect_questions(decision,experiments.query_feedback;residual_observations=readings)
+            repeated_candidates=merge(decision,(ranked=[decision.ranked;reverse(decision.ranked)],))
+            @test T.open_effect_questions(repeated_candidates,experiments.query_feedback;residual_observations=readings)==questions
+            return (;decision,questions)
+        end
+        function experiment(r;groups=Dict(),readable=true)
+            before,after=r.origin.observation,r.result.observation
+            (;decision,questions)=eligible(r)
+            offer=only(filter(q->get(q,:reason,nothing)=="test_residual_omission",questions))
+            baseline=only(row for row in decision.ranked if row.action==Dict("id"=>2))
+            choose(questions,service)=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false,open_questions=questions,service)
+            @test choose((),T.ServiceRound()).choice.action==baseline.action
+            service=T.ServiceRound()
+            initial=choose(questions,service)
+            proposal=only(p for p in initial.candidates if hasproperty(p,:residual_omission_probe))
+            domains=sort!(unique(getproperty.(initial.candidates,:comparison_scope)))
+            union!(service.receipts,["prior-$n" for n in 1:(findfirst(==(proposal.comparison_scope),domains)-1)])
+            routing=choose(questions,service)
+            @test routing.choice==proposal && !routing.choice.control && routing.choice.action==r.example.command
+            item=only(row for row in decision.ranked if row.action==routing.choice.action)
+            contracts=T.freeze_question_contracts(routing,item,r.example.before_ref,(),nothing)
+            contract=only(contracts)
+            @test contract.residual_omission_probe==offer.residual_omission_probe
+            @test contract.queries==[offer.residual_omission_probe.query]
+            values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
+            values["question-"*contract.question]=contract
+            dispatch=(;service,routing=merge(routing,(;contracts)),item=T.receipt_action_item(item;contracts))
+            recovered=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(dispatch))))
+            boundary=T.receipt_query_boundary(before,after)
+            readable || (boundary=merge(boundary,(reason=:level_boundary,)))
+            checks=T.settle_effect_queries!(experiments,recovered.item.forecasts,last(after.frames),r.trial.effects,
+                T.public_components(last(after.frames));boundary,before_frame=last(before.frames),
+                residual_omission_queries=Set(contract.queries),remember_residual_omissions=true,confirmation_groups=groups)
+            event=merge(r.result.event,Dict("action"=>r.example.command,"completion"=>"confirmed"))
+            settlement=T.settle_service!(recovered.service,recovered.routing,event;checks)
+            @test isempty(T.settle_service!(recovered.service,recovered.routing,event;checks).questions)
+            answer=only(settlement.questions)
+            query=only(q for q in checks if q.query_ref in contract.queries)
+            duties=T.required_open_effect_repairs(experiments,recovered.item.forecasts,checks,(),routing.choice,contracts,r.example.event)
+            count_before=length(experiments.constructions.residual_omission_observations)
+            experiments=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(experiments))))
+            @test length(experiments.constructions.residual_omission_observations)==count_before
+            arbitration=(;routing.choice,routing.candidates,routing.ready,routing.served)
+            decision=(;task_arbitration=arbitration,question_contracts=contracts,adopted_proofs=(),
+                effect_declarations=[q for f in item.forecasts for q in f.claims])
+            return (;contract,answer,query,duties,decision,values,checks,settlement,event=r.example.event)
+        end
+        same_group=experiment(repeated;groups=Dict(repeated.example.event=>training_group))
+        @test same_group.answer.reason==:residual_omission_training_group
+        @test isempty(same_group.duties) && isempty(experiments.constructions.residual_omission_observations)
+        unsupported=experiment(held;readable=false)
+        @test unsupported.answer.reason==:residual_omission_unread
+        @test isempty(experiments.constructions.residual_omission_observations)
+        retained=experiment(held)
+        @test retained.answer.reason==:residual_omission_observed
+        @test retained.contract.residual_omission_probe.scope==same_group.contract.residual_omission_probe.scope
+        @test retained.query.observation_reason==:residual_omission_observation && retained.query.status==:supported
+        @test all(q->get(q,:reason,nothing)!="test_residual_omission",eligible(repeated).questions)
+        replaced=experiment(rival)
+        @test replaced.answer.reason==:residual_omission_observed && replaced.query.status==:refuted
+        @test only(replaced.query.residual_omissions.results).status==:omitted_supported
+        @test only(replaced.duties).parent==T.active_id(active)
+        rejected=experiment(contrary)
+        @test only(rejected.query.residual_omissions.results).status==:both_refuted
+        @test only(rejected.duties).parent==T.active_id(active)
         if haskey(ENV,"TD_TEST_RESIDUAL_PARTITION") || haskey(ENV,"TD_TEST_RESIDUAL_OMISSIONS")
-            packets=map([p for r in [examples;held;unknown;contrary;rival] for p in (r.origin,r.result)]) do p
+            packets=map([p for r in [examples;held;unknown;contrary;rival;repeated] for p in (r.origin,r.result)]) do p
                 o=p.observation
                 event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
-                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
+                response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,action_input=o.action,
                     frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
                 (;event,response)
             end
@@ -453,7 +532,9 @@ end
                 records=map(zip((held,rival,contrary,held),(replay,outside,counterexample,duplicate))) do (r,f)
                     (;event=r.example.event,f.group.claims,f.values,f.checks)
                 end
-                T.atomic_json(ENV["TD_TEST_RESIDUAL_OMISSIONS"],(;proof,packets,records,training_group))
+                T.atomic_json(ENV["TD_TEST_RESIDUAL_OMISSIONS"],(;proof,packets,records,training_group,
+                    experiments=[(;f.event,f.decision,f.values,f.checks,f.settlement)
+                        for f in (same_group,retained,replaced,rejected)]))
             end
         end
     end

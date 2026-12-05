@@ -1335,13 +1335,69 @@ def checked_residual_omissions(query, frozen, row, event, prior, response, cache
         result = dict(group=group, actual=actual, results=results)
     if row.get("residual_omissions") != result:
         raise ValueError("Residual omission comparison disagrees with the original receipt or confirmation group")
+    return result
+
+
+def residual_omission_probe(query):
+    comparison = query["residual_omissions"]
+    head = query["output_reads"][0]
+    scope = semantic_digest(["residual_omission", query["definition_version"], query["context"], query["port"],
+                             head["scope"], query["value"], comparison["values"], comparison["baseline"],
+                             [[r["column"], r["expected"]] for r in comparison["rivals"]]])
+    return dict(scope=scope, query=query["query_ref"], definition=head["definition"])
+
+
+def checked_residual_omission_offers(decision, event, prior, observed):
+    from tests.bench.v14_computation_process import digest
+
+    arbitration = decision.get("task_arbitration") or {}
+    offers = {}
+    scopes = set()
+    for p in arbitration.get("candidates", ()):
+        probe = p.get("residual_omission_probe")
+        if probe is None and p.get("reason") != "test_residual_omission":
+            continue
+        if observed is None or not isinstance(probe, dict) or set(probe) != {"scope", "query", "definition"}:
+            raise ValueError("Residual omission offer lacks its declared experiment contract")
+        question = semantic_digest(["effect_discrimination", ["residual_omission", probe["scope"]]])
+        domain = dict(unit="excluded_models", target=probe["definition"])
+        action = p["action"]
+        if (probe["scope"] in observed or probe["scope"] in scopes or p["question"] != question
+                or p["source"] != "effect_discrimination" or p["reason"] != "test_residual_omission"
+                or p["subject"] != [probe["definition"]] or p["control"] is not False or p["ready"] is not True
+                or p["contrast"] is not True or p["unit"] != "excluded_models" or p["separation"] != 1
+                or p["comparison_domain"] != domain or p["comparison_scope"] != digest(domain)
+                or action["id"] not in prior["available_actions"]
+                or action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64 for k in ("x", "y"))):
+            raise ValueError("Residual omission offer changed its scope, eligibility or comparison measure")
+        scopes.add(probe["scope"])
+        offers[question] = p
+    selected = arbitration.get("choice") or {}
+    if selected.get("reason") == "test_residual_omission" and selected != offers.get(selected["question"]):
+        raise ValueError("Selected residual omission question was never offered")
+    served = set(arbitration.get("served", ())) & offers.keys()
+    contracts = [c for c in decision.get("question_contracts", ())
+                 if "residual_omission_probe" in c or c["reason"] == "test_residual_omission"]
+    if {c["question"] for c in contracts} != served or len(contracts) != len(served):
+        raise ValueError("Residual omission offers changed their frozen service contracts")
+    declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+    for c in contracts:
+        offer = offers[c["question"]]
+        probe = offer["residual_omission_probe"]
+        query = declarations.get(probe["query"], {})
+        if (c.get("residual_omission_probe") != probe or c["queries"] != [probe["query"]]
+                or any(c[k] != offer[k] for k in ("source", "reason", "action", "subject"))
+                or c["action"] != event["action"] or c["before_ref"] != event["before_ref"]
+                or not query.get("residual_omissions") or residual_omission_probe(query) != probe):
+            raise ValueError("Residual omission service lost its original bound predictions")
+    return bool(contracts)
 
 
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
-                            residual_receipt=None, validate_residual_proof=None):
+                            residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -1418,6 +1474,8 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
     facts, control_changes = [], []
     open_reads = {"previous_action":(prior or {}).get("action_input",{}).get("id")}
     contracts=check.get("effect_query_checks", [])
+    omission_queries = {c["residual_omission_probe"]["query"] for c in decision.get("question_contracts", ())
+                        if "residual_omission_probe" in c}
     if typed_output_feedback is not None:
         def typed(q):
             expression = q.get("expression")
@@ -1481,11 +1539,26 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
             training = checked_typed_control_source(q,pre,head,evidence,control_proofs.get(ref),prediction,event,earlier,
                                                     control_groups,read_training)
+        omission = None
         if residual_receipt is not None or any("residual_omissions" in entry for entry in (q, pre, row)):
             if q.get("residual_omissions") is not None and not set(q["reads"]) <= set(prediction["event_reads"]):
                 raise ValueError("Residual omission comparison omitted its frozen event reads")
-            checked_residual_omissions(q, pre, row, event, prior, response, open_reads, numeric_scope, training,
-                                       control_groups, read_training, residual_receipt, validate_residual_proof)
+            omission = checked_residual_omissions(q, pre, row, event, prior, response, open_reads, numeric_scope, training,
+                                                  control_groups, read_training, residual_receipt, validate_residual_proof)
+            if omission is not None and residual_omission_readings is not None:
+                residual_omission_readings[ref] = omission
+        measured_omission = (ref in omission_queries and omission is not None and omission["actual"] is not None
+                             and row.get("observation_reason") != "original_program_output")
+        if (row.get("observation_reason") == "residual_omission_observation") != measured_omission:
+            raise ValueError("Residual omission used an output without its frozen experiment and original reading")
+        if measured_omission:
+            value = omission["actual"]
+            effect = value == q["value"]
+            answer = "supported" if effect else "refuted"
+            if (row.get("actual") != value or row.get("raw_value") != value or row.get("raw_effect") is not effect
+                    or row.get("observable") is not True or row.get("independent") is not True
+                    or row.get("applicability") != "applicable" or row["status"] != answer or row["agreement"] != answer):
+                raise ValueError("Residual omission's effect verdict differs from its scoped reading")
         original_output = False
         if row.get("observation_reason")=="original_program_output":
             observed=checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted)
@@ -4059,7 +4132,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
                               control_use=None, frontier_preparations=None, projected_distinctions=None,
-                              role_bindings=None):
+                              role_bindings=None, residual_omission_readings=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -4345,6 +4418,18 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                 expected = ("pending", "requires_further_evidence")
             else:
                 raise ValueError("Joint question mixed evidence from different outcomes")
+        elif source == "effect_discrimination" and c["reason"] == "test_residual_omission":
+            probe = c.get("residual_omission_probe") or {}
+            reading = (residual_omission_readings or {}).get(probe.get("query"))
+            if (not legal or reading is None or c["queries"] != [probe["query"]]
+                    or prediction["predicted_values"].get("question-" + c["question"]) != c):
+                raise ValueError("Residual omission question lacks its original independent reading")
+            if reading["actual"] is not None:
+                expected = ("resolved", "residual_omission_observed")
+            elif {r["status"] for r in reading["results"]} == {"training_group"}:
+                expected = ("pending", "residual_omission_training_group")
+            else:
+                expected = ("pending", "residual_omission_unread")
         elif source == "effect_discrimination":
             by_channel = defaultdict(set)
             votes = {ref: facts[ref]["status"] for ref in set(c["queries"]) & facts.keys()}
@@ -5182,8 +5267,10 @@ def required_open_refutations(public, event, decision, check):
     active={p["query_ref"] for p in decision.get("adopted_proofs",())}
     experiment_ports={q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
                       and c["reason"]=="test_constructed_effect_output" for q in c["queries"]}
-    active.update(experiment_ports)
-    if not experiment_ports.issubset(q["query_ref"] for q in decision.get("effect_declarations",())):
+    omission_ports={q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
+                    and c["reason"]=="test_residual_omission" for q in c["queries"]}
+    active.update(experiment_ports | omission_ports)
+    if not (experiment_ports | omission_ports).issubset(q["query_ref"] for q in decision.get("effect_declarations",())):
         raise ValueError("Selected open output experiment lacks its declared port")
     candidates=[]
     for q in decision.get("effect_declarations",()):
@@ -5191,7 +5278,7 @@ def required_open_refutations(public, event, decision, check):
             continue
         expression=q.get("expression")
         known=isinstance(expression,dict) and expression.get("kind") in OPEN_ROLE_OUTPUTS
-        if not (known or q.get("open_owner") or q["query_ref"] in experiment_ports):
+        if not (known or q.get("open_owner") or q["query_ref"] in experiment_ports | omission_ports):
             continue
         if not known or q["window"]!="final":
             raise ValueError("Unsupported declared open output expression or observation window")
@@ -5206,10 +5293,38 @@ def required_open_refutations(public, event, decision, check):
     required=defaultdict(list)
     cache={"previous_action":prior.get("action_input",{}).get("id")}
     before_frame,after_frame=prior["frame"][-1],actual["frame"][-1]
+    output_proofs = prediction = None
+
+    def receipt(ref):
+        source = json.loads((public / "events" / (ref + ".json")).read_bytes())
+        return source, public_response(public, source)
+
     for q in candidates:
         row=rows.get(q["query_ref"])
         if row is None:
             raise ValueError("A used open output has no corresponding receipt query")
+        if q["query_ref"] in omission_ports:
+            if row.get("observation_reason") != "residual_omission_observation" or row["status"] != "refuted":
+                continue
+            if output_proofs is None:
+                output_proofs = output_observation_proofs(public)
+            origin = q["qualification_origin"]
+            probe = dict(definition=q["output_reads"][0]["definition"], evidence=origin["evidence"],
+                         origin=origin["question"], family=q["expression"]["family"], operand=q["operand"],
+                         reads=q["reads"], cell=None, expected=q["value"])
+            if key := q.get("numeric_scope"):
+                if prediction is None:
+                    prediction = json.loads((public / "predictions" / (event["command_ref"] + ".json")).read_bytes())
+                probe["numeric_scope"] = prediction["predicted_values"]["numeric-scope-" + key]
+            aligned = all(len(frame) == len(before_frame) and all(len(a) == len(b) for a, b in zip(frame, before_frame))
+                          for frame in actual["frame"])
+            value, _ = read_output_observation_port(probe, event, prior, actual, output_proofs, receipt, cache, aligned)
+            if (value is None or value == q["value"] or row.get("raw_value") != value
+                    or (row.get("residual_omissions") or {}).get("actual") != value or not q.get("open_owner")
+                    or row["event"] != event["event_id"]):
+                raise ValueError("Residual omission refutation lost its original open output")
+            required[q["definition_version"]].append(q)
+            continue
         check_open_effect_value(q,before_frame,cache)
         # A recoloring that changes only this bound component has a raw answer
         # even if the settlement omits the measured value.
@@ -7431,6 +7546,7 @@ def audit_game(public, game):
     control_grants, control_groups = {}, {}
     before_control_outputs = []
     typed_output_feedback = {}
+    residual_omission_history = set()
     output_observations = {}
     output_learning_history = {}
     open_waiting = {}
@@ -7457,9 +7573,10 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     residual_omission_version=closure_session.get("residual_omission_contract",0)
-    if type(residual_omission_version) is not int or residual_omission_version not in (0,1):
+    if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2):
         raise ValueError("Unsupported residual omission contract version")
-    residual_omissions=typed_control_sources and residual_omission_version==1
+    residual_omissions=typed_control_sources and residual_omission_version in (1,2)
+    residual_omission_experiments=residual_omissions and residual_omission_version==2
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
         raise ValueError("Unsupported effect read dependency version")
@@ -7715,13 +7832,19 @@ def audit_game(public, game):
                             repeat_plan.get("action")!=event["action"] or receipt(group)[0]["action"]!=event["action"]):
                         raise ValueError("Control validation changed its original confirmation group")
                 control_groups[ref]=group
+            residual_omission_readings = {} if residual_omission_experiments else None
+            omission_service = checked_residual_omission_offers(decision,event,prior,
+                residual_omission_history if residual_omission_experiments else None)
+            if omission_service and not check.get("question_settlement"):
+                raise ValueError("Residual omission experiment lost its question settlement")
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
-                residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof)
+                residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
+                residual_omission_readings=residual_omission_readings)
             effect_reads=None
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,
@@ -7804,7 +7927,8 @@ def audit_game(public, game):
                     output_proofs=read_output_proof,output_observations=output_observations,joint_certificate=joint_certificate,
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
                     control_use=scoped_control,frontier_preparations=frontier_preparations,
-                    projected_distinctions=projected_distinctions,role_bindings=role_bindings)
+                    projected_distinctions=projected_distinctions,role_bindings=role_bindings,
+                    residual_omission_readings=residual_omission_readings)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
@@ -7812,6 +7936,9 @@ def audit_game(public, game):
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
                         context_gain = dict(event=ref,question=question["question"],consumer="changed_context_probes",
                                             comparison=check["public_outcome_facts"]["context_comparison"])
+            if residual_omission_readings:
+                residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
+                    for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
             binding_visits[(raw_context, action["id"], action.get("x"), action.get("y"))] = ref
             facts = facts + endpoints
