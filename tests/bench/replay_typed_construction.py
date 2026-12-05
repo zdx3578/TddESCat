@@ -343,9 +343,105 @@ def replay_residual_omissions(packet):
     return report
 
 
+def replay_prepared_residual(packet):
+    from scripts.v14_public_validation import checked_frontier_preparations, output_observation_proofs
+    from tests.bench.v14_program_process import CoverageHistory
+
+    rows = packet["rows"]
+    training = packet["training"]
+    publication = packet["proof"]
+    proofs = output_observation_proofs(None, evidence=[publication])
+    receipts = {r["event"]["event_id"]: (r["event"],r["response"]) for r in [*training,*rows]}
+    receipt = receipts.__getitem__
+    coverage, routes = CoverageHistory(), {}
+    preps = {r["event"]: r for r in packet["preps"]}
+    rejected = 0
+
+    def reject(read, reason):
+        try:
+            read()
+        except ValueError as error:
+            if reason in str(error):
+                return 1
+            raise
+        raise ValueError("Accepted a changed residual preparation")
+
+    with TemporaryDirectory() as tmp:
+        public = Path(tmp)
+        write_receipts(public, [*training,*rows])
+
+        def verify(ref, digest, origin):
+            verified_typed_source(public, proofs(ref,digest,origin), publication["events"], ref)
+
+        for row in rows[1:-1]:
+            event, response = row["event"], row["response"]
+            _, prior = receipt(event["before_ref"])
+            record = preps.get(event["event_id"])
+            if record is not None:
+                decision = record["decision"]
+                preparations = [c for c in decision["question_contracts"] if "frontier_preparation" in c]
+                contract, = [c for c in preparations if "residual" in c["frontier_preparation"]["question"]]
+                proof = contract["frontier_preparation"]
+                target = proof["question"]["residual"]
+                reads = {ref for c in preparations for step in c["frontier_preparation"]["steps"]
+                         for ref in (step["before"],step["event"])}
+                reads.update([target["observation"], *target["reads"], *proof["executed"]])
+
+                def audit(candidate, route_index, source_reads=reads):
+                    answers = checked_frontier_preparations(candidate,event,prior,response,receipt,coverage,{},
+                        required=True,residual_routes=route_index,output_proofs=proofs,validate_residual_proof=verify)
+                    return checked_question_outcomes(candidate,dict(question_settlement=record["settlement"]),
+                        event,prior,response,(),(),prediction=dict(event_reads=source_reads),frontier_preparations=answers)
+
+                if proof["executed"]:
+                    rejected += reject(lambda: audit(decision, {}), "without a confirmed predecessor")
+                else:
+                    changed = deepcopy(decision)
+                    chosen = next(c for c in changed["question_contracts"] if c["question"] == contract["question"])
+                    offer = next(p for p in changed["task_arbitration"]["candidates"] if p["question"] == chosen["question"])
+                    forged = chosen["frontier_preparation"]["question"]["residual"]
+                    forged["comparison"]["rivals"][0]["expected"][0] += 1
+                    offer["frontier_preparation"] = chosen["frontier_preparation"]
+                    rejected += reject(lambda: audit(changed, {}), "did not separate the two original predictions")
+                rejected += reject(lambda: audit(decision, deepcopy(routes), ()), "did not settle its own frozen receipt")
+                if audit(decision, routes)[contract["question"]] != ("resolved","frontier_step_observed"):
+                    raise ValueError("Original residual preparation did not reach its witnessed successor")
+            coverage.consume(event, {}, {}, prior, response)
+
+        record = packet["completed"]
+        event, response = receipt(record["event"])
+        _, prior = receipt(event["before_ref"])
+        decision = record["decision"]
+        contract, = [c for c in decision["question_contracts"] if "prepared_residual_omission" in c]
+        chain = contract["prepared_residual_omission"]
+        reads = {r for q in decision["effect_declarations"] for r in q["reads"]}
+        reads.update([chain["observation"], *chain["executed"]])
+        prediction = dict(predicted_values=record["values"],event_reads=reads)
+        rejected += reject(lambda: checked_residual_omission_offers(decision,event,prior,set(),
+            residual_routes={},prediction=prediction), "did not reach its prepared public input")
+        rejected += reject(lambda: checked_residual_omission_offers(decision,event,prior,set(),
+            residual_routes=routes,prediction=dict(event_reads=[])), "lost its original preparation reads")
+        if not checked_residual_omission_offers(decision,event,prior,set(),residual_routes=routes,prediction=prediction):
+            raise ValueError("Original prepared residual experiment was not served")
+        check = dict(effect_query_checks=record["checks"],question_settlement=record["settlement"])
+        readings = {}
+        facts, _ = checked_query_contracts(decision, check, prediction, event, prior, response, set(receipts)-{record["event"]},
+            require_image=True,require_typed_output_reads=True,typed_output_feedback={},learn_typed_outputs=False,
+            control_groups={},read_training=proofs,residual_receipt=receipt,validate_residual_proof=verify,
+            residual_omission_readings=readings)
+        outcome = checked_question_outcomes(decision,check,event,prior,response,(),facts,
+            prediction=prediction,residual_omission_readings=readings)[contract["question"]]
+    return dict(steps=chain["executed"],event=record["event"],outcome=outcome,corruptions_rejected=rejected)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("packet",type=Path)
     packet=json.loads(parser.parse_args().packet.read_bytes())
-    reader = replay_control_sources if "traces" in packet else replay_residual_omissions if "records" in packet else replay
+    if "preps" in packet:
+        reader = replay_prepared_residual
+    elif "traces" in packet:
+        reader = replay_control_sources
+    else:
+        reader = replay_residual_omissions if "records" in packet else replay
     print(json.dumps(reader(packet)))

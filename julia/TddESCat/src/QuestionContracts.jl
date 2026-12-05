@@ -213,6 +213,7 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
         hasproperty(p,:repair_probe) && (record=merge(record,(;p.repair_probe)))
         hasproperty(p,:output_observation) && (record=merge(record,(;p.output_observation)))
         hasproperty(p,:residual_omission_probe) && (record=merge(record,(;p.residual_omission_probe)))
+        hasproperty(p,:prepared_residual_omission) && (record=merge(record,(;p.prepared_residual_omission)))
         hasproperty(p,:preparation_probe) && (record=merge(record,(;p.preparation_probe)))
         hasproperty(p,:projected_distinction) && (record=merge(record,(;p.projected_distinction)))
         if hasproperty(p,:frontier_preparation)
@@ -660,7 +661,8 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         elseif !isnothing(output_answer)
             isnothing(output_answer.value) ? (:pending,:output_class_unobserved) : (:resolved,:output_class_observed)
         elseif !isnothing(preparation)
-            (:resolved,preparation.matched ? :frontier_step_observed : :frontier_step_refuted)
+            get(preparation,:status,nothing)==:unread ? (:pending,:frontier_step_unread) :
+                (:resolved,preparation.matched ? :frontier_step_observed : :frontier_step_refuted)
         elseif !isnothing(role_binding)
             role_binding_service(c.role_binding_probe,role_binding)
         elseif !isnothing(projected)

@@ -99,14 +99,14 @@ function residual_omission_probe(q)
     return (;scope,query=q.query_ref,head.definition)
 end
 
-function freeze_residual_omissions(item,knowledge,observation,groups)
+function freeze_residual_omissions(item,knowledge,observation,groups;historical=false)
     domain=trial_domain(observation)
     action=action_key(item.action)
     forecasts=map(item.forecasts) do group
         claims=map(group.claims) do q
             hasproperty(q,:residual_omissions) && return q
             q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
-                q.before_ref ∉ control_training_reads(q) || return q
+                (historical || q.before_ref ∉ control_training_reads(q)) || return q
             part=group.choice.fragments[q.port]
             hasproperty(part,:output_inputs) || return q
             effect=group.choice.model.effects[q.port]
@@ -139,6 +139,18 @@ function freeze_residual_omissions(item,knowledge,observation,groups)
         return merge(group,(;claims))
     end
     return merge(item,(;forecasts))
+end
+
+function residual_omission_actions(knowledge)
+    actions=Set{PublicActionKey}()
+    for model in Iterators.flatten((knowledge.active,values(knowledge.observed_conditions))), effect in model.rule.effects
+        relation=effect.output_relation
+        hasproperty(relation,:residual_partition) || continue
+        for witness in relation.residual_partition.minimality.omissions
+            witness.same_action && !isnothing(witness.action) && push!(actions,witness.action)
+        end
+    end
+    return sort!(collect(actions))
 end
 
 function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head=false)

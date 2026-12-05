@@ -1347,7 +1347,7 @@ def residual_omission_probe(query):
     return dict(scope=scope, query=query["query_ref"], definition=head["definition"])
 
 
-def checked_residual_omission_offers(decision, event, prior, observed):
+def checked_residual_omission_offers(decision, event, prior, observed, *, residual_routes=None, prediction=None):
     from tests.bench.v14_computation_process import digest
 
     arbitration = decision.get("task_arbitration") or {}
@@ -1356,6 +1356,8 @@ def checked_residual_omission_offers(decision, event, prior, observed):
     for p in arbitration.get("candidates", ()):
         probe = p.get("residual_omission_probe")
         if probe is None and p.get("reason") != "test_residual_omission":
+            if "prepared_residual_omission" in p:
+                raise ValueError("Preparation receipt lacks its residual omission question")
             continue
         if observed is None or not isinstance(probe, dict) or set(probe) != {"scope", "query", "definition"}:
             raise ValueError("Residual omission offer lacks its declared experiment contract")
@@ -1371,13 +1373,24 @@ def checked_residual_omission_offers(decision, event, prior, observed):
                 or action["id"] == 6 and any(type(action.get(k)) is not int or not 0 <= action[k] < 64 for k in ("x", "y"))):
             raise ValueError("Residual omission offer changed its scope, eligibility or comparison measure")
         scopes.add(probe["scope"])
+        route = p.get("prepared_residual_omission")
+        if route is not None:
+            previous = (residual_routes or {}).get(event["before_ref"], {})
+            prepared = previous.get(probe["scope"])
+            if prepared is None or len(prepared["steps"]) != 1:
+                raise ValueError("Residual offer did not reach its prepared public input")
+            goal = prepared["question"]
+            if (action != goal["action"] or route != dict(scope=probe["scope"], observation=goal["residual"]["observation"],
+                                                          executed=[*prepared["executed"], event["before_ref"]])):
+                raise ValueError("Residual offer changed its original preparation receipts")
         offers[question] = p
     selected = arbitration.get("choice") or {}
     if selected.get("reason") == "test_residual_omission" and selected != offers.get(selected["question"]):
         raise ValueError("Selected residual omission question was never offered")
     served = set(arbitration.get("served", ())) & offers.keys()
     contracts = [c for c in decision.get("question_contracts", ())
-                 if "residual_omission_probe" in c or c["reason"] == "test_residual_omission"]
+                 if "residual_omission_probe" in c or "prepared_residual_omission" in c
+                 or c["reason"] == "test_residual_omission"]
     if {c["question"] for c in contracts} != served or len(contracts) != len(served):
         raise ValueError("Residual omission offers changed their frozen service contracts")
     declarations = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
@@ -1390,6 +1403,10 @@ def checked_residual_omission_offers(decision, event, prior, observed):
                 or c["action"] != event["action"] or c["before_ref"] != event["before_ref"]
                 or not query.get("residual_omissions") or residual_omission_probe(query) != probe):
             raise ValueError("Residual omission service lost its original bound predictions")
+        route = offer.get("prepared_residual_omission")
+        if c.get("prepared_residual_omission") != route or (route is not None and
+                not {route["observation"], *route["executed"]} <= set((prediction or {}).get("event_reads", ()))):
+            raise ValueError("Residual omission service lost its original preparation reads")
     return bool(contracts)
 
 
@@ -4027,7 +4044,71 @@ def checked_bound_effect_responses(registry, contracts, settled, event, prior, r
     return checked
 
 
-def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False):
+def aligned_frontier_receipt(event, before, after):
+    source = before["frame"][-1]
+    return receipt_boundary(event,before,after) == "continuous" and bool(after["frame"]) and all(
+        len(frame) == len(source) and all(len(a) == len(b) for a,b in zip(frame,source))
+        for frame in after["frame"])
+
+
+def checked_residual_frontier_target(proof, event, prior, receipt, coverage, scopes, proofs, validate_proof):
+    goal = proof["question"]
+    target = goal["residual"]
+    original, analogue = receipt(target["observation"])
+    if (goal["omission"] is not None or original["sequence"] >= event["sequence"]
+            or target["observation"] != proof["steps"][-1]["event"]
+            or any(analogue[k] != prior[k] for k in ("guid", "game_id", "levels_completed"))):
+        raise ValueError("Prepared residual comparison changed its original observation")
+    width = target["history_width"]
+    if type(width) is not int or width < 1:
+        raise ValueError("Prepared residual comparison has an invalid history width")
+    cursor = event["before_ref"]
+    observed = []
+    while cursor is not None and len(observed) < width:
+        descriptor, _ = receipt(cursor)
+        command = descriptor["action"]["id"]
+        observed.append(command)
+        if command == 0:
+            break
+        cursor = descriptor["before_ref"]
+    history = [*reversed(observed), *(s["action"]["id"] for s in proof["steps"])][-width:]
+    context = goal["target"][0]
+    binding = None
+    if context in scopes:
+        scope = scopes[context]
+        key = semantic_digest(["public_pre_action_suffix",context,scope["width"],scope["receipts"]])
+        binding = [key, coverage.suffix(target["observation"],scope)[0]]
+    if (target["history"] != history or target["history_binding"] != binding
+            or target["context"] != semantic_digest([context,history,binding])):
+        raise ValueError("Prepared residual comparison changed its anticipated input history")
+    origin = target["origin"]
+    definition = target["definition"]
+    learned = proofs(definition,origin["evidence"],origin["question"])
+    validate_proof(definition,origin["evidence"],origin["question"])
+    reads = target["reads"]
+    count = origin["read_count"]
+    if (type(count) is not int or not 0 < count <= len(reads) or len(set(reads)) != len(reads)
+            or semantic_digest(reads[:count]) != origin["read_sha256"]
+            or not {r[k] for r in learned["samples"] for k in ("before","event")} <= set(reads[:count])
+            or any(receipt(ref)[0]["sequence"] >= event["sequence"] for ref in reads)):
+        raise ValueError("Prepared residual comparison changed its original training reads")
+    query = dict(expression=learned["structure"],action=goal["action"],operand=target["operand"],
+                 value=target["output"],definition_version=target["version"],context=target["context"],
+                 port=target["port"],query_ref=target["observation"])
+    cache = {"previous_action": original["action"]["id"]}
+    numeric = target["numeric_scope"]
+    check_open_effect_value(query,analogue["frame"][-1],cache,require_image=True,numeric_scope=numeric)
+    query["output_reads"] = typed_output_read_scopes(query,analogue,cache)
+    comparison = residual_omission_comparison(query,learned,analogue,cache,numeric,receipt)
+    if comparison is None or target["comparison"] != comparison:
+        raise ValueError("Prepared residual comparison did not separate the two original predictions")
+    probe = residual_omission_probe(dict(query,residual_omissions=comparison))
+    if probe["scope"] != target["scope"] or probe["definition"] != definition:
+        raise ValueError("Prepared residual comparison changed its bound question")
+
+
+def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False,
+                                 residual_routes=None, output_proofs=None, validate_residual_proof=None):
     from tests.bench.v14_computation_process import action_key
     from tests.bench.v14_program_process import public_context, public_receipt
 
@@ -4063,6 +4144,12 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
                 or not any(p["question"] == contract["question"] and p["action"] == event["action"] and
                            p.get("ready",True) and p.get("frontier_preparation") == proof for p in proofs)):
             raise ValueError("Frontier preparation changed the frozen public question")
+        goal = proof["question"]
+        residual = goal.get("residual")
+        if (residual is None and "executed" in proof or residual is not None and
+                (residual_routes is None or output_proofs is None or validate_residual_proof is None)):
+            raise ValueError("Unexpected residual frontier preparation")
+        aligned = aligned_frontier_receipt if residual is not None else transition_condition_continuous
         expected = node(current, coverage.previous)
         if proof["source"] != expected or proof["steps"][0]["action"] != event["action"] or not legal(event["action"],prior):
             raise ValueError("Frontier preparation escaped the current public history")
@@ -4075,7 +4162,7 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
             if (step["from"] != expected or step["from"] != node(from_context,parent) or step["to"] != target
                     or step["before"] != witness["before_ref"] or step["action"] != witness["action"]
                     or not legal(step["action"],before) or after["state"] != "NOT_FINISHED"
-                    or not transition_condition_continuous(witness,before,after)):
+                    or not aligned(witness,before,after)):
                 raise ValueError("Frontier path lost its lawful witnessed successor")
             observed = []
             for ref in coverage.contexts[from_context]:
@@ -4084,7 +4171,7 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
                     continue
                 candidate, raw = previous(ref)
                 old_before = receipt(candidate["before_ref"])[1]
-                if (raw["state"] != "NOT_FINISHED" or not transition_condition_continuous(candidate,old_before,raw)
+                if (raw["state"] != "NOT_FINISHED" or not aligned(candidate,old_before,raw)
                         or node(public_context(raw),ref) != target):
                     raise ValueError("Frontier preparation omitted a witnessed alternative successor")
                 observed.append(ref)
@@ -4092,13 +4179,21 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
                     or step["event"] not in observed):
                 raise ValueError("Frontier preparation changed the original observation group")
             expected = target
-        goal = proof["question"]
         if goal["target"] != expected or not legal(goal["action"],after):
             raise ValueError("Prepared frontier question is unavailable at its witnessed target")
         omission = goal["omission"]
         omitted = None if omission is None else [omission["writer"],omission["consumer"]]
         identity = ["observed_frontier_preparation",proof["source"],action_key(event["action"]),
                     [goal["target"],action_key(goal["action"]),omitted]]
+        if residual is not None:
+            checked_residual_frontier_target(proof,event,prior,receipt,coverage,scopes,output_proofs,validate_residual_proof)
+            identity.append(residual["scope"])
+            if proof["executed"]:
+                previous = residual_routes.get(event["before_ref"], {}).get(residual["scope"])
+                if (previous is None or previous["question"] != goal
+                        or proof["executed"] != [*previous["executed"],event["before_ref"]]
+                        or [s["event"] for s in proof["steps"]] != [s["event"] for s in previous["steps"][1:]]):
+                    raise ValueError("Residual frontier preparation advanced without a confirmed predecessor")
         if contract["question"] != semantic_digest([contract["source"],identity]):
             raise ValueError("Frontier preparation changed its original experiment identity")
         if omission is not None:
@@ -4122,7 +4217,16 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
         after_history = [*history,observed][-scope["width"]:] if scope["width"] else []
         matched = (outcome["state"]=="NOT_FINISHED" and not outcome["advanced"] and
                    [outcome["context"],after_history]==first_target)
-        result[contract["question"]] = dict(event=event["event_id"],outcome=outcome,matched=matched)
+        answer = dict(event=event["event_id"],outcome=outcome,matched=matched)
+        if residual is not None:
+            boundary = receipt_boundary(event,prior,response)
+            readable = (aligned(event,prior,response) or boundary == "level_boundary"
+                        or boundary == "continuous" and response["state"] != "NOT_FINISHED")
+            answer["status"] = "confirmed" if readable and matched else "withdrawn" if readable else "unread"
+            answer["matched"] = readable and matched
+            if answer["matched"]:
+                residual_routes.setdefault(event["event_id"], {})[residual["scope"]] = proof
+        result[contract["question"]] = answer
     return result
 
 
@@ -4177,10 +4281,14 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             omission = proof["question"]["omission"]
             if omission is not None:
                 refs.update((omission["writer"],omission["consumer"]))
+            residual = proof["question"].get("residual")
+            if residual is not None:
+                refs.update((residual["observation"],*residual["reads"],*proof["executed"]))
             if (answer is None or row.get("frontier_preparation_answer") != answer or
                     not refs <= set((prediction or {}).get("event_reads", ()))):
                 raise ValueError("Frontier preparation did not settle its own frozen receipt")
-            expected = ("resolved", "frontier_step_observed" if answer["matched"] else "frontier_step_refuted")
+            expected = (("pending", "frontier_step_unread") if answer.get("status") == "unread" else
+                        ("resolved", "frontier_step_observed" if answer["matched"] else "frontier_step_refuted"))
         elif c.get("control_use"):
             if not control_use or control_use["receipt"]["question"]!=c["question"]:
                 raise ValueError("Selected control question has no original scoped receipt")
@@ -7573,10 +7681,11 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     residual_omission_version=closure_session.get("residual_omission_contract",0)
-    if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2):
+    if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3):
         raise ValueError("Unsupported residual omission contract version")
-    residual_omissions=typed_control_sources and residual_omission_version in (1,2)
-    residual_omission_experiments=residual_omissions and residual_omission_version==2
+    residual_omissions=typed_control_sources and residual_omission_version in (1,2,3)
+    residual_omission_experiments=residual_omissions and residual_omission_version in (2,3)
+    residual_routes={} if residual_omission_experiments and residual_omission_version==3 else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
         raise ValueError("Unsupported effect read dependency version")
@@ -7747,7 +7856,8 @@ def audit_game(public, game):
                 click_phases.update(p["component"] for p in click_trace["phases"])
             binding_gain=None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
-                frontier_coverage,frontier_scopes,required=frontier_preparation_version==1)
+                frontier_coverage,frontier_scopes,required=frontier_preparation_version==1,
+                residual_routes=residual_routes,output_proofs=read_output_proof,validate_residual_proof=validate_residual_proof)
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,
@@ -7834,7 +7944,8 @@ def audit_game(public, game):
                 control_groups[ref]=group
             residual_omission_readings = {} if residual_omission_experiments else None
             omission_service = checked_residual_omission_offers(decision,event,prior,
-                residual_omission_history if residual_omission_experiments else None)
+                residual_omission_history if residual_omission_experiments else None,
+                residual_routes=residual_routes,prediction=prediction)
             if omission_service and not check.get("question_settlement"):
                 raise ValueError("Residual omission experiment lost its question settlement")
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,

@@ -1329,8 +1329,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
-    residual_omissions=typed_control_sources && residual_omission_version in (1,2)
-    residual_omission_experiments=residual_omissions && residual_omission_version==2
+    residual_omissions=typed_control_sources && residual_omission_version in (1,2,3)
+    residual_omission_experiments=residual_omissions && residual_omission_version in (2,3)
+    residual_preparations=residual_omission_experiments && residual_omission_version==3 && !frozen
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
@@ -1759,9 +1760,6 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             relation_policy = relation_policy_choice(alternatives,nothing,attempted_relation_policies,
                 relations,obs,decision;meters,relation=relation_offers)
         end
-        frontier = if relation_tasks && !isnothing(exploration_frontier)
-            (;search=exploration_frontier,agenda=relations,observation=obs,decision,context)
-        end
         policy_yield = !isnothing(policy_experiment_after) && !isnothing(relation_policy) &&
             isnothing(relation_policy_cursor)
         comparison_context = isnothing(effect_comparisons) ? nothing : (isnothing(context) ? relation_context(obs) : context)
@@ -1771,7 +1769,19 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         declared_proofs=dispatch_proofs(backends,obs,rec.before_ref,factor_role_memo)
         contrast_rows = filter(row->row.separation>0,decision.ranked)
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
-        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;residual_observations) : ()
+        prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
+            terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
+        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;residual_observations,prepared_residual) : ()
+        frontier = if relation_tasks && !isnothing(exploration_frontier)
+            residual_search=if residual_preparations
+                observations=Dict{String,NamedTuple}()
+                read_target(ref)=get!(() -> experiment_entry(rec.store,experiment_event(rec.store,ref)),observations,ref)
+                current=Set(q.residual_omission_probe.scope for q in open_questions if hasproperty(q,:residual_omission_probe))
+                (;knowledge,history,current,read=read_target,groups=confirmations.seen,sequences=rec.sequence_by_event,
+                    before=rec.before_ref,cutoff=entry.event["sequence"])
+            end
+            (;search=exploration_frontier,agenda=relations,observation=obs,decision,context,residual_search)
+        end
         repair_offers=frozen || isempty(knowledge.open_repairs) ? () :
             open_repair_offers(knowledge,decision,obs,history,meters,rec.before_ref)
         spatial_offer=spatial_choice
@@ -2166,8 +2176,15 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                     for step in c.frontier_preparation.steps
                         union!(prediction.payload["event_reads"],[step.before,step.event])
                     end
-                    omission=c.frontier_preparation.question.omission
+                    preparation=c.frontier_preparation
+                    residual=get(preparation.question,:residual,nothing)
+                    isnothing(residual) || union!(prediction.payload["event_reads"],residual.reads,[residual.observation],preparation.executed)
+                    omission=preparation.question.omission
                     isnothing(omission) || union!(prediction.payload["event_reads"],[omission.writer,omission.consumer])
+                end
+                if hasproperty(c,:prepared_residual_omission)
+                    chain=c.prepared_residual_omission
+                    union!(prediction.payload["event_reads"],[chain.observation],chain.executed)
                 end
                 if hasproperty(c,:role_binding_probe)
                     probe=c.role_binding_probe

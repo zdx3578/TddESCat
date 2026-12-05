@@ -331,6 +331,144 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     end
 end
 
+function check_prepared_residual(knowledge,held,examples,proof)
+    state=T.RelationAgenda()
+    search=T.PublicFrontier()
+    target=last(held.origin.observation.frames)
+    start=zeros(UInt8,size(target))
+    middle=copy(start)
+    start[1,1]=0x09
+    middle[1,2]=0x09
+    rows=NamedTuple[]
+    function entry(frame,action,available,seq,before;name="route-$seq")
+        command=Dict("id"=>action)
+        observation=T.PublicObservation("game","guid",[frame],"NOT_FINISHED",0,1,command,available,false)
+        event=Dict{String,Any}("event_id"=>name,"before_ref"=>before,"sequence"=>seq,
+            "action"=>command,"completion"=>"confirmed")
+        return (;event,observation)
+    end
+    push!(rows,entry(start,0,[2],4,nothing))
+    function bring(prior,after,agenda,frontier)
+        obs=prior.observation
+        ranking=[(action=Dict("id"=>i),) for i in obs.available_actions]
+        T.frontier_options!(frontier,T.relation_context(obs),ranking,nothing)
+        T.observe_relations!(agenda,prior,after,T.observed_effects(prior,after),nothing,NamedTuple[],nothing)
+        T.frontier_observe!(frontier,agenda)
+        return after
+    end
+    function observe!(frame,action,available)
+        prior=last(rows)
+        new_entry=entry(frame,action,available,prior.event["sequence"]+1,prior.event["event_id"])
+        push!(rows,bring(prior,new_entry,state,search))
+        return new_entry
+    end
+    for _ in 1:2
+        observe!(middle,2,[3])
+        observe!(target,3,[1,2])
+        observe!(start,2,[2])
+    end
+    function choose()
+        now=last(rows)
+        obs=now.observation
+        before=now.event["event_id"]
+        history=[r.observation.action["id"] for r in rows]
+        decision=T.ranked_public_actions(knowledge,obs,history,Dict(),0;
+            guard_source=T.GuardQueryFrame(before,last(obs.frames)),confirmation_groups=Dict(),
+            compare_residual_omissions=true,observe_unseen_outputs=false)
+        prepared_residual=T.terminal_residual_omission_route(search,state,obs,before)
+        residual_observations=knowledge.constructions.residual_omission_observations
+        questions=T.open_effect_questions(decision,knowledge.query_feedback;residual_observations,prepared_residual)
+        read(ref)=only(r for r in rows if r.event["event_id"]==ref)
+        current=Set(q.residual_omission_probe.scope for q in questions if hasproperty(q,:residual_omission_probe))
+        residual_search=(;knowledge,read,history,current,before,cutoff=now.event["sequence"],groups=Dict(),sequences=nothing)
+        frontier=(;search,agenda=state,observation=obs,decision,context=T.relation_context(obs),residual_search)
+        service=T.ServiceRound()
+        baseline=last(decision.ranked)
+        picks()=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;frontier,open_questions=questions,service,
+            program=false,continuing_contact=false,conditional=false,object_probes=false)
+        candidates=picks().candidates
+        desired=only(p for p in candidates if hasproperty(p,:prepared_residual_omission) ||
+            hasproperty(get(get(p,:frontier_preparation,(;)),:question,(;)),:residual))
+        scopes=sort!(unique(p.comparison_scope for p in candidates if p.ready))
+        union!(service.receipts,["prior-$n" for n in 1:(findfirst(==(desired.comparison_scope),scopes)-1)])
+        routing=picks()
+        @test routing.choice==desired
+        item=only(r for r in decision.ranked if r.action==routing.choice.action)
+        contracts=T.freeze_question_contracts(routing,item,before,(),nothing)
+        contract=only(c for c in contracts if c.question==desired.question)
+        arbitration=(;routing.choice,routing.candidates,routing.ready,routing.served)
+        frozen=(;task_arbitration=arbitration,question_contracts=contracts,adopted_proofs=(),
+            effect_declarations=[q for f in item.forecasts for q in f.claims])
+        return (;contract,frozen,item,service,ticket=merge(routing,(;contracts)))
+    end
+    public_result(row)=(;event=row.event["event_id"],window=:final,row.observation.state,
+        row.observation.available_actions,advanced=false)
+    function settle(chosen,agenda,frontier,after)
+        event=after.event
+        frontier_preparations=T.settle_frontier_preparations(agenda,chosen.ticket.contracts,event)
+        settlement=T.settle_service!(chosen.service,chosen.ticket,event;
+            observations=(;frontier_preparations,public=public_result(after)))
+        answer=only(r for r in settlement.questions if r.question==chosen.contract.question)
+        next=T.confirm_frontier_route!(frontier,agenda,chosen.ticket.frontier_task)
+        return (;settlement,answer,next)
+    end
+
+    first=choose()
+    prep=first.contract.frontier_preparation
+    @test length(prep.steps)==2 && isempty(prep.executed)
+    @test [step.action["id"] for step in prep.steps]==[2,3]
+    @test prep.question.residual.comparison.baseline==(7,0)
+    @test prep.question.residual.history==(3,)
+    @test prep.question.residual.output==(11,0)
+    for (frame,status,reason) in ((start,:withdrawn,:frontier_step_refuted),
+                                 (zeros(UInt8,19,24),:unread,:frontier_step_unread))
+        other,frontier=deepcopy(state),deepcopy(search)
+        now=last(rows)
+        result=entry(frame,2,[3],now.event["sequence"]+1,now.event["event_id"];name=string(status))
+        reading=settle(deepcopy(first),other,frontier,bring(now,result,other,frontier))
+        @test reading.answer.reason==reason && reading.next.status==status && isnothing(frontier.route)
+    end
+    observed=observe!(middle,2,[3])
+    observed_first=settle(first,state,search,observed)
+    @test observed_first.next.status==:confirmed
+    snapshot=T.parse_json(T.JSON.json(T.pack_cognition(search)))
+    search=T.unpack_cognition(snapshot)
+    @test search.route.executed==[observed.event["event_id"]]
+    second=choose()
+    @test second.contract.frontier_preparation.executed==search.route.executed
+    after=observe!(target,3,[1,2])
+    observed_second=settle(second,state,search,after)
+    @test observed_second.next.status==:confirmed
+    terminal=choose()
+    @test terminal.contract.prepared_residual_omission.executed==[observed.event["event_id"],after.event["event_id"]]
+    @test terminal.contract.residual_omission_probe.scope==prep.question.residual.scope
+    values=T.freeze_effect_values!(Dict{String,Any}(),terminal.item.forecasts)
+    for contract in terminal.ticket.contracts
+        values["question-"*contract.question]=contract
+    end
+    final=observe!(last(held.result.observation.frames),1,[1,2])
+    effects=T.observed_effects(after,final)
+    checks=T.settle_effect_queries!(knowledge,terminal.item.forecasts,last(final.observation.frames),effects,
+        T.public_components(last(final.observation.frames));boundary=T.receipt_query_boundary(after.observation,final.observation),
+        before_frame=target,confirmation_groups=Dict(),residual_omission_queries=Set(terminal.contract.queries),learn=false)
+    settlement=T.settle_service!(terminal.service,terminal.ticket,final.event;checks,observations=(;public=public_result(final)))
+    @test only(r for r in settlement.questions if r.question==terminal.contract.question).reason==:residual_omission_observed
+    if haskey(ENV,"TD_TEST_PREPARED_RESIDUAL")
+        wire(p)=begin
+            o=p.observation
+            event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
+            response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,o.available_actions,action_input=o.action,
+                frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
+            (;event,response)
+        end
+        preps=[(;event=result.event["event_id"],decision=dispatch.frozen,settlement=reading.settlement) for
+            (result,dispatch,reading) in ((observed,first,observed_first),(after,second,observed_second))]
+        completed=(;event=final.event["event_id"],decision=terminal.frozen,checks,values,settlement)
+        training=[wire(r) for ex in examples for r in (ex.origin,ex.result)]
+        T.atomic_json(ENV["TD_TEST_PREPARED_RESIDUAL"],(;proof,training,rows=wire.(rows),preps,completed))
+    end
+end
+
 @testset "Shared before classes construct a guarded residual on the original typed output" begin
     examples=[motion_source("residual-$marker-$d",d;marker,residual=marker-2) for marker in (4,6) for d in (3,5)]
     held=motion_source("residual-held",7;marker=6,residual=4,available=[1,2])
@@ -500,6 +638,7 @@ end
                 effect_declarations=[q for f in item.forecasts for q in f.claims])
             return (;contract,answer,query,duties,decision,values,checks,settlement,event=r.example.event)
         end
+        check_prepared_residual(deepcopy(experiments),held,examples,proof)
         same_group=experiment(repeated;groups=Dict(repeated.example.event=>training_group))
         @test same_group.answer.reason==:residual_omission_training_group
         @test isempty(same_group.duties) && isempty(experiments.constructions.residual_omission_observations)

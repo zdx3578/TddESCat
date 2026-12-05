@@ -157,6 +157,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
         isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
+        hasproperty(q,:prepared_residual_omission) && (proposals[end]=merge(last(proposals),(;q.prepared_residual_omission)))
     end
     repair_blocked=Dict{String,NamedTuple}()
     repair_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
@@ -408,7 +409,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     frontier_tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     if !isnothing(frontier)
-        for task in frontier_offers(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action)
+        for task in frontier_offers(frontier.search,frontier.agenda,frontier.observation,frontier.decision,intervention,item.action;
+                residual_search=get(frontier,:residual_search,nothing))
             scope=task.obligation
             preparation=get(task,:preparation,nothing)
             subject=(task.intent,action_key(task.action),get(scope,:context,frontier.context),
@@ -421,7 +423,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                 end
                 duplicate && continue
             end
-            add(:frontier,task.action,string(task.intent),subject;identity,unvisited=task.intent==:distinguish_public_frontier)
+            residual=!isnothing(preparation) && hasproperty(preparation.question,:residual)
+            add(:frontier,task.action,string(task.intent),subject;identity,contrast=residual,
+                unvisited=task.intent==:distinguish_public_frontier)
             isnothing(preparation) || (proposals[end]=merge(last(proposals),(frontier_preparation=preparation,)))
             frontier_tickets[ticket_key(last(proposals))]=task
         end
@@ -628,7 +632,7 @@ function open_repair_offers(knowledge,decision,obs,history,meters,before)
     return offers
 end
 
-function open_effect_questions(decision,feedback;residual_observations=nothing)
+function open_effect_questions(decision,feedback;residual_observations=nothing,prepared_residual=nothing)
     questions = NamedTuple[]
     residual_questions=Dict{String,NamedTuple}()
     for row in decision.ranked, forecast in row.forecasts
@@ -654,8 +658,14 @@ function open_effect_questions(decision,feedback;residual_observations=nothing)
                 if !haskey(residual_observations,probe.scope)
                     existing=get(residual_questions,probe.scope,nothing)
                     if isnothing(existing) || probe.query<existing.residual_omission_probe.query
-                        residual_questions[probe.scope]=(;row.action,probe.definition,
+                        offer=(;row.action,probe.definition,
                             identity=("residual_omission",probe.scope),reason="test_residual_omission",residual_omission_probe=probe)
+                        if !isnothing(prepared_residual) && prepared_residual.residual.scope==probe.scope &&
+                                prepared_residual.experiment==action_key(row.action)
+                            chain=(;prepared_residual.residual.observation,probe.scope,executed=copy(prepared_residual.executed))
+                            offer=merge(offer,(prepared_residual_omission=chain,))
+                        end
+                        residual_questions[probe.scope]=offer
                     end
                     continue
                 end
