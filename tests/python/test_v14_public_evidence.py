@@ -4,9 +4,13 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from scripts.v14_public_prefix import live_cognitive_progress
-from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
+from scripts.v14_public_validation import (
+    checked_open_query_read, checked_question_outcomes, checked_revised_consumer, required_open_refutations,
+    semantic_digest,
+)
 from tests.bench.v14_computation_process import refuted_library_reads
 
 
@@ -166,6 +170,115 @@ class VerifiedLedgerTests(unittest.TestCase):
         self.assertEqual(ledger["counts"], counts)
         self.assertTrue(ledger["committed_counts_match"])
         self.assertEqual(ledger["confirmed_actions"][0]["source"], "committed_open_work")
+
+
+class FrozenOpenQueryReads(unittest.TestCase):
+    def test_adopted_open_quantity_uses_its_frozen_scope_and_original_counterexample(self):
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            for name in ("blobs", "events", "predictions"):
+                (public / name).mkdir()
+
+            def receipt(ref, before, action, frame):
+                raw = json.dumps(dict(game_id="game", guid="session", state="NOT_FINISHED",
+                                      levels_completed=0, frame=[frame])).encode()
+                digest = sha256(raw).hexdigest()
+                (public / "blobs" / digest).write_bytes(raw)
+                event = dict(event_id=ref, before_ref=before, command_ref=ref, action=action, response_blob=digest)
+                (public / "events" / (ref + ".json")).write_text(json.dumps(event))
+                return event
+
+            before = [[0, 3, 0]]
+            receipt("before", None, {"id": 0}, before)
+            event = receipt("after", "before", {"id": 1}, [[0, 0, 0]])
+            template = [[0, 0, 3]]
+            instance = semantic_digest(["all-visible-component-count", template])
+            channel = "count-" + instance
+            key = semantic_digest(["original", 1, channel])
+            numeric = dict(family="count", unit="discrete-component", capacity=None, instance=instance,
+                           source=dict(template=template, include_displays=True, exclusions=[], visibility=[]))
+            q = dict(query_ref="count-output", definition_version="original", port=1, channel=channel,
+                     guard="proven", holds=True, open_owner="quantity-rule", numeric_scope=key, value=2,
+                     window="final", expression=dict(kind="typed_before_rows", family="count"))
+            decision = dict(adopted_proofs=[dict(query_ref=q["query_ref"])], question_contracts=[],
+                            effect_declarations=[q])
+            row = dict(query_ref=q["query_ref"], status="refuted", applicability="applicable",
+                       event="after", raw_value=0, raw_effect=False, observable=True)
+            check = dict(effect_query_checks=[row])
+            values = {"numeric-scope-" + key: numeric, "claim-" + q["query_ref"]: dict(numeric_scope=key)}
+            prediction = public / "predictions/after.json"
+            prediction.write_text(json.dumps(dict(predicted_values=values)))
+
+            with patch("scripts.v14_public_validation.check_open_effect_value") as evaluate:
+                self.assertEqual(required_open_refutations(public, event, decision, check), {"original": [q]})
+                self.assertEqual(evaluate.call_args.kwargs["numeric_scope"], numeric)
+                row["raw_value"] = 1
+                with self.assertRaisesRegex(ValueError, "differs from its original reading"):
+                    required_open_refutations(public, event, decision, check)
+                del values["numeric-scope-" + key]
+                prediction.write_text(json.dumps(dict(predicted_values=values)))
+                with self.assertRaisesRegex(ValueError, "lost its original frozen observation scope"):
+                    required_open_refutations(public, event, decision, check)
+
+    def test_decidable_frozen_query_cannot_remain_unread_after_refit(self):
+        with TemporaryDirectory() as folder:
+            public = Path(folder)
+            frame = [[0, 1, 0, 4]]
+            prior = json.dumps(dict(frame=[frame])).encode()
+            digest = sha256(prior).hexdigest()
+            scope_path = public / "learning/guard-proofs/guard"
+            for directory in (public / "blobs", public / "events", scope_path):
+                directory.mkdir(parents=True)
+            (public / "blobs" / digest).write_bytes(prior)
+            (public / "events/before.json").write_text(json.dumps(dict(
+                before_ref=None, action={"id": 0}, event_id="before", response_blob=digest)))
+            action = {"id": 1}
+            origin = dict(event_id="original", before_ref="before", action=action)
+            current = dict(event_id="trigger", sequence=3)
+            active = dict(kind="component_color", position=[3, 0], offsets=[[0, 0]], color=7)
+            meaning = dict(feasible=True, conditions=[active])
+            fit = dict(replacement="revised", meaning=meaning, domain=dict(feasible=True, meaning=semantic_digest(meaning)),
+                       branches=[dict(scope="guard")])
+            operand = [[1, 0, 1]]
+            scope = dict(channel="pigment-1-0", binding=semantic_digest(operand), window="final", phase=-1)
+            q = dict(query_ref="frozen", channel=scope["channel"], phase=-1, window="final", operand=operand,
+                     semantics="sufficient", port=1, value=7)
+            role = dict(family="pigment", support=operand, query_input={k: scope[k] for k in ("channel", "binding")})
+            corpus = dict(events=["original"], operands=[dict(before="before", roles=[role], default=None)])
+            (scope_path / "input.json").write_text(json.dumps(corpus))
+            row = dict(id=semantic_digest(["open-query-recomputation", "trigger", "frozen", "revised"]),
+                       kind="original_query_recomputation", event="trigger", cutoff=3, source="original",
+                       before="before", action=action, query="frozen", previous_version="old", version="revised",
+                       meaning=fit["domain"]["meaning"], scope=scope, semantics="sufficient", original=7,
+                       status="inapplicable", truth="disproven", value=None)
+
+            def check(result, query=q, *, strict=True):
+                checked_open_query_read(public, current, origin, fit, query, result, "old",
+                                        watched=True, frozen_guard=strict)
+
+            check(row)
+            check(dict(row, status="absent", semantics="total"), dict(q, semantics="total"))
+            pending = dict(row, status="unresolved", truth="unknown_truth")
+            check(pending, strict=False)
+            with self.assertRaisesRegex(ValueError, "hid an exclusion"):
+                check(pending)
+            with self.assertRaisesRegex(ValueError, "original input availability"):
+                check(dict(pending, status="unresolved_binding"))
+            with self.assertRaisesRegex(ValueError, "recorded visual operand"):
+                role["query_input"]["binding"] = "altered"
+                (scope_path / "input.json").write_text(json.dumps(corpus))
+                check(dict(pending, status="unresolved_binding"))
+
+            (scope_path / "input.json").write_text(json.dumps(dict(events=[], operands=[])))
+            check(dict(pending, status="unresolved_binding"))
+
+    def test_published_consumer_cannot_report_unknown_under_its_success_reason(self):
+        meaning = dict(feasible=True, conditions=[])
+        fit = dict(replacement="revised", meaning=meaning)
+        result = dict(version="revised", meaning=semantic_digest(meaning), feasible=True,
+                      reason="published_joint_effects", truth="unknown_truth")
+        with self.assertRaisesRegex(ValueError, "changed the published evaluation result"):
+            checked_revised_consumer(None, None, fit, None, result)
 
 
 class FrozenLibraryReads(unittest.TestCase):

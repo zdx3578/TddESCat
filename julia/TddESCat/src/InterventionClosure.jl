@@ -792,12 +792,18 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
         mark_cognitive_write!(:relations)  # W and the relation owner share the dependency index.
     end
     session=store_path(store,"learning","session.json")
-    watch_open=(!isempty(required_open) || !isempty(get(fit,:continuations,()))) && isfile(session) &&
-        get(read_json(session),"open_query_rechecks_version",0)===1
+    query_version = if (!isempty(required_open) || !isempty(get(fit,:continuations,()))) && isfile(session)
+        get(read_json(session),"open_query_rechecks_version",0)
+    else
+        0
+    end
+    frozen_guard=query_version===2
+    watch_open=query_version===1 || frozen_guard
     for duty in required_open[length(open_repairs)+1:end]
         advance()
-        result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;advance,optimize=optimize_open)
-        result=record_open_query_rechecks!(state.knowledge,duty,result,event;watch=watch_open)
+        result=repair_open_effect_condition!(store,state.knowledge,duty,ref,fit.open_limits;
+            advance,optimize=optimize_open,frozen_guard)
+        result=record_open_query_rechecks!(state.knowledge,duty,result,event;watch=watch_open,frozen_guard)
         install_open_repair!(state.knowledge,duty,result)
         push!(open_repairs,result)
         remember((completed_open_repairs=copy(open_repairs),))
@@ -824,8 +830,8 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
             source=only(t for t in state.knowledge.trials if t.sample.event_id==ref)
             source.assessments[owner.duty.rule]=JointTrialAssessment(answer.truth,effect_role.(c.fragments),measured_scope(c.fragments))
             result=repair_open_effect_condition!(store,state.knowledge,owner.duty,answer.origin,fit.open_limits;
-                advance,optimize=optimize_open,continuation=ref)
-            result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event;watch=watch_open)
+                advance,optimize=optimize_open,continuation=ref,frozen_guard)
+            result=record_open_query_rechecks!(state.knowledge,owner.duty,result,event;watch=watch_open,frozen_guard)
             slot=open_condition_slot(state.knowledge,owner.duty.rule.id)
             if answer.truth==proven && !isnothing(slot) && !isnothing(answer.prior) &&
                     !answer.prior.feasible && answer.prior.truth==unknown_truth

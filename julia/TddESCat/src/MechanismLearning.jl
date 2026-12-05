@@ -244,8 +244,11 @@ function fit_joint_condition(rule, trials, limits;frontier=nothing,knowledge=not
         function role_record(m,role)
             grounding=(;family=String(m.family),m.values,role.delta,
                 support=isnothing(role.binding) ? nothing : role.binding.support)
-            isnothing(certificate) || isnothing(m.output_relation) ||
-                return merge(grounding,(open_output=m.output_relation.structure,))
+            isnothing(certificate) && return grounding
+            if get(certificate,:frozen_guard,false)
+                grounding=merge(grounding,(query_input=effect_role_query(m.family,role),))
+            end
+            isnothing(m.output_relation) || return merge(grounding,(open_output=m.output_relation.structure,))
             return grounding
         end
         return [(;before=row.before_id,default,roles=role_record.(rule.effects,out.roles))
@@ -1228,7 +1231,7 @@ function open_condition_domain(model)
         counterexamples=sort!(copy(model.counterexamples)),unknown=sort!(copy(model.unknown)),guard.feasible)
 end
 
-function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance,optimize,continuation=nothing)
+function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance,optimize,continuation=nothing,frozen_guard=false)
     gains=NamedTuple[]
     for q in duty.queries
         isnothing(continuation) || continue
@@ -1261,7 +1264,7 @@ function repair_open_effect_condition!(store,knowledge,duty,event,limits;advance
     knowledge.trials[source].assessments[duty.rule]=JointTrialAssessment(disproven,effect_role.(duty.fragments),
         any(isnothing,duty.fragments) ? nothing : measured_scope(duty.fragments))
     branches=NamedTuple[]
-    certificate=(;store,branches,support_count=Ref(0),event,queries=getproperty.(duty.queries,:query_ref))
+    certificate=(;store,branches,support_count=Ref(0),event,queries=getproperty.(duty.queries,:query_ref),frozen_guard)
     while true
         empty!(branches)
         current=optimize(()->fit_joint_condition(duty.rule,knowledge.trials,limits;

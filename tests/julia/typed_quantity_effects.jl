@@ -506,6 +506,10 @@ end
         @test all(r->r.joint_status==:established,confirmed.check.effect_query_checks)
         @test Set(r.channel for r in confirmed.check.effect_query_checks if r.status==:supported)==Set(T.scope_key.(confirmed.predicted))
         @test Dict(p.family=>p.expected for p in confirmed.predicted)==Dict(:measurement=>5,:count=>2)
+        for part in confirmed.predicted
+            @test T.effect_role_query(part.family,T.effect_role(part))==
+                (channel=T.scope_key(part),binding=T.semantic_hash(T.program_input(part)))
+        end
         declared=confirmed.decision.effect_declarations
         @test all(q->q.joint_prediction.definition==composition.definition,declared)
         @test all(r->r.joint_row==first(declared).joint_prediction.row,confirmed.check.effect_query_checks)

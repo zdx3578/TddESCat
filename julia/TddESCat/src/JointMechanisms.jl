@@ -888,12 +888,14 @@ end
 
 assessable_binding(result) = result.truth == proven || result.reason == "unverified_competing_binding"
 
+effect_channel(family, match) = string(family) * "-" * (match isa Tuple ? join(match,"-") : string(match))
+
 function scope_key(fragment)
     # Include the operand binding so two moving roles remain separate channels.
     match = fragment.family == :translation ? fragment.value :
         fragment.family in (:count,:measurement) ? fragment.instance :
         anchor(fragment.basis)
-    return string(fragment.family) * "-" * (match isa Tuple ? join(match,"-") : string(match))
+    return effect_channel(fragment.family,match)
 end
 
 function plan_channels(fragments)

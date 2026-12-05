@@ -28,6 +28,22 @@ function effect_role(part)
     return (;binding=nothing,relation_binding=nothing,delta=(0,0))
 end
 
+function effect_role_query(family,role)
+    if hasproperty(role,:operand)
+        operand = role.operand
+        support = isnothing(role.binding) ? ColorCell[] : role.binding.support
+        input = family == :count ?
+            (instance=operand.instance,count=operand.value,support=support) :
+            (instance=operand.instance,value=operand.value)
+        match = operand.instance
+    else
+        isnothing(role.binding) && return nothing
+        input = role.binding.support
+        match = anchor(input)
+    end
+    return (channel=effect_channel(family,match),binding=semantic_hash(input))
+end
+
 # The implicit mover is a port in the trained definition. A shorter, partial
 # binding cannot select another mover just because it is visible now.
 default_effect_port(parts) = any(isnothing,parts) ? nothing : findfirst(p->p.family==:translation,parts)
@@ -198,6 +214,10 @@ function effect_condition_truth(atoms,fragments,frame,history;transients=nothing
     isempty(atoms) && return proven
     roles = effect_role.(fragments)
     available = .!isnothing.(fragments)
+    return bound_effect_condition_truth(atoms,roles,default,frame,history;transients,source,components,available)
+end
+
+function bound_effect_condition_truth(atoms,roles,default,frame,history;transients,source,components,available)
     uncertain = false
     for atom in atoms
         truth = effect_condition_value(atom,roles,default,frame,history,components,transients,source;available)

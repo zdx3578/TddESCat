@@ -305,7 +305,7 @@ end
     end
     mktempdir() do path
         store=T.RunStore(path)
-        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("open_query_rechecks_version"=>1))
+        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("open_query_rechecks_version"=>2))
         # A transferred model retains its original counterexample in a domain with no supporting trial.
         waiting=deepcopy(state)
         wk=waiting.knowledge
@@ -317,7 +317,8 @@ end
         @test only(wait.recomputed).status==:unresolved
         duty=only(required_open)
         other_binding=merge(only(duty.bindings),(;other_query.query_ref))
-        other_wait=T.record_open_query_rechecks!(wk,merge(duty,(bindings=[other_binding],)),wait,original;watch=true)
+        other_wait=T.record_open_query_rechecks!(wk,merge(duty,(bindings=[other_binding],)),wait,original;
+            watch=true,frozen_guard=true)
         prior_read=only(other_wait.recomputed)
         scope=wk.trial_scope
         reader_id=T.semantic_hash(["open-refit-reader",rule.id,scope,sample.event,other_query.query_ref])
@@ -377,8 +378,25 @@ end
         @test recheck.recomputed.status==:inapplicable && isnothing(recheck.recomputed.value)
         @test !haskey(restored.knowledge.dependencies.owners,reader_id)
         @test restored.knowledge.dependencies.owners[prior_read.id].origin.status==:unresolved
+        original_trial=only(t for t in restored.knowledge.trials if t.sample.event_id==sample.event)
+        revised=only(restored.knowledge.active)
+        excluded=T.evaluate_open_query_input(revised,original_trial;frozen_guard=true)
+        @test isempty(excluded.fragments) && excluded.recorded.truth==T.disproven
+        total=merge(only(duty.bindings),(query_ref="total-on-original",semantics=:total))
+        absent=T.record_open_query_read!(restored.knowledge,original_trial,total,excluded,parent,
+            resumed_fit.result.domain,event)
+        @test absent.status==:absent && absent.truth==T.disproven && isnothing(absent.value)
+        unbound=merge(total,(query_ref="another-operand",binding="different-binding"))
+        unread=T.record_open_query_read!(restored.knowledge,original_trial,unbound,excluded,parent,
+            resumed_fit.result.domain,event)
+        @test unread.status==:unresolved_binding && unread.truth==T.unknown_truth && isnothing(unread.value)
+        forecast=T.evaluate_open_query_input(revised,only(t for t in restored.knowledge.trials if
+            t.sample.event_id==outside.event);frozen_guard=true)
+        @test forecast.recorded.truth==T.proven && only(forecast.fragments).expected==9
         branch=first(resumed_fit.result.branches)
         guard_input=T.read_json(T.store_path(store,"learning","guard-proofs",branch.scope,"input.json"))
+        @test only(first(guard_input["operands"])["roles"])["query_input"]==
+            Dict("channel"=>output.channel,"binding"=>T.semantic_hash(output.operand))
         information=guard_input["input_information"]
         @test [(f["event"],f["action"],f["output"]) for f in information["facts"]]==[
             (sample.event,[1,-1,-1],false),(outside.event,[1,-1,-1],true)]

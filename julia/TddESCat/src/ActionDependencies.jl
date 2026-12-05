@@ -323,24 +323,52 @@ function record_open_continuation_learning!(changes,result)
         (gain.prior.meaning,gain.prior.truth),(gain.revised.meaning,gain.revised.truth),gain)
 end
 
-"""Read the repaired definition on the original query's public input and operand."""
-function evaluate_open_query_input(model,trial)
+function evaluate_open_query_input(model,trial;frozen_guard=false)
     sample=trial.sample
+    recorded=nothing
+    # The condition corpus retains the original roles even if the revised
+    # candidate evaluator can no longer bind them or produce an output.
+    if frozen_guard && model.condition.feasible
+        assessment=get(trial.assessments,model.rule,nothing)
+        if !isnothing(assessment)
+            families=getproperty.(model.rule.effects,:family)
+            inputs=effect_role_query.(families,assessment.roles)
+            truth=bound_effect_condition_truth(model.condition.atoms,assessment.roles,findfirst(==(:translation),families),
+                sample.before,sample.previous_actions;components=color_components(sample.before),
+                transients=sample.previous_transients,source=sample.before_id,available=.!isnothing.(inputs))
+            recorded=(;inputs,truth)
+            truth==disproven && return (;truth,fragments=(),recorded)
+        end
+    end
     groups=public_components(sample.before)
-    return open_repair_evaluation(model,sample.before,groups,trial.action,sample.previous_actions,
+    evaluated=open_repair_evaluation(model,sample.before,groups,trial.action,sample.previous_actions,
         isnothing(trial.effects) ? () : trial_meters(trial.effects),sample.before_id;transients=sample.previous_transients)
+    return frozen_guard && model.condition.feasible ? merge(evaluated,(;recorded)) : evaluated
 end
 
 function record_open_query_read!(knowledge,trial,q,evaluated,previous_version,domain,event)
     sample=trial.sample
     q.before==sample.before_id && q.action==trial.action || error("Refit moved to a different before-action input")
     port=get(evaluated.fragments,q.port,nothing)
-    bound=!isnothing(port) && q.phase==-1 && q.window==:final &&
+    final=q.phase==-1 && q.window==:final
+    live_bound=final && !isnothing(port) &&
         scope_key(port)==q.channel && semantic_hash(program_input(port))==q.binding
-    truth=bound ? evaluated.truth : unknown_truth
+    bound=live_bound
+    truth=live_bound ? evaluated.truth : unknown_truth
+    if hasproperty(evaluated,:recorded)
+        recorded=evaluated.recorded
+        bound=final && !isnothing(recorded) && get(recorded.inputs,q.port,nothing)==(;q.channel,q.binding)
+        truth=if bound && recorded.truth==disproven
+            disproven
+        elseif bound && recorded.truth==proven && live_bound && evaluated.truth==proven
+            proven
+        else
+            unknown_truth
+        end
+    end
     status = if !bound
         :unresolved_binding
-    elseif truth==proven && !isnothing(port.expected) && !joint_alternatives(get(port,:joint_prediction,nothing))
+    elseif truth==proven && live_bound && !isnothing(port.expected) && !joint_alternatives(get(port,:joint_prediction,nothing))
         :predicted
     elseif truth==disproven
         q.semantics==:total ? :absent : :inapplicable
@@ -352,7 +380,7 @@ function record_open_query_read!(knowledge,trial,q,evaluated,previous_version,do
         q.before,q.action,query=q.query_ref,previous_version,domain.version,domain.meaning,
         scope=(;q.channel,q.window,q.phase,q.binding),q.semantics,original=q.value,status,truth,value)
     refs=String[sample.before_id,sample.event_id,event["event_id"],q.query_ref,domain.version]
-    bound && append!(refs,get(port,:reads,()))
+    bound && live_bound && append!(refs,get(port,:reads,()))
     id=semantic_hash(["open-query-recomputation",event["event_id"],q.query_ref,domain.version])
     register_consumer!(knowledge.dependencies,id,origin;reads=refs)
     return (;id,origin...)
@@ -372,7 +400,7 @@ function watch_open_query!(index,rule,scope,binding,record)
     end
 end
 
-function wake_open_query_reads!(knowledge,model,domain,event)
+function wake_open_query_reads!(knowledge,model,domain,event;frozen_guard=false)
     index=knowledge.dependencies
     rule,scope=model.rule.id,knowledge.trial_scope
     update=(kind=:range,space=open_refit_space(rule,scope),values=nothing)
@@ -384,14 +412,14 @@ function wake_open_query_reads!(knowledge,model,domain,event)
     return map(readers) do reader
         origin=reader.origin
         trial=originals[origin.source]
-        evaluated=get!(() -> evaluate_open_query_input(model,trial),evaluations,origin.source)
+        evaluated=get!(() -> evaluate_open_query_input(model,trial;frozen_guard),evaluations,origin.source)
         recomputed=record_open_query_read!(knowledge,trial,origin.binding,evaluated,origin.version,domain,event)
         watch_open_query!(index,rule,scope,origin.binding,recomputed)
         return (;reader=reader.id,prior=origin.previous,recomputed)
     end
 end
 
-function record_open_query_rechecks!(knowledge,duty,result,event;watch=false)
+function record_open_query_rechecks!(knowledge,duty,result,event;watch=false,frozen_guard=false)
     bindings=get(duty,:bindings,())
     (!haskey(event,"sequence") || !hasproperty(result,:domain)) && return result
     isempty(bindings) && !watch && return result
@@ -401,7 +429,7 @@ function record_open_query_rechecks!(knowledge,duty,result,event;watch=false)
         error("Recomputed query lost its revised definition")
     if !isempty(bindings)
         trial=only(t for t in knowledge.trials if t.sample.event_id==result.event)
-        evaluated=evaluate_open_query_input(model,trial)
+        evaluated=evaluate_open_query_input(model,trial;frozen_guard)
         recomputed=map(bindings) do q
             read=record_open_query_read!(knowledge,trial,q,evaluated,duty.parent,result.domain,event)
             watch && watch_open_query!(knowledge.dependencies,duty.rule.id,knowledge.trial_scope,q,read)
@@ -410,6 +438,6 @@ function record_open_query_rechecks!(knowledge,duty,result,event;watch=false)
         result=merge(result,(;recomputed))
     end
     watch || return result
-    woken=wake_open_query_reads!(knowledge,model,result.domain,event)
+    woken=wake_open_query_reads!(knowledge,model,result.domain,event;frozen_guard)
     return isempty(woken) ? result : merge(result,(rechecked_readers=woken,))
 end
