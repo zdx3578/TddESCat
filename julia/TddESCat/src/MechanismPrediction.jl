@@ -729,6 +729,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     output_domain = hasproperty(observation,:game_id) && hasproperty(observation,:levels_completed) ? trial_domain(observation) : nothing
     before=guard_source isa GuardQueryFrame ? guard_source.event : guard_source
     inspect_unseen=observe_unseen_outputs && !isnothing(output_domain) && before isa AbstractString && !composing
+    read_joint_observations=!isnothing(output_domain) &&
+        (!isnothing(guard_source) || (composing && !isnothing(confirmation_groups)))
     joint_frame_ref = Ref{Union{Nothing,String}}(nothing)
     source_frames = Ref{Union{Nothing,Dict}}(nothing)
     function source_frame(rule,selected)
@@ -778,7 +780,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                     push!(output_observations,novel_output)
                 end
             end
-            if !isnothing(output_domain) && !isnothing(guard_source) && !isnothing(typed_joint_image(model.rule))
+            if read_joint_observations && !isnothing(typed_joint_image(model.rule))
                 isnothing(joint_frame_ref[]) && (joint_frame_ref[]=content_hash(vec(values.frame)))
                 selected=observed_joint_alternatives(selected,model.rule,knowledge.access,output_domain,
                     joint_frame_ref[],action,values.groups)

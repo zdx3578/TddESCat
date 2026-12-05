@@ -187,6 +187,9 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     parent_source=first(parent_relation.sources)
     groups=Dict(repeated.example.event=>training,ancestor_repeat.example.event=>parent_source)
     prediction_training=isnothing(training_directory) ? nothing : T.typed_prediction_training_reader(training_directory)
+    if !isnothing(prediction_training)
+        check_projected_effect_qualification(child,parent_source,prediction_training)
+    end
     function decide(k,r;live=true,attempts=Dict(),ancestry=prediction_training)
         return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],attempts,1;
             guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing,
@@ -447,6 +450,85 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     if haskey(ENV,"TD_TEST_SHARED_OUTPUT_HEAD")
         T.atomic_json(ENV["TD_TEST_SHARED_OUTPUT_HEAD"],(;traces=head_traces,packets=packets_for(head_samples),groups,training_proofs))
     end
+end
+
+function check_projected_effect_qualification(model,parent_source,prediction_training)
+    sample(id;residual=5)=motion_source(id,7;marker=6,previous_action=2,residual)
+    repeat=sample("projected-training-repeat")
+    support=sample("projected-held-out")
+    refutation=sample("projected-refuted";residual=3)
+    before=repeat.example.before
+    after=last(repeat.result.observation.frames)
+    action=repeat.example.command
+    observation=repeat.origin.observation
+    history=[repeat.example.previous_action]
+    source=T.GuardQueryFrame(repeat.example.before_ref,before)
+    rule=model.rule
+    patch=T.frame_patch(repeat.trial.effects,before,after,rule.anchors)
+    @test !isnothing(patch)
+    active=T.ActiveMechanism(T.JointMechanism(rule.id,rule.action_id,rule.effects,rule.references,rule.training_event,
+        rule.anchors,rule.spacing,rule.entry_colors,rule.parent,patch,rule.click),
+        model.condition,model.counterexamples,model.unknown,model.meter_scopes)
+    knowledge=T.OnlineKnowledge()
+    knowledge.active=[active]
+    groups=Dict(repeat.example.event=>parent_source)
+    sequences=Dict(repeat.example.event=>2,support.example.event=>4,refutation.example.event=>6)
+    evidence=(;confirmation_groups=groups,sequence_by_event=sequences,prediction_training)
+    rank(r,effect_evidence;composing=false)=T.ranked_public_actions(knowledge,r.origin.observation,history,Dict(),0;
+        guard_source=T.GuardQueryFrame(r.example.before_ref,r.example.before),composing,effect_evidence...)
+    function settle(r,effect_evidence)
+        item=only(rank(r,effect_evidence).ranked)
+        boundary=T.receipt_query_boundary(r.origin.observation,r.result.observation)
+        frame=last(r.result.observation.frames)
+        T.settle_effect_queries!(knowledge,item.forecasts,frame,r.trial.effects,T.public_components(frame);
+            boundary,confirmation_groups=groups,sequence=sequences[r.example.event])
+        return item
+    end
+    # Old feedback had no recorded source qualification. It still has an exact
+    # frame witness, which must not remove the newer source requirement.
+    settle(repeat,(;))
+    chosen=only(rank(repeat,(;)).ranked).chosen
+    @test !isnothing(chosen)
+    projection=T.projected_contract(knowledge.projections,chosen,before,history;action,public_input=observation)
+    @test projection.frame==after
+    measured=T.measure_joint((model=active.rule,fragments=chosen.fragments),after)
+    checked=T.check_projection!(knowledge.projections,projection,before,after,repeat.trial.effects,measured,[1];
+        frozen=false,previous=observation,next=repeat.result.observation)
+    @test checked.matching && checked.hypothesis_complete
+    point=T.anchor(repeat.example.effect.after)
+    goal=T.PublicPreparation("projected-qualification",0,observation.available_actions,action,
+        (kind=:role_output,role=repeat.example.effect.after),String[],nothing)
+    @test only(T.observed_goal_relations(goal,after))==T.proven
+    plan(effect_evidence)=T.search_observed_goal(knowledge,observation,history,goal,1,0,"projected-test";effect_evidence)
+    step=Dict{String,Any}("action"=>action,"effects"=>[T.sequence_effect_record(repeat.example.effect)])
+    program=T.LearnedProgram("publication","qualified-projected-program",1,[rule.training_event],[step],[],nothing)
+    cursor=T.ProgramCursor(program,1,Any[])
+    preview(effect_evidence)=T.forecast_program(knowledge,observation,history,cursor,0,(),
+        (_,_,_,_)->true,(_,state)->state.frame==after,1;effect_evidence,guard_source=source)
+    @test !isnothing(plan((;)).cursor) && !isnothing(preview((;)))
+    @test isnothing(only(rank(repeat,evidence).ranked).chosen)
+    @test isnothing(plan(evidence).cursor) && isnothing(preview(evidence))
+    settle(support,evidence)
+    authorized=plan(evidence)
+    @test !isnothing(authorized.cursor)
+    path=preview(evidence)
+    @test length(path)==1
+    proof=only(only(T.projected_trace(authorized.cursor))["control_proofs"])
+    @test proof.control_validation.event==support.example.event
+    @test only(T.goal_program_record((;contract="reaches_goal",target=point,role=nothing,path,continuation=nothing))["steps"])[
+        "control_proofs"]==[proof]
+    picked=(;action,control=true,source=:program,question="projected-test")
+    dispatch=only(T.adopted_control_proofs(picked,first(path).item,repeat.example.before_ref,nothing,nothing))
+    @test dispatch.before_ref==repeat.example.before_ref && dispatch.control_validation==proof.control_validation
+    recovered=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(authorized.cursor))))
+    decision=merge(rank(repeat,evidence;composing=true),(;projected_effect_evidence=evidence))
+    @test T.live_goal_step(recovered,knowledge,decision,observation).reason=="ready"
+    settle(refutation,evidence)
+    next=merge(rank(repeat,evidence;composing=true),(;projected_effect_evidence=evidence))
+    withdrawn=T.live_goal_step(recovered,knowledge,next,observation)
+    @test withdrawn.reason=="projected_effect_qualification_changed"
+    @test withdrawn.effect_change.withdrawal==refutation.example.event
+    @test isnothing(plan(evidence).cursor) && isnothing(preview(evidence))
 end
 
 function check_prepared_residual(knowledge,held,examples,proof;branching=false)

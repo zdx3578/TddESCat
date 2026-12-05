@@ -142,7 +142,7 @@ goal_reads_history(goal) = goal isa PublicPreparation && goal.condition.kind==:i
     get(goal.condition.query,"kind",nothing)=="history_cell"
 
 function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accepts,reaches,steps_available;
-                          state_history=nothing,history_agenda=nothing)
+                          state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
     draft = ProgramCursor(cursor.program,cursor.next_step,copy(cursor.outputs))
     merge!(draft.substitution,cursor.substitution)
     observation = obs
@@ -151,8 +151,10 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
     width = goal_history_width(knowledge)
     recent = copy(history)
     for i in 1:min(steps_available,length(draft.program.steps)-draft.next_step+1)
+        source = i==1 ? guard_source : nothing
         decision = ranked_public_actions(knowledge,observation,recent,Dict{ConcreteAction,Int}(),
-            coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history)
+            coordinates;composing=true,programs_pending=true,program_cursor=draft,meters,state_history,
+            guard_source=source,effect_evidence...)
         item = current_program_step(draft,decision)
         isnothing(item) && return nothing
         frame = item.projection
@@ -182,12 +184,13 @@ function forecast_program(knowledge,obs,history,cursor,coordinates,meters,accept
 end
 
 function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,visual,
-                      spatial_choice,primitive_limit,primitive;state_history=nothing,history_agenda=nothing)
+                      spatial_choice,primitive_limit,primitive;state_history=nothing,history_agenda=nothing,
+                      effect_evidence=(;),guard_source=nothing)
     left = length(cursor.program.steps)-cursor.next_step+1
     if !isnothing(goal)
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
             (_,_,_,_)->true,(_,after)->all(==(proven),projected_goal_relations(goal,after)),min(left,primitive_limit);
-            state_history,history_agenda)
+            state_history,history_agenda,effect_evidence,guard_source)
         if !isnothing(path)
             return (contract=goal_query_record(goal)["relation"],target=goal_target(goal),role=nothing,path,continuation=nothing)
         end
@@ -208,7 +211,7 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
             return true
         end
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,(_,_,_,_)->true,
-            establishes_tail,min(left,primitive_limit);state_history,history_agenda)
+            establishes_tail,min(left,primitive_limit);state_history,history_agenda,effect_evidence,guard_source)
         isnothing(path) && return nothing
         return (contract="goal_predecessor",target=frame_key(last(path).frame),role=nothing,path,
             continuation=successor)
@@ -221,7 +224,8 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
         anchors = Pixel[spatial_choice.destination,(step.to for step in tail)...]
         path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
             (_,_,_,frame)->!isnothing(locate_role(frame,spatial.role)),
-            (_,after)->locate_role(after.frame,spatial.role) in anchors,left;state_history,history_agenda)
+            (_,after)->locate_role(after.frame,spatial.role) in anchors,left;
+            state_history,history_agenda,effect_evidence,guard_source)
         isnothing(path) && return nothing
         return (contract="observed_route_waypoint",target=locate_role(last(path).frame,spatial.role),role=copy(spatial.role),path,
             continuation=nothing)
@@ -229,15 +233,26 @@ function goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spati
     return nothing
 end
 
+function projected_effect_proofs(choice)
+    proofs=NamedTuple[(;q.port,q.channel,q.definition,q.qualification,q.definition_version,q.semantic_digest,
+        q.output_reads,q.control_validation)
+        for q in values(get(choice,:proofs,(;))) if hasproperty(q,:control_validation)]
+    return sort!(proofs;by=q->q.port)
+end
+
 function goal_program_record(forecast)
-    return Dict("contract"=>forecast.contract,"target"=>forecast.target,"role"=>forecast.role,
-        "continuation"=>forecast.continuation,
-        "regression"=>get(forecast,:regression,nothing),
-        "steps"=>[Dict("action"=>step.item.action,"frame_sha256"=>frame_key(step.frame),
+    steps=map(forecast.path) do step
+        record=Dict("action"=>step.item.action,"frame_sha256"=>frame_key(step.frame),
             "mechanism"=>active_id(step.item.chosen.model),"queries"=>step.item.chosen.expected,
             "history"=>get(step.item,:state_history,nothing),"successor_history"=>step.successor.state_history,
             "next_action_domain"=>step.successor.available_actions,"successor_reads"=>step.successor.coverage.reads)
-            for step in forecast.path])
+        proofs=projected_effect_proofs(step.item.chosen)
+        isempty(proofs) || (record["control_proofs"]=proofs)
+        return record
+    end
+    return Dict("contract"=>forecast.contract,"target"=>forecast.target,"role"=>forecast.role,
+        "continuation"=>forecast.continuation,
+        "regression"=>get(forecast,:regression,nothing),"steps"=>steps)
 end
 
 struct ProjectedState
@@ -250,7 +265,10 @@ struct ProjectedEdge
     target::Int
     rule::String
     expected::Dict{String,Any}
+    control_proofs::Vector{NamedTuple}
 end
+
+ProjectedEdge(target,rule,expected) = ProjectedEdge(target,rule,expected,NamedTuple[])
 
 struct GoalProjection
     model::PlanningModel{Int,ConcreteAction,String}
@@ -312,7 +330,7 @@ function planning_history_version(cell)
 end
 
 function project_goal_model(knowledge,obs,history,goal,history_width,max_action_coordinates;
-                            meters=(),state_history=nothing,history_agenda=nothing)
+                            meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;))
     initial = ProjectedState(last(obs.frames),sort(obs.available_actions),copy(history))
     states = [initial]
     histories=Union{Nothing,NamedTuple}[state_history]
@@ -345,7 +363,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
             push!(expanded,index)
             view = (frames=[state.frame],available_actions=state.actions,levels_completed=obs.levels_completed,game_id=hasproperty(obs,:game_id) ? obs.game_id : nothing)
             decision = ranked_public_actions(knowledge,view,state.history,Dict{ConcreteAction,Int}(),
-                max_action_coordinates;composing=true,meters,state_history=current_history)
+                max_action_coordinates;composing=true,meters,state_history=current_history,effect_evidence...)
             enabled[index] = Set(action_key(item.action) for item in decision.ranked)
             if 6 in state.actions && decision.click_count < 4096
                 push!(gaps,(state=index,action=nothing,reason="unmodeled_click_domain"))
@@ -397,7 +415,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 else
                     bucket[position]
                 end
-                edges[(index,action)] = ProjectedEdge(target,rule,choice.expected)
+                edges[(index,action)] = ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice))
                 refs=Set([rule;contract.coverage.reads])
                 for ref in contract.coverage.reads
                     model_versions[ref]=ref
@@ -450,9 +468,9 @@ function projected_roles(frame)
 end
 
 function search_observed_goal(knowledge,obs,history,goal,history_width,max_action_coordinates,command;
-                              meters=(),state_history=nothing,history_agenda=nothing)
+                              meters=(),state_history=nothing,history_agenda=nothing,effect_evidence=(;))
     projection = project_goal_model(knowledge,obs,last(history,min(history_width,length(history))),
-        goal,history_width,max_action_coordinates;meters,state_history,history_agenda)
+        goal,history_width,max_action_coordinates;meters,state_history,history_agenda,effect_evidence)
     role_maps = Dict{String,NamedTuple}()
     for (i,state) in enumerate(projection.states)
         label = only(projection.model.observations[i])
@@ -494,6 +512,25 @@ function search_observed_goal(knowledge,obs,history,goal,history_width,max_actio
         abstraction=get(solved,:abstraction,nothing))
 end
 
+function projected_qualification_change(cursor::GoalCursor,feedback,sequences)
+    state,node=cursor.state,cursor.node
+    while !isnothing(node.action)
+        edge=cursor.projection.edges[(state,node.action)]
+        for proof in edge.control_proofs
+            row=get(feedback,(proof.definition,proof.qualification),nothing)
+            current=effect_control_support(row)
+            validation=typed_output_revalidation(feedback,proof.definition,proof.qualification,proof.output_reads,sequences;
+                include_head=REVALIDATE_TYPED_OUTPUT_HEAD[])
+            if current!=proof.control_validation || !isempty(validation.pending)
+                return (;state,action=node.action,proof,current,refutations=validation.pending,
+                    withdrawal=effect_qualification_withdrawal(feedback,proof.definition,proof.qualification))
+            end
+        end
+        state,node=edge.target,only(values(node.branches))
+    end
+    return nothing
+end
+
 function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     p = cursor.projection
     state = p.states[cursor.state]
@@ -515,6 +552,9 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs)
     end
     all(get(active,rule,nothing) == version for (rule,version) in cursor.node.dependencies) ||
         return (reason="dependency_changed",item=nothing)
+    sequences=get(get(decision,:projected_effect_evidence,(;)),:sequence_by_event,nothing)
+    effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)
+    isnothing(effect_change) || return (reason="projected_effect_qualification_changed",item=nothing,effect_change)
     edge = p.edges[(cursor.state,cursor.node.action)]
     selected = findfirst(decision.ranked) do item
         action_key(item.action) == cursor.node.action && !isnothing(item.chosen) &&
@@ -566,8 +606,9 @@ function projected_trace(cursor::GoalCursor)
     while !isnothing(node.action)
         action = node.action
         edge = p.edges[(id,action)]
-        push!(trace,Dict("before"=>id,"after"=>edge.target,"action"=>action,
-            "rule"=>edge.rule,"expected"=>edge.expected))
+        step=Dict("before"=>id,"after"=>edge.target,"action"=>action,"rule"=>edge.rule,"expected"=>edge.expected)
+        isempty(edge.control_proofs) || (step["control_proofs"]=edge.control_proofs)
+        push!(trace,step)
         id = edge.target
         node = only(values(node.branches))
     end
@@ -1016,11 +1057,13 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
         end
         note["withdrawn_suffix"] = checked.reason
         note["invalidation"] = goal_invalidation!(pending,"condition")
+        hasproperty(checked,:effect_change) && (note["effect_qualification_change"]=checked.effect_change)
     end
     history_width = goal_history_width(knowledge)
     id = command_id(rec.next_sequence)
     result = search_observed_goal(knowledge,rec.observation,history,goal,history_width,max_action_coordinates,id;
-        meters,state_history=get(decision,:state_history,nothing),history_agenda)
+        meters,state_history=get(decision,:state_history,nothing),history_agenda,
+        effect_evidence=get(decision,:projected_effect_evidence,(;)))
     proof = public_projection_record(result)
     proof["before_ref"] = rec.before_ref
     proof["goal"] = goal_query_record(goal)

@@ -598,6 +598,79 @@ def active_effect_control(evidence):
     return evidence.get("control_validation", evidence) if evidence and evidence["status"] == "supported" else None
 
 
+def checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, *, include_head, adopted=()):
+    """Recheck the earlier receipt used by each projected control port."""
+    reads = set(prediction.get("event_reads", ()))
+    scope_fields = ("port", "channel", "definition", "qualification", "semantic_digest")
+    for index, step in enumerate(steps):
+        action = step["action"]
+        if isinstance(action, (list, tuple)):
+            aid, x, y = action
+            action = dict(id=aid, x=x, y=y) if aid == 6 else dict(id=aid)
+        ports = {}
+        for proof in step.get("control_proofs", ()):
+            held = proof["control_validation"]
+            scope = proof["definition"], proof["qualification"]
+            current = ledger.get(scope)
+            if (not current or current.get("control_validation") != held or active_effect_control(current) != held
+                    or held["sequence"] >= event["sequence"] or held["event"] not in reads):
+                raise ValueError("Projected control lacks its earlier scoped confirmation")
+            source = next((q for q in decision_at(held["event"]).get("effect_declarations", ())
+                           if q["query_ref"] == held["query"]), None)
+            values = step.get("queries", step.get("expected", {}))
+            if (not source or source["semantics"] != "sufficient" or source["holds"] is not True
+                    or source["action"] != action or source["value"] != values.get(proof["channel"])
+                    or any(proof[k] != source[k] for k in (*scope_fields, "output_reads"))
+                    or proof.get("definition_version") != step.get("mechanism", proof["definition_version"])
+                    or proof["port"] in ports):
+                raise ValueError("Projected control changed the original bound effect")
+            for dep in proof["output_reads"] if include_head else proof["output_reads"][1:]:
+                refutation = ledger.get((dep["definition"], dep["scope"]))
+                if refutation and held["sequence"] < refutation["sequence"]:
+                    raise ValueError("Projected control kept a refuted effect binding")
+            ports[proof["port"]] = proof
+        if index == 0:
+            for used in adopted:
+                if "control_validation" in used and any(
+                    used[k] != ports.get(used["port"], {}).get(k)
+                    for k in (*scope_fields, "definition_version", "control_validation")
+                ):
+                    raise ValueError("Program projection omitted a selected qualified effect")
+
+
+def checked_projected_effect_controls(public, decision, prediction, event, ledger, decision_at, *, include_head):
+    program = (decision.get("program") or {}).get("goal") or {}
+    if program.get("steps"):
+        adopted = [p for p in decision.get("adopted_proofs", ()) if p.get("consumer") == "program"]
+        checked_projected_effect_steps(program["steps"], prediction, event, ledger, decision_at,
+                                       include_head=include_head, adopted=adopted)
+        checked_projected_effect_steps(program.get("continuation") or (), prediction, event, ledger, decision_at,
+                                       include_head=include_head)
+        producer = (program.get("regression") or {}).get("producer")
+        if producer and producer.get("control_proofs"):
+            checked_projected_effect_steps([producer], prediction, event, ledger, decision_at,
+                                           include_head=include_head)
+    policy = decision.get("policy") or {}
+    if "projected_state" not in policy:
+        return
+    steps = policy.get("steps")
+    if steps is None:
+        command = (policy.get("parent_command") if policy["operation"] == "revalidate_goal_suffix"
+                   else event["command_ref"])
+        if not isinstance(command, str) or not re.fullmatch(r"c[0-9]+", command):
+            raise ValueError("Projected goal lacks an original plan command")
+        artifact = Path("plans") / (command + ".json")
+        if policy["operation"] != "revalidate_goal_suffix" and policy.get("artifact") != str(artifact):
+            raise ValueError("Projected goal refers to a different plan")
+        steps = json.loads(read_public_file(public, artifact)[0])["steps"]
+        start = next((i for i, step in enumerate(steps) if step["before"] == policy["projected_state"]), len(steps))
+        steps = steps[start:]
+    if (not steps or steps[0]["before"] != policy["projected_state"]
+            or semantic_digest(steps) != policy["projected_steps_sha256"]):
+        raise ValueError("Projected goal changed its frozen continuation")
+    checked_projected_effect_steps(steps, prediction, event, ledger, decision_at, include_head=include_head)
+
+
 def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required, include_head=False):
     fields = ("output_reads", "output_revalidation")
     expression = query.get("expression")
@@ -8272,6 +8345,9 @@ def audit_game(public, game):
     typed_outputs_version=closure_session.get("typed_output_revalidation_version",0)
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1,2):
         raise ValueError("Unsupported typed output revalidation version")
+    projected_qualification_version=closure_session.get("projected_effect_qualification_version",0)
+    if type(projected_qualification_version) is not int or projected_qualification_version not in (0,1):
+        raise ValueError("Unsupported projected effect qualification version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
     if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1,2):
@@ -8536,6 +8612,9 @@ def audit_game(public, game):
             prediction = json.loads((public/"predictions"/(command+".json")).read_bytes())
             if prediction["created_before_command"] != {"command_id":command,"sequence":event["sequence"]} or prediction["action"]!=action:
                 raise ValueError("Forecast belongs to a different command")
+            if projected_qualification_version and typed_control_sources:
+                checked_projected_effect_controls(public,decision,prediction,event,typed_output_feedback,decision_at,
+                    include_head=typed_outputs_version>=2)
             support_queries = (checked_support_relations(decision,prediction,event,prior,earlier,receipt,
                                                          verified_support_relations,confirmed_support,decision_at=decision_at,require_image=image_version==1)
                                if closure_session.get("cognitive_closure_version",0) >= 17 else set())

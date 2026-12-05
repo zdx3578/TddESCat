@@ -33,3 +33,33 @@ const T = TddESCat
     @test only(T.projected_goal_relations(rectangle,unknown)) == T.proven
     @test !isnothing(T.projected_preparation(rectangle,item,Int[]))
 end
+
+@testset "A retained goal checks a qualified effect before reaching its later step" begin
+    first_action,second_action=(1,-1,-1),(2,-1,-1)
+    empty_branches=Dict{String,T.PolicyNode{Int,T.ConcreteAction,String}}()
+    goal=T.PolicyNode(Set([3]),nothing,empty_branches,Dict{String,String}())
+    later=T.PolicyNode(Set([2]),second_action,Dict("goal"=>goal),Dict{String,String}())
+    now=T.PolicyNode(Set([1]),first_action,Dict("later"=>later),Dict{String,String}())
+    confirmation=(event="held-out",query="held-query",sequence=2,group="held-out")
+    dep=(definition="output",scope="later-binding")
+    proof=(definition="forecast",qualification="qualified-use",output_reads=[dep],control_validation=confirmation)
+    edges=Dict((1,first_action)=>T.ProjectedEdge(2,"first",Dict{String,Any}()),
+               (2,second_action)=>T.ProjectedEdge(3,"second",Dict{String,Any}(),NamedTuple[proof]))
+    empty_effects=Dict{Tuple{Int,T.ConcreteAction},T.SuccessorScope{Int}}()
+    model=T.PlanningModel(Set(1:3),Dict(1=>Set([first_action]),2=>Set([second_action])),empty_effects,
+        Dict(1=>Set(["start"]),2=>Set(["later"]),3=>Set(["goal"])),Dict{String,String}())
+    projection=T.GoalProjection(model,T.ProjectedState[],edges,Set([3]),NamedTuple[],0,0)
+    cursor=T.GoalCursor(projection,now,"c000000003",1,T.DependencyIndex(),String[])
+    feedback=Dict{Tuple{String,String},NamedTuple}(
+        (proof.definition,proof.qualification)=>(status=:supported,event=confirmation.event,control_validation=confirmation),
+        (dep.definition,"another-binding")=>(status=:refuted,event="unrelated",sequence=3,query="different"))
+    @test isnothing(T.projected_qualification_change(cursor,feedback,nothing))
+    feedback[(dep.definition,dep.scope)]=(status=:refuted,event="later-refutation",sequence=4,query="later-query")
+    result=T.projected_qualification_change(cursor,feedback,nothing)
+    @test result.state==2 && result.action==second_action
+    @test only(result.refutations)==(;dep...,event="later-refutation",query="later-query")
+    save=T.parse_json(T.JSON.json(T.pack_cognition(edges[(1,first_action)])))
+    record=only(r for r in save["nodes"] if r[1]=="struct")
+    pop!(record[3])
+    @test isempty(T.unpack_cognition(save).control_proofs)
+end

@@ -24,11 +24,11 @@ def load_auditor():
     root = Path(__file__).resolve().parents[2]
     helper_path = root / "scripts/check_v13_process.py"
     tree = ast.parse(helper_path.read_text())
-    names = {"load", "require", "public_response", "check_command_binding"}
+    names = {"load", "require", "public_response", "check_receipt_command", "check_dispatch_seal", "check_command_binding"}
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
     assert {node.name for node in functions} == names
     helpers = ModuleType("scripts.check_v13_process")
-    helpers.__dict__.update(json=json, sha256=sha256, parameter_key=parameter_key)
+    helpers.__dict__.update(json=json, sha256=sha256, parameter_key=parameter_key, Path=Path)
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(helper_path), "exec"), helpers.__dict__)
     source = root / "tests/bench/check_effect_comparisons.py"
     spec = importlib.util.spec_from_file_location("comparison_audit_under_test", source)

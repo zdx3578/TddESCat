@@ -1343,6 +1343,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
     joint_control_receipt=control_validation && control_validation_version>=2
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
+    qualify_projected_effects=typed_control_sources && get(session_contract,"projected_effect_qualification_version",0)==1
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1500,10 +1501,13 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         suspended = (r.suspended for r in values(program_refutations) if
             hasproperty(r,:suspended) && !isnothing(r.suspended.repair))
         program_continuations = Iterators.flatten((values(program_frontier),suspended))
-        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;sequence_by_event=rec.sequence_by_event,
+        effect_evidence=(;sequence_by_event=rec.sequence_by_event,
+            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training)
+        projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;)
+        projected_guard_source=qualify_projected_effects ? guard_source : nothing
+        decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
-            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
             committed_effect_refits=effect_choice_version>=3 ? intervention_closure.verdicts : nothing,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
@@ -1511,7 +1515,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         isnothing(condition_view) || (condition_view = merge(condition_view,(;competition,source=guard_source)))
         program_binding_history=(store=rec.store,cutoff=rec.next_sequence,memo=Dict{String,Any}(),
             role_index=Ref{Union{Nothing,Dict{String,Vector{String}}}}(nothing))
-        decision = merge(decision,(;condition_view,program_binding_history))
+        decision = merge(decision,(;condition_view,program_binding_history,projected_effect_evidence))
         click_sites=click_evidence && 6 in obs.available_actions ?
             click_binding_view(last(knowledge.receipt.frames),decision.enclosure) : nothing
         click_scene = object_probes ? intervention_scene(last(obs.frames),decision.groups) : NamedTuple[]
@@ -1688,7 +1692,8 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                         state_history=live_history))
                     all(==(proven),facts) && continue
                     result = program_establishes_goal(knowledge,target.goal,obs,history,cursor,
-                        coordinates,meters,remaining,target.needs;state_history=live_history,history_agenda=relations)
+                        coordinates,meters,remaining,target.needs;state_history=live_history,history_agenda=relations,
+                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
                     if !isnothing(result)
                         if target.goal isa PublicPreparation
                             reads = unique([result.regression.reads;target.goal.reads])
@@ -1700,14 +1705,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                 if !isnothing(contact_domain)
                     baseline = isnothing(spatial_choice) ? nothing : get(spatial_choice,:contact,nothing)
                     result = program_prepares_contact(knowledge,contact_domain,obs,history,cursor,coordinates,
-                        meters,remaining,rec.before_ref,baseline;state_history=live_history,history_agenda=relations)
+                        meters,remaining,rec.before_ref,baseline;state_history=live_history,history_agenda=relations,
+                        effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
                     isnothing(result) || offer(cursor,result,next)
                 end
                 if length(program_offers) == previous_count
                     if !isnothing(goal) || !isnothing(spatial_choice)
                         preview = isnothing(visual_ticket) ? nothing : visual_ticket
                         result = goal_program(knowledge,obs,history,cursor,coordinates,meters,goal,spatial,
-                            preview,spatial_choice,remaining,goal_cursor;state_history=live_history,history_agenda=relations)
+                            preview,spatial_choice,remaining,goal_cursor;state_history=live_history,history_agenda=relations,
+                            effect_evidence=projected_effect_evidence,guard_source=projected_guard_source)
                         if isnothing(result)
                             offer(cursor,nothing,next;experimental=true)
                         else
@@ -1918,6 +1925,16 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
+        if !isnothing(goal_cursor) && qualify_projected_effects
+            trace=projected_trace(goal_cursor)
+            if !isnothing(policy_note)
+                policy_note["projected_state"]=goal_cursor.state
+                policy_note["projected_steps_sha256"]=semantic_hash(trace)
+            end
+            for step in trace, proof in get(step,"control_proofs",())
+                push!(plan_reads,proof.control_validation.event)
+            end
+        end
         isnothing(live_history) || append!(plan_reads,live_history.reads)
         experiment_sources=get(output_distinctions.sources,action_key(item.action),())
         for source in experiment_sources
@@ -1987,11 +2004,17 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
                     append!(plan_reads,recovery_reads(rec,step.item.chosen.model))
                     append!(plan_reads,step.item.projection_contract.reads)
                     append!(plan_reads,step.successor.coverage.reads)
+                    for proof in projected_effect_proofs(step.item.chosen)
+                        push!(plan_reads,proof.control_validation.event)
+                    end
                 end
                 if !isnothing(program_forecast.continuation)
                     rules = Set(step["rule"] for step in program_forecast.continuation)
                     for model in knowledge.active
                         model.rule.id in rules && append!(plan_reads,recovery_reads(rec,model))
+                    end
+                    for step in program_forecast.continuation, proof in get(step,"control_proofs",())
+                        push!(plan_reads,proof.control_validation.event)
                     end
                 end
             end

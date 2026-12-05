@@ -51,7 +51,7 @@ function goal_producer_needs(knowledge,goal,observation,history,coordinates,mete
 end
 
 function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,meters,limit,needs;
-                                  state_history=nothing,history_agenda=nothing)
+                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
     initial = projected_goal_relations(goal,(;frame=last(obs.frames),history,obs.available_actions,state_history))
     missing = [key for key in keys(initial) if getproperty(initial,key) != proven]
     width = goal_history_width(knowledge)
@@ -83,20 +83,29 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 hasproperty(need,:contract) && active_id(active)!=need.contract.version && continue
                 result = candidate_evaluation(active,after.frame,groups,enclosure,need.action,after.history;meters)
                 result.truth == proven || continue
-                if goal isa PublicPreparation
+                proofs=NamedTuple[]
+                if goal isa PublicPreparation || !isempty(effect_evidence)
                     choices=ranked_public_actions(knowledge,after,after.history,Dict{ConcreteAction,Int}(),coordinates;
-                        composing=true,required_action=need.action,meters,state_history=after.state_history)
+                        composing=true,required_action=need.action,meters,state_history=after.state_history,effect_evidence...)
                     selected=findfirst(r->r.action==need.action,choices.ranked)
                     isnothing(selected) && continue
-                    w=projected_preparation(goal,choices.ranked[selected],after.history;observation=after,
-                        history_agenda,memory=knowledge.projections)
-                    (isnothing(w) || !w.control) && continue
-                    producer=(rule=need.rule,action=need.action,conditions=need.conditions,establishes=need.establishes,
-                        reads=unique([need.reads;w.reads]),preimage=w.preimage)
-                    break
+                    item=choices.ranked[selected]
+                    if goal isa PublicPreparation
+                        w=projected_preparation(goal,item,after.history;observation=after,
+                            history_agenda,memory=knowledge.projections)
+                        (isnothing(w) || !w.control) && continue
+                        producer=(rule=need.rule,action=need.action,conditions=need.conditions,establishes=need.establishes,
+                            reads=unique([need.reads;w.reads]),preimage=w.preimage)
+                        break
+                    end
+                    isnothing(item.chosen) && continue
+                    item.chosen.model.rule.id==need.rule || continue
+                    projection=item.projection_contract
+                    proofs=projected_effect_proofs(item.chosen)
+                else
+                    projection=projected_contract(knowledge.projections,(model=active,fragments=result.fragments),after.frame,after.history;
+                        action=need.action,public_input=after)
                 end
-                projection = projected_contract(knowledge.projections,(model=active,fragments=result.fragments),after.frame,after.history;
-                    action=need.action,public_input=after)
                 next = projected_program_state(projection,after,[after.history;need.action["id"]];
                     action=need.action,state_history=after.state_history,history_agenda)
                 isnothing(next) && continue
@@ -106,13 +115,17 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
                 isempty(establishes) && continue
                 producer = (rule=need.rule,action=need.action,conditions=need.conditions,
                     establishes,reads=need.reads)
+                if !isempty(proofs)
+                    refs=[proof.control_validation.event for proof in proofs]
+                    producer=merge(producer,(;reads=unique([producer.reads;refs]),expected=item.chosen.expected,control_proofs=proofs))
+                end
                 break
             end
         end
         isempty(fulfilled) && isnothing(producer) && return false
         index < limit || return false
         remaining = search_observed_goal(knowledge,after,after.history,goal,width,coordinates,"relation-tail";
-            meters,state_history=after.state_history,history_agenda)
+            meters,state_history=after.state_history,history_agenda,effect_evidence)
         isnothing(remaining.cursor) && return false
         trace = projected_trace(remaining.cursor)
         index + length(trace) <= limit || return false
@@ -123,7 +136,7 @@ function program_establishes_goal(knowledge,goal,obs,history,cursor,coordinates,
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        (_,_,_,_)->true,reaches,limit;state_history,history_agenda)
+        (_,_,_,_)->true,reaches,limit;state_history,history_agenda,effect_evidence,guard_source)
     isnothing(path) && return nothing
     return (contract="establishes_goal_relation",target=goal_target(goal),role=nothing,path,
         continuation=tail,regression=certificate)
@@ -259,7 +272,7 @@ function feasible_contact(domain,frame,previous,event;target=nothing,available_a
 end
 
 function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinates,meters,limit,event,baseline;
-                                  state_history=nothing,history_agenda=nothing)
+                                  state_history=nothing,history_agenda=nothing,effect_evidence=(;),guard_source=nothing)
     limit > 1 || return nothing
     isnothing(feasible_contact(domain,last(obs.frames),last(history),event)) || return nothing
     required = nothing
@@ -278,7 +291,7 @@ function program_prepares_contact(knowledge,domain,obs,history,cursor,coordinate
         return true
     end
     path = forecast_program(knowledge,obs,history,cursor,coordinates,meters,
-        preserves_domain,reaches,limit-1;state_history,history_agenda)
+        preserves_domain,reaches,limit-1;state_history,history_agenda,effect_evidence,guard_source)
     isnothing(path) && return nothing
     target = (point=required.point,action=required.action,scope=CONTACT_DOMAIN,origin=required.here)
     return (contract="establishes_contact_precondition",target=required.here,role=copy(domain.spatial.role),
@@ -344,7 +357,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         end
         can_plan || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;
-            meters,state_history,history_agenda=agenda)
+            meters,state_history,history_agenda=agenda,effect_evidence=get(decision,:projected_effect_evidence,(;)))
         witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs,remaining,observable_successors)
         isnothing(witness) || push!(offers,witness)
         isnothing(result.cursor) && continue

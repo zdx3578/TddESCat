@@ -1,4 +1,6 @@
 import unittest
+from copy import deepcopy
+from pathlib import Path
 from unittest.mock import patch
 
 from scripts import v14_public_validation as validation
@@ -6,6 +8,72 @@ from scripts.v14_effect_control_evidence import EffectControlEvidence
 from tests.bench import v14_public_acceptance as acceptance
 from tests.bench.v14_acceptance_verdicts import campaign_core, campaign_gate, dimensions
 from tests.bench.v14_program_process import Evidence, REQUIRED, public_context
+
+
+class ProjectedEffectQualificationTests(unittest.TestCase):
+    def setUp(self):
+        self.action = {"id": 6, "x": 2, "y": 3}
+        self.dep = dict(definition="typed-output", scope="exact-input")
+        self.grant = dict(event="independent", query="original-query", sequence=5, group="independent")
+        self.scope = ("effect", "bound-effect")
+        self.proof = dict(port=1, channel="translation-1", definition=self.scope[0], qualification=self.scope[1],
+                          definition_version="projected-version", semantic_digest="same-semantics",
+                          output_reads=[self.dep], control_validation=self.grant)
+        self.source = dict(self.proof, action=self.action, value=[0, -2], semantics="sufficient",
+                           holds=True, query_ref=self.grant["query"], definition_version="source-version")
+        self.step = {"before": 2, "action": [6, 2, 3], "expected": {"translation-1": [0, -2]},
+                     "mechanism": "projected-version", "control_proofs": [self.proof]}
+        self.event = {"sequence": 8, "action": self.action, "command_ref": "c000000008"}
+        self.ledger = {self.scope: dict(status="supported", control_validation=self.grant)}
+        self.prediction = {"event_reads": [self.grant["event"]]}
+
+    def decision_at(self, source):
+        self.assertEqual(source, self.grant["event"])
+        return {"effect_declarations": [self.source]}
+
+    def check(self, step, *, adopted=()):
+        validation.checked_projected_effect_steps([step], self.prediction, self.event, self.ledger,
+                                                  self.decision_at, include_head=True, adopted=adopted)
+
+    def test_projected_effect_requires_source_at_original_binding(self):
+        self.check(self.step, adopted=[self.proof])
+        substitutions = (
+            ("action", [6, 2, 4]),
+            ("expected", {"translation-1": [0, -1]}),
+            ("mechanism", "another-version"),
+            ("control_proofs", [dict(self.proof, output_reads=[dict(self.dep, scope="other")])]),
+        )
+        for key, value in substitutions:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "original bound effect"):
+                self.check(dict(self.step, **{key: value}))
+        with self.assertRaisesRegex(ValueError, "omitted a selected qualified effect"):
+            self.check(dict(self.step, control_proofs=[]), adopted=[self.proof])
+        self.prediction["event_reads"].clear()
+        with self.assertRaisesRegex(ValueError, "earlier scoped confirmation"):
+            self.check(self.step)
+
+    def test_goal_suffix_keeps_exact_qualified_steps_and_honors_later_refutation(self):
+        original = [dict(self.step, before=1), self.step]
+        decision = {"policy": dict(operation="revalidate_goal_suffix", parent_command="c000000007",
+                                   projected_state=2, projected_steps_sha256=validation.semantic_digest([self.step]))}
+
+        def check():
+            return validation.checked_projected_effect_controls(
+                Path("."), decision, self.prediction, self.event, self.ledger, self.decision_at, include_head=True)
+
+        def artifact(steps):
+            return validation.json.dumps({"steps": steps}).encode(), {}
+
+        with patch.object(validation, "read_public_file", return_value=artifact(original)):
+            check()
+            self.ledger[self.dep["definition"], self.dep["scope"]] = dict(sequence=7)
+            with self.assertRaisesRegex(ValueError, "refuted effect binding"):
+                check()
+        shortened = deepcopy(original)
+        del shortened[-1]["control_proofs"]
+        with patch.object(validation, "read_public_file", return_value=artifact(shortened)):
+            with self.assertRaisesRegex(ValueError, "frozen continuation"):
+                check()
 
 
 class EffectControlEvidenceTests(unittest.TestCase):
