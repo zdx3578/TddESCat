@@ -10,8 +10,9 @@ from scripts.v14_public_validation import EffectDependencyAudit, independently_r
 
 
 def replay(data):
+    version = data.get("effect_read_dependencies_version", 0)
     audit = EffectDependencyAudit(same_receipt=True, alternative_controls=True,
-                                  primary_controls=data.get("effect_read_dependencies_version") == 5)
+                                  primary_controls=version >= 5, preserve_alternative_joint_ports=version >= 6)
     for row in data["rows"]:
         event, decision, check, before, after = (
             row[k] for k in ("event", "decision", "check", "before", "following"))
@@ -107,10 +108,50 @@ def check_complete_choices(data):
                 changed_action_choices=len(switched.choices), rejected_mutations=len(mutations))
 
 
+def check_scoped_alternatives(data):
+    audit = replay(data)
+    if audit.checked_impacts != 3 or audit.unverified_impacts or audit.pending or audit.awaiting_adoption:
+        raise AssertionError("The valid alternative did not preserve the complete control use")
+    if (len(audit.adoptions) != 3 or any(r["event"] != "mixed-complete-adopted"
+            or r["counterexample"] != "mixed-original-counterexample" or r["outcome"] != "supported"
+            or not r["uses_surviving_proof"] for r in audit.adoptions)):
+        raise AssertionError("Control adoption was credited without its original joint proof")
+    confirmations = {r["survivor"]["event"] for r in audit.adoptions}
+    if confirmations != {"mixed-complete-use", "mixed-independent-refresh"}:
+        raise AssertionError("The preserved basis lost its independent confirmation")
+
+    def substitute_marginals(basis):
+        basis.update(version="mixed-marginal", joint=False, joint_ports=[])
+        basis["ports"] = [[ref.replace("mixed-valid", "mixed-marginal") for ref in port] for port in basis["ports"]]
+
+    mutations = [
+        lambda basis: basis.update(joint_ports=[1]),
+        lambda basis: basis.update(joint_ports=[1, 2, 3]),
+        substitute_marginals,
+    ]
+    for mutate in mutations:
+        changed = deepcopy(data)
+        row = next(r for r in changed["rows"] if r["event"]["event_id"] == "mixed-complete-use")
+        mutate(row["decision"]["effect_control_alternatives"][0])
+        row["reads"] = receipt_effect_reads(row["event"], row["decision"], row["check"])
+        try:
+            replay(changed)
+        except ValueError as error:
+            if "available complete proofs" in str(error):
+                continue
+            raise
+        raise AssertionError("Accepted a changed joint proof obligation")
+    return dict(checked_impacts=audit.checked_impacts, later_adoptions=len(audit.adoptions),
+                rejected_mutations=len(mutations), active_confirmation_sources=sorted(confirmations))
+
+
 def main():
     original = json.loads(Path(sys.argv[1]).read_bytes())
     if "traces" in original:
         print(json.dumps(check_complete_choices(original), sort_keys=True))
+        return
+    if original.get("effect_read_dependencies_version") == 6:
+        print(json.dumps(check_scoped_alternatives(original), sort_keys=True))
         return
     audit = replay(original)
     primary = original.get("effect_read_dependencies_version") == 5

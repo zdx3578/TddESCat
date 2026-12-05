@@ -42,7 +42,7 @@ function alternate_effect_validation(q,feedback,confirmation_groups)
 end
 
 """Freeze other already validated versions on all ports of this ordinary effect use."""
-function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups)
+function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups;preserve_joint_ports=false)
     isempty(adopted) && return NamedTuple[]
     all(p->p.kind==:effect && p.consumer==:base,adopted) || return NamedTuple[]
     declarations=Dict(q.query_ref=>q for q in claims)
@@ -53,6 +53,7 @@ function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups)
     original=only(versions_used)
     channels=Set(q.channel for q in selected)
     length(channels)==length(selected) || return NamedTuple[]
+    required_joint=preserve_joint_ports ? findall(joint_effect_proof,selected) : Int[]
     versions=Dict{String,Vector{NamedTuple}}()
     for q in values(declarations)
         q.definition_version==original && continue
@@ -62,17 +63,28 @@ function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups)
     for version in sort!(collect(keys(versions)))
         rows=versions[version]
         Set(q.channel for q in rows)==channels || continue
-        joint=any(joint_effect_proof,rows)
-        qualified=Dict(q.query_ref=>alternate_effect_validation(q,feedback,confirmation_groups) for q in rows)
-        ports=[sort!([q.query_ref for q in rows if !isnothing(qualified[q.query_ref]) && same_effect_answer(p,q)])
-            for p in selected]
-        any(isempty,ports) && continue
-        if joint
-            common=reduce(intersect,(Set(qualified[q] for q in port) for port in ports))
-            isempty(common) && continue
-            foreach(port->filter!(q->qualified[q] in common,port),ports)
+        joint_ports=if preserve_joint_ports
+            found=findall(p->any(q->q.channel==p.channel && joint_effect_proof(q),rows),selected)
+            issubset(required_joint,found) || continue
+            found
+        else
+            any(joint_effect_proof,rows) ? eachindex(selected) : ()
         end
-        push!(bases,(;version,joint,ports))
+        qualified=Dict(q.query_ref=>alternate_effect_validation(q,feedback,confirmation_groups) for q in rows)
+        ports=[sort!([q.query_ref for q in rows if !isnothing(qualified[q.query_ref]) && same_effect_answer(p,q) &&
+                      (!preserve_joint_ports || i ∉ joint_ports || joint_effect_proof(q))])
+            for (i,p) in pairs(selected)]
+        any(isempty,ports) && continue
+        joint=!isempty(joint_ports)
+        if joint
+            common=reduce(intersect,(Set(qualified[q] for q in ports[i]) for i in joint_ports))
+            isempty(common) && continue
+            for i in joint_ports
+                filter!(q->qualified[q] in common,ports[i])
+            end
+        end
+        basis=(;version,joint,ports)
+        push!(bases,preserve_joint_ports ? merge(basis,(;joint_ports)) : basis)
     end
     return bases
 end
@@ -84,7 +96,8 @@ function effect_basis_witnesses(alternatives,declarations,selected_refs,proof,co
         ports=[[proof(q);proof.(companions(q))] for q in original])
     isnothing(primary) || (basis=merge(basis,(joint_ports=response_field(primary,:joint_ports),)))
     bases=map(alternatives) do alternate
-        (;alternate.version,alternate.joint,ports=[[proof(declarations[ref]) for ref in refs] for refs in alternate.ports])
+        witness=(;alternate.version,alternate.joint,ports=[[proof(declarations[ref]) for ref in refs] for refs in alternate.ports])
+        return hasproperty(alternate,:joint_ports) ? merge(witness,(;alternate.joint_ports)) : witness
     end
     return [basis;bases]
 end

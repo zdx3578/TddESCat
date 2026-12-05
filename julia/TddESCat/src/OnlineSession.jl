@@ -2107,7 +2107,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             isnothing(primary) || (decision_record["effect_control_primary"]=primary)
         end
         if alternate_effect_controls
-            alternatives=frozen_effect_alternatives(decision_record["adopted_proofs"],claims,knowledge.query_feedback,confirmations.seen)
+            alternatives=frozen_effect_alternatives(decision_record["adopted_proofs"],claims,knowledge.query_feedback,
+                confirmations.seen;preserve_joint_ports=effect_dependency_version>=6)
             isempty(alternatives) || (decision_record["effect_control_alternatives"]=alternatives)
         end
         if !frozen && has_pending_effect_choices(knowledge.dependencies)

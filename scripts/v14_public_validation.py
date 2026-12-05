@@ -6990,7 +6990,7 @@ class EffectDependencyAudit:
     """Reconstruct affected uses and associate later adoption on the same binding."""
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
-                 complete_choices=False):
+                 complete_choices=False, preserve_alternative_joint_ports=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -7009,6 +7009,7 @@ class EffectDependencyAudit:
         self.alternative_controls = alternative_controls
         self.primary_controls = primary_controls
         self.complete_choices = complete_choices
+        self.preserve_alternative_joint_ports = preserve_alternative_joint_ports
 
     @staticmethod
     def query_key(query):
@@ -7083,6 +7084,9 @@ class EffectDependencyAudit:
                 if (status == "supported" and q["holds"] is True and (row["independent"] or joint)
                         and outside_confirmation_sources(groups, ref, training)):
                     validation = dict(event=ref, query=q["query_ref"], sequence=sequence, group=groups.get(ref, ref))
+                    distinctions = checked_parent_comparison(q,row,q.get("parent_predictions",()),row["raw_value"],groups,training)
+                    if distinctions:
+                        validation["parent_distinctions"] = distinctions
                 evidence["control_validation"] = validation
             self.record(key, evidence, confirmed, changes)
         return changes
@@ -7111,6 +7115,10 @@ class EffectDependencyAudit:
 
     def later_adoptions(self, event, decision, queries, verified):
         adopted = [p for p in decision.get("adopted_proofs", ()) if p["kind"] == "effect"]
+        adopted_joint = set()
+        if self.preserve_alternative_joint_ports and (current := decision.get("effect_control_primary")):
+            adopted_joint = {semantic_digest(effect_read_scope(queries[current["queries"][i - 1]]))
+                             for i in current["joint_ports"]}
         for proof in adopted:
             q = queries[proof["query_ref"]]
             state = self.feedback.get(self.query_key(q))
@@ -7125,9 +7133,11 @@ class EffectDependencyAudit:
                 primary = (origin.get("control_bases") or [None])[0]
                 if primary and "joint_ports" in primary:
                     refs = [port[0]["query"] for port in primary["ports"]]
-                    expected_scopes = {semantic_digest(self.readers[semantic_digest(
-                        ["effect-adjudication", origin["event"], ref])][0]["scope"]) for ref in refs}
-                    if {semantic_digest(effect_read_scope(declared)) for declared in use} != expected_scopes:
+                    expected_scopes = [semantic_digest(self.readers[semantic_digest(
+                        ["effect-adjudication", origin["event"], ref])][0]["scope"]) for ref in refs]
+                    if ({semantic_digest(effect_read_scope(declared)) for declared in use} != set(expected_scopes)
+                            or self.preserve_alternative_joint_ports and any(
+                                expected_scopes[i - 1] not in adopted_joint for i in primary["joint_ports"])):
                         pending.append(impact)
                         continue
                 survivor = impact["survivor"]
@@ -7353,7 +7363,8 @@ class EffectDependencyAudit:
         queries = {q["query_ref"]: q for q in declarations}
         if len(queries) != len(declarations) or sorted(queries) != sorted(r["query_ref"] for r in rows):
             raise ValueError("An effect dependency lost its original query settlement")
-        alternatives = (frozen_effect_alternatives(decision, queries, self.feedback, groups)
+        alternatives = (frozen_effect_alternatives(decision, queries, self.feedback, groups,
+                                                   preserve_joint_ports=self.preserve_alternative_joint_ports)
                         if self.alternative_controls else [])
         if decision.get("effect_control_alternatives", []) != alternatives:
             raise ValueError("Frozen alternative control proofs differ from the available complete proofs")
@@ -7521,7 +7532,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     effect_dependencies = session.get("effect_read_dependencies_version", 0)
-    if effect_dependencies in (1,2,3,4,5) or "effect_reads" in proof:
+    if effect_dependencies in (1,2,3,4,5,6) or "effect_reads" in proof:
         checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
@@ -7982,17 +7993,18 @@ def audit_game(public, game):
     residual_omission_experiments=residual_omissions and residual_omission_version in (2,3,4)
     residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
-    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
     if (type(effect_choices) is not int or effect_choices not in (0,1,2) or
-            effect_choices and effect_dependencies not in (2,3,4,5) or effect_choices==2 and effect_dependencies!=5):
+            effect_choices and effect_dependencies<2 or effect_choices==2 and effect_dependencies<5):
         raise ValueError("Unsupported effect choice recheck version")
     effect_impact_audit=(EffectDependencyAudit(track_choices=effect_choices>=1,same_receipt=effect_dependencies>=3,
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
-                                             complete_choices=effect_choices>=2)
-                         if effect_dependencies in (2,3,4,5) and not closure_session["frozen"] else None)
+                                             complete_choices=effect_choices>=2,
+                                             preserve_alternative_joint_ports=effect_dependencies>=6)
+                         if effect_dependencies>=2 and not closure_session["frozen"] else None)
     effect_choice_history=[]
     frontier_coverage=CoverageHistory() if closure_session.get("cognitive_closure_version",0)>=9 and not closure_session["frozen"] else None
     frontier_preparation_version=closure_session.get("frontier_preparation_version",0)

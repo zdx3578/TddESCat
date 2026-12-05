@@ -19,8 +19,7 @@ const T = TddESCat
 
     function query(version,port;kind="both",joint=true,heading=nothing,wrong_binding=false,
                    dependency=version*"-parent")
-        x,y,color=port==1 ? (1,1,1) : (3,1,3)
-        target=port==1 ? 5 : 7
+        x,y,color,target=((1,1,1,5),(3,1,3,7),(5,1,1,5))[port]
         if !isnothing(heading)
             x,y,color,target=1,3,6,9
         end
@@ -43,7 +42,7 @@ const T = TddESCat
     split,partial=offered("split"),offered("partial")
     wrong=[query("wrong",1;wrong_binding=true),query("wrong",2)]
 
-    function step(event_id, proposed;used=nothing,observe=result,consumer=:base)
+    function step(event_id, proposed;used=nothing,observe=result,consumer=:base,preserve_joint_ports=false)
         before="before-"*event_id
         sequence=length(rows)+2
         event=Dict("event_id"=>event_id,"before_ref"=>before,"sequence"=>sequence,"action"=>action)
@@ -53,7 +52,7 @@ const T = TddESCat
             selected=(kind=:effect,q.query_ref,question="base-use",consumer)
             isnothing(support) ? selected : merge(selected,(control_validation=support,))
         end
-        frozen_bases=T.frozen_effect_alternatives(use,declarations,knowledge.query_feedback,groups)
+        frozen_bases=T.frozen_effect_alternatives(use,declarations,knowledge.query_feedback,groups;preserve_joint_ports)
         primary=T.frozen_effect_primary(use,declarations)
         decision=(;effect_declarations=declarations,adopted_proofs=use,question_contracts=(),
             effect_control_alternatives=frozen_bases)
@@ -190,6 +189,55 @@ const T = TddESCat
 
     path=get(ENV,"TD_TEST_EFFECT_ALTERNATIVES",nothing)
     isnothing(path) || T.atomic_json(path,(;rows,groups,effect_read_dependencies_version=5))
+
+    @testset "A replacement preserves the original joint ports with a separate independent confirmation" begin
+        knowledge=T.OnlineKnowledge()
+        empty!(rows)
+        empty!(groups)
+        mixed_version(version)=[query(version,i;joint=i<=2) for i in 1:3]
+        original=mixed_version("mixed-original")
+        valid=mixed_version("mixed-valid")
+        split=mixed_version("mixed-split")
+        marginal=[query("mixed-marginal",i;joint=false) for i in 1:3]
+        step("mixed-original-confirmation",original)
+        step("mixed-joint-confirmation",valid[1:2])
+        step("mixed-independent-confirmation",[last(valid)])
+        step("mixed-split-first",[split[1],query("mixed-split",2;kind="different"),split[3]])
+        step("mixed-split-second",[query("mixed-split",1;kind="different"),split[2],split[3]])
+        for (i,q) in pairs(marginal)
+            step("mixed-marginal-confirmation-$i",[q])
+        end
+        prior=copy(knowledge.query_feedback)
+        original_use=step("mixed-complete-use",[original;valid;split;marginal];used="mixed-original",preserve_joint_ports=true)
+        decision=original_use.decision
+        legacy=T.frozen_effect_alternatives(decision.adopted_proofs,decision.effect_declarations,prior,groups)
+        @test getproperty.(legacy,:version)==["mixed-marginal"]
+        alternative=only(decision.effect_control_alternatives)
+        @test alternative.version=="mixed-valid" && alternative.joint_ports==[1,2]
+        @test all(r->last(r.origin.control_bases).joint_ports==[1,2],original_use.reads)
+
+        step("mixed-independent-refresh",[last(valid)])
+        failure=step("mixed-original-counterexample",[parent_probe("mixed-original")])
+        @test Set(r.source for r in failure.impacts)==Set(r.id for r in original_use.reads)
+        @test all(r->r.status==:preserved && r.survivor.basis.version=="mixed-valid",failure.impacts)
+        @test Set(r.survivor.event for r in failure.impacts)==Set(["mixed-complete-use","mixed-independent-refresh"])
+
+        knowledge=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+        pending=only(values(T.pending_effect_choices(knowledge.dependencies,"scene")))
+        function recheck_decision(used)
+            decision=used.decision
+            q=Dict(q.query_ref=>q for q in decision.effect_declarations)
+            proofs=Dict(q[p.query_ref].channel=>merge(q[p.query_ref],(;p.control_validation)) for p in decision.adopted_proofs)
+            return only(T.effect_choice_rechecks(knowledge.dependencies,pending,NamedTuple[],(;proofs);complete_uses=true)).use.basis
+        end
+        partial_use=step("mixed-marginal-adopted",marginal;used="mixed-marginal",preserve_joint_ports=true)
+        @test isnothing(recheck_decision(partial_use))
+        replacement=step("mixed-complete-adopted",valid;used="mixed-valid",preserve_joint_ports=true)
+        @test length(recheck_decision(replacement))==3
+
+        path=get(ENV,"TD_TEST_SCOPED_ALTERNATIVE_EFFECTS",nothing)
+        isnothing(path) || T.atomic_json(path,(;rows,groups,effect_read_dependencies_version=6))
+    end
 end
 
 @testset "Ordinary re-arbitration reads every port of the affected use" begin

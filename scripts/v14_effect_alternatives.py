@@ -52,7 +52,7 @@ def alternate_validation(query, ledger, groups):
     return source if outside_confirmation_sources(groups, source, training) else None
 
 
-def frozen_effect_alternatives(decision, queries, ledger, groups):
+def frozen_effect_alternatives(decision, queries, ledger, groups, *, preserve_joint_ports=False):
     adopted = decision.get("adopted_proofs", ())
     if not adopted or any(p["kind"] != "effect" or p["consumer"] != "base" for p in adopted):
         return []
@@ -63,6 +63,7 @@ def frozen_effect_alternatives(decision, queries, ledger, groups):
     channels = {q["channel"] for q in selected}
     if len(original) != 1 or len(channels) != len(selected):
         return []
+    required_joint = {i for i, q in enumerate(selected) if joint_effect_proof(q)}
     versions = defaultdict(list)
     for q in queries.values():
         if q["definition_version"] not in original:
@@ -71,18 +72,30 @@ def frozen_effect_alternatives(decision, queries, ledger, groups):
     for version, rows in sorted(versions.items()):
         if {q["channel"] for q in rows} != channels:
             continue
+        if preserve_joint_ports:
+            joint_channels = {q["channel"] for q in rows if joint_effect_proof(q)}
+            joint_ports = [i for i, q in enumerate(selected) if q["channel"] in joint_channels]
+            if not required_joint.issubset(joint_ports):
+                continue
+        else:
+            joint_ports = range(len(selected)) if any(map(joint_effect_proof, rows)) else ()
         qualified = {q["query_ref"]: alternate_validation(q, ledger, groups) for q in rows}
         ports = [sorted(q["query_ref"] for q in rows if qualified[q["query_ref"]] is not None
-                        and same_effect_answer(p, q)) for p in selected]
+                        and same_effect_answer(p, q)
+                        and (not preserve_joint_ports or i not in joint_ports or joint_effect_proof(q)))
+                 for i, p in enumerate(selected)]
         if not all(ports):
             continue
-        joint = any(map(joint_effect_proof, rows))
-        if joint:
-            common = set.intersection(*({qualified[ref] for ref in port} for port in ports))
+        if joint_ports:
+            common = set.intersection(*({qualified[ref] for ref in ports[i]} for i in joint_ports))
             if not common:
                 continue
-            ports = [[ref for ref in port if qualified[ref] in common] for port in ports]
-        bases.append(dict(version=version, joint=joint, ports=ports))
+            for i in joint_ports:
+                ports[i] = [ref for ref in ports[i] if qualified[ref] in common]
+        basis = dict(version=version, joint=bool(joint_ports), ports=ports)
+        if preserve_joint_ports:
+            basis["joint_ports"] = [i + 1 for i in joint_ports]
+        bases.append(basis)
     return bases
 
 
@@ -101,7 +114,10 @@ def effect_basis_witnesses(alternatives, declarations, selected, proof, companio
             ports = [[proof(declarations[ref]) for ref in port] for port in basis["ports"]]
         except KeyError as error:
             raise ValueError("An alternative control proof used an undeclared port") from error
-        bases.append(dict(version=basis["version"], joint=basis["joint"], ports=ports))
+        witness = dict(version=basis["version"], joint=basis["joint"], ports=ports)
+        if "joint_ports" in basis:
+            witness["joint_ports"] = basis["joint_ports"]
+        bases.append(witness)
     return bases
 
 

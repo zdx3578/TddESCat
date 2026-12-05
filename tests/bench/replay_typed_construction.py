@@ -148,6 +148,11 @@ def replay_control_sources(packet):
                     lambda: reconstruct(wrong_winner,check,deepcopy(audit_state)), "actual frozen winner")
             reconstruct(decision,check)
         gains = check["typed_control_gains"]
+        if parent_comparisons and dependency_audits and ref == "scope-support":
+            grant, = gains
+            derived = dependency_audits[-1].feedback[grant["definition"], grant["qualification"]]
+            if derived["control_validation"] != grant["current"]:
+                raise ValueError("The recheck ledger lost the original parent distinction")
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
         if parent_comparisons and ref == "scope-support":
             q = next(q for q in decision["effect_declarations"] if q.get("parent_predictions") and q["semantics"]=="sufficient")
