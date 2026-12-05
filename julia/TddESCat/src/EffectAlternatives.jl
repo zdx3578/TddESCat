@@ -41,10 +41,13 @@ function alternate_effect_validation(q,feedback,confirmation_groups)
         validation.event : nothing
 end
 
-"""Freeze other already validated versions on all ports of this ordinary effect use."""
-function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups;preserve_joint_ports=false)
+"""Freeze already validated alternatives for every port read by the selected control use."""
+function frozen_effect_alternatives(adopted,claims,feedback,confirmation_groups;preserve_joint_ports=false,
+                                    include_planned_control=false)
     isempty(adopted) && return NamedTuple[]
-    all(p->p.kind==:effect && p.consumer==:base,adopted) || return NamedTuple[]
+    use=first(adopted)
+    (use.consumer==:base || include_planned_control && use.consumer in (:program,:public_goal)) || return NamedTuple[]
+    all(p->p.kind==:effect && p.consumer==use.consumer && p.question==use.question,adopted) || return NamedTuple[]
     declarations=Dict(q.query_ref=>q for q in claims)
     selected=[declarations[p.query_ref] for p in sort(adopted;by=p->p.query_ref)]
     all(q->!isnothing(response_field(q,:qualification_origin)),selected) || return NamedTuple[]

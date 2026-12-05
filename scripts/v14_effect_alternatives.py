@@ -52,9 +52,16 @@ def alternate_validation(query, ledger, groups):
     return source if outside_confirmation_sources(groups, source, training) else None
 
 
-def frozen_effect_alternatives(decision, queries, ledger, groups, *, preserve_joint_ports=False):
+def frozen_effect_alternatives(decision, queries, ledger, groups, *, preserve_joint_ports=False,
+                               include_planned_control=False):
     adopted = decision.get("adopted_proofs", ())
-    if not adopted or any(p["kind"] != "effect" or p["consumer"] != "base" for p in adopted):
+    if not adopted:
+        return []
+    use = adopted[0]
+    consumer = use["consumer"]
+    if consumer != "base" and not (include_planned_control and consumer in ("program", "public_goal")):
+        return []
+    if any(p["kind"] != "effect" or (p["consumer"], p["question"]) != (consumer, use["question"]) for p in adopted):
         return []
     selected = [queries[ref] for ref in sorted(p["query_ref"] for p in adopted)]
     if any(not q.get("qualification_origin") for q in selected):

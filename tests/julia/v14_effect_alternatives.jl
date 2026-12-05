@@ -23,15 +23,17 @@ const T = TddESCat
         if !isnothing(heading)
             x,y,color,target=1,3,6,9
         end
+        channel=T.effect_channel(:pigment,(x,y))
         wrong_binding && (x=5)
         key=version*"-"*string(port)*"-"*kind
         head=isnothing(heading) ? (definition=key*"-output",scope=key*"-input") : heading
         ancestor=(definition=dependency,scope="scene-role")
         reads=isnothing(heading) ? [head,ancestor] : [head]
-        expression=(kind="typed_before_rows",joint_output=joint ? (widths=[1,1],) : nothing)
+        composition=(version=2,definitions=(version*"-left",version*"-right"),widths=[1,1])
+        expression=(kind="typed_before_rows",joint_output=joint ? composition : nothing)
         return (definition=key,definition_version=version,semantic_digest=key,predicate="visible-role",
             qualification=key*"-scope",action,context="scene",
-            channel="port-"*string(port),operand=[(x,y,color)],port,window=:final,phase=-1,
+            channel,operand=[(x,y,color)],port,window=:final,phase=-1,
             value=target,holds=true,semantics=:sufficient,guard="proven",expression,output_reads=reads,
             open_owner=version,output_revalidation=(),reads=["training"],qualification_origin=(read_count=1,))
     end
@@ -42,7 +44,8 @@ const T = TddESCat
     split,partial=offered("split"),offered("partial")
     wrong=[query("wrong",1;wrong_binding=true),query("wrong",2)]
 
-    function step(event_id, proposed;used=nothing,observe=result,consumer=:base,preserve_joint_ports=false)
+    function step(event_id, proposed;used=nothing,observe=result,consumer=:base,preserve_joint_ports=false,
+                  include_planned_control=false)
         before="before-"*event_id
         sequence=length(rows)+2
         event=Dict("event_id"=>event_id,"before_ref"=>before,"sequence"=>sequence,"action"=>action)
@@ -52,7 +55,31 @@ const T = TddESCat
             selected=(kind=:effect,q.query_ref,question="base-use",consumer)
             isnothing(support) ? selected : merge(selected,(control_validation=support,))
         end
-        frozen_bases=T.frozen_effect_alternatives(use,declarations,knowledge.query_feedback,groups;preserve_joint_ports)
+        choice=(;action,source=consumer,question="base-use",control=!isempty(use))
+        if include_planned_control && !isempty(use)
+            chosen_queries=filter(q->q.definition_version==used,declarations)
+            fragments=[(family=:pigment,basis=q.operand,expected=q.value) for q in chosen_queries]
+            proofs=Dict(q.channel=>merge(q,(control_validation=p.control_validation,)) for (q,p) in zip(chosen_queries,use))
+            baseline=(;action,chosen=nothing,reason="uncovered")
+            goal=Dict("goal"=>Dict("definition"=>"typed-goal"),"operation"=>"regress_public_goal","status"=>"ready")
+            service=T.ServiceRound()
+            item,offers,identity=if consumer==:program
+                item=(;action,chosen=(;fragments,proofs),reason="revalidated_learned_program")
+                offer=(;item,note=Dict("use_scope"=>"typed-program"),cursor=(next_step=2,),forecast=nothing)
+                item,(program_offers=[offer],),("typed-program",nothing)
+            else
+                item=(;action,chosen=(;fragments,proofs),reason=goal["operation"])
+                item,(goal_offers=[(;item,note=goal)],),(goal["goal"]["definition"],goal["operation"],T.action_key(action))
+            end
+            push!(service.remaining,T.service_question_key(consumer,identity))
+            arbitration=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;
+                program=false,conditional=false,continuing_contact=false,object_probes=false,service,offers...)
+            choice=arbitration.choice
+            @test choice.source==consumer && choice.control
+            use=T.adopted_control_proofs(choice,item,before,consumer==:public_goal ? goal : nothing,nothing)
+        end
+        frozen_bases=T.frozen_effect_alternatives(use,declarations,knowledge.query_feedback,groups;
+            preserve_joint_ports,include_planned_control)
         primary=T.frozen_effect_primary(use,declarations)
         decision=(;effect_declarations=declarations,adopted_proofs=use,question_contracts=(),
             effect_control_alternatives=frozen_bases)
@@ -82,7 +109,6 @@ const T = TddESCat
             T.effect_feedback_changed!(updates,knowledge.dependencies,key,previous,feedback)
             knowledge.query_feedback[key]=feedback
         end
-        choice=(;action,source=consumer,question="base-use",control=!isempty(use))
         digest=T.content_hash(T.JSON.json(Vector{UInt8},decision))
         record=Dict(string(k)=>v for (k,v) in pairs(decision))
         readback=T.receipt_dispatch_inputs(record,digest,before,nothing,choice)
@@ -237,6 +263,43 @@ const T = TddESCat
 
         path=get(ENV,"TD_TEST_SCOPED_ALTERNATIVE_EFFECTS",nothing)
         isnothing(path) || T.atomic_json(path,(;rows,groups,effect_read_dependencies_version=6))
+    end
+
+    @testset "Program and learned goal uses retain complete independently validated alternatives" begin
+        sessions=NamedTuple[]
+        for consumer in (:program,:public_goal)
+            knowledge=T.OnlineKnowledge()
+            empty!(rows)
+            empty!(groups)
+            options=(;consumer,preserve_joint_ports=true,include_planned_control=true)
+            step("confirm-original",base)
+            step("confirm-dependent-copy",clone)
+            step("confirm-independent",other)
+            step("confirm-one-port",[first(partial),query("partial",2;kind="another-input")])
+            step("confirm-other-binding",wrong)
+            prior=copy(knowledge.query_feedback)
+            original=step("planned-use",[base;clone;other;partial;wrong];used="base",options...)
+            @test length(original.decision.adopted_proofs)==2
+            @test all(p->p.consumer==consumer,original.decision.adopted_proofs)
+            @test getproperty.(original.decision.effect_control_alternatives,:version)==["clone","other"]
+            @test isempty(T.frozen_effect_alternatives(original.decision.adopted_proofs,
+                original.decision.effect_declarations,prior,groups;preserve_joint_ports=true))
+
+            failure=step("refute-original",[parent_probe("base")])
+            @test Set(r.source for r in failure.impacts)==Set(r.id for r in original.reads)
+            @test all(r->r.status==:preserved && r.survivor.basis.version=="other",failure.impacts)
+            @test isempty(knowledge.dependencies.invalid)
+            knowledge=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(knowledge))))
+            reused=step("planned-use-again",other;used="other",options...)
+            @test length(reused.reads)==2 && isempty(reused.impacts)
+            @test all(p->p.control_validation.event=="planned-use",reused.decision.adopted_proofs)
+            last_change=step("refute-independent",[parent_probe("other")])
+            @test Set(r.source for r in last_change.impacts)==Set(r.id for r in [original.reads;reused.reads])
+            @test all(r->r.status==:recheck && isnothing(r.survivor),last_change.impacts)
+            push!(sessions,(;consumer,rows=copy(rows),groups=copy(groups),effect_read_dependencies_version=7))
+        end
+        path=get(ENV,"TD_TEST_PLANNED_CONTROL_ALTERNATIVES",nothing)
+        isnothing(path) || T.atomic_json(path,(;sessions))
     end
 end
 

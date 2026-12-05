@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "6d15a2e4db81c664aeeca85bc8fb537058a697f1"
+IMPLEMENTATION = "a52e3845ccdd4795fea972751ab178d9035898ba"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -99,7 +99,7 @@ CURRENT = {
     1155: (PLANNING, "function abstraction_experiment_offer("),
     1156: (GOAL, "function projected_preparation("),
     1157: (PLANNING, "function preparation_input_states("),
-    1158: (PLANNING, "        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining)"),
+    1158: (PLANNING, "        offer=abstraction_experiment_offer(projection,decision,gap.state,note,reachability;remaining,receipt_census,game)"),
     1159: (PLANNING, "    witnesses = filter(g->g.reason==\"abstract_intervention_disagreement\",projection.gaps)"),
     1175: (PROGRAM, "function current_program_step("),
     1176: (PROGRAM, "function frozen_step_confirmation("),
@@ -123,6 +123,7 @@ CURRENT = {
     1213: (PLANNING, "function projection_refutation_actions("),
     1216: (PLANNING, "function projection_refutation(memory,row)"),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
+    1219: (DEPENDENCIES, "function apply_effect_read_impacts!("),
     1220: (DEPENDENCIES, "        push!(reports,(;id,read...))"),
     1234: (PREDICTION, "            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;"),
     1235: (PLANNING, "    effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)"),

@@ -12,7 +12,8 @@ from scripts.v14_public_validation import EffectDependencyAudit, independently_r
 def replay(data):
     version = data.get("effect_read_dependencies_version", 0)
     audit = EffectDependencyAudit(same_receipt=True, alternative_controls=True,
-                                  primary_controls=version >= 5, preserve_alternative_joint_ports=version >= 6)
+                                  primary_controls=version >= 5, preserve_alternative_joint_ports=version >= 6,
+                                  include_planned_control=version >= 7, joint_control_receipt=version >= 7)
     for row in data["rows"]:
         event, decision, check, before, after = (
             row[k] for k in ("event", "decision", "check", "before", "following"))
@@ -145,8 +146,45 @@ def check_scoped_alternatives(data):
                 rejected_mutations=len(mutations), active_confirmation_sources=sorted(confirmations))
 
 
+def check_planned_alternatives(data):
+    result = {}
+    for session in data["sessions"]:
+        consumer = session["consumer"]
+        audit = replay(session)
+        adoptions = audit.adoptions
+        if (audit.checked_impacts != 6 or audit.unverified_impacts or len(audit.pending) != 4
+                or len(adoptions) != 2 or any(r["event"] != "planned-use-again"
+                    or r["counterexample"] != "refute-original" or r["outcome"] != "supported"
+                    or not r["uses_surviving_proof"] or r["survivor"]["basis"]["version"] != "other"
+                    for r in adoptions)):
+            raise AssertionError("A planned effect use lost its complete replacement or later adoption")
+        mutations = (
+            lambda alternatives: alternatives.clear(),
+            lambda alternatives: alternatives.pop(),
+            lambda alternatives: alternatives[-1].update(joint_ports=[1]),
+        )
+        for mutate in mutations:
+            changed = deepcopy(session)
+            row = next(r for r in changed["rows"] if r["event"]["event_id"] == "planned-use")
+            mutate(row["decision"]["effect_control_alternatives"])
+            row["reads"] = receipt_effect_reads(row["event"], row["decision"], row["check"])
+            try:
+                replay(changed)
+            except ValueError as error:
+                if "available complete proofs" in str(error):
+                    continue
+                raise
+            raise AssertionError("Accepted an altered replacement for a planned effect use")
+        result[consumer] = dict(checked_impacts=audit.checked_impacts, later_adoptions=len(adoptions),
+                                rejected_mutations=len(mutations))
+    return result
+
+
 def main():
     original = json.loads(Path(sys.argv[1]).read_bytes())
+    if "sessions" in original:
+        print(json.dumps(check_planned_alternatives(original), sort_keys=True))
+        return
     if "traces" in original:
         print(json.dumps(check_complete_choices(original), sort_keys=True))
         return

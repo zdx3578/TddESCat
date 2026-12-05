@@ -7448,7 +7448,7 @@ class EffectDependencyAudit:
 
     def __init__(self, *, track_choices=False, same_receipt=False, alternative_controls=False, primary_controls=False,
                  complete_choices=False, preserve_alternative_joint_ports=False, link_recomputations=False,
-                 joint_control_receipt=False):
+                 joint_control_receipt=False, include_planned_control=False):
         self.readers = {}
         self.watches = defaultdict(set)
         self.feedback = {}
@@ -7468,6 +7468,7 @@ class EffectDependencyAudit:
         self.primary_controls = primary_controls
         self.complete_choices = complete_choices
         self.preserve_alternative_joint_ports = preserve_alternative_joint_ports
+        self.include_planned_control = include_planned_control
         self.known_recomputations = {} if link_recomputations else None
         self.joint_control_receipt = joint_control_receipt
 
@@ -7860,7 +7861,8 @@ class EffectDependencyAudit:
         if len(queries) != len(declarations) or sorted(queries) != sorted(r["query_ref"] for r in rows):
             raise ValueError("An effect dependency lost its original query settlement")
         alternatives = (frozen_effect_alternatives(decision, queries, self.feedback, groups,
-                                                   preserve_joint_ports=self.preserve_alternative_joint_ports)
+                                                   preserve_joint_ports=self.preserve_alternative_joint_ports,
+                                                   include_planned_control=self.include_planned_control)
                         if self.alternative_controls else [])
         if decision.get("effect_control_alternatives", []) != alternatives:
             raise ValueError("Frozen alternative control proofs differ from the available complete proofs")
@@ -8044,7 +8046,7 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
     if proof["roots"]!={"effects":effects,"questions":served,"pending":pending}:
         raise ValueError("Verdict omitted a frozen question or local effect fit")
     effect_dependencies = session.get("effect_read_dependencies_version", 0)
-    if effect_dependencies in (1,2,3,4,5,6) or "effect_reads" in proof:
+    if effect_dependencies in (1,2,3,4,5,6,7) or "effect_reads" in proof:
         checked_effect_adjudication_reads(public,event,decision,check,proof,effect_reads)
     windows=[{k:w[k] for k in ("alignment","before_size","after_size","edits")} for w in source["windows"]]
     signature=semantic_digest(dict(action=event["action"],boundary=source["boundary"],windows=windows,
@@ -8535,7 +8537,7 @@ def audit_game(public, game):
     residual_omission_experiments=residual_omissions and residual_omission_version in (2,3,4)
     residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
-    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6):
+    if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5,6,7):
         raise ValueError("Unsupported effect read dependency version")
     effect_read_origins={}
     effect_choices=closure_session.get("effect_choice_rechecks_version",0)
@@ -8547,6 +8549,7 @@ def audit_game(public, game):
                                              alternative_controls=effect_dependencies>=4,primary_controls=effect_dependencies>=5,
                                              complete_choices=effect_choices>=2,
                                              preserve_alternative_joint_ports=effect_dependencies>=6,
+                                             include_planned_control=effect_dependencies>=7,
                                              link_recomputations=effect_choices>=3,
                                              joint_control_receipt=joint_control_receipt)
                          if effect_dependencies>=2 and not closure_session["frozen"] else None)
