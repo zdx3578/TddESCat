@@ -30,6 +30,7 @@ from scripts.v14_public_prefix import (
 )
 from scripts.v14_role_binding import checked_role_bindings, checked_shared_role_control, role_outcome
 from scripts.v14_click_binding import checked_click_binding
+from scripts.v14_effect_control_evidence import EffectControlEvidence
 from scripts.v14_effect_alternatives import (
     alternate_validation, effect_basis_witnesses, frozen_effect_alternatives, frozen_effect_primary, joint_effect_proof,
     outside_confirmation_sources, surviving_effect_basis,
@@ -7518,7 +7519,7 @@ class EffectDependencyAudit:
                 if causes:
                     affected[source] = causes
                     new_failures.add(source)
-        expected = []
+        expected, verified_refutations = [], []
         for source, causes in sorted(affected.items()):
             origin, observed = self.readers[source]
             control = any(use["kind"] == "control" for use in origin["uses"])
@@ -7554,8 +7555,11 @@ class EffectDependencyAudit:
                 self.awaiting_adoption[self.use_key(origin["action"], origin["scope"])].append(impact)
                 if self.track_choices and control:
                     self.awaiting_choices[impact["id"]] = impact
+                if proved and control:
+                    verified_refutations.append(impact)
         if check.get("effect_read_impacts", []) != expected:
             raise ValueError("Effect impact ledger omitted a watched binding or changed its surviving proof")
+        return verified_refutations
 
     def result(self):
         result = dict(independently_read=self.checked_impacts, unverified=self.unverified_impacts, later_adoptions=self.adoptions,
@@ -8099,6 +8103,7 @@ def audit_game(public, game):
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
     if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1):
         raise ValueError("Unsupported typed effect control validation version")
+    effect_control_evidence = EffectControlEvidence() if typed_control_sources and typed_control_validation_version == 1 else None
     typed_prediction_training_version=closure_session.get("typed_prediction_training_version",0)
     if type(typed_prediction_training_version) is not int or typed_prediction_training_version not in (0,1):
         raise ValueError("Unsupported typed prediction training version")
@@ -8242,6 +8247,8 @@ def audit_game(public, game):
         if session is None or (action["id"] == 0 and response.get("full_reset") is True):
             assert action["id"] == 0 and response["levels_completed"] == 0
             session = response["guid"]
+            if effect_control_evidence is not None:
+                effect_control_evidence.start_session(ref)
         else:
             assert session == response["guid"]
             if action["id"] == 0:
@@ -8420,9 +8427,8 @@ def audit_game(public, game):
             facts = revision_ports(facts, uses, decision, check, prediction, event, prior, response, earlier,
                                    previous[0]["action"]["id"], used_versions,requested=selected_numeric)
             verified_effects={**{r["ref"]:r["status"] for r in facts},**question_effects}
-            if effect_impact_audit is not None:
-                effect_impact_audit.check(event,decision,check,effect_reads,verified_effects,control_groups,
-                                         prior=prior,history=effect_choice_history)
+            effect_refutations = () if effect_impact_audit is None else effect_impact_audit.check(
+                event,decision,check,effect_reads,verified_effects,control_groups,prior=prior,history=effect_choice_history)
             endpoints, endpoint_changes = endpoint_revision_ports(decision,check,prediction,event,prior,response,earlier,uses,
                                                                   slot_history=slot_history,receipt=receipt)
             interface_confirmation=checked_program_interface_confirmation(public,event,decision,check)
@@ -8447,6 +8453,7 @@ def audit_game(public, game):
                 raise ValueError("A prepared distinction lost its question settlement")
             if role_bindings and not check.get("question_settlement"):
                 raise ValueError("A motion-role comparison lost its question settlement")
+            verified_questions = {}
             if check.get("question_settlement"):
                 from tests.bench.v14_numeric_process import checked_endpoint_windows
                 windows = checked_endpoint_windows(decision,check,prediction,event,prior,response,earlier,support_questions=True)
@@ -8473,7 +8480,7 @@ def audit_game(public, game):
                             (p.get("repair_probe") or {}).get("request",p.get("repair_request"))!=open_waiting[p["subject"]]["request"]
                             for p in candidates):
                         raise ValueError("A pending open revision disappeared before the next arbitration")
-                verified = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
+                verified_questions = checked_question_outcomes(decision,check,event,prior,response,windows,facts,
                     receipt=receipt,comparisons=context_comparisons,first_binding=first_binding,binding_visits=binding_visits,
                     prediction=prediction,question_effects=question_effects,circuit_answer=circuit_answer,
                     history_answer=history_answer,decision_at=decision_at,open_waiting=open_waiting,
@@ -8484,7 +8491,7 @@ def audit_game(public, game):
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
                     residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
                 for question in check["question_settlement"]["questions"]:
-                    outcome = verified.get(question["question"])
+                    outcome = verified_questions.get(question["question"])
                     if outcome is None:
                         unverified_questions.append(dict(event=ref,question=question["question"],source=question["source"]))
                     elif context_gain is None and outcome == ("resolved","context_response_observed"):
@@ -8543,6 +8550,9 @@ def audit_game(public, game):
             if (control or scoped_control is not None) and not retired_controls and not frozen_public_experiment(
                     decision,event,prior,check,exploration_only=False):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
+            if effect_control_evidence is not None:
+                effect_control_evidence.observe(event,decision,closed,verified_questions,typed_output_feedback,
+                    control_groups,effect_refutations,read_output_proof,validate_residual_proof)
             effects = evidence.get("effects", ())
             obligations.append({"queries": queries, "action_consumer": uses,"verified_ports":facts,
                 "selected_experiment_queries":sorted({p["ref"] for p in facts}&requested),
@@ -8564,6 +8574,8 @@ def audit_game(public, game):
                 assert all(q["definition"] in declared and q["event"] == ref for q in rows)
                 verified_predictions.append({"event": ref, "outcomes": dict(Counter(q["status"] for q in rows)),
                                              "definitions": sorted({q["definition"] for q in rows})})
+        if not action["id"] and effect_control_evidence is not None:
+            effect_control_evidence.sessions[ref] = effect_control_evidence.session_start
         if effect_choices:
             if action["id"] == 0:
                 effect_choice_history.clear()
@@ -8596,8 +8608,10 @@ def audit_game(public, game):
         dict(reader=reader, rule=rule, domain=scope, source=original["event_id"], query=query["query_ref"],
              recomputation=previous["id"])
         for reader, (rule, scope, original, query, previous) in sorted(open_readers.items())]}
+    control_evidence = {} if effect_control_evidence is None else {"effect_control_evidence":
+        effect_control_evidence.result(() if effect_impact_audit is None else effect_impact_audit.choices)}
     return {"game_id": game, "pending_open_revisions":[v["request"] for _,v in sorted(open_waiting.items())], "ordinary_actions": len(paths)-reset_count, "receipt_hashes":receipt_hashes,
-        **pending_readers,
+        **pending_readers, **control_evidence,
         "event_ids": transitions, "scorecard_sha256": scorecard_sha, "state": final["state"], "WIN": win,
         "source_semantics":dict(source_semantics),"endpoint_history_reinterpretations":history_reinterpretations,
         "verified_support_relations":len(verified_support_relations),

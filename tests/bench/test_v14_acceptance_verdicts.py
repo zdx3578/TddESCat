@@ -2,9 +2,114 @@ import unittest
 from unittest.mock import patch
 
 from scripts import v14_public_validation as validation
+from scripts.v14_effect_control_evidence import EffectControlEvidence
 from tests.bench import v14_public_acceptance as acceptance
 from tests.bench.v14_acceptance_verdicts import campaign_core, campaign_gate, dimensions
 from tests.bench.v14_program_process import Evidence, REQUIRED, public_context
+
+
+class EffectControlEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.evidence = EffectControlEvidence()
+        self.evidence.start_session("reset")
+        self.feedback = {}
+        self.read_training = []
+        self.previous = "reset"
+        self.sequence = 0
+
+    def step(self, ref, *, read_ports=(), support=(), adopt=(), independent=True, experiment=False,
+             refutations=(), pending=False):
+        self.sequence += 1
+        declarations = []
+        proofs = []
+        for port in read_ports:
+            ancestor = dict(definition="parent", evidence="parent-proof", question="parent-fit")
+            q = dict(port=port, definition=f"d{port}", definition_version="joint-version",
+                     qualification=f"s{port}", query_ref=f"{ref}-q{port}", value=port,
+                     expression=dict(joint_output=dict(version=3)), guard="proven", holds=True,
+                     qualification_origin=dict(question=f"fit{port}", evidence=f"proof{port}", read_count=2,
+                                               ancestor_evidence=[ancestor]),
+                     reads=["reset", "formation"], output_reads=[dict(definition=f"typed{port}", scope=f"input{port}")])
+            declarations.append(q)
+            key = (q["definition"], q["qualification"])
+            if port in adopt:
+                proofs.append(dict(kind="effect", query_ref=q["query_ref"], consumer="base", question="apply",
+                                   control_validation=self.feedback[key]["control_validation"]))
+            if port in support:
+                grant = dict(event=ref, query=q["query_ref"], sequence=self.sequence, group=ref,
+                             parent_distinctions=["parent"])
+                self.feedback[key] = dict(status="supported", joint=True, control_validation=grant)
+        event = dict(event_id=ref, before_ref=self.previous, action={"id": 1}, response_blob=f"blob-{ref}")
+        self.previous = ref
+        contracts = [dict(question="validate", queries=[q["query_ref"] for q in declarations])] if experiment else []
+        verified = {"validate": ("resolved", "effect_control_validated")} if experiment else {}
+        decision = dict(effect_declarations=declarations, adopted_proofs=proofs, question_contracts=contracts,
+                        task_arbitration=dict(choice=dict(question="selected", source="base")))
+        closed = dict(independent=independent, verdict="O" if pending else "L",
+                      confirmed_control=[p["query_ref"] for p in proofs] if independent else [])
+
+        def training_proof(*identity):
+            self.assertIn(identity, self.read_training)
+            return dict(samples=[dict(before="reset", event="formation")])
+
+        self.evidence.observe(event, decision, closed, verified, self.feedback, {}, refutations,
+                              training_proof, lambda *identity: self.read_training.append(identity))
+
+    def test_same_session_verification_through_refresh_adoption_and_next_choice(self):
+        self.step("formation")
+        self.step("grant", read_ports=[1, 2], support=[1, 2], experiment=True)
+        self.step("refresh", read_ports=[1, 2], support=[1, 2])
+        self.step("incomplete", read_ports=[1, 2], adopt=[1])
+        self.step("unverified", read_ports=[1, 2], adopt=[1, 2], independent=False)
+        self.step("use", read_ports=[1, 2], adopt=[1, 2])
+        self.feedback["typed1", "input1"] = dict(status="refuted", event="contrary", sequence=self.sequence + 1)
+        impact = dict(id="impact", event="contrary", source_event="use", query="use-q1",
+                      status="preserved", survivor={"basis": {"queries": ["alternative1", "alternative2"]}})
+        self.step("contrary", read_ports=[1], refutations=[impact])
+        self.step("next")
+        next_choice = dict(impact="impact", event="next", changed_action=False, basis_verified=True)
+        report = self.evidence.result([next_choice])
+        row, = report["validations"]
+        self.assertEqual(row["event"], "grant")
+        self.assertTrue(all(q["training_in_session"] for q in row["ports"]))
+        self.assertEqual(row["adoption_count"], 1)
+        self.assertEqual(row["first_adoption"]["event"], "use")
+        self.assertEqual({q["validation"]["event"] for q in row["first_adoption"]["queries"]}, {"refresh"})
+        self.assertEqual(row["qualification_ended"], "contrary")
+        self.assertEqual(row["counterexamples"][0]["next_choice"], next_choice)
+        self.assertEqual(set(self.read_training),
+                         {("typed1", "proof1", "fit1"), ("typed2", "proof2", "fit2"), ("parent", "parent-proof", "parent-fit")})
+        self.assertEqual(len(report["constructions"]), 3)
+        self.assertTrue(all(c["samples"] == [dict(before="reset", event="formation")] for c in report["constructions"]))
+
+    def test_mixed_joint_refresh_and_full_reset_do_not_link_a_later_use(self):
+        self.step("formation")
+        self.step("not_committed", read_ports=[1, 2], support=[1, 2], experiment=True, pending=True)
+        self.assertEqual(self.evidence.result(())["validations"], [])
+        self.step("grant", read_ports=[1, 2], support=[1, 2], experiment=True)
+        self.step("different_source", read_ports=[1], support=[1])
+        self.step("too_late", read_ports=[1, 2], adopt=[1, 2])
+        self.evidence.start_session("reset2")
+        self.step("other_session", read_ports=[1, 2], adopt=[1, 2])
+        row, = self.evidence.result(())["validations"]
+        self.assertEqual(row["qualification_ended"], "different_source")
+        self.assertNotIn("first_adoption", row)
+        self.assertEqual(row["adoption_count"], 0)
+
+    def test_failed_first_use_can_be_traced_without_counting_it_as_adoption(self):
+        self.step("formation")
+        self.step("grant", read_ports=[1, 2], support=[1, 2], experiment=True)
+        impact = dict(id="failed-control", event="failed", source_event="failed", query="failed-q1",
+                      status="recheck", survivor=None)
+        self.step("failed", read_ports=[1, 2], adopt=[1, 2], independent=False, refutations=[impact])
+        self.evidence.start_session("reset2")
+        self.step("other_session")
+        result = self.evidence.result([dict(impact="failed-control", event="other_session")])
+        row, = result["validations"]
+        counterexample, = row["counterexamples"]
+        self.assertEqual(counterexample["affected_use"]["outcome"], "refuted")
+        self.assertNotIn("next_choice", counterexample)
+        self.assertEqual(row["adoption_count"], 0)
 
 
 class OriginalGateTests(unittest.TestCase):
@@ -137,11 +242,11 @@ class OriginalGateTests(unittest.TestCase):
                     for q in queries]
             return event, decision, dict(effect_query_checks=rows), {r["query_ref"]:status for r in rows}
 
-        def consume(audit, step):
+        def consume(audit, step, *, refutations=False):
             event, decision, check, verified = step
             reads = validation.receipt_effect_reads(event,decision,check)
-            audit.check(event,decision,check,reads,verified,{})
-            return reads
+            impacts = audit.check(event,decision,check,reads,verified,{})
+            return impacts if refutations else reads
 
         audit = validation.EffectDependencyAudit()
         direct, = consume(audit,command(1,"first",["original","alternative"],adopt=True))
@@ -165,7 +270,8 @@ class OriginalGateTests(unittest.TestCase):
         reader, = validation.receipt_effect_reads(*current[:3])
         own = impact(reader,None)
         amended = dict(current[2],effect_read_impacts=sorted([*reports,own],key=lambda row:row["source"]))
-        consume(combined,(*current[:2],amended,current[3]))
+        witnessed = consume(combined,(*current[:2],amended,current[3]),refutations=True)
+        self.assertEqual({r["id"] for r in witnessed}, {preserved["id"], own["id"]})
         result = combined.result()
         self.assertEqual(result["same_receipt_impacts"],[own["id"]])
         self.assertEqual(result["independently_read"],3)
@@ -177,7 +283,7 @@ class OriginalGateTests(unittest.TestCase):
                 consume(deepcopy(audit), (*counter[:2],dict(counter[2],effect_read_impacts=altered),counter[3]))
         full = (*counter[:2],dict(counter[2],effect_read_impacts=reports),counter[3])
         uncertain = deepcopy(audit)
-        consume(uncertain, (*full[:3],{}))
+        self.assertEqual(consume(uncertain, (*full[:3],{}),refutations=True), [])
         self.assertEqual(set(uncertain.result()["unverified"]),{r["id"] for r in reports})
         consume(audit, full)
         self.assertEqual(audit.result()["independently_read"],2)
