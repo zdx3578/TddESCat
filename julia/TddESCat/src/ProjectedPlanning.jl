@@ -360,6 +360,40 @@ state_key(state) = (frame_key(state.frame), Tuple(state.actions), Tuple(state.hi
 
 planning_history_dependency(index) = "public-history-state-" * string(index)
 
+const PROJECTED_REFUTATION_PREFIX = "projection-refutation:"
+projected_refutation_dependency(event) = PROJECTED_REFUTATION_PREFIX * event
+projected_refutation_event(ref) =
+    startswith(ref,PROJECTED_REFUTATION_PREFIX) ? chopprefix(ref,PROJECTED_REFUTATION_PREFIX) : nothing
+
+function projected_receipt_dependencies(versions)
+    return String[something(projected_refutation_event(ref),ref) for (ref,version) in versions
+        if ref==version || startswith(ref,PROJECTED_REFUTATION_PREFIX)]
+end
+
+function projected_refutation_version(memory,event)
+    row=get(memory.abstraction_trials,event,nothing)
+    isnothing(row) && return nothing
+    fact=projection_refutation(memory,row)
+    return isnothing(fact) ? nothing : semantic_hash(fact)
+end
+
+function projected_edge_dependencies!(versions,memory,rule,contract)
+    refs=Set([rule;contract.coverage.reads])
+    for ref in contract.coverage.reads
+        versions[ref]=ref
+    end
+    for event in projection_review_reads(get(contract,:successor_review,nothing))
+        ref=projected_refutation_dependency(event)
+        get!(versions,ref) do
+            version=projected_refutation_version(memory,event)
+            isnothing(version) && error("Projected edge lost its confirmed successor refutation")
+            version
+        end
+        push!(refs,ref)
+    end
+    return refs
+end
+
 function planning_history_version(cell)
     isnothing(cell) && return nothing
     binding=history_read_binding(cell)
@@ -461,14 +495,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 end
                 edges[(index,action)] = ProjectedEdge(target,rule,choice.expected,projected_effect_proofs(choice),
                     get(contract,:receipt_successor,nothing))
-                excluded=projection_review_reads(get(contract,:successor_review,nothing))
-                refs=Set([rule;contract.coverage.reads;excluded])
-                for ref in contract.coverage.reads
-                    model_versions[ref]=ref
-                end
-                for ref in excluded
-                    model_versions[ref]=semantic_hash(knowledge.projections.abstraction_trials[ref])
-                end
+                refs=projected_edge_dependencies!(model_versions,knowledge.projections,rule,contract)
                 effects[(index,action)] = SuccessorScope(Set([target]),proven,contract.coverage.frame_complete &&
                     contract.coverage.action_complete,refs)
             end
@@ -627,6 +654,12 @@ function live_goal_step(cursor::GoalCursor, knowledge, decision, obs;require_suc
     isnothing(observed.change) || return (reason="projected_receipt_successor_changed",item=nothing,receipt_change=observed.change)
     union!(evidence,observed.evidence)
     for ref in keys(cursor.node.dependencies)
+        event=projected_refutation_event(ref)
+        if !isnothing(event)
+            current=projected_refutation_version(knowledge.projections,event)
+            isnothing(current) || (active[ref]=current)
+            continue
+        end
         ref in evidence && (active[ref]=ref)
         fact = get(knowledge.projections.abstraction_trials,ref,nothing)
         isnothing(fact) || (active[ref] = semantic_hash(fact))
@@ -868,7 +901,7 @@ end
 
 function experiment_preparation_reads(proof)
     return sort!(unique([ref for node in proof["nodes"] for scope in node["scopes"]
-        for (ref,version) in scope["versions"] if ref==version]))
+        for ref in projected_receipt_dependencies(scope["versions"])]))
 end
 
 observable_successor(frame,actions) = (frame=frame_key(frame),shape=size(frame),actions=sort(actions))
@@ -940,7 +973,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         obligation = Dict{String,Any}(goal_query_record(goal))
         get!(() -> semantic_hash(obligation),obligation,"definition")
         reads = sort!(unique([ref for row in comparisons for ref in row["reads"]]))
-        events = String[ref for row in comparisons for (ref,v) in row["versions"] if ref==v]
+        events = String[ref for row in comparisons for ref in projected_receipt_dependencies(row["versions"])]
         if !isnothing(knowledge)
             append!(events,[a.rule.training_event for a in knowledge.active if a.rule.id in reads])
         end
@@ -1120,7 +1153,19 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     inputs=Set{Int}(s for (s,truth) in evaluated if truth==proven)
     isempty(inputs) && return nothing
     active=Dict(a.rule.id=>active_id(a) for a in knowledge.active)
-    valid_versions(versions)=all(ref==v || get(active,ref,nothing)==v for (ref,v) in versions)
+    refutations=Dict{String,Union{Nothing,String}}()
+    function valid_versions(versions)
+        for (ref,version) in versions
+            event=projected_refutation_event(ref)
+            if isnothing(event)
+                ref==version || get(active,ref,nothing)==version || return false
+            else
+                current=get!(() -> projected_refutation_version(memory,event),refutations,event)
+                current==version || return false
+            end
+        end
+        return true
+    end
     if haskey(original,"comparisons")
         all(row->valid_versions(row["versions"]),original["comparisons"]) || return nothing
     else
@@ -1363,6 +1408,7 @@ function projection_refutation(memory,row)
     if get(row,"phase",nothing)=="preparation"
         result=row["result"]
         proof=declared_experiment_policy(memory,row["note"])
+        isnothing(proof) && return nothing
         node=proof["nodes"][result["node"]]
         states=Dict(s["id"]=>s for s in proof["states"])
         scopes=map(filter(s->s["state"] in result["inputs"],node["scopes"])) do scope

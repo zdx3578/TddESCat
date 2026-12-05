@@ -1977,8 +1977,10 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             union!(plan_reads,projection_review_reads(review))
         end
         if !isnothing(goal_cursor) && qualify_projected_effects
-            union!(plan_reads,[ref for ref in keys(goal_cursor.node.dependencies)
-                if haskey(knowledge.projections.abstraction_trials,ref)])
+            for ref in keys(goal_cursor.node.dependencies)
+                event=something(projected_refutation_event(ref),ref)
+                haskey(knowledge.projections.abstraction_trials,event) && push!(plan_reads,event)
+            end
             trace=isnothing(learned_preparation) ? projected_trace(goal_cursor) : policy_note["steps"]
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state

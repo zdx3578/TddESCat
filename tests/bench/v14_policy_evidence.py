@@ -231,17 +231,45 @@ def observable_successor(raw):
     return dict(frame=frame_digest(frame), shape=[len(frame), len(frame[0])], actions=sorted(raw["available_actions"]))
 
 
+def same_projected_input(original, scope):
+    history=original["history"]
+    return (all(original[k]==scope[k] for k in ("frame","shape","actions"))
+            and (not history or scope["history"][-len(history):]==history)
+            and (original["history_version"] is None or original["history_version"]==scope["history_version"]))
+
+
 def refutes_projected_scope(fact,scope,rule,mechanism,successor):
     if any(fact[k]!=scope[k] for k in ("game","level","action")):
         return False
     for original in fact["scopes"]:
-        history=original["history"]
-        if (all(original[k]==scope[k] for k in ("frame","shape","actions"))
-                and (not history or scope["history"][-len(history):]==history)
-                and (original["history_version"] is None or original["history_version"]==scope["history_version"])
+        if (same_projected_input(original,scope)
                 and original["versions"].get(rule)==mechanism and successor in original["successors"]):
             return True
     return False
+
+
+def checked_projection_refutation_reads(versions, scope, command, event, prior, receipt, refutations):
+    prefix="projection-refutation:"
+    action=dict(id=command[0])
+    if command[0]==6:
+        action.update(x=command[1],y=command[2])
+    sources=set()
+    for key, version in versions.items():
+        if not key.startswith(prefix):
+            continue
+        ref=key.removeprefix(prefix)
+        fact=(refutations or {}).get(ref)
+        if fact is None or semantic_digest(fact)!=version:
+            raise ValueError("Projected policy lost a verified successor refutation")
+        source, _=receipt(ref)
+        if source["sequence"]>=event["sequence"]:
+            raise ValueError("Projected policy read a future successor refutation")
+        if (scope is None or fact["action"]!=action or fact["game"]!=prior["game_id"]
+                or fact["level"]!=prior["levels_completed"]
+                or not any(same_projected_input(original,scope) for original in fact["scopes"])):
+            raise ValueError("Projected policy reused a successor refutation outside its input scope")
+        sources.add(ref)
+    return sources
 
 
 def checked_projected_receipt_learning(decision,check,event,distinctions,refutations,separators):
@@ -368,7 +396,7 @@ def comparison_input_matches(row, ref, raw, receipt):
                  and row["source_actions"] == observed["actions"]))
 
 
-def checked_abstraction_comparisons(note, event, prior, receipt):
+def checked_abstraction_comparisons(note, event, prior, receipt, refutations=None):
     from scripts.v14_public_validation import transition_condition_continuous
     left, right = note["comparisons"]
     modern = note.get("observable_successor_version", 0) == 1
@@ -387,6 +415,10 @@ def checked_abstraction_comparisons(note, event, prior, receipt):
         raise ValueError("Experiment lacks a frozen distinguishable prediction")
     sources = set()
     for row, declared in zip((left, right), (a, b), strict=True):
+        scope=dict(frame=row["before"],shape=row["source_shape"],actions=row["source_actions"],
+                   history=row["history"],history_version=row["source_history_version"]) if modern else None
+        sources.update(checked_projection_refutation_reads(row["versions"],scope,note["command"],
+                                                           event,prior,receipt,refutations))
         observed = set()
         for ref, version in row["versions"].items():
             if ref != version:
@@ -455,7 +487,7 @@ def checked_observable_distinction(note, found, event, prior, response, receipt,
     return resolved, matched
 
 
-def checked_experiment_policy(proof, note, event, prior, receipt):
+def checked_experiment_policy(proof, note, event, prior, receipt, refutations=None):
     from scripts.v14_public_validation import transition_condition_continuous
     states = {s["id"]: s for s in proof["states"]}
     nodes = {n["id"]: n for n in proof["nodes"]}
@@ -497,6 +529,8 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
         for s, scope in scopes.items():
             if not projected_command_legal(states[s], command) or not scope["targets"]:
                 raise ValueError("Preparation is illegal or has an empty successor scope")
+            sources.update(checked_projection_refutation_reads(scope["versions"],states[s],command,
+                                                               event,prior,receipt,refutations))
             supported = set()
             for ref, version in scope["versions"].items():
                 if ref != version:
@@ -530,7 +564,7 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
     if visited != nodes.keys() or used_states != states.keys():
         raise ValueError("Preparation proof contains unused nodes or states")
     if note["operation"] == "test_control_abstraction":
-        sources.update(checked_abstraction_comparisons(note, event, prior, receipt))
+        sources.update(checked_abstraction_comparisons(note, event, prior, receipt, refutations))
     elif note["operation"] == "test_joint_interface":
         x, y = note["point"]
         height, width = states[target]["shape"]
@@ -657,7 +691,7 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                 or any(mark[k] is not None for k in ("origin", "previous", "node")) or command != note["command"]
                 or not projected_command_legal({"actions": prior["available_actions"]}, command)):
             raise ValueError("Invalid direct distinction dispatch")
-        refs = checked_abstraction_comparisons(note, event, prior, receipt)
+        refs = checked_abstraction_comparisons(note, event, prior, receipt, refutations)
         if not refs <= set((prediction or {}).get("event_reads", ())):
             raise ValueError("Direct distinction lost its original event reads")
         resolved = checked_observable()
@@ -667,7 +701,7 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         proof = note["preparation"]
         if previous is not None or mark["phase"] != "preparation" or mark["node"] != proof["root"]:
             raise ValueError("Invalid origin for preparation policy")
-        states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt)
+        states, nodes, refs = checked_experiment_policy(proof, note, event, prior, receipt, refutations)
         input_scope = nodes[mark["node"]]["belief"]
         origin = event["event_id"]
         original = note
@@ -734,7 +768,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         if found != expected:
             raise ValueError("Preparation feedback disagrees with the confirmed public successor")
         if version>=2 and status=="refuted":
-            register([dict(states[row["state"]],versions=row["versions"],
+            register([dict({k:states[row["state"]][k] for k in ("frame","shape","actions","history","history_version")},
+                           versions=row["versions"],
                            successors=[{k:states[t][k] for k in ("frame","shape","actions")} for t in row["targets"]])
                       for row in node["scopes"] if row["state"] in inputs])
         prepared[event["event_id"]] = (proof, states, nodes, refs, original, origin, successor, successor_scope)
@@ -830,7 +865,7 @@ def check_task_mapping(plan, before, sequence, cutoff):
             "reads":sorted(evidence),"versions":domain["versions"]}
 
 
-def inspect_plans(public, sequence, state):
+def inspect_plans(public, sequence, state, refutations=None):
     from tests.bench.v14_program_process import read,verify
     from scripts.check_v13_process import public_response
     failed={}
@@ -886,7 +921,7 @@ def inspect_plans(public, sequence, state):
             cell=decision.get("state_definition") or {}
             version=(semantic_digest([cell["definition"],cell["value"]]) if cell.get("qualification") in
                      ("observed_public_prefix","witnessed_successor") else None)
-            checked_abstraction_comparisons(note,event,before,receipt)
+            checked_abstraction_comparisons(note,event,before,receipt,refutations)
             _,matched=checked_observable_distinction(note,row,event,before,after,receipt,version)
             expect=row["verdicts"]
         else:

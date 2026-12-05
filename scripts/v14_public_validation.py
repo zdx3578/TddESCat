@@ -8556,7 +8556,7 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4,5,6):
         raise ValueError("Unsupported projected distinction version")
     resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
     review_projected_successors=projected_distinction_version>=4
@@ -9099,6 +9099,7 @@ def audit_game(public, game):
         "scoped_control_decisions":scoped_control_decisions,
         "projected_distinction_continuations":projected_continuations,
         "projected_successor_reviews":projected_successor_reviews,
+        "projected_refutations":projected_refutations or {},
         "projected_receipt_learning":projected_learning_history,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,

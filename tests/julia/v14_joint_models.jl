@@ -222,13 +222,81 @@ const M = TddESCat
         prediction=(event_reads=["direct-observation","independent-input","independent-support"],),
         decision=(projected_successor_reviews=[retained.review],projection=retained_claim))
 
+    peer=M.ProjectedState(second_result.frame,[2,4],[5])
+    end_left=M.ProjectedState(fill(0x04,3,4),[1],[2])
+    end_right=M.ProjectedState(fill(0x05,3,4),[1],[2])
+    target_witness=packet("target-witness","independent-support",end_left,2,13)
+    peer_start=packet("peer-start","target-witness",root,0,14)
+    peer_input=packet("peer-input","peer-start",right,1,15)
+    peer_result=packet("peer-result","peer-input",peer,5,16)
+    peer_witness=packet("peer-witness","peer-result",end_right,2,17)
+    route_start=packet("route-start","peer-witness",root,0,18)
+    route_first=packet("route-first","route-start",left,1,19)
+    route_second=packet("route-second","route-first",second_result,5,20)
+    route_final=packet("route-final","route-second",end_left,2,21)
+    earlier=[original;origin;ready;direct;reset_for_support;support_input;support;target_witness;
+        peer_start;peer_input;peer_result;peer_witness;route_start]
+    counterexample="direct-observation"
+    dependency=M.projected_refutation_dependency(counterexample)
+    route_versions=Dict("left-input"=>"left-input",start_rule.id=>M.active_id(start_model),
+        independent.rule.id=>M.active_id(independent),"target-witness"=>"target-witness","peer-witness"=>"peer-witness")
+    reads=unique([retained.contract.coverage.reads;counterexample])
+    use=merge(retained.contract,(coverage=merge(retained.contract.coverage,(;reads)),))
+    dependencies=M.projected_edge_dependencies!(route_versions,isolated,independent.rule.id,use)
+    @test Set([counterexample,dependency]) <= dependencies
+    @test route_versions[counterexample]==counterexample
+    @test route_versions[dependency]==M.semantic_hash(fact)
+    route_states=[root,left,second_result,peer,end_left,end_right]
+    route_actions=Dict(i=>Set(key.(s.actions)) for (i,s) in enumerate(route_states))
+    route_labels=Dict(i=>Set([M.frame_key(s.frame)]) for (i,s) in enumerate(route_states))
+    step_edge(t,refs)=M.SuccessorScope(Set([t]),M.proven,true,Set(refs))
+    route_edges=Dict((1,key(1))=>step_edge(2,["left-input",start_rule.id]),
+        (2,key(5))=>step_edge(3,dependencies),(3,key(2))=>step_edge(5,["target-witness"]),
+        (4,key(2))=>step_edge(6,["peer-witness"]))
+    route_model=M.PlanningModel(Set(eachindex(route_states)),route_actions,route_edges,route_labels,route_versions)
+    route_projection=M.GoalProjection(route_model,route_states,Dict(),Set([3]),
+        [(state=3,action=key(2),reason="abstract_intervention_disagreement",other=4)],0,0)
+    route_knowledge=M.OnlineKnowledge()
+    append!(route_knowledge.active,[active,start_model,independent])
+    route_knowledge.projections=deepcopy(isolated)
+    route_offer=M.abstraction_experiment(route_projection,decision(1),sem;
+        knowledge=route_knowledge,obs=route_start.observation,observable_successors=true)
+    @test counterexample in route_offer.note["event_reads"]
+    route1,answer=confirm!(route_knowledge.projections,route_offer,route_start,route_first,[0])
+    @test answer.reason==:experiment_preparation_confirmed
+    route_knowledge.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(route_knowledge.projections))))
+    prepared_item=merge(only(decision(5).ranked),(projection_contract=retained.contract,))
+    prepared_decision=(;ranked=[prepared_item])
+    function continue_route()
+        return M.abstraction_followup(route_knowledge,prepared_decision,route_first.observation,[0,1],"route-first")
+    end
+    saved_counterexample=pop!(route_knowledge.projections.abstraction_trials,counterexample)
+    @test isnothing(continue_route())
+    changed_counterexample=deepcopy(saved_counterexample)
+    changed_counterexample["comparisons"][1]["history"]=[2]
+    route_knowledge.projections.abstraction_trials[counterexample]=changed_counterexample
+    @test isnothing(continue_route())
+    route_knowledge.projections.abstraction_trials[counterexample]=saved_counterexample
+    next_route=continue_route()
+    @test next_route.item.action==Dict("id"=>5) && counterexample in next_route.note["event_reads"]
+    route2,answer=confirm!(route_knowledge.projections,next_route,route_first,route_second,[0,1];
+        projected_predecessor="route-first")
+    @test answer.reason==:experiment_preparation_confirmed
+    last_route=M.abstraction_followup(route_knowledge,decision(2),route_second.observation,[0,1,5],"route-second")
+    @test last_route.note["phase"]=="intervention" && last_route.note["question"]==route_offer.note["question"]
+    route3,answer=confirm!(route_knowledge.projections,last_route,route_second,route_final,[0,1,5];
+        projected_predecessor="route-second")
+    @test answer.reason==:prepared_distinction_observed
+    @test route3.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
+
     session_changed=packet("preparation-unread","fresh-root",left,1,8;guid="other-session")
     boundary_step,boundary_answer=confirm!(M.ProjectionMemory(),offer,origin,session_changed,[0])
     @test boundary_step.check.abstraction_feedback["boundary"]=="different_session"
     @test boundary_answer.reason==:experiment_preparation_unread
     @test boundary_step.proof.verdict=="F" && isempty(boundary_step.proof.learning.changes)
     failed_preparation=packet("prepare-outside-scope","fresh-root",first_result,1,8)
-    failed_step,failed_answer=confirm!(M.ProjectionMemory(),offer,origin,failed_preparation,[0])
+    failed_memory=M.ProjectionMemory()
+    failed_step,failed_answer=confirm!(failed_memory,offer,origin,failed_preparation,[0])
     @test failed_answer.reason==:experiment_preparation_refuted
     @test failed_step.proof.verdict=="L" && only(failed_step.check.projected_learning).scope.rule==start_rule.id
     changed_level=packet("left-scene","confirmed-preparation",second_result,5,9;level=1)
@@ -249,8 +317,10 @@ const M = TddESCat
             boundary=(raw=[base;wire(changed_level)],steps=[boundary]),
             preparation_boundary=(raw=[wire.([original;origin]);wire(session_changed)],steps=[boundary_step]),
             failed_preparation=(raw=[wire.([original;origin]);wire(failed_preparation)],steps=[failed_step]),
+            failed_preparation_version=M.projected_refutation_version(failed_memory,"prepare-outside-scope"),
             repeated_refutation=(raw=[base;wire.([direct,reset_for_support,support_input,support])],steps=[duplicate]),
             repeated_separator=(raw=[base;wire.([prepared,confirmed_reset,same_input,same_output])],steps=[duplicate_separator]),
+            refutation_preparation=(raw=wire.([earlier;route_first;route_second;route_final]),steps=[route1,route2,route3]),
             successor_review=merge(reuse_evidence,(raw=wire.(reuse_evidence.raw),)),observable=true))
     end
 end

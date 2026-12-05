@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "2759d92fc41473db9d8da5d700175edb70db488f"
+IMPLEMENTATION = "493dfdfa5a1dfbb2118a35b57717dffdf723e11c"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -90,6 +90,7 @@ CURRENT = {
     1127: (ARCHIVE_CHECK, "def check_command_binding("),
     1132: (RECEIPTS, "function reset!("),
     1133: (RECEIPTS, "function decode_receipt("),
+    1145: (PLANNING, "function experiment_policy_record("),
     1151: (AGENDA, "function task_arbitration("),
     1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),
@@ -108,6 +109,7 @@ CURRENT = {
     1189: (PLANNING, "function settle_experiment_preparation!("),
     1190: ("julia/TddESCat/src/MechanismLearning.jl", "function settle_effect_queries!("),
     1192: (CONTRACTS, "function freeze_effect_values!("),
+    1193: (PLANNING, "function abstraction_experiment("),
     1194: (SESSION, "                policy_note[\"projected_steps_sha256\"]=semantic_hash(trace)"),
     1195: (SESSION, "        decision_record[\"adopted_proofs\"] = adopted_control_proofs("),
     1196: (CONTRACTS, "function settle_service!("),
@@ -115,6 +117,7 @@ CURRENT = {
     1208: (PLANNING, "    learned = abstraction_queries(knowledge.projections,obs,projection.states)"),
     1212: (SESSION, "        receipt_effect_reads(claims,query_checks,decision_record[\"adopted_proofs\"],arbitration.contracts,event;"),
     1213: (PLANNING, "function projection_refutation_actions("),
+    1216: (PLANNING, "function projection_refutation(memory,row)"),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
     1220: (DEPENDENCIES, "        push!(reports,(;id,read...))"),
     1234: (PREDICTION, "            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;"),

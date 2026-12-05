@@ -9,7 +9,7 @@ from scripts.v14_public_validation import (
 )
 from tests.bench.v14_policy_evidence import (
     checked_projected_continuations, checked_projected_distinction, checked_projected_receipt_learning, checked_projected_successor_reviews,
-    observable_successor,
+    checked_projection_refutation_reads, observable_successor,
 )
 
 
@@ -179,7 +179,56 @@ def observable_successor_cases(packet):
         result.update(successor_review_cases(packet,refutations))
     if packet.get("learning_receipts"):
         result.update(projected_learning_cases(packet))
+    if "refutation_preparation" in packet:
+        result.update(projected_refutation_preparation(packet["refutation_preparation"],refutations))
     return result
+
+
+def projected_refutation_preparation(run, refutations):
+    observed=[]
+    expected=[("route-first","experiment_preparation_confirmed"),
+              ("route-second","experiment_preparation_confirmed"),
+              ("route-final","prepared_distinction_observed")]
+    assert replay(run,require_successors=True,continuations=observed,refutations=dict(refutations))==expected
+    assert [r["event"] for r in observed]==["route-second","route-final"] and all(r["served"] for r in observed)
+    ref="direct-observation"
+    key=f"projection-refutation:{ref}"
+
+    def change_digest(fixture):
+        first=fixture["steps"][0]
+        proof=first["decision"]["policy"]["preparation"]
+        scope,=(s for node in proof["nodes"] for s in node["scopes"] if key in s["versions"])
+        assert scope["versions"][ref]==ref
+        scope["versions"][key]="0"*64
+        replace_proof_digest(first)
+
+    def drop_read(fixture):
+        fixture["steps"][1]["prediction"]["event_reads"].remove(ref)
+
+    for mutate,reason in ((change_digest,"verified successor refutation"),(drop_read,"original event reads")):
+        changed=deepcopy(run)
+        mutate(changed)
+        try:
+            replay(changed,require_successors=True,refutations=dict(refutations))
+        except ValueError as error:
+            if reason not in str(error):
+                raise
+        else:
+            raise AssertionError(f"Accepted mutation of {reason}")
+    raw={row["event"]["event_id"]:(row["event"],row["response"]) for row in run["raw"]}
+    event, _=raw["route-first"]
+    prior=raw[event["before_ref"]][1]
+    scope=deepcopy(refutations[ref]["scopes"][0])
+    scope["history"]=[3]
+    try:
+        checked_projection_refutation_reads({key:semantic_digest(refutations[ref])},scope,[5,-1,-1],
+                                           event,prior,raw.__getitem__,refutations)
+    except ValueError as error:
+        if "outside its input scope" not in str(error):
+            raise
+    else:
+        raise AssertionError("Accepted a successor refutation from another history")
+    return dict(refutation_preparation=expected,refutation_mutations_rejected=3)
 
 
 def successor_review_cases(packet,refutations):
@@ -241,6 +290,8 @@ def projected_learning_cases(packet):
         completed=replay(packet[key],require_successors=True,refutations=refutations,separators=separators)
         for (event,_),step in zip(completed,packet[key]["steps"],strict=True):
             verdicts[event]=step["proof"]["verdict"]
+    if "failed_preparation_version" in packet:
+        assert semantic_digest(refutations["prepare-outside-scope"])==packet["failed_preparation_version"]
     assert verdicts=={"confirmed-preparation":"F","prepared-observation":"L","separator-repeat":"F",
                       "direct-observation":"L","independent-support":"F","prepare-outside-scope":"L",
                       "preparation-unread":"F"}
