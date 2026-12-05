@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "d7266305f7aa0459301b65d7ea1911587016c6e1"
+IMPLEMENTATION = "3bfa39efbe8eb3fc1bf4670044e6165da63feac3"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -29,6 +29,8 @@ PREDICTION = "julia/TddESCat/src/MechanismPrediction.jl"
 CIRCUIT = "julia/TddESCat/src/CircuitLearning.jl"
 DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
 AGENDA = "julia/TddESCat/src/ActionAgenda.jl"
+PROGRAM = "julia/TddESCat/src/ProgramSemantics.jl"
+PLANNING = "julia/TddESCat/src/ProjectedPlanning.jl"
 CURRENT = {
     1: (RECEIPTS, "function submit_action!("),
     2: (RECEIPTS, "function submit_action!("),
@@ -44,8 +46,12 @@ CURRENT = {
     12: (RECEIPTS, "function event_record("),
     13: (RECEIPTS, "function finalize_receipt("),
     14: ("julia/TddESCat/src/Grounding.jl", "function receipt_pattern(previous,entry)"),
+    29: (PROGRAM, "function current_program_step("),
+    55: (PROGRAM, "function collect_program_learning!("),
     61: (PREDICTION, "function predict_public("),
+    74: (PLANNING, "function goal_program("),
     90: (DEPENDENCIES, "function receipt_effect_reads("),
+    93: ("julia/TddESCat/src/InterventionClosure.jl", "function adjudicate_intervention!("),
     164: (DEPENDENCIES, "function record_open_query_read!("),
     368: (SESSION, "function dispatch_recorded_action!("),
     369: (RECEIPTS, "function decode_receipt("),
@@ -77,7 +83,21 @@ CURRENT = {
     1132: (RECEIPTS, "function reset!("),
     1133: (RECEIPTS, "function decode_receipt("),
     1151: (AGENDA, "function task_arbitration("),
+    1152: (PREDICTION, "function ranked_public_actions("),
     1153: (CHECK, "def checked_query_contracts("),
+    1175: (PROGRAM, "function current_program_step("),
+    1176: (PROGRAM, "function frozen_step_confirmation("),
+    1177: (PROGRAM, "function confirm_program_interface!("),
+    1178: (SESSION, "            program_note[\"public_outcome\"] = "),
+    1179: (PROGRAM, "function current_program_step("),
+    1180: (SESSION, "        program_note[\"feedback\"] = "),
+    1181: (PLANNING, "function goal_program("),
+    1182: (PROGRAM, "function program_step_interface("),
+    1183: (PROGRAM, "function read_adopted_program_outputs("),
+    1192: (CONTRACTS, "function freeze_effect_values!("),
+    1195: (SESSION, "        decision_record[\"adopted_proofs\"] = adopted_control_proofs("),
+    1196: (CONTRACTS, "function settle_service!("),
+    1206: (SESSION, "            \"policy\"=>policy_note,\"program\"=>program_note,\"projection\"=>projection_feedback,"),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
     1257: (CHECK, "def checked_open_query_recomputations("),
     1270: (CONTROL, "    def observe("),
@@ -89,6 +109,30 @@ CURRENT = {
     1281: (CHECK, "    def checked_choice_use("),
     1288: (CHECK, "    def recheck_choices("),
     1289: (CHECK, "def audit_game("),
+}
+
+PROGRAM_READBACK = {
+    29: ("earlier_use.0.goal.role", "earlier_use.0.positions", "earlier_use.0.measurements"),
+    55: ("publication", "earlier_use.0.definition"),
+    74: ("earlier_use.0.goal", "earlier_use.0.planned", "earlier_use.0.prediction_reads"),
+    967: ("publication.training", "publication.available_after", "earlier_use.0.settlements"),
+    968: ("publication.training", "publication.input_sha256", "earlier_use.0.event"),
+    971: ("earlier_use.0.settlements", "counterexample.expected_frame", "counterexample.actual_frame"),
+    972: ("earlier_use.1.feedback", "rebound_use.1.feedback", "rebound_use.0.prediction_reads"),
+    1152: ("earlier_use.0.available_before", "earlier_use.0.action", "next_choice.available_before", "next_choice.action"),
+    1175: ("earlier_use.0.definition", "earlier_use.0.goal", "earlier_use.0.measurements"),
+    1176: ("earlier_use.0.command", "earlier_use.0.index", "earlier_use.0.query_scope", "earlier_use.0.planned"),
+    1177: ("earlier_use.0.settlements", "earlier_use.0.read_outputs", "counterexample.feedback"),
+    1178: ("earlier_use.0.levels", "earlier_use.1.states", "rebound_use.0.levels"),
+    1179: ("earlier_use.0.event", "earlier_use.0.feedback", "earlier_use.1.before", "earlier_use.1.index"),
+    1180: ("earlier_use.0.feedback", "earlier_use.1.feedback", "counterexample.withdrawn_suffix", "next_choice.program_adopted"),
+    1181: ("earlier_use.0.measurements", "earlier_use.1.before", "earlier_use.1.prediction_reads", "earlier_use.1.planned"),
+    1182: ("earlier_use.0.positions", "earlier_use.1.positions", "earlier_use.1.measurements", "rebound_use.0.measurements"),
+    1183: ("earlier_use.0.planned", "earlier_use.1.settlements", "earlier_use.1.feedback"),
+    1192: ("earlier_use.0.mechanism", "earlier_use.0.query_scope", "earlier_use.0.planned", "earlier_use.0.prediction_reads"),
+    1195: ("earlier_use.0.candidates", "earlier_use.0.action", "earlier_use.0.definition", "next_choice.reason"),
+    1196: ("earlier_use.0.command", "earlier_use.0.query_scope", "earlier_use.0.read_outputs", "earlier_use.0.settlements"),
+    1206: ("earlier_use.0.index", "earlier_use.1.measurements", "counterexample.withdrawn_suffix", "rebound_use.1.definition"),
 }
 
 
@@ -266,12 +310,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--public", type=Path, help="Read an existing original session archive")
+    parser.add_argument("--program-public", type=Path, help="Read an original archived goal-program session")
     args = parser.parse_args()
     rows = list(original_rows())
     archive, witnesses = (None, {}) if args.public is None else archived_boundary(args.public)
+    program_archive, program_witnesses = None, {}
+    if args.program_public is not None:
+        from scripts.v14_archived_program_evidence import archived_program_evidence
+
+        editions = json.loads((REPO / "config/official-public25-sources.json").read_bytes())
+        program_archive = archived_program_evidence(args.program_public, editions)
+        if program_archive["chain"] is not None:
+            for number, paths in PROGRAM_READBACK.items():
+                for path in paths:
+                    field = program_archive["chain"]
+                    for part in path.split("."):
+                        field = field[int(part)] if isinstance(field, list) else field[part]
+                program_witnesses[number] = ["program_archive", "chain", *paths]
     for row in rows:
         if row["number"] in witnesses:
             row["archive_readback"] = witnesses[row["number"]]
+        if row["number"] in program_witnesses:
+            row["program_readback"] = program_witnesses[row["number"]]
     counts = dict(original=len(rows), design_additions=len(json.loads(revision_text(DESIGN, GRAPH))["edges"]) - len(rows),
                   by_kind=dict(Counter(r["kind"] for r in rows)),
                   historical_source=sum("historical_source" in r for r in rows),
@@ -282,6 +342,10 @@ def main():
         raise ValueError("The pinned static source count changed")
     report = dict(original=ORIGINAL, design=DESIGN, review=REVIEW, reviewed_source=REVIEWED_SOURCE,
                   implementation=IMPLEMENTATION, counts=counts, archive=archive, relations=rows)
+    if program_archive is not None:
+        report["program_archive"] = program_archive
+        counts["program_readback"] = len(program_witnesses)
+        counts["unique_archived_relations"] = len(witnesses.keys() | program_witnesses.keys())
     atomic_json(args.output, report)
     print(json.dumps(counts, ensure_ascii=False))
 
