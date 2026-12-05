@@ -625,15 +625,56 @@ def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, ad
     return reads[0]
 
 
+def typed_publication_training_reads(proof):
+    from tests.bench.v14_numeric_process import quantity_scope_bindings
+
+    layout = proof["structure"].get("role_layout") or {}
+    reads = set(layout.get("reads", ()))
+    for row in proof["samples"]:
+        reads.update((row["before"], row["event"]))
+        residuals = [*row.get("residual_sources", ()),
+                     *(r for w in row.get("observed_windows", ()) for r in w.get("proofs", ()))]
+        reads.update(r[k] for r in residuals for k in ("event", "source_before", "before_ref"))
+        if scope := row.get("numeric_scope"):
+            reads.update(ref for b in quantity_scope_bindings(scope)
+                         for ref in (b["face"]["source"], b["calibrated_at"]))
+    return reads
+
+
+def checked_prediction_training_ancestry(query, head, training, origin, prediction, read_training, cache):
+    from tests.bench.v16_relation_evidence import scene_prediction_definition
+
+    key = "typed_training_ancestry", head["definition"]
+    if key not in cache:
+        ops, defs = open_effect_registry(query["expression"], cache)
+        parents = sorted(ref for ref in defs if ref != head["definition"] and scene_prediction_definition(defs[ref], ops))
+        expected, reads = [], set()
+        for ref in parents:
+            if read_training is None:
+                raise ValueError("Prediction ancestors lack their original published training")
+            proof = read_training(ref)
+            if proof["structure"]["definition"]["stable_id"] != ref:
+                raise ValueError("Prediction ancestor substituted its original definition")
+            expected.append(dict(definition=ref, question=proof["question"], evidence=proof["evidence_ref"]))
+            reads.update(typed_publication_training_reads(proof))
+        cache[key] = expected, reads
+    expected, reads = cache[key]
+    if origin.get("ancestor_evidence", []) != expected:
+        raise ValueError("Typed output changed its original prediction ancestors")
+    if not reads <= set(training) or not reads <= set(prediction["event_reads"]):
+        raise ValueError("Typed output omitted its prediction ancestors' training reads")
+
+
 def checked_typed_control_source(query, frozen, head, evidence, adopted, prediction, event, earlier,
-                                 groups, read_training):
+                                 groups, read_training, *, require_training_ancestry=False, cache=None):
     origin = query.get("qualification_origin")
     validation = (adopted or {}).get("control_validation")
     if head is None:
         if origin is not None or "qualification_origin" in frozen or validation is not None:
             raise ValueError("A non-typed output claims a source-qualified typed read")
         return ()
-    if (not isinstance(origin, dict) or set(origin) != {"question", "evidence", "read_count", "read_sha256"}
+    keys = {"question", "evidence", "read_count", "read_sha256"}
+    if (not isinstance(origin, dict) or not keys <= set(origin) <= keys | {"ancestor_evidence"}
             or origin != frozen.get("qualification_origin") or type(origin["read_count"]) is not int
             or not 0 < origin["read_count"] <= len(query["reads"])):
         raise ValueError("Typed output changed its frozen construction evidence")
@@ -644,6 +685,8 @@ def checked_typed_control_source(query, frozen, head, evidence, adopted, predict
         proof = read_training(head["definition"], origin["evidence"], origin["question"])
         if not {s[k] for s in proof["samples"] for k in ("before", "event")} <= set(training):
             raise ValueError("Typed qualification omitted its original construction receipts")
+    if require_training_ancestry or "ancestor_evidence" in origin:
+        checked_prediction_training_ancestry(query,head,training,origin,prediction,read_training,{} if cache is None else cache)
     joint = query["expression"].get("joint_output")
     if joint and not {s[k] for s in joint["sources"] for k in ("before", "event")} <= set(training):
         raise ValueError("Typed qualification omitted an original joint training receipt")
@@ -1421,6 +1464,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
+                            require_training_ancestry=False,
                             residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
@@ -1562,7 +1606,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         if control_groups is not None:
             evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
             training = checked_typed_control_source(q,pre,head,evidence,control_proofs.get(ref),prediction,event,earlier,
-                                                    control_groups,read_training)
+                control_groups,read_training,require_training_ancestry=require_training_ancestry,cache=open_reads)
         omission = None
         if residual_receipt is not None or any("residual_omissions" in entry for entry in (q, pre, row)):
             if q.get("residual_omissions") is not None and not set(q["reads"]) <= set(prediction["event_reads"]):
@@ -3688,11 +3732,18 @@ def output_observation_proofs(public, *, evidence=None):
     @lru_cache(maxsize=1)
     def records():
         rows = (construction_publication(public) or {}).get("evidence", ()) if evidence is None else evidence
-        return {(r["stable_id"], proof["evidence_ref"], proof["question"]): proof
-                for r in rows if (proof := r.get("typed_evidence"))}
+        original, exact = {}, {}
+        for row in rows:
+            proof = row.get("typed_evidence")
+            if proof:
+                ref = row["stable_id"]
+                original.setdefault(ref, proof)
+                exact[ref, proof["evidence_ref"], proof["question"]] = proof
+        return original, exact
 
-    def lookup(ref, digest, origin):
-        proof = records().get((ref, digest, origin))
+    def lookup(ref, digest=None, origin=None):
+        original, exact = records()
+        proof = original.get(ref) if digest is None and origin is None else exact.get((ref,digest,origin))
         if proof is None:
             raise ValueError("Output observation lacks its original published proof")
         return proof
@@ -7847,6 +7898,10 @@ def audit_game(public, game):
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
+    typed_prediction_training_version=closure_session.get("typed_prediction_training_version",0)
+    if type(typed_prediction_training_version) is not int or typed_prediction_training_version not in (0,1):
+        raise ValueError("Unsupported typed prediction training version")
+    require_training_ancestry=typed_control_sources and typed_prediction_training_version==1
     residual_omission_version=closure_session.get("residual_omission_contract",0)
     if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3,4):
         raise ValueError("Unsupported residual omission contract version")
@@ -8122,6 +8177,7 @@ def audit_game(public, game):
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
+                require_training_ancestry=require_training_ancestry,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
                 residual_omission_readings=residual_omission_readings)
             effect_reads=None

@@ -8,7 +8,8 @@ from tempfile import TemporaryDirectory
 
 from scripts.v14_public_validation import (
     EffectDependencyAudit, checked_query_contracts, checked_question_outcomes, checked_residual_omission_offers,
-    read_open_effect_value, receipt_effect_reads, required_open_refutations, residual_omission_probe, semantic_digest,
+    output_observation_proofs, read_open_effect_value, receipt_effect_reads, required_open_refutations,
+    residual_omission_probe, semantic_digest, typed_publication_training_reads,
 )
 from tests.bench.v14_numeric_process import verified_typed_source
 
@@ -54,9 +55,11 @@ def replay(packet):
 
 def replay_control_sources(packet):
     receipts = {row["event"]["event_id"]: (row["event"], row["response"]) for row in packet["packets"]}
-    sources = {(proof["structure"]["definition"]["stable_id"], proof["evidence_ref"], proof["question"]): proof
-               for proof in packet["training_proofs"]}
-    training = {sample[k] for proof in sources.values() for sample in proof["samples"] for k in ("before", "event")}
+    published = [{"stable_id":p["structure"]["definition"]["stable_id"], "typed_evidence":p}
+                 for p in packet["training_proofs"]]
+    read_training = output_observation_proofs(None, evidence=published)
+    training = set().union(*(typed_publication_training_reads(p) for p in packet["training_proofs"]))
+    ancestry = packet.get("typed_prediction_training_version") == 1
     ledger, results = {}, {}
     choice_rechecks = any("effect_choice_context" in r["decision"] for r in packet["traces"])
     same_receipt = packet.get("effect_read_dependencies_version") == 3
@@ -89,11 +92,11 @@ def replay_control_sources(packet):
         decision, check, prediction = (trace[k] for k in ("decision", "check", "prediction"))
         previous = deepcopy(ledger)
 
-        def audit(record, frozen, history):
+        def audit(record, frozen, history, declared=decision):
             return checked_query_contracts(
-                decision, record, frozen, event, prior, response, earlier,
+                declared, record, frozen, event, prior, response, earlier,
                 require_image=True, typed_output_feedback=history, require_typed_output_reads=True,
-                control_groups=packet["groups"], read_training=lambda *key: sources[key],
+                control_groups=packet["groups"], read_training=read_training, require_training_ancestry=ancestry,
             )
 
         facts, adopted = audit(check, prediction, ledger)
@@ -144,6 +147,31 @@ def replay_control_sources(packet):
             reconstruct(decision,check)
         gains = check["typed_control_gains"]
         results[ref] = {"observed":len(facts),"qualification_changes":len(gains),"adopted":len(adopted)}
+        if ref == "scope-repeat-parent-training":
+            archived = next(q for q in decision["effect_declarations"] if q["semantics"] == "sufficient")
+            key = archived["query_ref"]
+            source_group = packet["groups"][ref]
+            for corruption, reason in (
+                ("remove_ancestor", "changed its original prediction ancestors"),
+                ("change_parent_proof", "changed its original prediction ancestors"),
+                ("omit_parent_source", "omitted its prediction ancestors' training reads"),
+                ("omit_actual_read", "omitted its prediction ancestors' training reads"),
+            ):
+                declared, forecast = deepcopy(decision), deepcopy(prediction)
+                q = next(q for q in declared["effect_declarations"] if q["query_ref"] == key)
+                origin = q["qualification_origin"]
+                if corruption == "remove_ancestor":
+                    del origin["ancestor_evidence"]
+                elif corruption == "change_parent_proof":
+                    origin["ancestor_evidence"][0]["evidence"] = "0"*64
+                elif corruption == "omit_parent_source":
+                    q["reads"].remove(source_group)
+                    origin["read_count"] -= 1
+                    origin["read_sha256"] = semantic_digest(q["reads"][:origin["read_count"]])
+                else:
+                    forecast["event_reads"].remove(source_group)
+                forecast["predicted_values"]["claim-"+key]["qualification_origin"] = origin
+                corruptions += expect_rejection(lambda: audit(check,forecast,deepcopy(previous),declared), reason)
         if adopted:
             proof, = decision["adopted_proofs"]
             lost = deepcopy(prediction)
@@ -157,6 +185,8 @@ def replay_control_sources(packet):
         "scope-repeat-training": (False, 0), "scope-support": (True, 0), "scope-adopted": (False, 1),
         "scope-revalidate": (True, 0), "scope-adopted-again": (False, 1),
     }
+    if ancestry:
+        expected["scope-repeat-parent-training"] = (False, 0)
     if any((bool(results[ref]["qualification_changes"]),results[ref]["adopted"]) != status
            for ref,status in expected.items()):
         raise ValueError("Recursive control changed the admission or later use of a frozen proof")

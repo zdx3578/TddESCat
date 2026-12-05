@@ -157,9 +157,10 @@ function check_heterogeneous_predictions(dir,limits,translation,earlier_sources,
     end
 end
 
-function check_scoped_prediction_revalidation(parent,child;training_proofs=())
+function check_scoped_prediction_revalidation(parent,child;training_proofs=(),training_directory=nothing)
     scoped_source(id;kwargs...)=motion_source(id,7;previous_action=2,available=[1,2],kwargs...)
     repeated=scoped_source("scope-repeat-training";marker=6,residual=5)
+    ancestor_repeat=scoped_source("scope-repeat-parent-training";marker=6,residual=5)
     supporting=scoped_source("scope-support";marker=6,residual=5)
     later_use=scoped_source("scope-adopted";marker=6,residual=5)
     other=scoped_source("scope-other";marker=4,residual=3)
@@ -170,14 +171,17 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     both=scoped_source("scope-independent-support";marker=6,residual=5)
     first_failure=scoped_source("scope-first-use-refuted";marker=6,residual=3)
     after_failure=scoped_source("scope-first-use-switched";marker=6,residual=5,action_id=2)
-    samples=[repeated,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both,first_failure,after_failure]
+    samples=[repeated,ancestor_repeat,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both,first_failure,after_failure]
     sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
     training=first(only(child.rule.effects).output_relation.sources)
-    groups=Dict(repeated.example.event=>training)
-    function decide(k,r;live=true,attempts=Dict())
+    parent_relation=only(parent.rule.effects).output_relation
+    parent_source=first(parent_relation.sources)
+    groups=Dict(repeated.example.event=>training,ancestor_repeat.example.event=>parent_source)
+    prediction_training=isnothing(training_directory) ? nothing : T.typed_prediction_training_reader(training_directory)
+    function decide(k,r;live=true,attempts=Dict(),ancestry=prediction_training)
         return T.ranked_public_actions(k,r.origin.observation,[r.example.previous_action],attempts,1;
             guard_source=r.example.before_ref,sequence_by_event=live ? sequences : nothing,
-            confirmation_groups=live ? groups : nothing,trace_effect_choices=true)
+            confirmation_groups=live ? groups : nothing,prediction_training=live ? ancestry : nothing,trace_effect_choices=true)
     end
     motion_item(decision)=only(r for r in decision.ranked if r.action==Dict("id"=>1))
     function claims(decision)
@@ -223,6 +227,24 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     shared_group=settle(k,repeated,decide(k,repeated))
     @test any(row->row.status==:supported,shared_group.check.effect_query_checks)
     @test isempty(shared_group.check.typed_control_gains)
+    traces=NamedTuple[shared_group]
+    if !isnothing(prediction_training)
+        before=decide(k,ancestor_repeat)
+        query=first(claims(before))
+        definition=parent_relation.structure.definition["stable_id"]
+        original=first(p for p in training_proofs if p["structure"]["definition"]["stable_id"]==definition)
+        proof=(;definition,question=original["question"],evidence=original["evidence_ref"])
+        @test query.qualification_origin.ancestor_evidence==[proof]
+        @test all(in(T.control_training_reads(query)),parent_relation.sources)
+        legacy=first(claims(decide(k,ancestor_repeat;ancestry=nothing)))
+        @test parent_source ∉ T.control_training_reads(legacy)
+        @test T.outside_confirmation_sources(groups,ancestor_repeat.example.event,T.control_training_reads(legacy))
+        read=settle(k,ancestor_repeat,before)
+        @test any(row->row.status==:supported,read.check.effect_query_checks)
+        @test isempty(read.check.typed_control_gains) && isempty(read.decision.adopted_proofs)
+        @test isnothing(motion_item(decide(k,ancestor_repeat)).chosen)
+        push!(traces,read)
+    end
     @test isnothing(motion_item(decide(k,supporting)).chosen)
     first_validation=settle(k,supporting,decide(k,supporting))
     @test !isempty(first_validation.check.typed_control_gains) &&
@@ -239,7 +261,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     @test only(actual_use.decision.adopted_proofs).control_validation==confirmation
     @test isempty(actual_use.check.typed_control_gains)
     @test any(row->row.status==:supported,actual_use.check.effect_query_checks)
-    traces=[shared_group,first_validation,actual_use,settle(k,other,decide(k,other))]
+    append!(traces,(first_validation,actual_use,settle(k,other,decide(k,other))))
     @test !isnothing(motion_item(decide(k,other)).chosen)
     attempts=Dict(T.action_key(Dict("id"=>1))=>1)
     initial=decide(k,switched;attempts)
@@ -327,6 +349,7 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
             (;event,response)
         end
         T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,effect_read_dependencies_version=3,
+            typed_prediction_training_version=isnothing(prediction_training) ? 0 : 1,
             restored=claims(restored),restored_proof=only(values(motion_item(restored).chosen.proofs))))
     end
 end
@@ -1620,7 +1643,7 @@ end
         boundary=T.receipt_query_boundary(composed_held.origin.observation,composed_held.result.observation)
         checks=T.settle_effect_queries!(later,[group],after,composed_held.trial.effects,T.public_components(after);boundary)
         @test any(r->r.status==:supported && r.raw_value==(12,0),checks)
-        check_scoped_prediction_revalidation(active,model;training_proofs=[
+        check_scoped_prediction_revalidation(active,model;training_directory=dir,training_proofs=[
             e["typed_evidence"] for e in T.current_learning_library(dir).evidence if
             haskey(e,"typed_evidence") && e["stable_id"] in T.typed_output_interface.([only(active.rule.effects),only(model.rule.effects)])])
         check_recursive_residual_refinement(dir,limits,record,child,earlier_library,[examples;revised],forecast)

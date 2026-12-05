@@ -227,7 +227,8 @@ end
 function frozen_effect_queries(active,selected,frame,history,context,feedback;source,transients,components=nothing,
                                origin=nothing,source_frame=nothing,slice_cache=nothing,action=nothing,
                                retired=nothing,state_history=nothing,version=active_id(active),digest=mechanism_digest(active),
-                               output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false)
+                               output_domain=nothing,output_plans=Dict(),sequences=nothing,typed_control_sources=false,
+                               prediction_training=nothing)
     parts, rule = selected.fragments, active.rule
     joint=selected.reason=="competing_joint_outputs"
     (active.condition.feasible || joint) && length(parts)==length(rule.effects) || return NamedTuple[]
@@ -270,23 +271,30 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
         end
         operand=operands[slot]
         output_reads=NamedTuple[]
+        training=nothing
         if !isnothing(output_domain) && !isnothing(action) && hasproperty(part,:output_inputs) &&
                 hasproperty(expression,:definition)
             plan=get!(output_plans,expression.definition["stable_id"]) do
-                typed_output_read_plan(expression)
+                parents=isnothing(prediction_training) ? nothing : prediction_training(expression)
+                (;reads=typed_output_read_plan(expression),parents)
             end
-            output_reads=bound_output_reads(plan,part.output_inputs,output_domain,action,operand)
+            output_reads=bound_output_reads(plan.reads,part.output_inputs,output_domain,action,operand)
+            training=plan.parents
         end
         output_origin=if typed_control_sources && !isempty(output_reads)
             certificate=rule.effects[slot].output_relation.certificate
-            (question=certificate.question,evidence=certificate.evidence_ref)
+            evidence_source=(question=certificate.question,evidence=certificate.evidence_ref)
+            isnothing(training) || isempty(training.evidence) ? evidence_source :
+                merge(evidence_source,(ancestor_evidence=training.evidence,))
         end
+        reads=isnothing(part) ? String[] : get(part,:reads,String[])
+        isnothing(training) || isempty(training.reads) || (reads=union(reads,training.reads))
         return (;slot,channel,slice,witness,scoped,operand,alternatives,output_reads,output_origin,
             joint_prediction=isnothing(part) ? nothing : get(part,:joint_prediction,nothing),
             open_owner=isnothing(rule.effects[slot].output_relation) ? nothing : rule.id,
             numeric_scope=isnothing(images) && (isnothing(expression) || !quantity_output(part.family)) ?
                 nothing : semantic_hash([version,slot,channel]),
-            reads=isnothing(part) ? String[] : get(part,:reads,String[]),
+            reads,
             slice_reads=isnothing(slice) ? String[] : [slice.before;slice.reads],
             definition_head=string("[",JSON.json(rule.id),",",JSON.json(channel),","),
             qualification_tail=sha_input(string(qual_scope,canonical_bytes(operand),"]")),
@@ -654,7 +662,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         program_continuations=(),include_program_starts=isnothing(program_cursor),
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
-        compare_residual_omissions=false)
+        compare_residual_omissions=false,prediction_training=nothing)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -757,7 +765,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 origin=get(knowledge.observations,model.rule.training_event,nothing),
                 source_frame=source_frame(model.rule,selected),slice_cache,action,retired,state_history=qualified_state_history,
                 version=version(model),digest=digest(model),output_domain,output_plans,sequences=sequence_by_event,
-                typed_control_sources=!isnothing(confirmation_groups))
+                typed_control_sources=!isnothing(confirmation_groups),prediction_training)
             if !isnothing(qualified_state_history)
                 with_history(q) = merge(q,(;reads=union(q.reads,qualified_state_history.reads)))
                 claims = with_history.(claims)

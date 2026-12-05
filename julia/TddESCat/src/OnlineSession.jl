@@ -1329,6 +1329,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
+    prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
+        typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
     residual_omission_experiments=residual_omissions && residual_omission_version in (2,3,4)
@@ -1486,7 +1488,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;sequence_by_event=rec.sequence_by_event,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
             program_continuations,include_program_starts=true,observe_unseen_outputs=relation_tasks && !frozen,
-            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,
+            confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,
             trace_effect_choices=!frozen,complete_effect_choices,compare_residual_omissions=residual_omission_experiments,
             required_action=isnothing(confirmation) ? nothing : confirmation.action)
         condition_view = relation_tasks ? relation_condition_view(knowledge,rec,history,obs) : nothing

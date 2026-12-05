@@ -746,6 +746,15 @@ function stage_library_block!(directory,kind,ref,added)
     atomic_json(joinpath(directory,"current.json"),head)
 end
 
+function read_construction_record(directory,ref)
+    occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid construction identity")
+    bytes=read(joinpath(directory,"construction-"*ref*".json"))
+    content_hash(bytes)==ref || error("Construction digest differs")
+    record=parse_json(String(bytes))
+    record["schema_version"]==1 || error("Unknown construction record")
+    return record
+end
+
 function current_learning_library(directory;head=learning_head(directory))
     job=get(head,"publication",nothing)
     current=isnothing(job) ? nothing : read_published_stitch(directory;publication=job)
@@ -753,11 +762,7 @@ function current_learning_library(directory;head=learning_head(directory))
     signature=isnothing(current) ? nothing : deepcopy(published_signature(current))
     ref=get(head,"construction",nothing)
     isnothing(ref) && return (;snapshot=base,signature,evidence=Dict{String,Any}[],ref)
-    occursin(r"^[a-f0-9]{64}\z",ref) || error("Invalid construction identity")
-    bytes=read(joinpath(directory,"construction-"*ref*".json"))
-    content_hash(bytes)==ref || error("Construction digest differs")
-    record=parse_json(String(bytes))
-    record["schema_version"]==1 || error("Unknown construction record")
+    record=read_construction_record(directory,ref)
     verify_constructed_sources(record["evidence"],record["signature"],record["entries"])
     merged=isnothing(signature) ? record["signature"] : merge_semantic_signature!(signature,record["signature"])
     entries=copy(base.entries)
@@ -772,6 +777,59 @@ function current_learning_library(directory;head=learning_head(directory))
     end
     registry_from(merged,entries)
     return (;snapshot=LibrarySnapshot(library_version(entries),entries),signature=merged,evidence=record["evidence"],ref)
+end
+
+function typed_publication_training_reads(proof)
+    layout=get(proof["structure"],"role_layout",nothing)
+    reads=isnothing(layout) ? String[] : String[layout["reads"]...]
+    for sample in proof["samples"]
+        append!(reads,[sample["before"],sample["event"]])
+        for residual in sample["residual_sources"]
+            append!(reads,[residual["event"],residual["source_before"],residual["before_ref"]])
+        end
+        for window in sample["observed_windows"], residual in get(window,"proofs",())
+            append!(reads,[residual["event"],residual["source_before"],residual["before_ref"]])
+        end
+        scope=get(sample,"numeric_scope",nothing)
+        if !isnothing(scope)
+            source=scope["source"]
+            bindings=scope["family"]=="count" ? [source["exclusions"];scope["meters"]] : (source["binding"],)
+            for binding in bindings
+                append!(reads,[binding["face"]["source"],binding["calibrated_at"]])
+            end
+        end
+    end
+    return sort!(unique!(reads))
+end
+
+"""Read the original publication of each typed prediction called by a constructed output."""
+function typed_prediction_training_reader(directory)
+    loaded=Ref{Union{Nothing,String}}(nothing)
+    sources=Dict{String,NamedTuple}()
+    return function (structure)
+        registry=Dict(op["symbol"]=>op for op in structure.signature["operators"])
+        parents=sort!([e["stable_id"] for e in structure.library if scene_prediction_definition(e["definition"],registry)])
+        isempty(parents) && return (;evidence=NamedTuple[],reads=String[])
+        ref=get(learning_head(directory),"construction",nothing)
+        isnothing(ref) && error("Prediction parents lack their original construction publication")
+        if loaded[]!=ref
+            record=read_construction_record(directory,ref)
+            empty!(sources)
+            for row in record["evidence"]
+                proof=get(row,"typed_evidence",nothing)
+                isnothing(proof) && continue
+                definition=row["stable_id"]
+                get!(sources,definition) do
+                    evidence=(;definition,question=proof["question"],evidence=proof["evidence_ref"])
+                    (;evidence,reads=typed_publication_training_reads(proof))
+                end
+            end
+            loaded[]=ref
+        end
+        all(haskey(sources,p) for p in parents) || error("Prediction parent lacks its original typed proof")
+        return (evidence=[sources[p].evidence for p in parents],
+                reads=sort!(unique([r for p in parents for r in sources[p].reads])))
+    end
 end
 
 function constructed_source_record(schema)
