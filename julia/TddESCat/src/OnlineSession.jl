@@ -1273,14 +1273,17 @@ end
 function run_online!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
     capture = OperationReceipts(rec,ReentrantLock(),Dict(),Set())
-    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture) do
+    session_path=store_path(rec.store,"learning","session.json")
+    session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    revalidate_output_head=get(session_contract,"typed_output_revalidation_version",0)>=2
+    return Base.ScopedValues.with(OPERATION_RECEIPTS=>capture, REVALIDATE_TYPED_OUTPUT_HEAD=>revalidate_output_head) do
         with_library_writer(rec.store) do
-            run_online_recorded!(rec,entry,config,repo_root;knowledge,frozen,visual_state,backends,restored)
+            run_online_recorded!(rec,entry,config,repo_root;session_contract,knowledge,frozen,visual_state,backends,restored)
         end
     end
 end
 
-function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKnowledge(), frozen=false,
+function run_online_recorded!(rec, entry, config, repo_root; session_contract,knowledge=OnlineKnowledge(), frozen=false,
                      visual_state=nothing, backends=Dict{String,ComputeWorker}(),restored=nothing)
     attempts = Dict{Tuple{Int,Int,Int},Int}()
     history = [0]
@@ -1333,8 +1336,6 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     spatial_origin = isnothing(spatial) ? nothing : relation_context(rec.observation)
     visual = isnothing(spatial) ? nothing : isnothing(visual_state) ? VisualControl() : visual_state
     relation_tasks = !frozen
-    session_path=store_path(rec.store,"learning","session.json")
-    session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     control_validation_version=get(session_contract,"typed_control_validation_version",0)

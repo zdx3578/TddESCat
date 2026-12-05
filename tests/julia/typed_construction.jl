@@ -172,7 +172,16 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     first_failure=scoped_source("scope-first-use-refuted";marker=6,residual=3)
     after_failure=scoped_source("scope-first-use-switched";marker=6,residual=5,action_id=2)
     samples=[repeated,ancestor_repeat,supporting,later_use,other,contrary,switched,revisit,after_revalidation,both,first_failure,after_failure]
-    sequences=Dict(source.example.event=>2i for (i,source) in enumerate(samples))
+    head_support=scoped_source("head-support";marker=6,residual=5)
+    head_use=scoped_source("head-adopted";marker=6,residual=5)
+    head_other=scoped_source("head-other-binding";marker=4,residual=3)
+    head_other_guard=scoped_source("head-other-guard-support";marker=6,residual=5)
+    head_failure=scoped_source("head-refuted";marker=6,residual=3)
+    head_repeat=scoped_source("head-training-repeat";marker=6,residual=5)
+    head_revalidated=scoped_source("head-revalidated";marker=6,residual=5)
+    head_reused=scoped_source("head-adopted-again";marker=6,residual=5)
+    head_samples=[head_support,head_use,head_other,head_other_guard,head_failure,head_repeat,head_revalidated,head_reused]
+    sequences=Dict(source.example.event=>2i for (i,source) in enumerate([samples;head_samples]))
     training=first(only(child.rule.effects).output_relation.sources)
     parent_relation=only(parent.rule.effects).output_relation
     parent_source=first(parent_relation.sources)
@@ -358,8 +367,68 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
     push!(traces,settle(independent,after_failure,alternative))
     @test !T.has_pending_effect_choices(independent.dependencies)
 
-    if haskey(ENV,"TD_TEST_PREDICTION_REVALIDATION")
-        packets=map([p for r in samples for p in (r.origin,r.result)]) do p
+    # The two rules have different guarded qualifications and read the same
+    # output interface on the same bound input. Only one makes the failed use.
+    rule=child.rule
+    alias=T.JointMechanism(rule.id*"-second-guard",rule.action_id,rule.effects,rule.references,rule.training_event,
+        rule.anchors,rule.spacing,rule.entry_colors,rule.parent,rule.patch,rule.click)
+    sibling=T.ActiveMechanism(alias,child.condition,child.counterexamples,child.unknown,child.meter_scopes)
+    scoped=T.OnlineKnowledge()
+    scoped.active=[sibling]
+    groups[head_repeat.example.event]=rule.training_event
+    head_traces=NamedTuple[]
+    for reading in (head_support,head_use,head_other)
+        push!(head_traces,settle(scoped,reading,decide(scoped,reading)))
+    end
+    used=head_traces[2]
+    @test only(used.decision.adopted_proofs).control_validation.event==head_support.example.event
+    earlier_reader=only(used.effect_reads)
+
+    scoped.active=[child]
+    push!(head_traces,settle(scoped,head_other_guard,decide(scoped,head_other_guard)))
+    negative=settle(scoped,head_failure,decide(scoped,head_failure))
+    push!(head_traces,negative)
+    old=earlier_reader.origin.choice
+    refuted=only(negative.decision.adopted_proofs)
+    @test refuted.definition!=old.definition
+    head=first(old.operands)
+    contradiction=scoped.query_feedback[(head.definition,head.scope)]
+    @test contradiction.event==head_failure.example.event
+    @test any(r->r.query_ref==contradiction.query && r.status==:refuted,negative.check.effect_query_checks)
+    @test scoped.query_feedback[(old.definition,old.qualification)].status==:supported
+    affected=only(r for r in negative.check.effect_read_impacts if r.source==earlier_reader.id)
+    @test affected.status==:recheck && isnothing(affected.survivor)
+
+    scoped.active=[sibling]
+    scoped=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(scoped))))
+    legacy=Base.ScopedValues.with(T.REVALIDATE_TYPED_OUTPUT_HEAD=>false) do
+        decide(scoped,head_repeat)
+    end
+    @test !isnothing(motion_item(legacy).chosen)
+    blocked_head=decide(scoped,head_repeat)
+    @test isnothing(motion_item(blocked_head).chosen)
+    matched=only(q for q in claims(blocked_head) if q.definition==old.definition && q.qualification==old.qualification)
+    @test first(matched.output_reads)==head
+    @test only(matched.output_revalidation)==(;head...,contradiction.event,contradiction.query)
+    @test head_failure.example.event in matched.reads
+    @test !isnothing(motion_item(decide(scoped,head_other)).chosen)
+    @test any(q->get(q,:reason,nothing)=="validate_typed_effect_control",
+        T.open_effect_questions(blocked_head,scoped.query_feedback;control_validation=true,confirmation_groups=groups))
+    repeated_head=settle(scoped,head_repeat,blocked_head)
+    @test isempty(repeated_head.check.typed_control_gains) && isempty(repeated_head.decision.adopted_proofs)
+    push!(head_traces,repeated_head)
+    still_blocked=decide(scoped,head_revalidated)
+    @test isnothing(motion_item(still_blocked).chosen)
+    revalidated_head=settle(scoped,head_revalidated,still_blocked)
+    @test any(g->g.qualification==old.qualification && !isnothing(g.current) && g.current.event==head_revalidated.example.event,
+        revalidated_head.check.typed_control_gains)
+    push!(head_traces,revalidated_head)
+    again=settle(scoped,head_reused,decide(scoped,head_reused))
+    @test only(again.decision.adopted_proofs).control_validation.event==head_revalidated.example.event
+    push!(head_traces,again)
+
+    function packets_for(readings)
+        return map([p for r in readings for p in (r.origin,r.result)]) do p
             o=p.observation
             id=p.event["event_id"]
             sequence=get(sequences,id,0)
@@ -368,10 +437,15 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=(),tr
                 frame=[[collect(row) for row in eachrow(f)] for f in o.frames],o.available_actions)
             (;event,response)
         end
-        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets,groups,training_proofs,effect_read_dependencies_version=3,
+    end
+    if haskey(ENV,"TD_TEST_PREDICTION_REVALIDATION")
+        T.atomic_json(ENV["TD_TEST_PREDICTION_REVALIDATION"],(;traces,packets=packets_for(samples),groups,training_proofs,effect_read_dependencies_version=3,
             typed_prediction_training_version=isnothing(prediction_training) ? 0 : 1,
             parent_prediction_comparison_version=isnothing(prediction_training) ? 0 : 1,
             restored=claims(restored),restored_proof=only(values(motion_item(restored).chosen.proofs))))
+    end
+    if haskey(ENV,"TD_TEST_SHARED_OUTPUT_HEAD")
+        T.atomic_json(ENV["TD_TEST_SHARED_OUTPUT_HEAD"],(;traces=head_traces,packets=packets_for(head_samples),groups,training_proofs))
     end
 end
 

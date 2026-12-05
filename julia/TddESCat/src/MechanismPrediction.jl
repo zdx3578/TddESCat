@@ -173,7 +173,9 @@ function residual_omission_actions(knowledge)
     return sort!(collect(actions))
 end
 
-function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head=false)
+const REVALIDATE_TYPED_OUTPUT_HEAD = Base.ScopedValues.ScopedValue(true)
+
+function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head)
     support=effect_control_support(get(feedback,(definition,qualification),nothing))
     cutoff(e)=isnothing(sequences) ? get(e,:sequence,0) : get(sequences,e.event,get(e,:sequence,0))
     pending=NamedTuple[]
@@ -222,7 +224,8 @@ function append_effect_port_queries!(queries,retired,feedback,p,reads,guard_byte
             isnothing(p.open_owner) || (query=merge(query,(;p.open_owner)))
             isnothing(p.joint_prediction) || (query=merge(query,(;p.joint_prediction)))
             if !isempty(p.output_reads)
-                validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences)
+                validation=typed_output_revalidation(feedback,definition,qualification,p.output_reads,scope.sequences;
+                    include_head=scope.revalidate_output_head)
                 query=merge(query,(;p.output_reads,output_revalidation=validation.pending,reads=union(query.reads,validation.events)))
                 isnothing(qualification_origin) || (query=merge(query,(;qualification_origin)))
             end
@@ -272,6 +275,7 @@ function frozen_effect_queries(active,selected,frame,history,context,feedback;so
     queries = NamedTuple[]
     history_cell = history_read_binding(state_history)
     scope=(;version,digest,context,before_ref,action,sequences,typed_control_sources,
+        revalidate_output_head=REVALIDATE_TYPED_OUTPUT_HEAD[],
         qualification_prefix=query_hash_prefix("[",canonical_bytes(digest),",\""))
     qual_scope=string("\",",canonical_bytes(context),",",canonical_bytes(history_cell),",")
     ports=map(eachindex(parts)) do slot

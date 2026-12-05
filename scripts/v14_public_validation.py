@@ -598,7 +598,7 @@ def active_effect_control(evidence):
     return evidence.get("control_validation", evidence) if evidence and evidence["status"] == "supported" else None
 
 
-def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required):
+def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, adopted, required, include_head=False):
     fields = ("output_reads", "output_revalidation")
     expression = query.get("expression")
     if not isinstance(expression, dict) or expression.get("kind") != "typed_before_rows":
@@ -609,7 +609,7 @@ def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, ad
     if required or any(k in query or k in frozen for k in fields):
         support = active_effect_control(ledger.get((query["definition"], query["qualification"])))
         pending, used = [], set()
-        for dep in reads[1:]:
+        for dep in reads if include_head else reads[1:]:
             rejection = ledger.get((dep["definition"], dep["scope"]))
             if rejection is None:
                 continue
@@ -622,7 +622,7 @@ def checked_typed_output_revalidation(query, frozen, prior, cache, ledger, *, ad
                 or any(query[k] != frozen.get(k) for k in fields) or not used <= set(query["reads"])):
             raise ValueError("Typed output changed the scoped dependency or its original revalidation evidence")
         if adopted and pending:
-            raise ValueError("Control used a typed output with an outstanding ancestor revalidation")
+            raise ValueError("Control used a typed output with an outstanding revalidation")
     return reads[0]
 
 
@@ -1609,7 +1609,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
                             require_training_ancestry=False, require_parent_comparisons=False,
                             residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None,
-                            typed_control_validations=None, joint_control_receipt=False):
+                            typed_control_validations=None, joint_control_receipt=False, revalidate_output_head=False):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -1747,7 +1747,7 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
                     raise ValueError("Scoped joint output lacks an independent port reader")
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
-            required=require_typed_output_reads)
+            required=require_typed_output_reads, include_head=revalidate_output_head)
         training = ()
         if control_groups is not None:
             evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
@@ -8270,7 +8270,7 @@ def audit_game(public, game):
     if type(base_version) is not int or base_version not in (0,1):
         raise ValueError("Unsupported base model service version")
     typed_outputs_version=closure_session.get("typed_output_revalidation_version",0)
-    if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
+    if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1,2):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
@@ -8567,14 +8567,14 @@ def audit_game(public, game):
                 raise ValueError("Residual omission experiment lost its question settlement")
             facts, uses = checked_query_contracts(decision,check,prediction,event,prior,response,earlier,
                 question_effects=question_effects,require_image=image_version==1,require_base_outputs=base_version==1,
-                typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
+                typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version>=1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
                 require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
                 residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations,
-                joint_control_receipt=joint_control_receipt)
+                joint_control_receipt=joint_control_receipt,revalidate_output_head=typed_outputs_version>=2)
             if typed_control_validations and not check.get("question_settlement"):
                 raise ValueError("Typed effect control validation lost its question settlement")
             checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,

@@ -476,6 +476,34 @@ class OriginalGateTests(unittest.TestCase):
         self.assertEqual(evidence(current, "move")["event"], "renewed")
         self.assertIsNone(evidence(current, "meter"))
 
+    def test_shared_output_refutation_is_checked_against_the_actual_control_receipt(self):
+        head = dict(definition="typed-output", scope="bound-input")
+        support = dict(event="qualified", sequence=2)
+        contradiction = dict(status="refuted", event="counterexample", sequence=3, query="failed-query")
+        ledger = {("effect", "other-guard"): dict(status="supported", event="qualified", control_validation=support),
+                  (head["definition"], head["scope"]): contradiction}
+        forecast = dict(expression=dict(kind="typed_before_rows"), definition="effect", qualification="other-guard",
+                        output_reads=[head], output_revalidation=[], reads=["qualified"])
+        pending = dict(forecast, output_revalidation=[dict(head, event="counterexample", query="failed-query")],
+                       reads=["qualified", "counterexample"])
+
+        def checked(query, *, adopted=True, include_head=True):
+            return validation.checked_typed_output_revalidation(query, query, {}, {}, ledger,
+                adopted=adopted, required=True, include_head=include_head)
+
+        with patch.object(validation, "typed_output_read_scopes", return_value=[head]):
+            self.assertEqual(checked(forecast, include_head=False), head)
+            with self.assertRaisesRegex(ValueError, "changed the scoped dependency"):
+                checked(forecast)
+            self.assertEqual(checked(pending, adopted=False), head)
+            with self.assertRaisesRegex(ValueError, "outstanding revalidation"):
+                checked(pending)
+            with self.assertRaisesRegex(ValueError, "changed the scoped dependency"):
+                checked(dict(pending, reads=["qualified"]), adopted=False)
+            ledger["effect", "other-guard"]["control_validation"] = dict(event="outside", sequence=4)
+            renewed = dict(forecast, reads=["counterexample", "outside"])
+            self.assertEqual(checked(renewed), head)
+
     def test_live_dispatch_gate_uses_measured_original_timeout(self):
         limit=dict(reason="required_cognition_deadline",owner="event_fit",elapsed_seconds=1.2,limit_seconds=1)
         def check(f,**work):
