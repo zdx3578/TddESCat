@@ -193,6 +193,7 @@ function receipt_action_item(item;contracts=())
             open=merge(compact,(;q.open_owner,q.operand,output_interface=effect_query_interface(q)))
             hasproperty(q,:joint_prediction) && (open=merge(open,(;q.joint_prediction)))
             hasproperty(q,:qualification_origin) && (open=merge(open,(;q.qualification_origin,q.output_revalidation)))
+            hasproperty(q,:residual_omissions) && (open=merge(open,(;q.residual_omissions)))
             return hasproperty(q,:output_reads) ? merge(open,(;q.output_reads)) : open
         end
         (;group.choice,group.qualification,claims)
@@ -351,7 +352,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         mark_cognitive_write!(:relations)
     end
     query_checks = settle_effect_queries!(knowledge,item.forecasts,sample.after,effects,after_groups;
-        learn=!frozen,boundary,original_program_outputs,sequence=event["sequence"],joint_output_gains,
+        learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
     effect_reads=compact_fit && !frozen ?
@@ -1325,6 +1326,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
+    residual_omissions=typed_control_sources && get(session_contract,"residual_omission_contract",0)==1
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
@@ -1969,6 +1971,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             observable_successors && (projected=merge(projected,(observable_successor_version=1,)))
             append!(plan_reads,[projected.training;projected.reads])
         end
+        residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         claims = [q for group in item.forecasts for q in group.claims]
         for claim in claims
             append!(plan_reads,claim.reads)

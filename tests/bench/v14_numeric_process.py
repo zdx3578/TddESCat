@@ -252,7 +252,7 @@ def conditional_output_entropy(cells, actions, answers):
     return fsum(n / len(scope) * log(masses[cell] / n) for (cell, _), n in counts.items())
 
 
-def residual_omission_witnesses(samples, rows):
+def residual_omission_witnesses(samples, rows, *, scope="observed_residual_partition/v2"):
     def conflicting_receipts(column, *, match_command):
         groups = {}
         for sample, (action, _, values, residual) in zip(samples, rows, strict=True):
@@ -263,6 +263,10 @@ def residual_omission_witnesses(samples, rows):
                 return [event,sample["event"]]
         return None
 
+    if scope not in ("observed_residual_partition/v1", "observed_residual_partition/v2"):
+        raise ValueError("Unsupported residual omission witness scope")
+    by_event = {s["event"]: row for s,row in zip(samples,rows,strict=True)}
+    cases = {row:i for i,row in enumerate(sorted({r[2] for r in rows}))}
     omissions = []
     for column in range(len(rows[0][2])):
         events = conflicting_receipts(column,match_command=True)
@@ -271,8 +275,12 @@ def residual_omission_witnesses(samples, rows):
             events = conflicting_receipts(column,match_command=False)
         if events is None:
             raise ValueError("Residual partition contains an unnecessary before column")
-        omissions.append(dict(column=column,events=events,same_action=same_action))
-    return dict(scope="observed_residual_partition/v1",omissions=omissions)
+        witness = dict(column=column,events=events,same_action=same_action)
+        if scope.endswith("/v2"):
+            witness.update(cases=[cases[by_event[event][2]] for event in events],
+                           action=list(by_event[events[0]][0]) if same_action else None)
+        omissions.append(witness)
+    return dict(scope=scope,omissions=omissions)
 
 
 def verified_residual_partition(expression, samples, proof, *, parent=None, forecasts=None, joint=None):
@@ -420,7 +428,8 @@ def verified_residual_partition(expression, samples, proof, *, parent=None, fore
                       for v, r in sorted(cases.items())]
     if (not 1 < len(cases) < len(samples) or len(set(cases.values())) < 2 or proof["cases"] != expected_cases):
         raise ValueError("Residual classes do not follow from the original typed outputs")
-    minimality = residual_omission_witnesses(samples,rows)
+    scope = proof.get("minimality",{}).get("scope","observed_residual_partition/v1")
+    minimality = residual_omission_witnesses(samples,rows,scope=scope)
     if "minimality" in proof and digest(proof["minimality"]) != digest(minimality):
         raise ValueError("A residual partition changed its original omission witnesses")
 

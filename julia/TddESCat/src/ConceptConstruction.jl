@@ -259,6 +259,56 @@ function unobserved_output_cell(relation,inputs,before)
     return (;columns,values=[values[i+1] for i in columns])
 end
 
+function bound_residual_omissions(relation,inputs,value,witnesses,before;capacity=nothing)
+    partition=relation.residual_partition
+    image=relation.image
+    registry,definitions=registry_from(image.signature,image.library)
+    body=decode_program(image.program,registry)
+    evaluation=relation_effect_inputs(image,inputs.bindings,before;inputs.name,
+        interface_rows=inputs.counts,inputs.previous_action)
+    rows=Dict{String,Tuple}()
+    for operand in body["args"]
+        operator=operand["operator"]
+        name=haskey(definitions,operator) ? operator : registry[operator]["descriptor"]["layout"]["name"]
+        row=singleton_output_row(execute_output_relation(merge(image,(program=wire_text(operand),)),evaluation))
+        isnothing(row) && return nothing
+        rows[name]=row
+    end
+    attributes=partition.version==1 ? [partition.attribute] : partition.attributes
+    values=Tuple(rows[residual_attribute_source(a)][a.column+1] for a in attributes)
+    cells=partition.cases
+    case_values(c)=partition.version==1 ? (c.value,) : c.values
+    current=findfirst(c->case_values(c)==values,cells)
+    isnothing(current) && return nothing
+    candidates=filter(w->current-1 in w.cases,witnesses)
+    isempty(candidates) && return nothing
+    parents=output_prediction_parents(body,registry,definitions)
+    baseline=if isempty(parents)
+        base=compile_relation_effect(relation.family)
+        singleton_output_row(evaluate_relation_effect(base,inputs.bindings,before;inputs.name))
+    else
+        rows[get(partition,:baseline,first(parents))]
+    end
+    isnothing(baseline) && return nothing
+    columns=output_columns(relation.family)
+    function corrected(residual)
+        row=Tuple(map(columns,collect(baseline),collect(residual)) do (sort,_),prediction,correction
+            sort=="Integer" ? Base.Checked.checked_add(prediction,correction) : something(correction,prediction)
+        end)
+        return relation.family==:translation ? row : only(row)
+    end
+    corrected(cells[current].residual)==value || return nothing
+    rivals=NamedTuple[]
+    for w in candidates
+        other=only(k for k in w.cases if k!=current-1)+1
+        alternate=corrected(cells[other].residual)
+        invalid=quantity_output(relation.family) && (alternate<0 || !isnothing(capacity) && alternate>capacity)
+        (alternate==value || invalid) && continue
+        push!(rivals,(;w.column,w.events,expected=alternate))
+    end
+    return isempty(rivals) ? nothing : (;values,baseline,rivals)
+end
+
 function resolve_joint_outputs!(fragments,rule,image,action,before_ref)
     inputs=joint_input_tables(rule.effects,fragments,image)
     row=if !isnothing(inputs)
@@ -1756,7 +1806,9 @@ function register_output_construction!(knowledge,schema,examples,model,library;n
             interface_rows=isnothing(other) ? nothing : [interface_component_count(other,groups)]
             pattern=get(x,:pattern,nothing)
             readable=isnothing(pattern) || pattern.boundary==:continuous && all(w->w.alignment==:aligned,pattern.windows)
-            (;before=x.before_ref,x.event,rows,interface_rows,expected,readable,pattern,phase=:final,
+            prior=get(x,:prior,nothing)
+            domain=isnothing(prior) ? nothing : trial_domain(prior.observation)
+            (;before=x.before_ref,x.event,domain,rows,interface_rows,expected,readable,pattern,phase=:final,
                 role=semantic_hash(bound),operand=bound,command=get(x,:command,nothing),observed_windows,
                 residual_sources=[r for r in get(schema,:residual_sources,()) if r["consumer_event"]==x.event &&
                     r["port"]==get(x,:port,nothing)],previous_action=get(x,:previous_action,nothing),

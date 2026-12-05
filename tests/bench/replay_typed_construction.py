@@ -12,20 +12,24 @@ from scripts.v14_public_validation import (
 from tests.bench.v14_numeric_process import verified_typed_source
 
 
+def write_receipts(public, packets):
+    (public / "events").mkdir()
+    (public / "blobs").mkdir()
+    for row in packets:
+        raw = json.dumps(row["response"]).encode()
+        ref = sha256(raw).hexdigest()
+        (public / "blobs" / ref).write_bytes(raw)
+        event = dict(row["event"], response_blob=ref)
+        (public / "events" / (event["event_id"] + ".json")).write_text(json.dumps(event))
+
+
 def replay(packet):
     value=read_open_effect_value(packet["expression"],packet["operand"],packet["before"],{})
     if value!=packet["expected"]:
         raise ValueError("Source-external prediction differs")
     with TemporaryDirectory() as tmp:
         public=Path(tmp)
-        (public/"events").mkdir()
-        (public/"blobs").mkdir()
-        for row in packet["packets"]:
-            raw=json.dumps(row["response"]).encode()
-            ref=sha256(raw).hexdigest()
-            (public/"blobs"/ref).write_bytes(raw)
-            event={**row["event"],"response_blob":ref}
-            (public/"events"/(event["event_id"]+".json")).write_text(json.dumps(event))
+        write_receipts(public, packet["packets"])
         row=packet["evidence"]
         proof=row["typed_evidence"]
         verified_typed_source(public,proof,row["events"],row["stable_id"])
@@ -185,8 +189,90 @@ def replay_control_sources(packet):
     return result
 
 
+def replay_residual_omissions(packet):
+    from scripts.v14_public_validation import output_observation_proofs
+
+    publication = packet["proof"]
+    proof = publication["typed_evidence"]
+    proofs = output_observation_proofs(None, evidence=[publication])
+    receipts = {row["event"]["event_id"]: (row["event"], row["response"]) for row in packet["packets"]}
+    statuses = ("retained_supported", "omitted_supported", "both_refuted", "training_group")
+    results = []
+    rejected = 0
+    with TemporaryDirectory() as tmp:
+        public = Path(tmp)
+        write_receipts(public, packet["packets"])
+
+        def verify(ref, digest, origin):
+            original = proofs(ref, digest, origin)
+            verified_typed_source(public, original, publication["events"], ref)
+
+        def reject(call, reason):
+            try:
+                call()
+            except ValueError as error:
+                if reason in str(error):
+                    return 1
+                raise
+            raise ValueError("Accepted a changed omission comparison")
+
+        for record, status in zip(packet["records"], statuses, strict=True):
+            event, response = receipts[record["event"]]
+            _, prior = receipts[event["before_ref"]]
+            earlier = set(receipts) - {record["event"]}
+            groups = {record["event"]: packet["training_group"]} if status == "training_group" else {}
+            reads = {ref for query in record["claims"] for ref in query["reads"]}
+
+            def audit(source, confirmation_groups=groups, event_reads=reads):
+                return checked_query_contracts(
+                    dict(adopted_proofs=[], effect_declarations=source["claims"]),
+                    dict(effect_query_checks=source["checks"]), dict(predicted_values=source["values"], event_reads=event_reads),
+                    event, prior, response, earlier, require_image=True, require_typed_output_reads=True,
+                    typed_output_feedback={}, learn_typed_outputs=False, control_groups=confirmation_groups,
+                    read_training=proofs, residual_receipt=receipts.__getitem__, validate_residual_proof=verify)
+
+            audit(record)
+            comparisons = [row["residual_omissions"] for row in record["checks"] if "residual_omissions" in row]
+            if not comparisons or any(result != comparisons[0] for result in comparisons):
+                raise ValueError("Original guards disagreed on their bound omission comparison")
+            comparison = comparisons[0]
+            if [r["status"] for r in comparison["results"]] != [status]:
+                raise ValueError("Original omission packet lost its expected case")
+            results.append(dict(event=record["event"], actual=comparison["actual"], status=status))
+            if status == "retained_supported":
+                missing = deepcopy(record)
+                for row in [*missing["claims"], *missing["values"].values(), *missing["checks"]]:
+                    row.pop("residual_omissions", None)
+                rejected += reject(lambda: audit(missing), "frozen source pair")
+                witness = proof["input_partition"]["minimality"]["omissions"][0]
+                original_action = witness["action"]
+                witness["action"] = [7, -1, -1]
+                rejected += reject(lambda: audit(missing), "omission witnesses")
+                witness["action"] = original_action
+                rejected += reject(lambda: audit(record, event_reads=reads - {witness["events"][0]}), "event reads")
+                moved = deepcopy(record)
+                for row in [*moved["claims"], *moved["values"].values()]:
+                    if "residual_omissions" in row:
+                        row["residual_omissions"]["rivals"][0]["expected"][0] += 1
+                rejected += reject(lambda: audit(moved), "frozen source pair")
+                altered = deepcopy(record)
+                result = next(row["residual_omissions"] for row in altered["checks"] if "residual_omissions" in row)
+                result["actual"][0] += 1
+                rejected += reject(lambda: audit(altered), "original receipt or confirmation group")
+                source = public / "events" / (proof["samples"][0]["event"] + ".json")
+                saved = source.read_bytes()
+                changed = dict(json.loads(saved), action={"id": 7})
+                source.write_text(json.dumps(changed))
+                rejected += reject(lambda: audit(record), "source receipt, phase or cutoff")
+                source.write_bytes(saved)
+            elif status == "training_group":
+                rejected += reject(lambda: audit(record, {}), "original receipt or confirmation group")
+    return dict(receipts=results, corruptions_rejected=rejected)
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("packet",type=Path)
     packet=json.loads(parser.parse_args().packet.read_bytes())
-    print(json.dumps(replay_control_sources(packet) if "traces" in packet else replay(packet)))
+    reader = replay_control_sources if "traces" in packet else replay_residual_omissions if "records" in packet else replay
+    print(json.dumps(reader(packet)))

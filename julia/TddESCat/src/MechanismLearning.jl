@@ -503,7 +503,29 @@ function learn_joint_output!(access,observation,claims,effects;changes=nothing)
     return gain
 end
 
-function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,
+function settle_residual_omissions(q,model,part,before,after,groups,boundary,effects,confirmation_groups)
+    q.before_ref==effects.before_id && q.action==effects.action &&
+        q.holds===true && q.semantics==:sufficient || error("Residual comparison changed its frozen claim")
+    group=confirmation_group(confirmation_groups,effects.event_id)
+    outside=outside_confirmation_sources(confirmation_groups,effects.event_id,control_training_reads(q))
+    pattern=effects.pattern
+    readable=outside && !isnothing(boundary) && query_window(boundary,:final,-1;global_extent=true).readable &&
+        !isnothing(pattern) && all(w->w.alignment==:aligned,pattern.windows)
+    actual=if readable
+        probe=(;model.family,q.operand)
+        quantity_output(model.family) && (probe=merge(probe,(numeric_scope=numeric_read_contract(model,part;value_only=true),)))
+        reading=read_output_observation(probe,before,after,groups)
+        isnothing(reading) ? nothing : reading.value
+    end
+    results=map(q.residual_omissions.rivals) do rival
+        status=!outside ? :training_group : isnothing(actual) ? :unread : actual==q.value ? :retained_supported :
+            actual==rival.expected ? :omitted_supported : :both_refuted
+        (;rival.column,status)
+    end
+    return (;group,actual,results)
+end
+
+function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=true,boundary=nothing,before_frame=nothing,
                                 original_program_outputs=Dict(),sequence=0,joint_output_gains=nothing,dependency_updates=nothing,
                                 learning_changes=nothing,confirmation_groups=nothing,typed_control_gains=nothing)
     checks = NamedTuple[]
@@ -580,6 +602,12 @@ function settle_effect_queries!(knowledge,forecasts,after,effects,groups;learn=t
                 applicability,agreement=status,status,independent,joint_status=joint,phase,window,event=effects.event_id)
             isnothing(observation) || (row=merge(row,(;joint_row=observation.row)))
             alternatives && (row=merge(row,(;joint_port_status=Symbol(get(assessments,q.channel,"unknown")))))
+            if hasproperty(q,:residual_omissions)
+                isnothing(before_frame) && error("Residual comparison lacks its frozen before frame")
+                settled=settle_residual_omissions(q,group.choice.model.effects[q.port],group.choice.fragments[q.port],
+                    before_frame,after,groups,boundary,effects,confirmation_groups)
+                row=merge(row,(residual_omissions=settled,))
+            end
             if get(q,:open_owner,nothing)!==nothing || hasproperty(q,:port) && hasproperty(group.choice.model,:effects) &&
                     hasproperty(group.choice.model.effects[q.port],:output_relation) && !isnothing(group.choice.model.effects[q.port].output_relation)
                 prior=get(knowledge.query_feedback,(row.definition,row.qualification),nothing)
@@ -882,7 +910,7 @@ function register_quantity_output!(knowledge,schema,model,seeds,observed,events,
         readable=!isnothing(out.pattern) && out.pattern.boundary==:continuous &&
             all(w->w.alignment==:aligned,out.pattern.windows)
         before_ref=prior.event["event_id"]
-        common=(;event=key,before=before_ref,pattern=out.pattern,phase=:final,command=out.action,
+        common=(;event=key,before=before_ref,domain=trial_domain(obs),pattern=out.pattern,phase=:final,command=out.action,
             previous_action=obs.action["id"],cutoff=get(result.event,"sequence",nothing),interface_rows=nothing)
         if isnothing(binding)
             push!(sources,merge(common,(;rows=Tuple[],expected=nothing,readable=false,
@@ -1327,7 +1355,8 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
     predictors=output_prediction_parents(compiled["definition"]["body"],registry,defs)
     # A source question does not relearn its own accepted output through a descendant.
     !isempty(predictors) && any(in(task.accepted),parents) && return nothing
-    legacy_residual=!isnothing(partition) && !hasproperty(partition,:minimality)
+    legacy_residual=!isnothing(partition) && (!hasproperty(partition,:minimality) ||
+        partition.minimality.scope=="observed_residual_partition/v1")
     before=if !isnothing(partition) && (partition.version==7 || legacy_residual && partition.version==6)
         verified_before_residual_relations(compact,structure.before_relations,task.family,frozen_samples)
     else
@@ -1373,6 +1402,7 @@ function accept_constructed_output!(knowledge,task,candidate,directory,limits)
         end
     end
     rel=(;task.family,structure,sources,reads,certificate=(;question=task.base_question,catalog=task.front.catalog,evidence,evidence_ref),image=compact)
+    isnothing(partition) || (rel=merge(rel,(residual_partition=partition,)))
     wm=replace_open_outputs(task.model,[bind_open_output(only(task.model.effects),rel)])
     rid="constructed-"*semantic_hash([task.parent,mechanism_key(wm)])
     rule=JointMechanism(rid,wm.action_id,wm.effects,unique([task.parent;id;parents]),

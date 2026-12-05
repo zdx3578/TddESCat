@@ -90,6 +90,47 @@ end
 
 control_training_reads(claim) = view(claim.reads,1:claim.qualification_origin.read_count)
 
+function freeze_residual_omissions(item,knowledge,observation,groups)
+    domain=trial_domain(observation)
+    action=action_key(item.action)
+    forecasts=map(item.forecasts) do group
+        claims=map(group.claims) do q
+            q.semantics==:sufficient && q.holds===true && hasproperty(q,:qualification_origin) &&
+                q.before_ref ∉ control_training_reads(q) || return q
+            part=group.choice.fragments[q.port]
+            hasproperty(part,:output_inputs) || return q
+            effect=group.choice.model.effects[q.port]
+            rel=effect.output_relation
+            hasproperty(rel,:residual_partition) || return q
+            task=get(knowledge.constructions.tasks,q.qualification_origin.question,nothing)
+            isnothing(task) && return q
+            scope=quantity_output(effect.family) ? numeric_read_contract(effect,part;value_only=true) : nothing
+            function scoped(s)
+                get(s,:domain,nothing)==domain || return false
+                isnothing(scope) && return true
+                source=get(s,:numeric_scope,nothing)
+                return !isnothing(source) && (source.instance,source.unit,source.capacity,source.source)==
+                    (scope.instance,scope.unit,scope.capacity,scope.source)
+            end
+            witnesses=filter(rel.residual_partition.minimality.omissions) do w
+                w.same_action && w.action==action && all(ref->any(s->s.event==ref && scoped(s),task.front.sources),w.events)
+            end
+            isempty(witnesses) && return q
+            effect.family==:translation && !unique_joint_motion_source(part.basis,groups) && return q
+            capacity=isnothing(scope) ? nothing : scope.capacity
+            comparison=try
+                bound_residual_omissions(rel,part.output_inputs,q.value,witnesses,q.before_ref;capacity)
+            catch ex
+                ex isa OverflowError || rethrow()
+                nothing
+            end
+            return isnothing(comparison) ? q : merge(q,(residual_omissions=comparison,))
+        end
+        return merge(group,(;claims))
+    end
+    return merge(item,(;forecasts))
+end
+
 function typed_output_revalidation(feedback,definition,qualification,reads,sequences;include_head=false)
     support=effect_control_support(get(feedback,(definition,qualification),nothing))
     cutoff(e)=isnothing(sequences) ? get(e,:sequence,0) : get(sequences,e.event,get(e,:sequence,0))

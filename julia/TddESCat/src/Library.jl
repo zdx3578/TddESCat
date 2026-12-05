@@ -350,11 +350,22 @@ function residual_omission_witnesses(events,inputs,answers,actions)
     observed=input_distinction_events(events,inputs,answers)
     isnothing(observed) && return nothing
     controlled=input_distinction_events(events,inputs,answers;actions,allow_missing=true)
+    positions=Dict(event=>i for (i,event) in pairs(events))
+    case_indices=Dict(row=>i-1 for (i,row) in pairs(sort!(unique(inputs))))
     omissions=map(eachindex(observed)) do i
         same_action=!isempty(controlled[i])
-        (;column=i-1,events=same_action ? controlled[i] : observed[i],same_action)
+        witnesses=same_action ? controlled[i] : observed[i]
+        rows=[positions[event] for event in witnesses]
+        cases=[case_indices[inputs[row]] for row in rows]
+        action=same_action ? actions[first(rows)] : nothing
+        (;column=i-1,events=witnesses,same_action,cases,action)
     end
-    return (;scope="observed_residual_partition/v1",omissions)
+    return (;scope="observed_residual_partition/v2",omissions)
+end
+
+function legacy_residual_minimality(minimality)
+    return (;scope="observed_residual_partition/v1",
+        omissions=[(;w.column,w.events,w.same_action) for w in minimality.omissions])
 end
 
 function joint_prediction_distinctions(parents,events,inputs,answers)
@@ -422,10 +433,15 @@ function verify_residual_image(image,partition,rebuilt)
     rebuilt.program==image.program && partition["version"]===evidence["version"] && partition["cases"]==evidence["cases"] &&
         same_input_information(partition["information"],evidence["information"]) ||
         error("A residual image changed its measured classes, information or constraint")
-    if haskey(partition,"minimality") && canonical_bytes(partition["minimality"])!=canonical_bytes(evidence["minimality"])
-        error("A residual partition changed its original omission witnesses")
+    minimality=rebuilt.input_partition.minimality
+    if haskey(partition,"minimality")
+        stored=partition["minimality"]
+        expected=response_field(stored,:scope)=="observed_residual_partition/v1" ?
+            legacy_residual_minimality(minimality) : minimality
+        canonical_bytes(stored)==canonical_bytes(expected) ||
+            error("A residual partition changed its original omission witnesses")
     end
-    return rebuilt.input_partition.minimality
+    return minimality
 end
 
 function same_input_information(scores,expected)

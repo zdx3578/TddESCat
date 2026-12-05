@@ -46,7 +46,8 @@ function output_observation_sample(frozen,reading,prior,result,pattern,link)
     value=reading.value
     expected=value isa Tuple ? value : (value,)
     observed_windows=construction_windows((;effect=nothing,pattern,prior,result);reading.points)
-    source=(;event=event["event_id"],before=event["before_ref"],role=semantic_hash(probe.operand),probe.operand,
+    source=(;event=event["event_id"],before=event["before_ref"],domain=trial_domain(prior.observation),
+        role=semantic_hash(probe.operand),probe.operand,
         rows=frozen.inputs.bindings,frozen.interface_rows,expected,readable=true,pattern,phase=:final,
         command=event["action"],observed_windows,residual_sources=(),frozen.inputs.previous_action,
         cutoff=event["sequence"],output_observation=link)

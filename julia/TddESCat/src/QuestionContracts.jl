@@ -770,6 +770,7 @@ function freeze_effect_values!(values,forecasts)
             hasproperty(q,:output_reads) && (record=merge(record,(;q.output_reads,q.output_revalidation)))
             hasproperty(q,:qualification_origin) && (record=merge(record,(;q.qualification_origin)))
             hasproperty(q,:joint_prediction) && (record=merge(record,(;q.joint_prediction)))
+            hasproperty(q,:residual_omissions) && (record=merge(record,(;q.residual_omissions)))
             values["claim-"*q.query_ref]=record
         end
     end

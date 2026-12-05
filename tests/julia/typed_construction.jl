@@ -336,6 +336,7 @@ end
     held=motion_source("residual-held",7;marker=6,residual=4)
     unknown=motion_source("residual-unknown",7;marker=5,residual=2)
     contrary=motion_source("residual-contrary",6;marker=6,residual=3)
+    rival=motion_source("residual-rival",8;marker=6,residual=2)
     k=T.OnlineKnowledge()
     append!(k.trials,[r.trial for r in examples])
     limits=(context_radii=(1,2),history_lengths=(0,1),allow_full_frame=false,association=false,guard_work=nothing)
@@ -387,37 +388,73 @@ end
             return T.candidate_evaluation(active,before,components,T.enclosure_pairs(components),r.example.command,[0];
                 source=r.example.before_ref,components=T.color_components(before))
         end
-        function feedback(r)
+        function feedback(r;confirmation_groups=nothing,learn=true,readable=true)
             predicted=forecast(r)
+            before=r.example.before
+            groups=T.public_components(before)
+            action=r.example.command
             declarations=T.frozen_effect_queries(active,predicted,r.example.before,[0],
                 T.relation_context(r.origin.observation),Dict();source=r.example.before_ref,transients=nothing,
-                components=T.color_components(r.example.before),action=r.example.command)
-            group=(;choice=(model=active.rule,fragments=predicted.fragments),claims=declarations)
+                components=T.color_components(before),action,output_domain=T.trial_domain(r.origin.observation),
+                typed_control_sources=true)
+            initial=(;choice=(model=active.rule,fragments=predicted.fragments),claims=declarations,
+                qualification="published_joint_effects")
+            item=T.freeze_residual_omissions((;action,chosen=nothing,reason="ordinary",forecasts=[initial]),
+                checkpoint,r.origin.observation,groups)
+            group=only(item.forecasts)
+            values=T.freeze_effect_values!(Dict{String,Any}(),item.forecasts)
+            compact=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(T.receipt_action_item(item)))))
+            @test all(q->!hasproperty(q,:expression),only(compact.forecasts).claims)
             response=r.result.observation
-            checks=T.settle_effect_queries!(checkpoint,[group],last(response.frames),r.trial.effects,
-                T.public_components(last(response.frames));boundary=T.receipt_query_boundary(r.origin.observation,response))
-            return (;predicted,group,checks)
+            boundary=T.receipt_query_boundary(r.origin.observation,response)
+            readable || (boundary=merge(boundary,(reason=:level_boundary,)))
+            checks=T.settle_effect_queries!(checkpoint,compact.forecasts,last(response.frames),r.trial.effects,
+                T.public_components(last(response.frames));boundary,before_frame=before,confirmation_groups,learn)
+            return (;predicted,group,checks,values)
         end
+        comparison(r)=only(unique([row.residual_omissions for row in r.checks if hasproperty(row,:residual_omissions)]))
         replay=feedback(held)
         predicted=replay.predicted
         @test only(predicted.fragments).expected==(11,0)
         @test forecast(unknown).truth!=T.proven && all(isnothing,forecast(unknown).fragments)
         @test any(r->r.status==:supported && r.raw_value==(11,0),replay.checks)
+        frozen=only(unique([q.residual_omissions for q in replay.group.claims if hasproperty(q,:residual_omissions)]))
+        @test frozen.baseline==(7,0)
+        @test only(frozen.rivals).expected==(9,0)
+        @test only(comparison(replay).results).status==:retained_supported
+        outside=feedback(rival;learn=false)
+        @test comparison(outside).actual==(10,0)
+        @test only(comparison(outside).results).status==:omitted_supported
+        training_group=first(only(split.minimality.omissions).events)
+        duplicate=feedback(held;confirmation_groups=Dict(held.example.event=>training_group),learn=false)
+        @test isnothing(comparison(duplicate).actual)
+        @test only(comparison(duplicate).results).status==:training_group
+        unread=feedback(held;learn=false,readable=false)
+        @test isnothing(comparison(unread).actual)
+        @test only(comparison(unread).results).status==:unread
         counterexample=feedback(contrary)
         @test any(r->r.status==:refuted && r.raw_value==(9,0),counterexample.checks)
+        @test only(comparison(counterexample).results).status==:both_refuted
         choice=(;source=:base,control=true,question="residual-control")
         repairs=T.required_open_effect_repairs(checkpoint,[counterexample.group],counterexample.checks,
             counterexample.group.claims,choice,(),contrary.example.event)
         @test only(repairs).parent==T.active_id(active)
-        if haskey(ENV,"TD_TEST_RESIDUAL_PARTITION")
-            packets=map([p for r in [examples;held;unknown] for p in (r.origin,r.result)]) do p
+        if haskey(ENV,"TD_TEST_RESIDUAL_PARTITION") || haskey(ENV,"TD_TEST_RESIDUAL_OMISSIONS")
+            packets=map([p for r in [examples;held;unknown;contrary;rival] for p in (r.origin,r.result)]) do p
                 o=p.observation
                 event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
                 response=(;o.guid,o.game_id,o.levels_completed,o.state,o.full_reset,action_input=o.action,
                     frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
                 (;event,response)
             end
-            T.atomic_json(ENV["TD_TEST_RESIDUAL_PARTITION"],(;proof,packets,held=held.example.event,unseen=unknown.example.event))
+            haskey(ENV,"TD_TEST_RESIDUAL_PARTITION") && T.atomic_json(ENV["TD_TEST_RESIDUAL_PARTITION"],
+                (;proof,packets,held=held.example.event,unseen=unknown.example.event))
+            if haskey(ENV,"TD_TEST_RESIDUAL_OMISSIONS")
+                records=map(zip((held,rival,contrary,held),(replay,outside,counterexample,duplicate))) do (r,f)
+                    (;event=r.example.event,f.group.claims,f.values,f.checks)
+                end
+                T.atomic_json(ENV["TD_TEST_RESIDUAL_OMISSIONS"],(;proof,packets,records,training_group))
+            end
         end
     end
 end
@@ -1352,10 +1389,11 @@ end
     outputs=[(0,),(1,),(1,),(1,)]
     actions=[(6,1,1),(6,1,2),(6,1,1),(6,1,1)]
     pooled=T.residual_omission_witnesses(events[1:3],readings[1:3],outputs[1:3],actions[1:3])
-    @test pooled.omissions==[(column=0,events=["a","other-click"],same_action=false),
+    @test T.legacy_residual_minimality(pooled).omissions==[(column=0,events=["a","other-click"],same_action=false),
         (column=1,events=["a","b"],same_action=true)]
+    @test isnothing(pooled.omissions[1].action)
     matched=T.residual_omission_witnesses(events,readings,outputs,actions)
-    @test matched.omissions[1]==(column=0,events=["a","same-click"],same_action=true)
+    @test matched.omissions[1]==(column=0,events=["a","same-click"],same_action=true,cases=[0,2],action=(6,1,1))
 end
 
 @testset "A learned scalar predicts source-external motion through the ordinary joint model" begin

@@ -1194,13 +1194,159 @@ def checked_original_program_output(q,row,decision,check,prediction,event,prior,
     return result
 
 
+def residual_omission_comparison(query, proof, prior, cache, numeric_scope, receipt):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v16_relation_evidence import guard_operand_rows, scene_prediction_definition
+
+    partition = proof.get("input_partition") or {}
+    minimality = partition.get("minimality") or {}
+    if minimality.get("scope") != "observed_residual_partition/v2":
+        return None
+    command = action_key(query["action"])
+    witnesses = [w for w in minimality["omissions"] if w["same_action"] and w["action"] == command]
+    if not witnesses:
+        return None
+    expression = proof["structure"]
+    family = expression["family"]
+    tables = cache["selected_relation_tables"]
+    if family == "translation":
+        from tests.bench.v14_numeric_process import shape
+
+        operand = query["operand"]
+        x0, y0 = (min(cell[i] for cell in operand) for i in (0, 1))
+        template = tuple(sorted((x - x0, y - y0, c) for x, y, c in operand))
+        if sum(len(cells) == len(operand) and shape(color, cells) == template
+               for color, cells in cache["groups"]) != 1:
+            return None
+    ops, definitions = open_effect_registry(expression, cache)
+    body = definitions[query["expression"]["definition"]["stable_id"]]["body"]
+    rows, parents = {}, []
+    for operand in body["args"]:
+        symbol = operand["operator"]
+        row = guard_operand_rows(operand, [None], ops, definitions, tables)
+        if len(row) != 1:
+            return None
+        if symbol in definitions:
+            name = symbol
+            if scene_prediction_definition(definitions[symbol], ops):
+                parents.append(symbol)
+        else:
+            name = ops[symbol]["descriptor"]["layout"]["name"]
+        rows[name] = next(iter(row))
+    attributes = [partition["attribute"]] if partition["version"] == 1 else partition["attributes"]
+    values = [rows[a.get("relation", a.get("definition", a.get("atom")))][a["column"]] for a in attributes]
+    cases = partition["cases"]
+    current = next((i for i, case in enumerate(cases)
+                    if values == ([case["value"]] if partition["version"] == 1 else case["values"])), None)
+    if current is None:
+        return None
+    if parents:
+        baseline = rows[partition.get("baseline", parents[0])]
+    elif family in QUANTITY_OUTPUT_ATOMS:
+        baseline = next(iter(tables[QUANTITY_OUTPUT_ATOMS[family]]))
+    else:
+        x, y, u, v, color = next(iter(tables["open-role-pair"]))
+        baseline = (u - x, v - y) if family == "translation" else (color,)
+
+    def corrected(case):
+        residual = case["residual"]
+        if family == "pigment":
+            return baseline[0] if residual[0] is None else residual[0]
+        row = [a + b for a, b in zip(baseline, residual, strict=True)]
+        if any(not -(2**63) <= v < 2**63 for v in row):
+            raise OverflowError
+        return row if family == "translation" else row[0]
+
+    def domain(raw):
+        frame = raw["frame"][-1]
+        return raw["game_id"], raw["levels_completed"], len(frame), len(frame[0])
+
+    def scoped(sample):
+        if domain(receipt(sample["before"])[1]) != domain(prior):
+            return False
+        if family not in QUANTITY_OUTPUT_ATOMS:
+            return True
+        return numeric_scope is not None and all(sample["numeric_scope"][k] == numeric_scope[k]
+                                                 for k in ("family", "instance", "unit", "capacity", "source"))
+
+    sources = {sample["event"]: sample for sample in proof["samples"]}
+    rivals = []
+    try:
+        if corrected(cases[current]) != query["value"]:
+            return None
+        for witness in witnesses:
+            left, right = witness["cases"]
+            if current not in (left, right) or not all(scoped(sources[ref]) for ref in witness["events"]):
+                continue
+            alternate = corrected(cases[right if left == current else left])
+            if alternate == query["value"]:
+                continue
+            if family in QUANTITY_OUTPUT_ATOMS and (alternate < 0 or
+                    numeric_scope["capacity"] is not None and alternate > numeric_scope["capacity"]):
+                continue
+            rivals.append(dict(column=witness["column"], events=witness["events"], expected=alternate))
+    except OverflowError:
+        return None
+    return dict(values=values, baseline=list(baseline), rivals=rivals) if rivals else None
+
+
+def checked_residual_omissions(query, frozen, row, event, prior, response, cache, numeric_scope, training,
+                               groups, proofs, receipt, validate_proof):
+    expected = None
+    origin = query.get("qualification_origin")
+    if (receipt is not None and origin and query.get("semantics") == "sufficient" and
+            query.get("holds") is True and event["before_ref"] not in training):
+        definition = query["expression"]["definition"]["stable_id"]
+        proof = proofs(definition, origin["evidence"], origin["question"])
+        if proof["version"] == 2 or proof.get("input_partition") is not None:
+            validate_proof(definition, origin["evidence"], origin["question"])
+            expected = residual_omission_comparison(query, proof, prior, cache, numeric_scope, receipt)
+    if query.get("residual_omissions") != expected or frozen.get("residual_omissions") != expected:
+        raise ValueError("Residual omission comparison differs from its frozen source pair")
+    result = None
+    if expected is not None:
+        event_id = event["event_id"]
+        group = groups.get(event_id, event_id)
+        outside = outside_confirmation_sources(groups, event_id, training)
+        actual = None
+        if outside:
+            before = prior["frame"][-1]
+            aligned = receipt_boundary(event, prior, response) == "continuous" and all(
+                len(frame) == len(before) and all(len(a) == len(b) for a, b in zip(frame, before))
+                for frame in response["frame"])
+            probe = dict(definition=definition, evidence=origin["evidence"], origin=origin["question"],
+                         family=proof["structure"]["family"], operand=query["operand"], reads=query["reads"],
+                         cell=None, expected=query["value"])
+            if numeric_scope is not None:
+                probe["numeric_scope"] = numeric_scope
+            actual, _ = read_output_observation_port(probe, event, prior, response, proofs, receipt, cache, aligned)
+        results = []
+        for rival in expected["rivals"]:
+            status = "both_refuted"
+            if not outside:
+                status = "training_group"
+            elif actual is None:
+                status = "unread"
+            elif actual == query["value"]:
+                status = "retained_supported"
+            elif actual == rival["expected"]:
+                status = "omitted_supported"
+            results.append(dict(column=rival["column"], status=status))
+        result = dict(group=group, actual=actual, results=results)
+    if row.get("residual_omissions") != result:
+        raise ValueError("Residual omission comparison disagrees with the original receipt or confirmation group")
+
+
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
-                            joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None):
+                            joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
+                            residual_receipt=None, validate_residual_proof=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
+        if any("residual_omissions" in row for row in check.get("effect_query_checks", ())):
+            raise ValueError("Residual omission comparison lacks its frozen dispatch declarations")
         return [], []
     choice = (decision.get("task_arbitration") or {}).get("choice", {})
     frozen = prediction.get("predicted_values", {})
@@ -1330,10 +1476,16 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
         head = None if typed_output_feedback is None else checked_typed_output_revalidation(
             q, pre, prior, open_reads, typed_output_feedback, adopted=ref in adopted,
             required=require_typed_output_reads)
+        training = ()
         if control_groups is not None:
             evidence = typed_output_feedback.get((q["definition"], q["qualification"])) if head is not None else None
             training = checked_typed_control_source(q,pre,head,evidence,control_proofs.get(ref),prediction,event,earlier,
                                                     control_groups,read_training)
+        if residual_receipt is not None or any("residual_omissions" in entry for entry in (q, pre, row)):
+            if q.get("residual_omissions") is not None and not set(q["reads"]) <= set(prediction["event_reads"]):
+                raise ValueError("Residual omission comparison omitted its frozen event reads")
+            checked_residual_omissions(q, pre, row, event, prior, response, open_reads, numeric_scope, training,
+                                       control_groups, read_training, residual_receipt, validate_residual_proof)
         original_output = False
         if row.get("observation_reason")=="original_program_output":
             observed=checked_original_program_output(q,row,decision,check,prediction,event,prior,response,adopted)
@@ -7304,6 +7456,10 @@ def audit_game(public, game):
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
+    residual_omission_version=closure_session.get("residual_omission_contract",0)
+    if type(residual_omission_version) is not int or residual_omission_version not in (0,1):
+        raise ValueError("Unsupported residual omission contract version")
+    residual_omissions=typed_control_sources and residual_omission_version==1
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
         raise ValueError("Unsupported effect read dependency version")
@@ -7358,6 +7514,13 @@ def audit_game(public, game):
         return source, public_response(public,source)
     read_output_proof=output_observation_proofs(public)
     joint_certificate=typed_joint_certificate_reader(public,receipt,output_proofs=read_output_proof)
+    @lru_cache(maxsize=64)
+    def validate_residual_proof(ref, digest, origin):
+        from tests.bench.v14_numeric_process import verified_typed_source
+
+        proof=read_output_proof(ref,digest,origin)
+        verified_typed_source(public,proof,[s["event"] for s in proof["samples"]],ref,
+                              output_proofs=read_output_proof,joint_certificate=joint_certificate)
     @lru_cache(maxsize=32)
     def decision_at(ref):
         command=receipt(ref)[0]["command_ref"]
@@ -7557,7 +7720,8 @@ def audit_game(public, game):
                 typed_output_feedback=typed_output_feedback,require_typed_output_reads=typed_outputs_version==1,
                 learn_typed_outputs=not closure_session.get("frozen",False),read_joint_certificate=joint_certificate,
                 joint_output_gains=joint_output_gains,control_groups=control_groups if typed_control_sources else None,
-                read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains)
+                read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
+                residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof)
             effect_reads=None
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,
