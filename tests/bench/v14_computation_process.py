@@ -823,7 +823,7 @@ def checked_projected_information(prediction, loss, weights, projections):
                "Coarse information mixed structural and parameter uncertainty")
 
 
-def checked_output_abstraction(p, feedback, actual, member_logs, weights, projections, values):
+def checked_output_abstraction(p, feedback, actual, member_logs, weights, projections, values, *, include_current=False):
     loss = p["public_outcome_loss"]
     position = loss["quotient"]["position"]
     raw = actual[position]
@@ -893,7 +893,14 @@ def checked_output_abstraction(p, feedback, actual, member_logs, weights, projec
     applied = next((test for test in tests if raw in test["values"]),None) if p["provenance"]=="live_decision" else None
     insist(feedback.get("output_refinement")==applied,
            "Output refinement was published without its declared observed fibre")
-    return {"event":feedback["event"],"applied":False} if applied else None
+    if applied is None:
+        return None
+    result = dict(event=feedback["event"],applied=False)
+    if include_current:
+        parent, mapping = applied["coarse"], applied["refined"]["quotient"]
+        result["current"] = dict(parent=parent,mapping=mapping,observed=raw,
+                                 before=parent["classes"][raw],after=mapping["classes"][raw])
+    return result
 
 
 def effect_projection_columns(targets, contract=1, parent=None):
@@ -3058,7 +3065,7 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
     if quotient_loss is not None:
         insist(not p["unresolved"] and close(sum(w),1.), "Unfinished structure masses were projected and normalized away")
         checked_projected_information(p,quotient_loss,w,projected)
-    output_abstraction = (checked_output_abstraction(p,feedback,actual,enumerated_members,w,reduced,values)
+    output_abstraction = (checked_output_abstraction(p,feedback,actual,enumerated_members,w,reduced,values,include_current=True)
                           if alternative else None)
     effect_abstraction = None
     if effect_plan is not None:
@@ -3113,25 +3120,14 @@ def circuit_observation(public, ledger, blob, eid, p, feedback, values, cache):
             "statuses":[m["status"] for m in feedback["members"]],"independence":p["calibration"]["independent_sampling"]}
 
 
-def checked_circuit_weight_read(prediction,feedback,reported):
-    def absent():
-        insist(reported is None,"Unqualified or unchanged model weights were credited as learning")
-        return None
-
+def scored_circuit_weights(prediction,feedback):
     if (prediction is None or feedback is None or feedback["qualification"]!="frozen_forecast_on_confirmed_intervention"
             or feedback["mass_status"] not in ("supported","numeric_underflow","structural_zero")):
-        return absent()
-    def log_sum(terms):
-        terms=list(terms)
-        if not terms:
-            return None
-        peak=max(terms)
-        return peak+math.log(math.fsum(math.exp(x-peak) for x in terms))
-
+        return None
     members=prediction["members"]
     before=[dict(id=m["id"],log_weight=m["log_weight"],status=m["weight_status"]) for m in members]
     if any(m["status"] not in ("supported","excluded") for m in before):
-        return absent()
+        return None
     scores={}
     for m,o in zip(before,feedback["members"],strict=True):
         insist(m["id"]==o["id"],"A receipt updated a different circuit member")
@@ -3144,10 +3140,18 @@ def checked_circuit_weight_read(prediction,feedback,reported):
     after=[dict(id=m["id"],log_weight=scores[m["id"]]-denominator if m["id"] in scores else None,
                 status="supported" if m["id"] in scores else "excluded") for m in before]
     if any(m["log_weight"] is not None and math.exp(m["log_weight"])==0 for m in after):
-        return absent()
-    if not any(a["status"]!=b["status"] or a["status"]=="supported" and
-               abs(a["log_weight"]-b["log_weight"])>1e-12 for a,b in zip(before,after,strict=True)):
-        return absent()
+        return None
+    return before,after
+
+
+def checked_circuit_weight_read(prediction,feedback,reported):
+    result=scored_circuit_weights(prediction,feedback)
+    if result is None or not any(a["status"]!=b["status"] or a["status"]=="supported" and
+            abs(a["log_weight"]-b["log_weight"])>1e-12 for a,b in zip(*result,strict=True)):
+        insist(reported is None,"Unqualified or unchanged model weights were credited as learning")
+        return None
+    before,after=result
+    members=prediction["members"]
     insist(reported is not None,"Observed structure update did not reach the ordinary circuit design")
     weight_events=sorted([*prediction["weight_events"],feedback["event"]])
     fixed=dict(event=feedback["event"],scope=prediction["scope"],stratum=prediction["stratum"],
@@ -3169,8 +3173,9 @@ def checked_circuit_weight_read(prediction,feedback,reported):
     for log_weights,key in ((before,"prior_prediction"),(after,"current_prediction")):
         active=[(w["log_weight"],m["forecast"]) for w,m in zip(log_weights,members,strict=True)
                 if w["status"]=="supported"]
-        expected=None if not active else [log_sum(w+f["log_probabilities"][i] for w,f in active
-                                              if f["structural_support"][i]) for i in range(width)]
+        logs=[log_sum(w+f["log_probabilities"][i] for w,f in active if f["structural_support"][i])
+              for i in range(width)] if active else None
+        expected=None if logs is None else [None if value==-math.inf else value for value in logs]
         written=reported[key]
         insist(expected is written or expected is not None and written is not None and
                all(same_log(a,b) for a,b in zip(expected,written,strict=True)),
@@ -3203,6 +3208,22 @@ def checked_current_effect_learning(prediction,feedback,reported,verified):
     expected=None if read is None else dict(event=feedback["event"],scope=prediction["scope"],stratum=prediction["stratum"],
         forecast=prediction["digest"],consumer="published_effect_projection",**read)
     insist(reported==expected,"Effect learning certificate differs from the current verified forecast consumer")
+    return expected
+
+
+def checked_current_output_learning(prediction,feedback,reported,verified):
+    read=(verified or {}).get("current")
+    weights=scored_circuit_weights(prediction,feedback) if read is not None else None
+    expected=None
+    if weights is not None and any(m["status"]=="supported" for m in weights[1]):
+        event=feedback["event"]
+        insist(verified["event"]==event and event not in prediction["weight_events"]
+               and feedback["prediction"]==prediction["digest"] and feedback["model_ref"]==prediction["model_ref"]
+               and feedback["scope"]==prediction["scope"] and feedback["stratum"]==prediction["stratum"],
+               "Public output learning changed its original forecast or conditioning scope")
+        expected=dict(event=event,scope=prediction["scope"],stratum=prediction["stratum"],forecast=prediction["digest"],
+                      weight_events=sorted([*prediction["weight_events"],event]),consumer="published_output_projection",**read)
+    insist(reported==expected,"Public output learning differs from the verified current forecast consumer")
     return expected
 
 
@@ -3256,17 +3277,21 @@ def circuit_question_verifier(public, receipt, *, include_learning=False):
             return ("pending","likelihood_updated")
         return ("pending","needs_qualified_model_observation")
 
-    def check_learning(decision,check,event,*,effect):
+    def check_learning(decision,check,event,*,effect,output):
         prediction=decision.get("circuit_prediction")
         feedback=check.get("circuit_prediction_feedback")
         verified=None
         if prediction and not prediction["unresolved"]:
             insist(feedback is not None,"Qualified circuit forecast lost its original receipt")
-            verified=replay(event["event_id"])["effect_abstraction"]
+            verified=replay(event["event_id"])
         weights=checked_circuit_weight_read(prediction,feedback,check.get("circuit_weight_gain"))
-        projection=(checked_current_effect_learning(prediction,feedback,check.get("circuit_effect_projection_gain"),verified)
+        result=verified or {}
+        projection=(checked_current_effect_learning(prediction,feedback,check.get("circuit_effect_projection_gain"),
+                    result.get("effect_abstraction"))
                     if effect else None)
-        return weights,projection
+        output_projection=checked_current_output_learning(
+            prediction,feedback,check.get("circuit_output_projection_gain"),result.get("output_abstraction") if output else None)
+        return weights,projection,output_projection
 
     if include_learning:
         return check_answer,check_learning

@@ -2446,6 +2446,40 @@ function confirm_output_projection(memory,prediction,actual)
         status))
 end
 
+function circuit_output_projection_learning(memory,ticket,feedback,read;changes=nothing)
+    (isnothing(ticket) || isnothing(feedback) || isnothing(read)) && return nothing
+    refinement=get(feedback,"output_refinement",nothing)
+    isnothing(refinement) && return nothing
+    p=ticket isa AbstractDict ? ticket : parse_json(JSON.json(ticket))
+    event,forecast=feedback["event"],feedback["prediction"]
+    p["provenance"]=="live_decision" && feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
+        forecast==p["digest"] &&
+        feedback["scope"]==p["scope"] && feedback["stratum"]==p["stratum"] &&
+        feedback["model_ref"]==p["model_ref"] && get(memory.evaluations,event,nothing)==feedback &&
+        event ∉ p["weight_events"] && read.prior_events==sort!([p["weight_events"];event]) &&
+        refinement in p["output_refinement_tests"] || error("Output learning lost its original confirmed forecast")
+
+    active=[m for m in read.members if m.weight_status!="excluded"]
+    !isempty(active) && all(m->m.weight_status=="supported" && m.forecast["status"]=="supported",active) || return nothing
+    weights=Float64[m.weight for m in active]
+    targets=p["targets"]
+    published=published_output_projection(memory,read.prior_events,targets,weights./sum(weights),
+        [m.forecast for m in active])
+    !isnothing(published) && published.event==event && published.forecast==forecast ||
+        error("The witnessed public output partition did not reach the ordinary reader")
+    parent=public_response_quotient(targets)
+    mapping=published.quotient
+    observed=feedback["actual"][parent.position+1]
+    observed in refinement["values"] || error("Output learning has no observed distinction")
+    index=findfirst(isequal(observed),targets[parent.position+1]["domain"])
+    before,after=parent.classes[index],mapping.classes[index]
+    isfinite(something(published.log_probabilities[after+1],-Inf)) ||
+        error("The ordinary output partition did not read the witnessed class")
+    gain=(;event,forecast,scope=p["scope"],stratum=p["stratum"],parent,mapping,observed,before,after,
+        weight_events=read.prior_events,consumer="published_output_projection")
+    return record_projection_learning!(changes,gain,gain.mapping)
+end
+
 function public_response_fiber(targets,actual)
     quotient=public_response_quotient(targets)
     isnothing(quotient) && return nothing
@@ -2862,7 +2896,7 @@ function circuit_prediction_changed(previous,current)
     end
 end
 
-function circuit_weight_learning(memory,ticket,feedback;changes=nothing)
+function confirmed_circuit_read(memory,ticket,feedback)
     (isnothing(ticket) || isnothing(feedback)) && return nothing
     feedback["qualification"]=="frozen_forecast_on_confirmed_intervention" &&
         feedback["mass_status"] in ("supported","numeric_underflow","structural_zero") || return nothing
@@ -2879,6 +2913,16 @@ function circuit_weight_learning(memory,ticket,feedback;changes=nothing)
     end
     read.prior_events==sort!([response_field(ticket,:weight_events);event]) ||
         error("The new circuit design did not use the original intervention exactly once")
+    return read
+end
+
+function circuit_weight_learning(memory,ticket,feedback;changes=nothing,read=confirmed_circuit_read(memory,ticket,feedback))
+    isnothing(read) && return nothing
+    scope,stratum=response_field(ticket,:scope),response_field(ticket,:stratum)
+    model_ref=response_field(ticket,:model_ref)
+    original=response_field(ticket,:members)
+    forecasts=Dict(response_field(m,:id)=>response_field(m,:forecast) for m in original)
+    event=feedback["event"]
     function weights(rows)
         return [(;id=response_field(m,:id),log_weight=response_field(m,:log_weight),
             status=response_field(m,:weight_status)) for m in rows]
@@ -4739,6 +4783,8 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
     all(in(observed),keys(saved)) || error("Circuit evaluation lost its confirmed intervention")
     prior=(;evaluations=Dict{String,Any}(),effect_evidence=Dict{String,Vector{String}}(),effect_carriers=Dict{String,NamedTuple}())
     schemas=Dict{String,Any}()
+    session=store_path(store,"learning","session.json")
+    verify_outputs=isfile(session) && get(read_json(session),"cognitive_closure_version",0)>=31
     for row in agenda.samples
         event=relation_ref(row)
         ref=get(saved,event,nothing)
@@ -4761,6 +4807,18 @@ function restore_circuit_evaluations!(memory,store,agenda,refs;change_process=no
                 error("Restored variational fit differs from the frozen prediction and settled likelihoods")
         elseif !isnothing(get(frozen,"change_rate",nothing))
             confirmed_circuit_ticket(store,recovered)
+        end
+        if verify_outputs && (haskey(recovered,"output_refinement") || haskey(recovered,"output_observation") ||
+                frozen["provenance"]=="live_decision" && (haskey(frozen,"output_refinement_tests") || haskey(frozen,"output_abstraction")))
+            ticket,_=confirmed_circuit_ticket(store,recovered)
+            actual=recovered["actual"]
+            quotient=public_response_quotient(ticket["targets"])
+            !isnothing(quotient) && actual[quotient.position+1]==response_class(row) ||
+                error("Restored output learning changed the measured public response")
+            output=confirm_output_projection(prior,ticket,actual)
+            get(recovered,"output_refinement",nothing)==parse_json(JSON.json(output.refinement)) &&
+                get(recovered,"output_observation",nothing)==parse_json(JSON.json(output.observation)) ||
+                error("Restored public output partition differs from its original frozen observation")
         end
         contract=get(frozen,"effect_projection_contract",nothing)
         if contract in (5,6,7,8)

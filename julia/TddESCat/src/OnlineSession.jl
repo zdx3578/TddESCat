@@ -446,10 +446,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
             control_readable=query_window(boundary,:final,-1;global_extent=true).readable,
             worker=get(backends,"circuit_query",get(backends,"circuit_python",nothing)))
     end
-    circuit_gain=frozen ? nothing : circuit_weight_learning(responses,get(decision_record,"circuit_prediction",nothing),
-        circuit_feedback;changes=learning_changes)
+    circuit_ticket=get(decision_record,"circuit_prediction",nothing)
+    circuit_read=frozen ? nothing : confirmed_circuit_read(responses,circuit_ticket,circuit_feedback)
+    circuit_gain=circuit_weight_learning(responses,circuit_ticket,circuit_feedback;changes=learning_changes,read=circuit_read)
     circuit_effect_gain=frozen ? nothing : circuit_effect_projection_learning(responses,
-        get(decision_record,"circuit_prediction",nothing),circuit_feedback;changes=learning_changes)
+        circuit_ticket,circuit_feedback;changes=learning_changes)
+    circuit_output_gain=get(ticket,:learn_circuit_output,false) ?
+        circuit_output_projection_learning(responses,circuit_ticket,circuit_feedback,circuit_read;changes=learning_changes) : nothing
     history_feedback = relation_tasks && haskey(decision_record,"history_prediction") ?
         settle_history_prediction!(responses,store,decision_record["history_prediction"],relations;event) : nothing
     model_comparison=compare_frozen_response_models(get(decision_record,"circuit_prediction",nothing),
@@ -876,6 +879,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     isnothing(circuit_gain) || (check_record["circuit_weight_gain"]=circuit_gain)
     isnothing(program_interface_gain) || (check_record["program_interface_gain"]=program_interface_gain)
     isnothing(circuit_effect_gain) || (check_record["circuit_effect_projection_gain"]=circuit_effect_gain)
+    isnothing(circuit_output_gain) || (check_record["circuit_output_projection_gain"]=circuit_output_gain)
     isempty(joint_output_gains) || (check_record["joint_output_gains"]=sort!(joint_output_gains;by=g->g.scope))
     isempty(typed_control_gains) || (check_record["typed_control_gains"]=typed_control_gains)
     isempty(output_observation_gains) || (check_record["output_observation_gains"]=sort!(output_observation_gains;by=g->g.scope))
@@ -1321,6 +1325,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
+    learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
@@ -2280,7 +2285,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,effect_history,receipt.read_events,task,decision=decision_input,
+        conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

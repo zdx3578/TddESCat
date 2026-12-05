@@ -21,7 +21,7 @@ from tests.bench.check_real_public import frozen_history_priority
 from tests.bench.v14_computation_process import (
     check_measured_history_probe, check_required_history_cells, check_required_history_protocols,
     checked_circuit_weight_read, checked_controlled_history_read,
-    checked_current_effect_learning, checked_effect_projection, checked_history_fit_discrepancy,
+    checked_current_effect_learning, checked_current_output_learning, checked_effect_projection, checked_history_fit_discrepancy,
     checked_history_preparation, checked_later_history_counterexample, frame_identity,
     checked_control_output_reads, checked_mapped_observation, checked_output_abstraction, checked_output_revision, checked_predictive_change,
     checked_query_output_information, checked_receipt_predictive_change, checked_refined_effect_partitions,
@@ -31,7 +31,7 @@ from tests.bench.v14_computation_process import (
     frozen_control_output_views, frozen_effect_query_views, frozen_event_mass_verifier, frozen_experiment_output_views,
     frozen_predictive_partitions,
     historical_output, history_test_definition, information, mapped_repair_scope, public_phase_contract,
-    response_context, training,
+    raw_class, response_context, training,
 )
 from tests.bench.v14_policy_evidence import macro_control_channels
 from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, literal_numeric_ports
@@ -2038,6 +2038,29 @@ class QuestionEvidenceTest(unittest.TestCase):
                                                    logs,weights,options,values),dict(event="earlier",applied=True))
         with self.assertRaisesRegex(ValueError,"omitted or changed"):
             checked_output_abstraction(dict(later,output_abstraction=None),{},[1],logs,weights,options,values)
+
+        raw = dict(state="NOT_FINISHED",levels_completed=0,available_actions=[1],frame=[[[0]]])
+        receipts = {"before":({},raw), "earlier":(dict(before_ref="before"),deepcopy(raw))}
+        p=p | dict(digest="original",model_ref="fit",members=[
+            dict(m,log_weight=math.log(w)) for m,w in zip(p["members"],weights,strict=True)])
+        feedback=feedback | dict(model_ref="fit",qualification="frozen_forecast_on_confirmed_intervention",
+            mass_status="supported",members=[
+                dict(id=c,status="scored",log_probability=math.log(row[0])) for c,row in zip("ab",distributions,strict=True)])
+        verified=checked_output_abstraction(
+            p,feedback,[raw_class(receipts,"earlier")],logs,weights,options,values,include_current=True)
+        gain=dict(event="earlier",scope="model",stratum="before",forecast="original",weight_events=["earlier"],
+                  consumer="published_output_projection",parent=base,mapping=finer,observed=0,before=0,after=0)
+        self.assertEqual(checked_current_output_learning(p,feedback,gain,verified),gain)
+        for bad in (None,dict(gain,mapping=base),dict(gain,weight_events=["earlier","earlier"])):
+            with self.assertRaisesRegex(ValueError,"verified current forecast consumer"):
+                checked_current_output_learning(p,feedback,bad,verified)
+        with self.assertRaisesRegex(ValueError,"original forecast or conditioning scope"):
+            checked_current_output_learning(dict(p,stratum="foreign"),feedback,gain,verified)
+        conflict=dict(feedback,mass_status="structural_zero",
+                      members=[dict(id=c,status="structural_conflict") for c in "ab"])
+        self.assertIsNone(checked_current_output_learning(p,conflict,None,verified))
+        with self.assertRaisesRegex(ValueError,"verified current forecast consumer"):
+            checked_current_output_learning(p,conflict,gain,verified)
 
     def test_controlled_history_reads_the_qualified_anchor_once_and_withdraws_refuted_use(self):
         def row(eid, before, action, sequence):

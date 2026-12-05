@@ -195,6 +195,103 @@ end
     @test structural.information_target=="structure" && structural.parameter_gain===nothing && structural.gain≈structure
 end
 
+@testset "A confirmed public output refinement reaches the original learning ledger" begin
+    T=V15Progress
+    mktempdir() do dir
+        store=T.RunStore(dir)
+        memory,agenda=T.ResponseLearning(),T.RelationAgenda()
+        targets=[Dict("kind"=>"response","id"=>"public-action-response","phase"=>"receipt","domain"=>[0,1,2,3])]
+        parent=T.public_response_quotient(targets)
+        maps=[parent;[split.quotient for split in T.public_response_splits(parent)]]
+        projections=[Dict("quotient"=>Dict("position"=>q.position,"classes"=>q.classes),
+            "status"=>"supported","parameter_information"=>0.0) for q in maps]
+        models=[(;id,prior=0.5,parameters=id*"-parameters",parameter_status="qualified",
+            parameter_checkpoint=id*"-posterior",parameter_reason=nothing,posterior_ref=id*"-posterior",
+            model=(;),posterior=(;)) for id in ("first","second")]
+        job=Dict("format"=>"frozen-response-fit/v4","schema"=>targets,"schema_digest"=>T.response_digest(targets),
+            "targets"=>[1],"baseline"=>fill(0.25,4),"posterior_contract"=>T.response_posterior_contract(targets),
+            "construction_events"=>String[],"structures"=>[Dict("identity"=>m.id,"prior"=>m.prior) for m in models],
+            "worker_pin"=>"fixture","config_digest"=>"fixture","snapshot"=>"initial")
+        publication=Dict("id"=>T.response_digest(job),"job"=>job,"members"=>
+            Dict(m.id=>Dict("status"=>"supported","parameters"=>m.parameters,
+                "posterior"=>m.posterior_ref,"parameter_status"=>"qualified") for m in models))
+        memory.circuit_ref=T.save_circuit_blob(store,publication)
+        memory.scope="scope"
+        memory.ensemble=(;job,read_scope=memory.scope,models,conflicts=String[])
+        for (m,probabilities) in zip(models,([0.2,0.5,0.2,0.1],[0.2,0.2,0.4,0.2]))
+            memory.design_cache[(memory.scope,m.id,((),()))]=Dict("status"=>"supported","probabilities"=>probabilities,
+                "structural_support"=>fill(true,4),"log_probabilities"=>log.(probabilities),
+                "parameter_information"=>0.0,"projections"=>projections)
+        end
+        T.atomic_json(T.store_path(store,"learning","session.json"),Dict("cognitive_closure_version"=>31))
+        action=Dict("id"=>1)
+        item=(;action,forecasts=())
+        decision=(ranked=[item],groups=nothing)
+        worker=(pin="fixture",config_digest="fixture")
+        before_raw=Dict("state"=>"NOT_FINISHED","levels_completed"=>0,"available_actions"=>[1],"frame"=>[[[0]]])
+        after_raw=merge(before_raw,Dict("frame"=>[[[1]]]))
+        function dispatch(before,id,command,sequence,prior,raw)
+            row=only(values(T.evaluate_circuit_designs(memory,agenda,"context",decision,worker;before_ref=before)))
+            frozen_prediction=T.freeze_circuit_prediction(memory,agenda,"context",decision,item,worker,before,command,
+                Dict(T.action_key(action)=>row))
+            receipt=Dict("event_id"=>id,"before_ref"=>before,"action"=>action,"command_ref"=>command,
+                "sequence"=>sequence,"completion"=>"confirmed",
+                "response_blob"=>T.write_blob(store,codeunits(T.JSON.json(raw))))
+            effects=T.PublicEffects(id,before,action,0,1,T.LocalEffect[],T.Pixel[],String[],Dict{String,Any}(),
+                true,0,T.MeterBinding[],String[])
+            unchanged=prior["frame"]==raw["frame"]
+            push!(agenda.samples,T.RelationSample(effects,0,1,"context","context","response",0,1,
+                raw["state"],false,unchanged,[1],nothing,nothing,nothing,NamedTuple[]))
+            T.atomic_json(T.store_path(store,"events",id*".json"),receipt)
+            T.atomic_json(T.store_path(store,"decisions",command*".json"),(;circuit_prediction=frozen_prediction))
+            settled=T.settle_circuit_prediction!(memory,store,frozen_prediction,agenda;event=receipt)
+            return (;ticket=frozen_prediction,event=receipt,feedback=settled,raw)
+        end
+        original=dispatch("initial","source","c000000001",1,before_raw,before_raw)
+        (;ticket,event,feedback)=original
+        @test feedback["actual"]==[0] && feedback["output_refinement"]["values"]==[0,1]
+        read=T.confirmed_circuit_read(memory,ticket,feedback)
+        @test isnothing(T.circuit_weight_learning(memory,ticket,feedback;read))
+        changes=NamedTuple[]
+        gain=T.circuit_output_projection_learning(memory,ticket,feedback,read;changes)
+        @test gain.consumer=="published_output_projection" && gain.before==gain.after==gain.observed==0
+        @test gain.parent!=gain.mapping && only(changes).before!=only(changes).after
+        @test gain.weight_events==["source"] && gain.forecast==ticket.digest
+        check=Dict("event_ref"=>"source","action"=>action,"question_settlement"=>(;event="source",questions=NamedTuple[]),
+            "effect_query_checks"=>(),"circuit_output_projection_gain"=>gain)
+        choice=(;action,source=:base,question="none",control=false)
+        fit=T.intervention_fit(check,(),(),choice,(),event;frozen=false,compact=true,learning_changes=changes)
+        work=(;fit=merge(fit,(;check="original")),fit.required_endpoints,source=(;learned=false),
+            ticket=(;decision_sha256="original"),frozen=false)
+        state=(intervention_closure=T.InterventionClosure(),relations=(transitions=T.TransitionMemory(),))
+        restored_work=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(work))))
+        proof=T.adjudicate_intervention!(store,state,event,restored_work)
+        @test proof.verdict=="L" && isempty(proof.control) && proof.circuit_output_gain==gain
+        @test proof.learning==T.receipt_learning_ledger(copy(changes),event;frozen=false)
+        @test_throws ErrorException T.circuit_output_projection_learning(memory,merge(ticket,(stratum="other",)),feedback,read)
+        unqualified=merge(read,(members=[merge(m,(weight_status="numeric_unknown",)) for m in read.members],))
+        @test isnothing(T.circuit_output_projection_learning(memory,ticket,feedback,unqualified))
+
+        later=dispatch("source","later","c000000002",2,before_raw,after_raw)
+        @test later.ticket.output_abstraction.event=="source" && later.ticket.output_abstraction.forecast==ticket.digest
+        @test later.feedback["output_observation"]["result"]==1 && !haskey(later.feedback,"output_refinement")
+        @test isnothing(T.circuit_output_projection_learning(memory,later.ticket,later.feedback,
+            T.confirmed_circuit_read(memory,later.ticket,later.feedback)))
+        restored=T.ResponseLearning()
+        refs=(;memory.evaluation_refs)
+        T.restore_circuit_evaluations!(restored,store,agenda,refs)
+        @test restored.evaluations==memory.evaluations
+        for changed in (Dict("actual"=>[1]),Dict("qualification"=>"ordered_recorded_recomputation"))
+            forged=T.store_response_record(store,"forgery",merge(feedback,changed))
+            invalid=(evaluation_refs=merge(refs.evaluation_refs,Dict("source"=>forged)),)
+            @test_throws ErrorException T.restore_circuit_evaluations!(restored,store,agenda,invalid)
+        end
+        if haskey(ENV,"TD_TEST_PUBLIC_OUTPUT_LEARNING")
+            T.atomic_json(ENV["TD_TEST_PUBLIC_OUTPUT_LEARNING"],(;before_raw,original,later,check,proof))
+        end
+    end
+end
+
 @testset "A measured effect further distinguishes the same public outcome" begin
     T=V15Progress
     targets=[Dict("kind"=>"effect","id"=>"observed-effect","domain"=>["left","right"]),

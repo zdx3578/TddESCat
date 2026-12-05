@@ -6819,7 +6819,7 @@ def circuit_prediction_changed(previous, current):
 
 def checked_event_closure(public,manifest,event,source,decision,check,verified_ports,seen,counts,ordinal,
                           *, history_input=None, endpoint_changes=(), context_gain=None, binding_gain=None,circuit_gain=None,
-                          circuit_effect_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
+                          circuit_effect_gain=None,circuit_output_gain=None,qualifications=None,open_waiting=None,interface_confirmation=None,
                           recovered_refutations=None,joint_output_gains=(),output_observation_gains=(),effect_reads=None,
                           control_use=None,typed_control_gains=(),role_bindings=(),role_control_withdrawals=(),
                           open_readers=None):
@@ -6986,6 +6986,13 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         g=circuit_effect_gain
         record_learning_change(learning_changes,ref,g["consumer"],g["forecast"],[g["scope"],g["stratum"]],
                                g["parent"],g.get("mapping",g.get("positions")),g)
+    if (check.get("circuit_output_projection_gain")!=circuit_output_gain or proof.get("circuit_output_gain")!=circuit_output_gain
+            or frozen and circuit_output_gain is not None):
+        raise ValueError("Public output projection learning did not reach the verified current forecast consumer")
+    if signed_learning and circuit_output_gain is not None:
+        g=circuit_output_gain
+        record_learning_change(learning_changes,ref,g["consumer"],g["forecast"],[g["scope"],g["stratum"]],
+                               g["parent"],g["mapping"],g)
     verified_joint_gains=sorted(joint_output_gains,key=lambda r:r["scope"])
     if (proof.get("joint_output_gains", [])!=verified_joint_gains or
             check.get("joint_output_gains", [])!=verified_joint_gains or frozen and verified_joint_gains):
@@ -7080,6 +7087,8 @@ def checked_event_closure(public,manifest,event,source,decision,check,verified_p
         result["circuit_weight_update"]=True
     if circuit_effect_gain is not None:
         result["circuit_effect_projection_learning"]=True
+    if circuit_output_gain is not None:
+        result["circuit_output_projection_learning"]=True
     if verified_joint_gains:
         result["joint_output_learning"]=len(verified_joint_gains)
     if verified_observations:
@@ -7359,6 +7368,7 @@ def audit_game(public, game):
         return json.loads(read_public_file(public, Path("checks")/(command+".json"))[0])
     circuit_learning=closure_session.get("cognitive_closure_version",0)>=13 and not closure_session["frozen"]
     effect_learning=closure_session.get("cognitive_closure_version",0)>=21 and circuit_learning
+    public_output_learning=closure_session.get("cognitive_closure_version",0)>=31 and circuit_learning
     observation_learning=closure_session.get("cognitive_closure_version",0)>=27 and not closure_session["frozen"]
     circuits=circuit_question_verifier(public,receipt,include_learning=circuit_learning)
     circuit_answer,check_circuit_learning=circuits if circuit_learning else (circuits,None)
@@ -7645,8 +7655,8 @@ def audit_game(public, game):
                 marker=public/"learning/cognitive-journal"/(ref+"-adjudication.json")
                 proof_epoch=json.loads(marker.read_bytes()) if marker.is_file() else epoch
                 manifest=json.loads(public_blob(public,proof_epoch["manifest"]))
-                weights,projection=(None,None) if check_circuit_learning is None else check_circuit_learning(
-                    decision,check,event,effect=effect_learning)
+                weights,projection,output_projection=(None,None,None) if check_circuit_learning is None else check_circuit_learning(
+                    decision,check,event,effect=effect_learning,output=public_output_learning)
                 consumed = (checked_endpoint_support_experiments(decision, prediction, earlier, endpoint_waiting)
                             if closure_session["cognitive_closure_version"]>=22 else [])
                 if ref in remaining:
@@ -7657,7 +7667,8 @@ def audit_game(public, game):
                     closure_verdicts.append(checked_event_closure(public,manifest,event,artifact["source_semantics"],
                         decision,check,facts,closure_sources,closure_counts,ordinal,history_input=history_input,
                         endpoint_changes=endpoint_changes,context_gain=context_gain,binding_gain=binding_gain,
-                        circuit_gain=weights,circuit_effect_gain=projection,qualifications=qualifications,
+                        circuit_gain=weights,circuit_effect_gain=projection,circuit_output_gain=output_projection,
+                        qualifications=qualifications,
                         open_waiting=open_waiting,interface_confirmation=interface_confirmation,
                         recovered_refutations=recovered_refutations,joint_output_gains=joint_output_gains or (),
                         output_observation_gains=output_observation_gains,effect_reads=effect_reads,control_use=scoped_control,

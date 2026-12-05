@@ -685,6 +685,7 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
     binding_gain=compact && !frozen ? response_field(something(relation,(;)),:frontier_binding_gain,nothing) : nothing
     circuit_gain=compact && !frozen ? get(check,"circuit_weight_gain",nothing) : nothing
     circuit_effect_gain=compact && !frozen ? get(check,"circuit_effect_projection_gain",nothing) : nothing
+    circuit_output_gain=compact && !frozen ? get(check,"circuit_output_projection_gain",nothing) : nothing
     program_interface_gain=compact && !frozen ? get(check,"program_interface_gain",nothing) : nothing
     joint_output_gains=compact && !frozen ? get(check,"joint_output_gains",()) : ()
     output_observation_gains=get(check,"output_observation_gains",())
@@ -700,7 +701,7 @@ function intervention_fit(check,claims,proofs,choice,contracts,event;frozen,comp
         end
     end
     return (;roots,required_endpoints,control=confirmed_control_outputs(check,proofs,choice,endpoints),
-        history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,program_interface_gain,
+        history_gain,endpoint_gains,context_gain,binding_gain,circuit_gain,circuit_effect_gain,circuit_output_gain,program_interface_gain,
         joint_output_gains,output_observation_gains,learning_primary=compact,learning_changes)
 end
 
@@ -724,6 +725,7 @@ function archived_receipt_learned(source,fit,program_condition,open_repairs,cont
         !isnothing(get(fit,:context_gain,nothing)) || !isnothing(get(fit,:binding_gain,nothing)) ||
         !isnothing(program_condition) || !isnothing(get(fit,:circuit_gain,nothing)) ||
         !isnothing(get(fit,:circuit_effect_gain,nothing)) || !isnothing(get(fit,:program_interface_gain,nothing)) ||
+        !isnothing(get(fit,:circuit_output_gain,nothing)) ||
         !isempty(get(fit,:joint_output_gains,())) || !isempty(observation_gains) ||
         any(r->!isempty(r.gains),open_repairs) || any(r->!isnothing(r.gain),continued)
 end
@@ -895,6 +897,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     binding_gain = get(fit,:binding_gain,nothing)
     circuit_gain = get(fit,:circuit_gain,nothing)
     circuit_effect_gain = get(fit,:circuit_effect_gain,nothing)
+    circuit_output_gain = get(fit,:circuit_output_gain,nothing)
     program_interface_gain = get(fit,:program_interface_gain,nothing)
     joint_output_gains = get(fit,:joint_output_gains,())
     observation_gains=get(fit,:output_observation_gains,())
@@ -916,6 +919,7 @@ function adjudicate_intervention!(store,state,event,work;advance=()->nothing,opt
     isempty(recovered_programs) || (proof=merge(proof,(recovered_program_conditions=recovered_programs,)))
     isnothing(circuit_gain) || (proof=merge(proof,(;circuit_gain)))
     isnothing(circuit_effect_gain) || (proof=merge(proof,(;circuit_effect_gain)))
+    isnothing(circuit_output_gain) || (proof=merge(proof,(;circuit_output_gain)))
     isnothing(program_interface_gain) || (proof=merge(proof,(;program_interface_gain)))
     isempty(joint_output_gains) || (proof=merge(proof,(;joint_output_gains)))
     isempty(observation_gains) || (proof=merge(proof,(output_observation_gains=observation_gains,)))
