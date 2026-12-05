@@ -8798,7 +8798,7 @@ def main():
     if args.operation == "compare":
         return compare(args)
     if args.operation == "ledger":
-        result=live_cognitive_progress(args.public)
+        result=live_cognitive_progress(args.public, verify_receipts=True)
         if result is None:
             raise ValueError("No stable cognitive snapshot with a confirmed public event")
         print(json.dumps(result,ensure_ascii=False,indent=2))

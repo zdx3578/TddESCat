@@ -102,8 +102,16 @@ def committed_action_verdicts(public, head):
     cursor = head
     while cursor is not None:
         epoch = json.loads(public_blob(public,cursor))
-        for row in (epoch.get("cognitive_progress") or {}).get("closed", ()):
+        progress = epoch.get("cognitive_progress") or {}
+        legacy = "closed" not in progress
+        rows = progress.get("closed", ())
+        latest = progress.get("latest") if legacy else None
+        if latest and epoch["changes"]["phase"] == "settled" and latest["event"] == epoch["event"]:
+            rows = (latest,)
+        for row in rows:
             event = row["event"]
+            if legacy and verdicts.get(event) == row:
+                continue
             if event in verdicts or row["verdict"] not in ("L","R","F"):
                 raise ValueError("An action has more than one effective final verdict")
             proof = json.loads(public_blob(public,row["proof"]))
@@ -114,13 +122,53 @@ def committed_action_verdicts(public, head):
     return verdicts
 
 
-def live_cognitive_progress(public):
+def confirmed_public_response(public, event, command):
+    from scripts.check_v13_process import parameter_key
+
+    response = json.loads(public_blob(public, event["response_blob"]))
+    guid = response["guid"]
+    frames = response["frame"]
+    shapes = [[len(frame), len(frame[0]) if frame else 0] for frame in frames]
+    if (event["intervention_group"] != guid or event["event_id"].split("-")[1] != hashlib.sha256(guid.encode()).hexdigest()[:16]
+            or response["game_id"] != event["version_refs"]["game"]
+            or parameter_key(response["action_input"]) != parameter_key(event["action"])
+            or event["action"]["id"] and guid != command["expected_guid"]
+            or not frames or len(frames) != event["frame_count"] or shapes != event["frame_shapes"]
+            or any(not width or any(len(row) != width for row in frame)
+                   for frame, (_, width) in zip(frames, shapes, strict=True))):
+        raise ValueError(f"Confirmation changed its original response or ordered frames at {event['event_id']}")
+    return response
+
+
+def inspect_ledger_work(public, event, work, *, committed):
+    ref = event["command_ref"] + ".json"
+    seal = event.get("dispatch")
+    decision = (seal["decision_sha256"] if seal is not None else
+                read_public_file(public, Path("decisions") / ref, digest=True)[0])
+    dispatch = json.loads(public_blob(public, work["dispatch"]))
+    if (dispatch["event"] != event["before_ref"] or dispatch["changes"]["phase"] != "dispatch"):
+        raise ValueError(f"Ledger work lost its original pre-action dispatch at {event['event_id']}")
+    if committed:
+        proof = json.loads(public_blob(public, work["proof"]))
+        check = read_public_file(public, Path("checks") / ref, digest=True)[0]
+        if (proof["decision"] != decision or proof["check"] != check
+                or proof["stage"] != "event_fit" or proof["necessary_complete"] is not True):
+            raise ValueError(f"Committed verdict differs from its original frozen decision or check at {event['event_id']}")
+        return dict(dispatch=work["dispatch"], decision_sha256=decision, check_sha256=check, verdict_proof=work["proof"])
+    if work["decision"] != decision:
+        raise ValueError(f"Unfinished ledger work differs from its frozen decision at {event['event_id']}")
+    return dict(dispatch=work["dispatch"], decision_sha256=decision)
+
+
+def live_cognitive_progress(public, *, verify_receipts=False):
     """Join raw confirmations to the effective current cognitive verdicts."""
-    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command, parameter_key
+    from scripts.check_v13_process import check_dispatch_seal, check_receipt_command
 
     marker=Path("learning/cognitive-current.json")
     if not (public/marker).is_file() or not tracks_cognitive_closure(public):
         return None
+    require_seal = verify_receipts and json.loads(
+        read_public_file(public, Path("learning/session.json"))[0]).get("raw_action_dispatch_version") == 1
     pointer=json.loads(read_public_file(public,marker)[0])
     manifest=json.loads(public_blob(public,pointer["manifest"]))
     progress=manifest["cognitive_progress"]
@@ -135,6 +183,7 @@ def live_cognitive_progress(public):
     confirmations=[]
     used=set()
     previous=None
+    previous_response=None
     for path in paths:
         event=json.loads(read_public_file(public,path.relative_to(public))[0])
         check_event_names(event)
@@ -150,6 +199,15 @@ def live_cognitive_progress(public):
             command=json.loads(read_public_file(public,Path("commands")/(cmd+".json"))[0])
             commands[cmd]=command
         check_receipt_command(command,event,event["version_refs"]["game"],allow_sent=True)
+        if verify_receipts:
+            response = confirmed_public_response(public, event, command)
+            if event["action"]["id"]:
+                if previous_response is None or event["action"]["id"] not in previous_response["available_actions"]:
+                    raise ValueError(f"Action was outside its original preceding public domain at {ref}")
+                if require_seal and event.get("dispatch") is None:
+                    raise ValueError(f"Missing original frozen dispatch at {ref}")
+                check_dispatch_seal(public, event, command, (previous, previous_response))
+            previous_response = response
         confirmations.append(event)
         used.add(cmd)
         previous=event
@@ -171,17 +229,11 @@ def live_cognitive_progress(public):
     if tail:
         event,=tail
         ref=event["event_id"]
-        response=json.loads(public_blob(public,event["response_blob"]))
-        guid=response["guid"]
-        if (event["intervention_group"]!=guid or ref.split("-")[1]!=hashlib.sha256(guid.encode()).hexdigest()[:16]
-                or response["game_id"]!=event["version_refs"]["game"]
-                or parameter_key(response["action_input"])!=parameter_key(event["action"])
-                or event["action"]["id"] and guid!=commands[event["command_ref"]]["expected_guid"]
-                or len(response["frame"])!=event["frame_count"]
-                or [[len(f),len(f[0])] for f in response["frame"]]!=event["frame_shapes"]):
-            raise ValueError("Unregistered confirmation changed its raw response or action")
+        if not verify_receipts:
+            confirmed_public_response(public, event, commands[event["command_ref"]])
         if event["action"]["id"]:
-            check_dispatch_seal(public,event,commands[event["command_ref"]])
+            if not verify_receipts:
+                check_dispatch_seal(public,event,commands[event["command_ref"]])
             failure_path=Path("learning/cognitive-journal")/(ref+"-ingestion-failure.json")
             if (public/failure_path).is_file():
                 failure=json.loads(read_public_file(public,failure_path)[0])
@@ -214,7 +266,8 @@ def live_cognitive_progress(public):
         if ref in verdicts:
             status,source=verdicts[ref]["verdict"],"committed_verdict"
         elif root is not None:
-            if (root["before"],root["response"],root["sequence"])!=(event["before_ref"],event["response_blob"],event["sequence"]):
+            recorded_sequence = root.get("sequence", event["sequence"] if "closed" not in progress else None)
+            if (root["before"],root["response"],recorded_sequence)!=(event["before_ref"],event["response_blob"],event["sequence"]):
                 raise ValueError("Unfinished work belongs to a different confirmed intervention")
             seal=event.get("dispatch")
             if seal is not None and root["decision"]!=seal["decision_sha256"]:
@@ -230,8 +283,16 @@ def live_cognitive_progress(public):
             source="unabsorbed_confirmation" if event["sequence"]>sequence else "missing_verdict"
         counts["N"]+=1
         counts[status]+=1
-        ledger.append(dict(event=ref,command=event["command_ref"],sequence=event["sequence"],
-                           before=event["before_ref"],response=event["response_blob"],verdict=status,source=source))
+        row = dict(event=ref,command=event["command_ref"],sequence=event["sequence"],
+                   before=event["before_ref"],response=event["response_blob"],verdict=status,source=source)
+        if verify_receipts:
+            evidence = dict(action=event["action"], frame_shapes=event["frame_shapes"],
+                            request_sha256=event["request_sha256"], seal=event.get("dispatch"))
+            work = verdicts.get(ref, root)
+            if work is not None:
+                evidence.update(inspect_ledger_work(public, event, work, committed=ref in verdicts))
+            row["evidence"] = evidence
+        ledger.append(row)
     prefix_counts=counts.copy()
     for row in ledger[len(ordinary):]:
         prefix_counts["N"]-=1
@@ -239,7 +300,10 @@ def live_cognitive_progress(public):
     if (pointer!=json.loads(read_public_file(public,marker)[0]) or
             set(paths)!=set((public/"events").glob("*.json"))):
         return None
-    return {**progress,"confirmed":confirmations[-1]["event_id"],"counts":counts,"confirmed_actions":ledger,
+    verified = {} if not verify_receipts else {"receipt_verification": dict(manifest=pointer["manifest"],
+        receipts=len(confirmations), sealed_dispatches=sum(r["evidence"]["seal"] is not None for r in ledger),
+        final_verdicts=len(verdicts))}
+    return {**progress,**verified,"confirmed":confirmations[-1]["event_id"],"counts":counts,"confirmed_actions":ledger,
             "confirmed_resets":resets,"unconfirmed_commands":unconfirmed,"committed_counts_match":prefix_counts==progress["counts"],
             "unregistered_receipt":tail[0]["event_id"] if tail else None,"ingestion_failure":failure}
 

@@ -16,14 +16,44 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "70be30282e6bf04ce65f2444326bf62d432c83fb"
+IMPLEMENTATION = "fce5ccbf328a1ab6966b43304173f204cb8a2b10"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
 RECEIPTS = "julia/TddESCat/src/Evidence.jl"
 PUBLIC_API = "julia/TddESCat/src/PublicAPI.jl"
 ARCHIVE_CHECK = "scripts/check_v13_process.py"
+SESSION = "julia/TddESCat/src/OnlineSession.jl"
+CONTRACTS = "julia/TddESCat/src/QuestionContracts.jl"
+PREDICTION = "julia/TddESCat/src/MechanismPrediction.jl"
+CIRCUIT = "julia/TddESCat/src/CircuitLearning.jl"
+DEPENDENCIES = "julia/TddESCat/src/ActionDependencies.jl"
 CURRENT = {
+    1: (RECEIPTS, "function submit_action!("),
+    2: (RECEIPTS, "function submit_action!("),
+    3: (PUBLIC_API, "function validate_response("),
+    4: (PUBLIC_API, "function validate_response("),
+    5: (PUBLIC_API, "function validate_response("),
+    6: (CONTRACTS, "function freeze_question_contracts("),
+    7: (RECEIPTS, "function prepare_command("),
+    8: (CONTRACTS, "function freeze_question_contracts("),
+    9: (RECEIPTS, "function prepare_command("),
+    10: (SESSION, "function dispatch_recorded_action!("),
+    11: (SESSION, "function receipt_dispatch_inputs("),
+    12: (RECEIPTS, "function event_record("),
+    13: (RECEIPTS, "function finalize_receipt("),
+    14: ("julia/TddESCat/src/Grounding.jl", "function receipt_pattern(previous,entry)"),
+    61: (PREDICTION, "function predict_public("),
+    90: (DEPENDENCIES, "function receipt_effect_reads("),
+    164: (DEPENDENCIES, "function record_open_query_read!("),
+    368: (SESSION, "function dispatch_recorded_action!("),
+    369: (RECEIPTS, "function decode_receipt("),
+    453: (RECEIPTS, "function finalize_receipt("),
+    492: (PREDICTION, "function predict_public("),
+    578: (CIRCUIT, "function freeze_circuit_prediction("),
+    667: (CONTRACTS, "function freeze_question_contracts("),
+    777: (CIRCUIT, "function freeze_circuit_prediction("),
+    783: (RECEIPTS, "function recover_public_frame("),
     967: (CHECK, "def checked_typed_control_validations("),
     968: (CONTROL, "    def register_construction("),
     969: (CHECK, "def checked_typed_control_source("),
@@ -31,6 +61,7 @@ CURRENT = {
     971: (CONTROL, "    def live_tokens("),
     972: (CONTROL, "    def observe("),
     973: (CONTROL, "    def retire("),
+    1116: ("julia/TddESCat/src/CognitiveStore.jl", "function recover_cognitive_watermarks!("),
     1117: (RECEIPTS, "function reset!("),
     1120: (RECEIPTS, "function reset!("),
     1121: (RECEIPTS, "function decode_receipt("),
@@ -42,6 +73,7 @@ CURRENT = {
     1127: (ARCHIVE_CHECK, "def check_command_binding("),
     1132: (RECEIPTS, "function reset!("),
     1133: (RECEIPTS, "function decode_receipt("),
+    1151: ("julia/TddESCat/src/ActionAgenda.jl", "function task_arbitration("),
     1153: (CHECK, "def checked_query_contracts("),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
     1257: (CHECK, "def checked_open_query_recomputations("),
@@ -108,6 +140,72 @@ def original_rows():
         yield record
 
 
+def archived_transaction(public, report, read_event):
+    from scripts.check_v13_process import public_response
+    from scripts.v14_public_prefix import live_cognitive_progress, read_public_file
+    from tests.bench.check_real_public import frozen_public_experiment
+
+    if not report["cognitive_closure"]:
+        return None, {}
+    progress = live_cognitive_progress(public, verify_receipts=True)
+    if (progress is None or not progress["committed_counts_match"]
+            or progress["counts"] != report["cognitive_closure"]["counts"]):
+        raise ValueError("The archived adjudications differ from the verified confirmation ledger")
+    closed = {r["event"]: r for r in progress["confirmed_actions"] if r["source"] == "committed_verdict"}
+    unverified = {q["event"] for q in report["P46_unverified_questions"]}
+    cases = sorted(report["obligation_ledger"], key=lambda row: -len(row.get("served_questions") or ()))
+    for case in cases:
+        ref = case["event"]
+        if ref not in closed or ref in unverified or not case.get("served_questions"):
+            continue
+        ordinary = closed[ref]
+        event = read_event(ref)
+        before = read_event(event["before_ref"])
+        prior, response = public_response(public, before), public_response(public, event)
+        name = event["command_ref"] + ".json"
+        decision, check = [json.loads(read_public_file(public, Path(folder) / name)[0])
+                           for folder in ("decisions", "checks")]
+        winner = frozen_public_experiment(decision, event, prior, check, exploration_only=False)
+        if winner is None:
+            continue
+        settlements = {r["question"]: r for r in check["question_settlement"]["questions"]}
+        contracts = [dict(question=q["question"], source=q["source"], queries=len(q["queries"]),
+                          status=settlements[q["question"]]["status"], reason=settlements[q["question"]]["reason"])
+                     for q in decision["question_contracts"]]
+        declared = {q["query_ref"]: q for q in decision.get("effect_declarations", ())}
+        observed = {q["query_ref"]: q for q in check.get("effect_query_checks", ())}
+        outputs = {}
+        for fact in case["verified_ports"]:
+            q = declared.get(fact["ref"])
+            if q is None or q["holds"] is not True or fact["status"] != "supported":
+                continue
+            family = q["channel"].split("-", 1)[0]
+            outputs.setdefault(family, dict(query=q["query_ref"], version=q["definition_version"],
+                port=q["port"], window=q["window"], phase=q["phase"], before=q["before_ref"],
+                predicted=q["value"], observed=observed[q["query_ref"]]["raw_value"]))
+        witness = dict(ordinary=ordinary, before_response=before["response_blob"], available_before=prior["available_actions"],
+                       state=response["state"], levels_completed=response["levels_completed"],
+                       winner={k: winner[k] for k in ("question", "action", "source")}, questions=contracts,
+                       supported_ports=outputs, ledger=progress["receipt_verification"])
+        fields = {
+            1: ["ordinary.action", "ordinary.evidence.request_sha256"], 2: ["available_before", "winner.action"],
+            3: ["before_response", "ordinary.response", "ordinary.evidence.frame_shapes"],
+            4: ["ordinary.response", "ordinary.evidence.frame_shapes"], 5: ["state", "levels_completed"],
+            6: ["winner", "questions", "ordinary.evidence.decision_sha256"],
+            10: ["winner", "ordinary.command", "ordinary.evidence.request_sha256"],
+            12: ["before_response", "ordinary.response", "ordinary.evidence.frame_shapes"],
+            13: ["ordinary.event", "ordinary.command", "ordinary.response", "ledger.receipts"],
+            368: ["winner", "ordinary.action", "ordinary.command"],
+            369: ["ordinary.response", "state", "levels_completed", "questions"],
+            453: ["ordinary.event", "ordinary.evidence.frame_shapes", "ordinary.evidence.dispatch"],
+            667: ["ordinary.before", "questions", "ordinary.evidence.decision_sha256"],
+        }
+        if outputs:
+            fields[61] = ["supported_ports", "ordinary.before", "ordinary.response"]
+        return witness, {number: ["transaction", *keys] for number, keys in fields.items()}
+    return None, {}
+
+
 def archived_boundary(public):
     from scripts.check_v13_process import public_response
     from scripts.v14_public_prefix import read_public_file
@@ -147,6 +245,10 @@ def archived_boundary(public):
                                                      available_actions=previous["available_actions"], action=later["action"])
             witnesses[1125] = ["continuation", "receipt", "before", "available_actions", "action"]
             break
+    transaction, checked = archived_transaction(public, report, read_event)
+    if transaction is not None:
+        archive_evidence["transaction"] = transaction
+        witnesses.update(checked)
     return archive_evidence, witnesses
 
 
