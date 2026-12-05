@@ -467,7 +467,14 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
             !isnothing(response_field(history,:controlled_requirement)))
     end
     history_continuations=Set(p.question for p in available if continues_history(p))
-    round_ready = fresh ? questions : union(active,resumed,history_continuations)
+    function continues_branch(p)
+        for proof in (get(p,:frontier_preparation,nothing),get(p,:prepared_residual_omission,nothing))
+            hasproperty(proof,:policy_sha256) && !isempty(proof.executed) && return true
+        end
+        return false
+    end
+    branch_continuations=Set(p.question for p in available if continues_branch(p))
+    round_ready = fresh ? questions : union(active,resumed,history_continuations,branch_continuations)
     committed_control=any(p->p.question in round_ready && (p.control || p.source==:repeat_confirmation),available)
     history_starts=isempty(history_continuations) && !committed_control ?
         Set(p.question for p in available if starts_history(p)) : Set{String}()
@@ -573,6 +580,11 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         experiment_offer=merge(experiment_offer,(;duties))
     end
     frontier_task = same_action_ticket(frontier_tickets)
+    for p in group
+        p.question in served && hasproperty(get(p,:frontier_preparation,nothing),:policy_sha256) || continue
+        frontier_task=frontier_tickets[ticket_key(p)]
+        break
+    end
     program_binding_offers=[(;question,note=program_bindings[question]) for question in sort!(collect(keys(program_bindings)))]
     repair_bindings=Dict(q=>repair_tickets[(q,action_key(choice.action))].fragments for q in served
         if haskey(repair_tickets,(q,action_key(choice.action))))
@@ -584,6 +596,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
         ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
+        branch_continuations=sort!(collect(branch_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,shared_role_controls,
         blocked,endpoint_blocked,control_blocked,program_binding_offers,
         served,scientific_questions,scientific_readers,
@@ -663,6 +676,9 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
                         if !isnothing(prepared_residual) && prepared_residual.residual.scope==probe.scope &&
                                 prepared_residual.experiment==action_key(row.action)
                             chain=(;prepared_residual.residual.observation,probe.scope,executed=copy(prepared_residual.executed))
+                            if prepared_residual isa FrontierBranchRoute
+                                chain=merge(chain,(policy_sha256=prepared_residual.digest,))
+                            end
                             offer=merge(offer,(prepared_residual_omission=chain,))
                         end
                         residual_questions[probe.scope]=offer

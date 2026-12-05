@@ -21,13 +21,24 @@ end
 FrontierRoute(steps,cursor,target,experiment,omission=nothing) =
     FrontierRoute(steps,cursor,target,experiment,omission,nothing,String[])
 
+struct FrontierBranchRoute
+    policy::NamedTuple
+    digest::String
+    cursor::Int
+    goal::NamedTuple
+    experiment::PublicActionKey
+    residual::NamedTuple
+    witness::Int
+    executed::Vector{String}
+end
+
 mutable struct PublicFrontier
     options::Dict{String,Vector{PublicActionKey}}
     outcomes::Dict{FrontierState,Dict{PublicActionKey,Vector{Int}}}
     visits::Dict{String,Vector{Int}}
     allowed_widths::Vector{Int}
     unresolved::Set{String}
-    route::Union{Nothing,FrontierRoute}
+    route::Union{Nothing,FrontierRoute,FrontierBranchRoute}
 end
 
 PublicFrontier(widths=[1,2,4]) = PublicFrontier(Dict(),Dict(),Dict(),
@@ -528,9 +539,26 @@ end
 function frontier_preparation_identity(proof)
     goal=proof.question
     omission=isnothing(goal.omission) ? nothing : (goal.omission.writer,goal.omission.consumer)
-    identity=(:observed_frontier_preparation,proof.source,action_key(first(proof.steps).action),
+    identity=(:observed_frontier_preparation,proof.source,action_key(frontier_preparation_action(proof)),
         (goal.target,action_key(goal.action),omission))
     return hasproperty(goal,:residual) ? (identity...,goal.residual.scope) : identity
+end
+
+frontier_preparation_action(proof) = hasproperty(proof,:policy_sha256) ? proof.action : first(proof.steps).action
+
+function frontier_preparation_reads(proof)
+    sources = if hasproperty(proof,:policy_sha256)
+        isnothing(proof.policy) ? proof.branches :
+            Iterators.flatten(node.branches for node in values(proof.policy.nodes))
+    else
+        proof.steps
+    end
+    reads=String[ref for step in sources for ref in (step.before,step.event)]
+    residual=get(proof.question,:residual,nothing)
+    isnothing(residual) || union!(reads,residual.reads,[residual.observation],proof.executed)
+    omission=proof.question.omission
+    isnothing(omission) || union!(reads,[omission.writer,omission.consumer])
+    return unique!(reads)
 end
 
 function frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
@@ -626,6 +654,11 @@ end
 
 function terminal_residual_omission_route(search,agenda,obs,before)
     route=search.route
+    if route isa FrontierBranchRoute
+        node=route.policy.nodes[string(route.cursor)]
+        return isnothing(node.action) && !isempty(route.executed) && last(route.executed)==before &&
+            frontier_state(agenda,relation_context(obs),agenda.previous)==node.state ? route : nothing
+    end
     isnothing(route) || isnothing(route.residual) || route.cursor<=length(route.steps) ||
         isempty(route.executed) || last(route.executed)!=before ||
         frontier_state(agenda,relation_context(obs),agenda.previous)!=route.target || return route
@@ -656,11 +689,141 @@ function residual_frontier_route(search,agenda,obs,decision,preferred,node,histo
     return frontier_route_step(search,agenda,obs,decision,node,route,preferred,history_reads)
 end
 
+const FrontierBranchState = Tuple{FrontierState,Tuple}
+
+function branch_history_scope(agenda,state)
+    scope=history_scope(agenda,first(state))
+    return (;scope.width,scope.receipts)
+end
+
+function frontier_successor_groups(agenda,indices)
+    groups=Dict{FrontierState,Vector{Int}}()
+    for index in indices
+        row=agenda.samples[index]
+        row.state=="NOT_FINISHED" && !row.advanced && readable_frontier_step(row) || return nothing
+        state=frontier_state(agenda,row.next_context,index)
+        push!(get!(Vector{Int},groups,state),index)
+    end
+    return groups
+end
+
+function residual_frontier_graph(search,agenda,start,history,width)
+    locations=FrontierBranchState[(start,history)]
+    ids=Dict{FrontierBranchState,Int}(first(locations)=>1)
+    distances=[0]
+    incoming=[0]
+    enabled=Dict{Int,Set{PublicActionKey}}()
+    effects=Dict{Tuple{Int,PublicActionKey},SuccessorScope{Int}}()
+    readings=Dict{Tuple{Int,PublicActionKey},Vector{NamedTuple}}()
+    for (i,(node,prefix)) in enumerate(locations)
+        outcomes=get(search.outcomes,node,nothing)
+        isnothing(outcomes) && continue
+        for action in sort!(collect(keys(outcomes)))
+            action in get(search.options,first(node),()) || continue
+            groups=frontier_successor_groups(agenda,outcomes[action])
+            isnothing(groups) && continue
+            branches=NamedTuple[]
+            extended=(prefix...,first(action))
+            after_history=extended[max(1,length(extended)-width+1):end]
+            for state in sort!(collect(keys(groups));by=repr)
+                indices=groups[state]
+                index=last(indices)
+                next=get!(ids,(state,after_history)) do
+                    push!(locations,(state,after_history))
+                    push!(distances,distances[i]+1)
+                    push!(incoming,index)
+                    length(locations)
+                end
+                refs=relation_ref.(agenda.samples[indices])
+                push!(branches,(;next,state,scope=branch_history_scope(agenda,state),event=last(refs),
+                    before=agenda.samples[index].effects.before_id,observed=length(refs),observations=semantic_hash(refs)))
+            end
+            push!(get!(Set{PublicActionKey},enabled,i),action)
+            readings[(i,action)]=branches
+            effects[(i,action)]=SuccessorScope(Set(b.next for b in branches),proven,false,Set{String}())
+        end
+    end
+    observations=Dict(i=>Set([i]) for i in eachindex(locations))
+    model=PlanningModel(Set(eachindex(locations)),enabled,effects,observations,Dict{String,String}())
+    return (;model,locations,distances,incoming,readings)
+end
+
+function residual_frontier_policy(graph,selected)
+    nodes=Dict{String,NamedTuple}()
+    function visit(policy)
+        id=only(policy.belief)
+        key=string(id)
+        haskey(nodes,key) && return nodes[key].rank
+        state,history=graph.locations[id]
+        action=policy.action
+        branches=isnothing(action) ? NamedTuple[] : graph.readings[(id,action)]
+        rank=isempty(branches) ? 0 : 1+maximum(visit(policy.branches[b.next]) for b in branches)
+        nodes[key]=(;state,history,rank,action=isnothing(action) ? nothing : concrete_action(action),branches)
+        return rank
+    end
+    visit(selected)
+    return (;root=only(selected.belief),nodes)
+end
+
+function branch_frontier_offer(search,agenda,obs,node,preferred,history_reads,route,history)
+    current=route.policy.nodes[string(route.cursor)]
+    action=current.action
+    isnothing(action) && return nothing
+    (current.state,current.history)==(node,history) && action["id"] in obs.available_actions || return nothing
+    indices=get(get(search.outcomes,node,Dict()),action_key(action),nothing)
+    isnothing(indices) && return nothing
+    known=frontier_successor_groups(agenda,indices)
+    isnothing(known) && return nothing
+    Set(keys(known))==Set(b.state for b in current.branches) || return nothing
+    all(b->b.scope==branch_history_scope(agenda,b.state),current.branches) || return nothing
+    preparation=(;source=node,question=route.goal,successor_scope=:open,action,branches=current.branches,
+        node=route.cursor,policy_sha256=route.digest,policy=isempty(route.executed) ? route.policy : nothing,
+        executed=copy(route.executed))
+    reads=union(history_reads,frontier_preparation_reads(preparation))
+    obligation=(;target=first(route.goal.target),future_experiment=route.goal.action,baseline=preferred)
+    return (;action,intent=:explore_observed_frontier_path,tests=NamedTuple[],reads,obligation,route,preparation)
+end
+
+function branch_residual_frontier_route(search,agenda,obs,preferred,node,history_reads,inputs)
+    actions=residual_omission_actions(inputs.knowledge)
+    isempty(actions) && return nothing
+    width=goal_history_width(inputs.knowledge)
+    history=Tuple(last(inputs.history,min(width,length(inputs.history))))
+    active=search.route
+    if active isa FrontierBranchRoute && active.residual.history_width==width &&
+            !isempty(active.executed) && last(active.executed)==inputs.before
+        pinned=residual_frontier_target(agenda,obs,inputs,active.witness,active.residual.history,width,
+            [active.experiment];required=active.residual.scope)
+        if !isnothing(pinned) && pinned.residual==active.residual
+            next=branch_frontier_offer(search,agenda,obs,node,preferred,history_reads,active,history)
+            isnothing(next) || return next
+        end
+    end
+    haskey(search.outcomes,node) || return nothing
+    graph=residual_frontier_graph(search,agenda,node,history,width)
+    best=nothing
+    best_rank=typemax(Int)
+    for i in 2:length(graph.locations)
+        graph.distances[i]>=best_rank && break
+        location,prefix=graph.locations[i]
+        target=residual_frontier_target(agenda,obs,inputs,graph.incoming[i],prefix,width,actions)
+        isnothing(target) && continue
+        result=solve_policy(graph.model,Set([1]),Set([i]);observed_only=true)
+        result.status=="observed_policy" && result.rank<best_rank || continue
+        policy=residual_frontier_policy(graph,result.policy)
+        goal=(;target=location,action=concrete_action(target.experiment),omission=nothing,target.residual)
+        best=FrontierBranchRoute(policy,semantic_hash(policy),policy.root,goal,target.experiment,
+            target.residual,graph.incoming[i],String[])
+        best_rank=result.rank
+    end
+    return isnothing(best) ? nothing : branch_frontier_offer(search,agenda,obs,node,preferred,history_reads,best,history)
+end
+
 function current_omission_experiment(search,agenda,obs,decision,context)
     trial = omitted_preparation_experiment(agenda,obs,decision,context)
     (isnothing(trial) || isnothing(search)) && return trial
     route = search.route
-    if !isnothing(route) && route.cursor > length(route.steps) && route.omission == trial.obligation &&
+    if route isa FrontierRoute && route.cursor > length(route.steps) && route.omission == trial.obligation &&
             route.target == frontier_state(agenda,context,agenda.previous)
         path_reads = [ref for i in route.steps for ref in relation_refs(agenda.samples[i])]
         return merge(trial,(;reads=unique([trial.reads;path_reads])))
@@ -675,6 +838,18 @@ function confirm_frontier_route!(search,agenda,proposal)
         return isnothing(previous) ? nothing : (;status=:released,step=previous.cursor)
     end
     route = proposal.route
+    if route isa FrontierBranchRoute
+        index=length(agenda.samples)
+        row=agenda.samples[index]
+        row.effects.action==frontier_preparation_action(proposal.preparation) &&
+            (isempty(route.executed) || row.effects.before_id==last(route.executed)) ||
+            error("Residual preparation lost its original confirmed command")
+        answer=frontier_preparation_outcome(agenda,proposal.preparation,index)
+        answer.status==:confirmed || return (;status=answer.status,step=route.cursor)
+        search.route=FrontierBranchRoute(route.policy,route.digest,answer.next_node,route.goal,route.experiment,
+            route.residual,route.witness,[route.executed;answer.event])
+        return (;status=:confirmed,step=route.cursor,next=answer.next_node)
+    end
     expected_index = route.steps[route.cursor]
     observed_index = length(agenda.samples)
     expected,observed = agenda.samples[expected_index],agenda.samples[observed_index]
@@ -702,16 +877,31 @@ end
 function frontier_preparation_outcome(agenda,proof,index)
     row=agenda.samples[index]
     context,state,advanced=frontier_outcome(row)
-    history=relation_history_key(agenda,context,index;scope=proof.successor_history)
-    matched=state=="NOT_FINISHED" && !advanced && (context,history)==first(proof.steps).to
     outcome=(;context,state,advanced)
+    branched=hasproperty(proof,:policy_sha256)
+    next_node=nothing
+    matched=false
+    if state=="NOT_FINISHED" && !advanced
+        if branched
+            hit=findfirst(proof.branches) do branch
+                first(branch.state)==context &&
+                    relation_history_key(agenda,context,index;scope=branch.scope)==last(branch.state)
+            end
+            matched=!isnothing(hit)
+            matched && (next_node=proof.branches[hit].next)
+        else
+            history=relation_history_key(agenda,context,index;scope=proof.successor_history)
+            matched=(context,history)==first(proof.steps).to
+        end
+    end
     answer=(;event=relation_ref(row),outcome,matched)
     hasproperty(proof.question,:residual) || return answer
     pattern=row.effects.pattern
     readable=readable_frontier_step(row) || !isnothing(pattern) &&
         (pattern.boundary==:level_boundary || pattern.boundary==:continuous && state!="NOT_FINISHED")
     status=!readable ? :unread : matched ? :confirmed : :withdrawn
-    return merge(answer,(;status,matched=readable && matched))
+    answer=merge(answer,(;status,matched=readable && matched))
+    return branched ? merge(answer,(next_node=answer.matched ? next_node : nothing,)) : answer
 end
 
 function settle_frontier_preparations(agenda,contracts,event)
@@ -722,7 +912,7 @@ function settle_frontier_preparations(agenda,contracts,event)
         index=length(agenda.samples)
         row=agenda.samples[index]
         relation_ref(row)==event["event_id"] && row.effects.before_id==contract.before_ref==event["before_ref"] &&
-            contract.action==row.effects.action==first(proof.steps).action ||
+            contract.action==row.effects.action==frontier_preparation_action(proof) ||
             error("Frontier preparation lost its original confirmed command")
         answers[contract.question]=frontier_preparation_outcome(agenda,proof,index)
     end
@@ -736,14 +926,16 @@ function frontier_offers(search,agenda,obs,decision,intervention,preferred;allow
     live_history = frontier_prior(agenda,agenda.previous,history_scope(agenda,context).width)
     history_reads = relation_ref.(agenda.samples[live_history])
     offers = NamedTuple[]
-    if !isnothing(search.route) && isnothing(search.route.residual)
+    if search.route isa FrontierRoute && isnothing(search.route.residual)
         next = frontier_route_step(search,agenda,obs,decision,node,search.route,preferred,history_reads)
         isnothing(next) || push!(offers,next)
     end
     directed = frontier_omission_route(search,agenda,obs,decision,preferred,node,history_reads)
     isnothing(directed) || push!(offers,directed)
     if !isnothing(residual_search)
-        residual=residual_frontier_route(search,agenda,obs,decision,preferred,node,history_reads,residual_search)
+        residual=get(residual_search,:branching,false) ?
+            branch_residual_frontier_route(search,agenda,obs,preferred,node,history_reads,residual_search) :
+            residual_frontier_route(search,agenda,obs,decision,preferred,node,history_reads,residual_search)
         isnothing(residual) || push!(offers,residual)
     end
     allow_coverage || return offers

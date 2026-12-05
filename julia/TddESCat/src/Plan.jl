@@ -28,7 +28,7 @@ function transition_view(model::PlanningModel{S,A,O},state,action) where {S,A,O}
     return scope
 end
 
-function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states,threshold=nothing) where {S,A,O}
+function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=model.states,threshold=nothing,observed_only=false) where {S,A,O}
     observations = Dict{O,Set{S}}()
     reads = Set{String}()
     reason = "exhausted"
@@ -42,7 +42,7 @@ function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=mo
         answer.possible==proven && push!(possible,state)
         answer.guaranteed==proven && push!(guaranteed,state)
         isnothing(answer.mass) || (probabilities[state] = answer.mass)
-        if scope.domain != proven || !scope.complete || scope.failed || isempty(scope.states)
+        if scope.domain != proven || (!observed_only && !scope.complete) || scope.failed || isempty(scope.states)
             reason = !(action in get(model.enabled,state,Set{A}())) ? "action_unavailable" : "unknown_successor_scope"
         end
         for successor in scope.states
@@ -57,13 +57,15 @@ function observable_successors(model::PlanningModel{S,A,O},belief,action;goal=mo
         possible,guaranteed,probabilities,preimages)
 end
 
-function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[]) where {S,A,O}
+"""For open transition scopes, `observed_only` searches conditionally over the
+explicitly supplied successors and reports an observed policy, never a guarantee."""
+function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_work=nothing,abstract=true,on_revision=nothing,observation=identity,queries=(),query_reads=String[],observed_only=false) where {S,A,O}
     (isnothing(depth) || strict_integer(depth) && depth >= 0) &&
         (isnothing(max_work) || positive_integer(max_work)) || throw(ArgumentError("Invalid policy query limit"))
     issubset(belief,model.states) && issubset(goal,model.states) ||
         throw(ArgumentError("Policy query is outside the model"))
     isempty(belief) && return (status="belief_needs_revision",policy=nothing,work=0)
-    if abstract && isnothing(max_work)
+    if !observed_only && abstract && isnothing(max_work)
         query = Dict(s=>(s in goal) for s in model.states)
         features = [(Set(observation(o) for o in get(model.observations,s,Set{O}())),query[s],
             Tuple(get(q,s,nothing) for q in queries)) for s in model.states]
@@ -110,7 +112,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
             end
         end
     end
-    if isnothing(depth) && isnothing(max_work)
+    if !observed_only && isnothing(depth) && isnothing(max_work)
         determined = policy_from_deterministic_plan(model,belief,goal)
         isnothing(determined) || return determined
     end
@@ -134,7 +136,7 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
                     break
                 end
                 work += 1
-                successor = observable_successors(model,selected,action;goal)
+                successor = observable_successors(model,selected,action;goal,observed_only)
                 if !successor.complete
                     missing = true
                     continue
@@ -186,9 +188,10 @@ function solve_policy(model::PlanningModel{S,A,O},belief,goal;depth=nothing,max_
     if haskey(nodes,1)
         !isnothing(depth) && ranks[1] > depth &&
             return (status="depth_limit",policy=nothing,work)
-        return (status=ranks[1] == 0 ? "achieved" : "policy",policy=nodes[1],work,rank=ranks[1])
+        status = ranks[1] == 0 ? "achieved" : observed_only ? "observed_policy" : "policy"
+        return (;status,policy=nodes[1],work,rank=ranks[1])
     end
-    status = interrupted ? "work_limit" : missing ? "incomplete" : "no_policy_in_scope"
+    status = interrupted ? "work_limit" : missing || observed_only ? "incomplete" : "no_policy_in_scope"
     return (;status,policy=nothing,work)
 end
 

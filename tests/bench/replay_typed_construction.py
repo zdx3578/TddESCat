@@ -344,8 +344,10 @@ def replay_residual_omissions(packet):
 
 
 def replay_prepared_residual(packet):
+    from types import SimpleNamespace
+
     from scripts.v14_public_validation import checked_frontier_preparations, output_observation_proofs
-    from tests.bench.v14_program_process import CoverageHistory
+    from tests.bench.v14_program_process import CoverageHistory, Fairness
 
     rows = packet["rows"]
     training = packet["training"]
@@ -354,6 +356,8 @@ def replay_prepared_residual(packet):
     receipts = {r["event"]["event_id"]: (r["event"],r["response"]) for r in [*training,*rows]}
     receipt = receipts.__getitem__
     coverage, routes = CoverageHistory(), {}
+    fairness = Fairness()
+    evidence = SimpleNamespace(record=lambda *args: None)
     preps = {r["event"]: r for r in packet["preps"]}
     rejected = 0
 
@@ -366,6 +370,21 @@ def replay_prepared_residual(packet):
             raise
         raise ValueError("Accepted a changed residual preparation")
 
+    def check_service(event,record):
+        arb = record["decision"]["task_arbitration"]
+        if record["waiting"]:
+            candidates = {p["question"]:p for p in arb["candidates"]}
+            fairness.remaining = {q:candidates[q] for q in record["waiting"]}
+        check = dict(question_settlement=record["settlement"])
+        rejected = 0
+        if arb["branch_continuations"]:
+            changed = deepcopy(record["decision"])
+            changed["task_arbitration"]["branch_continuations"] = []
+            rejected = reject(lambda: deepcopy(fairness).consume(event,changed,check,evidence),
+                              "lost its service slot")
+        fairness.consume(event,record["decision"],check,evidence)
+        return rejected
+
     with TemporaryDirectory() as tmp:
         public = Path(tmp)
         write_receipts(public, [*training,*rows])
@@ -375,6 +394,9 @@ def replay_prepared_residual(packet):
 
         for row in rows[1:-1]:
             event, response = row["event"], row["response"]
+            if event["action"]["id"] == 0:
+                coverage.previous = None
+                continue
             _, prior = receipt(event["before_ref"])
             record = preps.get(event["event_id"])
             if record is not None:
@@ -383,29 +405,63 @@ def replay_prepared_residual(packet):
                 contract, = [c for c in preparations if "residual" in c["frontier_preparation"]["question"]]
                 proof = contract["frontier_preparation"]
                 target = proof["question"]["residual"]
-                reads = {ref for c in preparations for step in c["frontier_preparation"]["steps"]
-                         for ref in (step["before"],step["event"])}
+                branched = "policy_sha256" in proof
+                reads = set()
+                for c in preparations:
+                    preparation = c["frontier_preparation"]
+                    if "policy_sha256" in preparation:
+                        policy = preparation["policy"]
+                        steps = preparation["branches"] if policy is None else [
+                            b for n in policy["nodes"].values() for b in n["branches"]]
+                    else:
+                        steps = preparation["steps"]
+                    reads.update(r for step in steps for r in (step["before"],step["event"]))
                 reads.update([target["observation"], *target["reads"], *proof["executed"]])
 
                 def audit(candidate, route_index, source_reads=reads):
                     answers = checked_frontier_preparations(candidate,event,prior,response,receipt,coverage,{},
-                        required=True,residual_routes=route_index,output_proofs=proofs,validate_residual_proof=verify)
+                        required=True,residual_routes=route_index,output_proofs=proofs,validate_residual_proof=verify,
+                        allow_branches=branched)
                     return checked_question_outcomes(candidate,dict(question_settlement=record["settlement"]),
                         event,prior,response,(),(),prediction=dict(event_reads=source_reads),frontier_preparations=answers)
 
-                if proof["executed"]:
-                    rejected += reject(lambda: audit(decision, {}), "without a confirmed predecessor")
-                else:
+                def change_preparation(edit):
                     changed = deepcopy(decision)
                     chosen = next(c for c in changed["question_contracts"] if c["question"] == contract["question"])
                     offer = next(p for p in changed["task_arbitration"]["candidates"] if p["question"] == chosen["question"])
-                    forged = chosen["frontier_preparation"]["question"]["residual"]
-                    forged["comparison"]["rivals"][0]["expected"][0] += 1
+                    edit(chosen["frontier_preparation"])
                     offer["frontier_preparation"] = chosen["frontier_preparation"]
+                    return changed
+
+                if proof["executed"]:
+                    rejected += reject(lambda: audit(decision, {}), "without a confirmed predecessor")
+                    if branched:
+                        jumped = change_preparation(lambda p: p.update(node=1))
+                        rejected += reject(lambda: audit(jumped, deepcopy(routes)), "without a confirmed predecessor")
+                else:
+                    def alter_comparison(p):
+                        p["question"]["residual"]["comparison"]["rivals"][0]["expected"][0] += 1
+                    changed = change_preparation(alter_comparison)
                     rejected += reject(lambda: audit(changed, {}), "did not separate the two original predictions")
+                    if branched:
+                        def drop_branch(p):
+                            root = p["policy"]["nodes"][str(p["node"])]
+                            root["branches"].pop()
+                            p["branches"] = root["branches"]
+                            p["policy_sha256"] = semantic_digest(p["policy"])
+                        dropped = change_preparation(drop_branch)
+                        rejected += reject(lambda: audit(dropped, {}), "omitted a witnessed successor")
+
+                        def increase_rank(p):
+                            p["policy"]["nodes"][str(p["node"])]["rank"] += 1
+                            p["policy_sha256"] = semantic_digest(p["policy"])
+                        ranked = change_preparation(increase_rank)
+                        rejected += reject(lambda: audit(ranked, {}), "did not compute its witnessed rank")
                 rejected += reject(lambda: audit(decision, deepcopy(routes), ()), "did not settle its own frozen receipt")
                 if audit(decision, routes)[contract["question"]] != ("resolved","frontier_step_observed"):
                     raise ValueError("Original residual preparation did not reach its witnessed successor")
+                if branched:
+                    rejected += check_service(event,record)
             coverage.consume(event, {}, {}, prior, response)
 
         record = packet["completed"]
@@ -431,6 +487,8 @@ def replay_prepared_residual(packet):
             residual_omission_readings=readings)
         outcome = checked_question_outcomes(decision,check,event,prior,response,(),facts,
             prediction=prediction,residual_omission_readings=readings)[contract["question"]]
+        if "policy_sha256" in chain:
+            rejected += check_service(event,record)
     return dict(steps=chain["executed"],event=record["event"],outcome=outcome,corruptions_rejected=rejected)
 
 

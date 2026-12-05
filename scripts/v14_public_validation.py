@@ -1377,11 +1377,18 @@ def checked_residual_omission_offers(decision, event, prior, observed, *, residu
         if route is not None:
             previous = (residual_routes or {}).get(event["before_ref"], {})
             prepared = previous.get(probe["scope"])
-            if prepared is None or len(prepared["steps"]) != 1:
+            branched = prepared is not None and "policy_sha256" in prepared
+            terminal = prepared is not None and (
+                prepared["policy"]["nodes"][str(prepared["next_node"])]["action"] is None if branched
+                else len(prepared["steps"]) == 1)
+            if not terminal:
                 raise ValueError("Residual offer did not reach its prepared public input")
             goal = prepared["question"]
-            if (action != goal["action"] or route != dict(scope=probe["scope"], observation=goal["residual"]["observation"],
-                                                          executed=[*prepared["executed"], event["before_ref"]])):
+            expected = dict(scope=probe["scope"],observation=goal["residual"]["observation"],
+                            executed=[*prepared["executed"],event["before_ref"]])
+            if branched:
+                expected["policy_sha256"] = prepared["policy_sha256"]
+            if action != goal["action"] or route != expected:
                 raise ValueError("Residual offer changed its original preparation receipts")
         offers[question] = p
     selected = arbitration.get("choice") or {}
@@ -4051,17 +4058,12 @@ def aligned_frontier_receipt(event, before, after):
         for frame in after["frame"])
 
 
-def checked_residual_frontier_target(proof, event, prior, receipt, coverage, scopes, proofs, validate_proof):
-    goal = proof["question"]
-    target = goal["residual"]
-    original, analogue = receipt(target["observation"])
-    if (goal["omission"] is not None or original["sequence"] >= event["sequence"]
-            or target["observation"] != proof["steps"][-1]["event"]
-            or any(analogue[k] != prior[k] for k in ("guid", "game_id", "levels_completed"))):
-        raise ValueError("Prepared residual comparison changed its original observation")
-    width = target["history_width"]
-    if type(width) is not int or width < 1:
-        raise ValueError("Prepared residual comparison has an invalid history width")
+def legal_frontier_action(action, raw):
+    return (raw["state"] == "NOT_FINISHED" and action["id"] in raw["available_actions"]
+            and (action["id"] != 6 or all(type(action.get(k)) is int and 0 <= action[k] < 64 for k in ("x","y"))))
+
+
+def residual_input_history(event, width, receipt):
     cursor = event["before_ref"]
     observed = []
     while cursor is not None and len(observed) < width:
@@ -4071,7 +4073,29 @@ def checked_residual_frontier_target(proof, event, prior, receipt, coverage, sco
         if command == 0:
             break
         cursor = descriptor["before_ref"]
-    history = [*reversed(observed), *(s["action"]["id"] for s in proof["steps"])][-width:]
+    return list(reversed(observed))
+
+
+def checked_residual_frontier_target(proof, event, prior, receipt, coverage, scopes, proofs, validate_proof,
+                                     *, terminal_history=None):
+    from tests.bench.v14_program_process import public_context
+
+    goal = proof["question"]
+    target = goal["residual"]
+    original, analogue = receipt(target["observation"])
+    if (goal["omission"] is not None or original["sequence"] >= event["sequence"]
+            or terminal_history is None and target["observation"] != proof["steps"][-1]["event"]
+            or terminal_history is not None and (
+                target["observation"] not in coverage.rows or public_context(analogue) != goal["target"][0]
+                or coverage.suffix(target["observation"],scopes.get(goal["target"][0],dict(width=1,receipts=False)))[0]
+                != goal["target"][1] or not legal_frontier_action(goal["action"],analogue))
+            or any(analogue[k] != prior[k] for k in ("guid", "game_id", "levels_completed"))):
+        raise ValueError("Prepared residual comparison changed its original observation")
+    width = target["history_width"]
+    if type(width) is not int or width < 1:
+        raise ValueError("Prepared residual comparison has an invalid history width")
+    history = terminal_history if terminal_history is not None else [
+        *residual_input_history(event,width,receipt), *(s["action"]["id"] for s in proof["steps"])][-width:]
     context = goal["target"][0]
     binding = None
     if context in scopes:
@@ -4107,8 +4131,133 @@ def checked_residual_frontier_target(proof, event, prior, receipt, coverage, sco
         raise ValueError("Prepared residual comparison changed its bound question")
 
 
+def checked_residual_branch_preparation(proof, event, prior, response, receipt, coverage, scopes, routes,
+                                        proofs, validate_proof):
+    from tests.bench.v14_computation_process import action_key
+    from tests.bench.v14_program_process import public_context, public_receipt
+
+    goal = proof["question"]
+    residual = goal["residual"]
+    width = residual["history_width"]
+    if type(width) is not int or width < 1:
+        raise ValueError("Prepared branch policy has an invalid history width")
+    def scope(context):
+        return scopes.get(context, {"width": 1, "receipts": False})
+    def node(context, ref):
+        return [context, coverage.suffix(ref,scope(context))[0]]
+
+    def observed_groups(origin, action):
+        groups = defaultdict(list)
+        for ref in coverage.contexts[origin[0]]:
+            parent,command,_ = coverage.rows[ref]
+            if command != action_key(action) or node(origin[0],parent) != origin:
+                continue
+            source,after = receipt(ref)
+            before = receipt(source["before_ref"])[1]
+            if (source["completion"] != "confirmed" or source["sequence"] >= event["sequence"] or source["action"] != action
+                    or not legal_frontier_action(action,before) or after["state"] != "NOT_FINISHED"
+                    or not aligned_frontier_receipt(source,before,after)):
+                raise ValueError("Residual branch policy included an unread or terminating successor")
+            groups[semantic_digest(node(public_context(after),ref))].append((ref,source["before_ref"]))
+        return groups
+
+    source = node(public_context(prior),coverage.previous)
+    history = residual_input_history(event,width,receipt)
+    if proof["executed"]:
+        previous = routes.get(event["before_ref"], {}).get(residual["scope"])
+        if (previous is None or previous.get("policy_sha256") != proof["policy_sha256"]
+                or previous["question"] != goal or proof["policy"] is not None
+                or proof["executed"] != [*previous["executed"],event["before_ref"]]
+                or proof["node"] != previous["next_node"]):
+            raise ValueError("Residual branch policy advanced without a confirmed predecessor")
+        policy = previous["policy"]
+    else:
+        policy = proof["policy"]
+        if not isinstance(policy,dict) or policy["root"] != proof["node"] or semantic_digest(policy) != proof["policy_sha256"]:
+            raise ValueError("Residual preparation changed its frozen branch policy")
+    nodes = policy["nodes"]
+    current = nodes.get(str(proof["node"]))
+    if (current is None or source != proof["source"] or current["state"] != source or current["history"] != history
+            or current["action"] != proof["action"] or proof["action"] != event["action"]
+            or current["branches"] != proof["branches"] or not current["branches"]):
+        raise ValueError("Residual branch policy escaped its prepared input")
+
+    def check_branches(row, initial):
+        groups = observed_groups(row["state"],row["action"])
+        branches = row["branches"]
+        states = [semantic_digest(b["state"]) for b in branches]
+        if len(set(states)) != len(states) or set(states) != groups.keys():
+            raise ValueError("Residual branch policy omitted a witnessed successor")
+        for b,key in zip(branches,states):
+            if b["scope"] != scope(b["state"][0]):
+                raise ValueError("Residual branch policy changed an observed history scope")
+            if initial:
+                refs = groups[key]
+                if ((b["event"],b["before"]) not in refs or b["observed"] != len(refs)
+                        or b["observations"] != semantic_digest([ref for ref,_ in refs])):
+                    raise ValueError("Residual branch policy changed an original observation group")
+
+    if proof["executed"]:
+        check_branches(current,False)
+    else:
+        pending = [policy["root"]]
+        visited, leaves = set(), set()
+        while pending:
+            index = pending.pop()
+            if index in visited:
+                continue
+            visited.add(index)
+            row = nodes[str(index)]
+            rank = row["rank"]
+            if type(rank) is not int or rank < 0:
+                raise ValueError("Residual branch policy has an invalid remaining rank")
+            if row["action"] is None:
+                if rank != 0 or row["branches"] or row["state"] != goal["target"]:
+                    raise ValueError("Residual branch policy reached a different experiment")
+                leaves.add(tuple(row["history"]))
+                continue
+            check_branches(row,True)
+            after_history = [*row["history"],row["action"]["id"]][-width:]
+            ranks = []
+            for b in row["branches"]:
+                child = nodes.get(str(b["next"]))
+                if (type(b["next"]) is not int or child is None or child["state"] != b["state"]
+                        or child["history"] != after_history or type(child["rank"]) is not int or child["rank"] >= rank):
+                    raise ValueError("Residual branch policy did not reduce its witnessed rank")
+                pending.append(b["next"])
+                ranks.append(child["rank"])
+            if not ranks or rank != 1+max(ranks):
+                raise ValueError("Residual branch policy did not compute its witnessed rank")
+        if {str(i) for i in visited} != nodes.keys() or len(leaves) != 1:
+            raise ValueError("Residual branch policy changed the scope of its reachable experiment")
+        checked_residual_frontier_target(proof,event,prior,receipt,coverage,scopes,proofs,validate_proof,
+                                         terminal_history=list(next(iter(leaves))))
+
+    outcome = dict(context=public_context(response),state=response["state"],
+                   advanced=response["levels_completed"]>prior["levels_completed"])
+    boundary = receipt_boundary(event,prior,response)
+    aligned = aligned_frontier_receipt(event,prior,response)
+    readable = aligned or boundary == "level_boundary" or boundary == "continuous" and response["state"] != "NOT_FINISHED"
+    next_node = None
+    if aligned and outcome["state"] == "NOT_FINISHED" and not outcome["advanced"]:
+        command = action_key(event["action"])
+        for b in current["branches"]:
+            ask = b["scope"]
+            history = coverage.suffix(coverage.previous,ask)[0]
+            observed = [command,public_receipt(response)] if ask["receipts"] else command
+            suffix = [*history,observed][-ask["width"]:] if ask["width"] else []
+            if b["state"] == [outcome["context"],suffix]:
+                next_node = b["next"]
+                break
+    if next_node is not None:
+        routes.setdefault(event["event_id"], {})[residual["scope"]] = dict(proof,policy=policy,next_node=next_node)
+    return dict(event=event["event_id"],outcome=outcome,matched=next_node is not None,next_node=next_node,
+                status="unread" if not readable else "confirmed" if next_node is not None else "withdrawn")
+
+
 def checked_frontier_preparations(decision, event, prior, response, receipt, coverage, scopes, *, required=False,
-                                 residual_routes=None, output_proofs=None, validate_residual_proof=None):
+                                 residual_routes=None, output_proofs=None, validate_residual_proof=None,
+                                 allow_branches=False):
     from tests.bench.v14_computation_process import action_key
     from tests.bench.v14_program_process import public_context, public_receipt
 
@@ -4116,10 +4265,6 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
     current = public_context(prior)
     default_scope = {"width": 1, "receipts": False}
     proofs = (decision.get("task_arbitration") or {}).get("candidates", ())
-
-    def legal(action, raw):
-        return (raw["state"] == "NOT_FINISHED" and action["id"] in raw["available_actions"]
-                and (action["id"] != 6 or all(type(action.get(k)) is int and 0<=action[k]<64 for k in ("x","y"))))
 
     def node(context, ref):
         return [context, coverage.suffix(ref, scopes.get(context,default_scope))[0]]
@@ -4139,7 +4284,8 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
             if required and purpose:
                 raise ValueError("Ready frontier preparation lost its frozen path")
             continue
-        if (not purpose or coverage is None or proof["successor_scope"] != "open" or not proof["steps"]
+        branched = "policy_sha256" in proof
+        if (not purpose or coverage is None or proof["successor_scope"] != "open" or not branched and not proof["steps"]
                 or contract["before_ref"] != event["before_ref"] or contract["action"] != event["action"]
                 or not any(p["question"] == contract["question"] and p["action"] == event["action"] and
                            p.get("ready",True) and p.get("frontier_preparation") == proof for p in proofs)):
@@ -4149,9 +4295,20 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
         if (residual is None and "executed" in proof or residual is not None and
                 (residual_routes is None or output_proofs is None or validate_residual_proof is None)):
             raise ValueError("Unexpected residual frontier preparation")
+        if branched:
+            if not allow_branches or residual is None or goal["omission"] is not None or not legal_frontier_action(event["action"],prior):
+                raise ValueError("Unexpected residual branch preparation")
+            identity = ["observed_frontier_preparation",proof["source"],action_key(event["action"]),
+                        [goal["target"],action_key(goal["action"]),None],residual["scope"]]
+            if contract["question"] != semantic_digest([contract["source"],identity]):
+                raise ValueError("Frontier preparation changed its original experiment identity")
+            result[contract["question"]] = checked_residual_branch_preparation(
+                proof,event,prior,response,receipt,coverage,scopes,residual_routes,output_proofs,validate_residual_proof)
+            continue
         aligned = aligned_frontier_receipt if residual is not None else transition_condition_continuous
         expected = node(current, coverage.previous)
-        if proof["source"] != expected or proof["steps"][0]["action"] != event["action"] or not legal(event["action"],prior):
+        if (proof["source"] != expected or proof["steps"][0]["action"] != event["action"]
+                or not legal_frontier_action(event["action"],prior)):
             raise ValueError("Frontier preparation escaped the current public history")
         for step in proof["steps"]:
             witness, after = previous(step["event"])
@@ -4161,7 +4318,7 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
             target = node(to_context, step["event"])
             if (step["from"] != expected or step["from"] != node(from_context,parent) or step["to"] != target
                     or step["before"] != witness["before_ref"] or step["action"] != witness["action"]
-                    or not legal(step["action"],before) or after["state"] != "NOT_FINISHED"
+                    or not legal_frontier_action(step["action"],before) or after["state"] != "NOT_FINISHED"
                     or not aligned(witness,before,after)):
                 raise ValueError("Frontier path lost its lawful witnessed successor")
             observed = []
@@ -4179,7 +4336,7 @@ def checked_frontier_preparations(decision, event, prior, response, receipt, cov
                     or step["event"] not in observed):
                 raise ValueError("Frontier preparation changed the original observation group")
             expected = target
-        if goal["target"] != expected or not legal(goal["action"],after):
+        if goal["target"] != expected or not legal_frontier_action(goal["action"],after):
             raise ValueError("Prepared frontier question is unavailable at its witnessed target")
         omission = goal["omission"]
         omitted = None if omission is None else [omission["writer"],omission["consumer"]]
@@ -4277,7 +4434,9 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
         elif c.get("frontier_preparation"):
             answer = (frontier_preparations or {}).get(c["question"])
             proof = c["frontier_preparation"]
-            refs = {r for step in proof["steps"] for r in (step["before"],step["event"])}
+            sources = (proof["branches"] if proof["policy"] is None else
+                       [b for n in proof["policy"]["nodes"].values() for b in n["branches"]]) if "policy_sha256" in proof else proof["steps"]
+            refs = {r for step in sources for r in (step["before"],step["event"])}
             omission = proof["question"]["omission"]
             if omission is not None:
                 refs.update((omission["writer"],omission["consumer"]))
@@ -7681,11 +7840,11 @@ def audit_game(public, game):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
     residual_omission_version=closure_session.get("residual_omission_contract",0)
-    if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3):
+    if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3,4):
         raise ValueError("Unsupported residual omission contract version")
-    residual_omissions=typed_control_sources and residual_omission_version in (1,2,3)
-    residual_omission_experiments=residual_omissions and residual_omission_version in (2,3)
-    residual_routes={} if residual_omission_experiments and residual_omission_version==3 else None
+    residual_omissions=typed_control_sources and residual_omission_version in (1,2,3,4)
+    residual_omission_experiments=residual_omissions and residual_omission_version in (2,3,4)
+    residual_routes={} if residual_omission_experiments and residual_omission_version in (3,4) else None
     effect_dependencies=closure_session.get("effect_read_dependencies_version",0)
     if type(effect_dependencies) is not int or effect_dependencies not in (0,1,2,3,4,5):
         raise ValueError("Unsupported effect read dependency version")
@@ -7857,7 +8016,8 @@ def audit_game(public, game):
             binding_gain=None
             frontier_preparations=checked_frontier_preparations(decision,event,prior,response,receipt,
                 frontier_coverage,frontier_scopes,required=frontier_preparation_version==1,
-                residual_routes=residual_routes,output_proofs=read_output_proof,validate_residual_proof=validate_residual_proof)
+                residual_routes=residual_routes,output_proofs=read_output_proof,validate_residual_proof=validate_residual_proof,
+                allow_branches=residual_omission_version==4)
             role_bindings=checked_role_bindings(decision,check,event,prior,response,receipt,effect_check_at,
                 frontier_coverage,frontier_scopes,role_binding_history,enabled=role_binding_version!=0,
                 control_grants=control_grants if role_binding_version>=2 else None,clicked_roles=click_binding_version==1,

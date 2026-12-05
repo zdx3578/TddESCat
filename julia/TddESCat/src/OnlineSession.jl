@@ -1329,9 +1329,9 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
-    residual_omissions=typed_control_sources && residual_omission_version in (1,2,3)
-    residual_omission_experiments=residual_omissions && residual_omission_version in (2,3)
-    residual_preparations=residual_omission_experiments && residual_omission_version==3 && !frozen
+    residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
+    residual_omission_experiments=residual_omissions && residual_omission_version in (2,3,4)
+    residual_preparations=residual_omission_experiments && residual_omission_version in (3,4) && !frozen
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
@@ -1778,7 +1778,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 read_target(ref)=get!(() -> experiment_entry(rec.store,experiment_event(rec.store,ref)),observations,ref)
                 current=Set(q.residual_omission_probe.scope for q in open_questions if hasproperty(q,:residual_omission_probe))
                 (;knowledge,history,current,read=read_target,groups=confirmations.seen,sequences=rec.sequence_by_event,
-                    before=rec.before_ref,cutoff=entry.event["sequence"])
+                    before=rec.before_ref,cutoff=entry.event["sequence"],branching=residual_omission_version==4)
             end
             (;search=exploration_frontier,agenda=relations,observation=obs,decision,context,residual_search)
         end
@@ -1885,7 +1885,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 context,before_ref=rec.before_ref,required_endpoint=required_endpoint || :endpoint in arbitration.sources)
         end
         relation_proposal = bind_relation_reads(relations,relation_proposal,obs,item.action)
-        frontier_preparation_proposal=!hasproperty(relation_proposal,:route) && hasproperty(arbitration.frontier_task,:route) ?
+        frontier_preparation_proposal=hasproperty(arbitration.frontier_task,:route) &&
+            (!hasproperty(relation_proposal,:route) || arbitration.frontier_task.route isa FrontierBranchRoute) ?
             arbitration.frontier_task : nothing
         checked = isnothing(relation_proposal) ? (role=nothing,resource=nothing) : declared_proofs(relation_proposal)
         role_proof,resource_proof = checked.role,checked.resource
@@ -2173,14 +2174,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 end
                 hasproperty(c,:output_observation) && union!(prediction.payload["event_reads"],c.output_observation.reads)
                 if hasproperty(c,:frontier_preparation)
-                    for step in c.frontier_preparation.steps
-                        union!(prediction.payload["event_reads"],[step.before,step.event])
-                    end
-                    preparation=c.frontier_preparation
-                    residual=get(preparation.question,:residual,nothing)
-                    isnothing(residual) || union!(prediction.payload["event_reads"],residual.reads,[residual.observation],preparation.executed)
-                    omission=preparation.question.omission
-                    isnothing(omission) || union!(prediction.payload["event_reads"],[omission.writer,omission.consumer])
+                    union!(prediction.payload["event_reads"],frontier_preparation_reads(c.frontier_preparation))
                 end
                 if hasproperty(c,:prepared_residual_omission)
                     chain=c.prepared_residual_omission
@@ -2240,6 +2234,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_questions,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
+                arbitration.branch_continuations,
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)

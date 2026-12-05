@@ -331,14 +331,16 @@ function check_scoped_prediction_revalidation(parent,child;training_proofs=())
     end
 end
 
-function check_prepared_residual(knowledge,held,examples,proof)
+function check_prepared_residual(knowledge,held,examples,proof;branching=false)
     state=T.RelationAgenda()
     search=T.PublicFrontier()
     target=last(held.origin.observation.frames)
     start=zeros(UInt8,size(target))
     middle=copy(start)
+    alternate=copy(start)
     start[1,1]=0x09
     middle[1,2]=0x09
+    alternate[1,3]=0x09
     rows=NamedTuple[]
     function entry(frame,action,available,seq,before;name="route-$seq")
         command=Dict("id"=>action)
@@ -362,16 +364,18 @@ function check_prepared_residual(knowledge,held,examples,proof)
         push!(rows,bring(prior,new_entry,state,search))
         return new_entry
     end
-    for _ in 1:2
-        observe!(middle,2,[3])
-        observe!(target,3,[1,2])
-        observe!(start,2,[2])
+    function reset!()
+        latest=last(rows)
+        reset=entry(start,0,[2],latest.event["sequence"]+1,latest.event["event_id"])
+        T.begin_relation_attempt!(state,nothing;observation=reset.observation)
+        push!(rows,reset)
     end
-    function choose()
+    function choose(;want=true,queued=false)
         now=last(rows)
         obs=now.observation
         before=now.event["event_id"]
-        history=[r.observation.action["id"] for r in rows]
+        reset=findlast(r->r.observation.action["id"]==0,rows)
+        history=[rows[i].observation.action["id"] for i in reset:length(rows)]
         decision=T.ranked_public_actions(knowledge,obs,history,Dict(),0;
             guard_source=T.GuardQueryFrame(before,last(obs.frames)),confirmation_groups=Dict(),
             compare_residual_omissions=true,observe_unseen_outputs=false)
@@ -380,26 +384,46 @@ function check_prepared_residual(knowledge,held,examples,proof)
         questions=T.open_effect_questions(decision,knowledge.query_feedback;residual_observations,prepared_residual)
         read(ref)=only(r for r in rows if r.event["event_id"]==ref)
         current=Set(q.residual_omission_probe.scope for q in questions if hasproperty(q,:residual_omission_probe))
-        residual_search=(;knowledge,read,history,current,before,cutoff=now.event["sequence"],groups=Dict(),sequences=nothing)
+        residual_search=(;knowledge,read,history,current,before,cutoff=now.event["sequence"],groups=Dict(),sequences=nothing,branching)
         frontier=(;search,agenda=state,observation=obs,decision,context=T.relation_context(obs),residual_search)
         service=T.ServiceRound()
         baseline=last(decision.ranked)
         picks()=T.task_arbitration(baseline,nothing,nothing,nothing,nothing;frontier,open_questions=questions,service,
             program=false,continuing_contact=false,conditional=false,object_probes=false)
         candidates=picks().candidates
-        desired=only(p for p in candidates if hasproperty(p,:prepared_residual_omission) ||
-            hasproperty(get(get(p,:frontier_preparation,(;)),:question,(;)),:residual))
-        scopes=sort!(unique(p.comparison_scope for p in candidates if p.ready))
-        union!(service.receipts,["prior-$n" for n in 1:(findfirst(==(desired.comparison_scope),scopes)-1)])
+        residuals=[p for p in candidates if hasproperty(p,:prepared_residual_omission) ||
+            hasproperty(get(get(p,:frontier_preparation,(;)),:question,(;)),:residual)]
+        if !want
+            @test isempty(residuals)
+            return nothing
+        end
+        desired=isnothing(prepared_residual) ? only(residuals) :
+            only(p for p in residuals if hasproperty(p,:prepared_residual_omission))
+        winner=queued ? only(p for p in candidates if p.source==:base) : desired
+        if queued
+            older=[p.question for p in candidates if p.question != desired.question &&
+                hasproperty(p,:frontier_preparation) && p.action==desired.action]
+            @test !isempty(older)
+            union!(service.remaining,[winner.question;older])
+        end
+        waiting=sort!(collect(service.remaining))
+        ready=picks().ready
+        scopes=sort!(unique(p.comparison_scope for p in candidates if p.ready && p.question in ready))
+        union!(service.receipts,["prior-$n" for n in 1:(findfirst(==(winner.comparison_scope),scopes)-1)])
         routing=picks()
-        @test routing.choice==desired
+        @test routing.choice==winner && desired.question in routing.served
+        if queued
+            @test desired.question in routing.branch_continuations
+            @test routing.frontier_task.route isa T.FrontierBranchRoute
+        end
         item=only(r for r in decision.ranked if r.action==routing.choice.action)
         contracts=T.freeze_question_contracts(routing,item,before,(),nothing)
         contract=only(c for c in contracts if c.question==desired.question)
-        arbitration=(;routing.choice,routing.candidates,routing.ready,routing.served)
+        arbitration=(;routing.choice,routing.candidates,routing.ready,routing.served,routing.service_index,routing.round,
+            routing.blocked,routing.branch_continuations)
         frozen=(;task_arbitration=arbitration,question_contracts=contracts,adopted_proofs=(),
             effect_declarations=[q for f in item.forecasts for q in f.claims])
-        return (;contract,frozen,item,service,ticket=merge(routing,(;contracts)))
+        return (;contract,frozen,item,service,waiting,ticket=merge(routing,(;contracts)))
     end
     public_result(row)=(;event=row.event["event_id"],window=:final,row.observation.state,
         row.observation.available_actions,advanced=false)
@@ -413,10 +437,33 @@ function check_prepared_residual(knowledge,held,examples,proof)
         return (;settlement,answer,next)
     end
 
+    if branching
+        observe!(middle,2,[3])
+        observe!(target,3,[1,2])
+        observe!(target,2,[1,2])
+        reset!()
+        observe!(alternate,2,[3])
+        reset!()
+        choose(;want=false)
+        observe!(alternate,2,[3])
+        observe!(target,3,[1,2])
+        reset!()
+    else
+        for _ in 1:2
+            observe!(middle,2,[3])
+            observe!(target,3,[1,2])
+            observe!(start,2,[2])
+        end
+    end
     first=choose()
     prep=first.contract.frontier_preparation
-    @test length(prep.steps)==2 && isempty(prep.executed)
-    @test [step.action["id"] for step in prep.steps]==[2,3]
+    @test isempty(prep.executed)
+    if branching
+        @test prep.successor_scope==:open && prep.policy_sha256==T.semantic_hash(prep.policy)
+        @test prep.policy.nodes[string(prep.node)].rank==2 && length(prep.branches)==2
+    else
+        @test length(prep.steps)==2 && [step.action["id"] for step in prep.steps]==[2,3]
+    end
     @test prep.question.residual.comparison.baseline==(7,0)
     @test prep.question.residual.history==(3,)
     @test prep.question.residual.output==(11,0)
@@ -428,14 +475,19 @@ function check_prepared_residual(knowledge,held,examples,proof)
         reading=settle(deepcopy(first),other,frontier,bring(now,result,other,frontier))
         @test reading.answer.reason==reason && reading.next.status==status && isnothing(frontier.route)
     end
-    observed=observe!(middle,2,[3])
+    observed=observe!(branching ? alternate : middle,2,[3])
     observed_first=settle(first,state,search,observed)
     @test observed_first.next.status==:confirmed
     snapshot=T.parse_json(T.JSON.json(T.pack_cognition(search)))
     search=T.unpack_cognition(snapshot)
     @test search.route.executed==[observed.event["event_id"]]
-    second=choose()
+    second=choose(;queued=branching)
     @test second.contract.frontier_preparation.executed==search.route.executed
+    if branching
+        step=second.contract.frontier_preparation
+        @test step.policy===nothing && step.policy_sha256==prep.policy_sha256
+        @test step.node==observed_first.answer.frontier_preparation_answer.next_node
+    end
     after=observe!(target,3,[1,2])
     observed_second=settle(second,state,search,after)
     @test observed_second.next.status==:confirmed
@@ -453,7 +505,8 @@ function check_prepared_residual(knowledge,held,examples,proof)
         before_frame=target,confirmation_groups=Dict(),residual_omission_queries=Set(terminal.contract.queries),learn=false)
     settlement=T.settle_service!(terminal.service,terminal.ticket,final.event;checks,observations=(;public=public_result(final)))
     @test only(r for r in settlement.questions if r.question==terminal.contract.question).reason==:residual_omission_observed
-    if haskey(ENV,"TD_TEST_PREPARED_RESIDUAL")
+    packet=get(ENV,branching ? "TD_TEST_BRANCHED_RESIDUAL" : "TD_TEST_PREPARED_RESIDUAL",nothing)
+    if !isnothing(packet)
         wire(p)=begin
             o=p.observation
             event=merge(p.event,Dict("action"=>o.action,"completion"=>"confirmed"))
@@ -461,11 +514,11 @@ function check_prepared_residual(knowledge,held,examples,proof)
                 frame=[[collect(row) for row in eachrow(f)] for f in o.frames])
             (;event,response)
         end
-        preps=[(;event=result.event["event_id"],decision=dispatch.frozen,settlement=reading.settlement) for
+        preps=[(;event=result.event["event_id"],decision=dispatch.frozen,dispatch.waiting,settlement=reading.settlement) for
             (result,dispatch,reading) in ((observed,first,observed_first),(after,second,observed_second))]
-        completed=(;event=final.event["event_id"],decision=terminal.frozen,checks,values,settlement)
+        completed=(;event=final.event["event_id"],decision=terminal.frozen,terminal.waiting,checks,values,settlement)
         training=[wire(r) for ex in examples for r in (ex.origin,ex.result)]
-        T.atomic_json(ENV["TD_TEST_PREPARED_RESIDUAL"],(;proof,training,rows=wire.(rows),preps,completed))
+        T.atomic_json(packet,(;proof,training,rows=wire.(rows),preps,completed))
     end
 end
 
@@ -639,6 +692,7 @@ end
             return (;contract,answer,query,duties,decision,values,checks,settlement,event=r.example.event)
         end
         check_prepared_residual(deepcopy(experiments),held,examples,proof)
+        check_prepared_residual(deepcopy(experiments),held,examples,proof;branching=true)
         same_group=experiment(repeated;groups=Dict(repeated.example.event=>training_group))
         @test same_group.answer.reason==:residual_omission_training_group
         @test isempty(same_group.duties) && isempty(experiments.constructions.residual_omission_observations)

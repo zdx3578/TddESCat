@@ -942,6 +942,7 @@ class Fairness:
         self.blocked=set()
         self.endpoint_pending={}
         self.history_pending=set()
+        self.branch_prefix={}
 
     def endpoint_blockers(self, candidates, current):
         blockers = {q: "endpoint_binding_or_models_unavailable" for q in self.endpoint_pending.keys() - current}
@@ -981,6 +982,22 @@ class Fairness:
             observed={q for q in self.history_pending & current.keys() if prospective_history_offer(current[q]).get("continuation")}
             verify(observed==set(arb["history_continuations"]), "History continuation lost its previous confirmed question")
         expected.update(priority)
+        continued=set()
+        for p in offers:
+            prep=p.get("frontier_preparation") or {}
+            terminal=p.get("prepared_residual_omission") or {}
+            target=prep if "policy_sha256" in prep else terminal
+            if "policy_sha256" not in target or not target["executed"]:
+                continue
+            scope=prep["question"]["residual"]["scope"] if target is prep else terminal["scope"]
+            previous=self.branch_prefix.get((scope,target["policy_sha256"]))
+            verify(previous is not None and previous[0]==target["executed"] and
+                   previous[0][-1]==event["before_ref"] and
+                   (target is terminal or previous[1]==prep["node"]),
+                   "Residual branch continuation lacks its previous confirmed question")
+            continued.add(p["question"])
+        verify(continued==set(arb.get("branch_continuations",())), "Residual branch continuation lost its service slot")
+        expected.update(continued)
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
@@ -1024,7 +1041,15 @@ class Fairness:
         if claims and {r["question"] for r in claims}==serve and {r["question"] for r in settled.get("questions",())}==serve:
             verify(all(r["action"]==event["action"] and r["before_ref"]==event["before_ref"] for r in claims),
                    "A served question substituted its public command or prefix")
+        policies={c["question"]:c["frontier_preparation"] for c in claims if "frontier_preparation" in c
+                  and "policy_sha256" in c["frontier_preparation"]}
+        self.branch_prefix={}
         for row in settled.get("questions",()):
+            answer=row.get("frontier_preparation_answer") or {}
+            if row["question"] in policies and answer.get("status")=="confirmed":
+                proof=policies[row["question"]]
+                key=(proof["question"]["residual"]["scope"],proof["policy_sha256"])
+                self.branch_prefix[key]=([*proof["executed"],event["event_id"]],answer["next_node"])
             if row["source"]=="endpoint" and row["status"]=="pending" and (observation:=row.get("observation")):
                 self.endpoint_pending[row["question"]]=observation["attempt"]
             elif row["status"]=="resolved":
