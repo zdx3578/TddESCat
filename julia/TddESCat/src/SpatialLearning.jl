@@ -196,7 +196,7 @@ end
 function spatial_role(effects, before, after)
     shifts = Dict{Pixel,Vector{MotionShape}}()
     for effect in effects.effects
-        effect.family == :translation || continue
+        effect.family == :translation && !all(iszero,effect.values) || continue
         push!(get!(Vector{MotionShape},shifts,Tuple(effect.values)),effect.before)
     end
     # Touching components with a common witnessed displacement are a candidate support.

@@ -13,7 +13,7 @@ from scripts.v14_public_validation import (
     checked_program_interface_use, checked_query_contracts, checked_question_outcomes, read_public_program_input,
     checked_revised_endpoint_fits, checked_support_relations, open_work_roots, required_endpoint_revisions, required_open_refutations,
     output_observation_proofs, receipt_window_counts, required_program_condition, semantic_digest, support_preparation_ports,
-    checked_receipt_learning, circuit_prediction_changed, record_learning_change,
+    checked_receipt_learning, checked_stationary_spatial_effects, circuit_prediction_changed, record_learning_change,
 )
 from tests.bench.v14_numeric_process import checked_endpoint_windows
 from tests.bench.v14_construction_process import checked_guard_input_information
@@ -1184,6 +1184,29 @@ class QuestionEvidenceTest(unittest.TestCase):
         observed["first_landing"]=final["point"]
         with self.assertRaisesRegex(ValueError,"raw ordered frames"):
             checked_question_outcomes(*args,**kwargs)
+
+        def effect(cell):
+            return dict(family="translation",before=[cell],after=[cell],values=[0,0],changed=[],
+                        context={"stationary_probe": {"question":question,"scope":scope}})
+
+        effects=[effect([1,0,2]),effect([2,0,3])]
+        phase_outputs=[dict(query=semantic_digest(["translation",None,e["before"],e["after"],e["values"]]),
+                            values=[[0,0],[0,0]]) for e in effects]
+        check["evidence"]=dict(effects=effects,public_delta=dict(phase_outputs=phase_outputs))
+        observed["first_landing"]=None
+        with self.assertRaisesRegex(ValueError,"differ from the original bound role"):
+            checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipts.__getitem__,enabled=True)
+        hold=dict(response,frame=[prior["frame"][-1]]*2)
+        observed.update(first_landing=binding["point"],final=binding,
+                        phases=[dict(phase=i,status="observed",binding=binding) for i in range(2)])
+        checked_stationary_spatial_effects(decision,check,prediction,event,prior,hold,receipts.__getitem__,enabled=True)
+        omitted=deepcopy(check)
+        omitted["evidence"]["effects"].pop()
+        with self.assertRaisesRegex(ValueError,"differ from the original bound role"):
+            checked_stationary_spatial_effects(decision,omitted,prediction,event,prior,hold,receipts.__getitem__,enabled=True)
+        phase_outputs[0]["values"].pop()
+        with self.assertRaisesRegex(ValueError,"lost a read at its original phase"):
+            checked_stationary_spatial_effects(decision,check,prediction,event,prior,hold,receipts.__getitem__,enabled=True)
 
     def test_survey_keeps_the_viewpoint_open_until_its_final_frame_is_read(self):
         role=[[0,0,2],[1,0,3]]

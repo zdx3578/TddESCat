@@ -3535,6 +3535,58 @@ def checked_spatial_probe(contract,row,decision,prediction,event,prior,response,
     return ("resolved",answer)
 
 
+def checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,*,enabled):
+    from tests.bench.v14_numeric_process import components
+
+    evidence=check.get("evidence") or {}
+    effects=evidence.get("effects",())
+    reported=[e for e in effects if (e.get("context") or {}).get("stationary_probe")]
+    if not enabled:
+        if reported:
+            raise ValueError("Stationary spatial evidence lacks its session contract")
+        return
+    if any(e["family"]=="translation" and e["values"]==[0,0] and e not in reported for e in effects):
+        raise ValueError("Zero displacement lacks a frozen spatial probe")
+    rows={r["question"]:r for r in check.get("question_settlement",{}).get("questions",())}
+    expected={}
+    groups=None
+    for contract in decision.get("question_contracts",()):
+        q=contract.get("spatial_probe")
+        if q is None:
+            continue
+        question=contract["question"]
+        row=rows.get(question)
+        if row is None:
+            raise ValueError("Stationary evidence lost its original spatial question")
+        checked_spatial_probe(contract,row,decision,prediction,event,prior,response,receipt)
+        observed=row["observed"]
+        if any(p["binding"]!=q["binding"] for p in observed["phases"]):
+            continue
+        ox,oy=q["binding"]["point"]
+        template=[q["role"],*q["orientations"]][q["binding"]["orientation"]-1]
+        support={(x+ox,y+oy,c) for x,y,c in template}
+        if groups is None:
+            groups=[{frozenset((x,y,color) for x,y in cells) for color,cells in components(frame)}
+                    for frame in [prior["frame"][-1],*response["frame"]]]
+        members={g for g in groups[0] if g <= support}
+        if sum(map(len,members))!=len(support) or any(not members <= g for g in groups[1:]):
+            continue
+        for member in members:
+            key=tuple(sorted(member))
+            cells=[list(cell) for cell in key]
+            expected.setdefault(key,dict(family="translation",before=cells,after=cells,values=[0,0],changed=[],
+                context=dict(stationary_probe=dict(question=question,scope=q["scope"]))))
+    if (len(expected)!=len(reported) or {semantic_digest(e) for e in expected.values()}!={semantic_digest(e) for e in reported}):
+        raise ValueError("Stationary spatial effects differ from the original bound role")
+    if len(response["frame"])>1 and reported:
+        phases=evidence["public_delta"].get("phase_outputs",())
+        for e in reported:
+            ref=semantic_digest(["translation",None,e["before"],e["after"],e["values"]])
+            matches=[r["values"] for r in phases if r["query"]==ref]
+            if matches!=[[[0,0]]*len(response["frame"])]:
+                raise ValueError("Stationary observation lost a read at its original phase")
+
+
 def checked_endpoint_readings(contract,prediction,event,prior,response,receipt):
     from tests.bench.v14_computation_process import action_key
     from tests.bench.v14_numeric_process import components, scoped_read
@@ -7986,6 +8038,9 @@ def audit_game(public, game):
     if type(parent_prediction_comparison_version) is not int or parent_prediction_comparison_version not in (0,1):
         raise ValueError("Unsupported parent prediction comparison version")
     require_parent_comparisons=require_training_ancestry and parent_prediction_comparison_version==1
+    stationary_spatial_version=closure_session.get("stationary_spatial_effect_version",0)
+    if type(stationary_spatial_version) is not int or stationary_spatial_version not in (0,1):
+        raise ValueError("Unsupported stationary spatial effect version")
     residual_omission_version=closure_session.get("residual_omission_contract",0)
     if type(residual_omission_version) is not int or residual_omission_version not in (0,1,2,3,4):
         raise ValueError("Unsupported residual omission contract version")
@@ -8265,6 +8320,8 @@ def audit_game(public, game):
                 require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
                 residual_omission_readings=residual_omission_readings)
+            checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,
+                enabled=stationary_spatial_version==1 and not closure_session["frozen"])
             effect_reads=None
             if effect_dependencies == 1 and not closure_session["frozen"]:
                 checked_effect_read_impacts(event,decision,check,effect_read_origins,

@@ -1024,8 +1024,12 @@ function measure_joint(choice, after;effects=nothing,groups=nothing,boundary=not
                     at_origin = model_binding(model,groups,targets;position=part.value)
                     at_target = model_binding(model,groups,targets;position=destination)
                 end
-                isnothing(at_origin) && !isnothing(at_target) && at_target in remaining ?
-                    at_target : !isnothing(at_origin) && isnothing(at_target) ? at_origin : nothing
+                if destination==part.value
+                    !isnothing(at_origin) && at_origin in remaining ? at_origin : nothing
+                else
+                    isnothing(at_origin) && !isnothing(at_target) && at_target in remaining ?
+                        at_target : !isnothing(at_origin) && isnothing(at_target) ? at_origin : nothing
+                end
             else
                 model_binding(model,groups,targets)
             end

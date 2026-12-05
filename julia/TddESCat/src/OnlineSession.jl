@@ -273,6 +273,13 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     end
     after_groups = last(after_regions.frames).groups
     effects = observed_effects(entry,resulting;meters=measurement,before_regions,after_regions)
+    contracts=get(arbitration,:contracts,())
+    spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
+        for c in contracts if hasproperty(c,:spatial_probe))
+    if get(ticket,:stationary_spatial_effects,false) && !isempty(spatial_probes)
+        effects=observe_stationary_spatial_effects(effects,contracts,spatial_probes,last(before_regions.frames).groups,
+            [frame.groups for frame in after_regions.frames])
+    end
     intervention_feedback = observe_intervention!(intervention_memory,intervention,entry,resulting,effects;
         learn=!frozen,ordinal=count+1)
     knowledge.observations[effects.event_id] = effects
@@ -797,7 +804,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
     context_comparison = get(something(relation_feedback,(;)),:context_comparison,nothing)
     isnothing(context_comparison) || (public_results=merge(public_results,(;context_comparison)))
     endpoint_checks = [q for t in get(something(transition_feedback,(;)),:transition_checks,()) for q in get(t,:queries,())]
-    contracts=get(arbitration,:contracts,())
     if any(c->get(something(get(c,:public_query,nothing),(;)),:kind,nothing)==:delayed_response,contracts) &&
             !isnothing(before_regions.pattern) && !isnothing(after_regions.pattern)
         delayed_response=(;initial_action=obs.action,followup_action=resulting.observation.action,
@@ -814,8 +820,6 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         groups=(last(before_regions.frames).groups,after_groups))
     history_routes=settle_history_preparations(relations,contracts,event)
     frontier_preparations=settle_frontier_preparations(relations,contracts,event)
-    spatial_probes=Dict(c.question=>spatial_probe_answer(c.spatial_probe,obs,resulting.observation)
-        for c in contracts if hasproperty(c,:spatial_probe))
     use_contract=findfirst(c->hasproperty(c,:control_use),contracts)
     role_bindings=get(something(relation_feedback,(;)),:role_bindings,Dict())
     control_answer=if !isnothing(use_contract)
@@ -1339,6 +1343,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     residual_preparations=residual_omission_experiments && residual_omission_version in (3,4) && !frozen
     learn_circuit_output=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=31
     public_output_contract=get(session_contract,"cognitive_closure_version",0)>=32 ? 2 : 1
+    stationary_spatial_effects=relation_tasks && get(session_contract,"stationary_spatial_effect_version",0)==1
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
@@ -2326,7 +2331,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,
         relation_proposal,frontier_preparation_proposal,policy_gap,projected,projection_choice,program_note,program_forecast,
         contact_domain,plan,policy_note,goal_cursor,policy_task,comparison_context,
-        conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,decision=decision_input,
+        conditional_response,effect_history,receipt.read_events,task,learn_circuit_output,residual_omission_experiments,
+            stationary_spatial_effects,decision=decision_input,
             arbitration=service_ticket,cognitive_independence)
         checkpoint(entry,ticket)
         settled = dispatch_cognitive_action!(rec,entry,state,ticket,prediction,config,responses,backends;

@@ -395,6 +395,55 @@ function local_phase_value(e,frame,groups,meters,i)
     return nothing
 end
 
+function append_stationary_spatial_effects(output,candidates,before_groups,phase_groups)
+    isempty(candidates) && return output
+    pattern=output.pattern
+    !isnothing(pattern) && pattern.boundary==:continuous && length(phase_groups)==output.frame_after+1 &&
+        all(w->w.alignment==:aligned,pattern.windows) ||
+        return output
+    seen=Set(e.before for e in output.effects if e.family==:translation)
+    added=LocalEffect[]
+    for effect in candidates
+        support=effect.before
+        effect.after==support && effect.values==[0,0] && isempty(effect.changed) &&
+            support ∉ seen && support in before_groups && all(g->support in g,phase_groups) || continue
+        push!(seen,support)
+        push!(added,effect)
+    end
+    isempty(added) && return output
+    delta=output.public_delta
+    if output.frame_after>0
+        delta=copy(delta)
+        phases=NamedTuple[get(delta,"phase_outputs",())...]
+        append!(phases,[(query=local_effect_key(e),values=fill((0,0),output.frame_after+1)) for e in added])
+        delta["phase_outputs"]=phases
+    end
+    return PublicEffects(output.event_id,output.before_id,output.action,output.frame_before,output.frame_after,
+        [output.effects;added],output.residual,output.alternatives,delta,output.complete,output.candidate_roles,
+        output.live_meters,output.uncertain_meters,pattern)
+end
+
+"""Use the fully read original role of a frozen spatial question as a zero-displacement output."""
+function observe_stationary_spatial_effects(output,contracts,answers,before_groups,phase_groups)
+    isempty(answers) && return output
+    candidates=LocalEffect[]
+    for contract in contracts
+        probe=get(contract,:spatial_probe,nothing)
+        isnothing(probe) && continue
+        observed=answers[contract.question].observed
+        all(phase->phase.binding==probe.binding,observed.phases) || continue
+        origin=probe.binding.point
+        orientation=probe.binding.orientation
+        form=orientation==1 ? probe.role : probe.orientations[orientation-1]
+        role=Set((x+origin[1],y+origin[2],c) for (x,y,c) in form)
+        members=filter(group->all(in(role),group),before_groups)
+        sum(length,members;init=0)==length(role) && all(g->all(in(g),members),phase_groups) || continue
+        witness=(question=contract.question,scope=probe.scope)
+        append!(candidates,[LocalEffect(:translation,g,g,[0,0],Pixel[],(stationary_probe=witness,)) for g in members])
+    end
+    return append_stationary_spatial_effects(output,candidates,before_groups,phase_groups)
+end
+
 function local_output_observed(output,effect;phase=output.frame_after)
     0 <= phase <= output.frame_after || return false
     # Coordinates and identified object slots belong to the pre-action scene.
@@ -428,7 +477,7 @@ function local_output_observed(output,effect;phase=output.frame_after)
                     for b in windows) && return false
             end
         elseif alt == SHARED_SCENE_TRANSLATION
-            if effect.family == :translation
+            if effect.family == :translation && !hasproperty(effect.context,:stationary_probe)
                 alternatives = filter(r->r.delta == Tuple(effect.values),get(output.public_delta,"scene_translation_contrasts",[]))
                 (isempty(alternatives) || any(r->isnothing(r.witness),alternatives)) && return false
             end
@@ -489,7 +538,13 @@ function replay_effects!(observations, episodes)
             ref = after.event["event_id"]
             result = observed_effects(before,after;meters)
             if haskey(observations,ref)
-                parse_json(JSON.json(public_effect_record(observations[ref]))) ==
+                original=observations[ref]
+                stationary=filter(e->hasproperty(e.context,:stationary_probe),original.effects)
+                if !isempty(stationary)
+                    result=append_stationary_spatial_effects(result,stationary,public_components(last(before.observation.frames)),
+                        public_components.(after.observation.frames))
+                end
+                parse_json(JSON.json(public_effect_record(original))) ==
                     parse_json(JSON.json(public_effect_record(result))) ||
                     error("Replayed public observation differs from its earlier interpretation")
             else

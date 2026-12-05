@@ -69,6 +69,84 @@ const T = TddESCat
     @test_throws BoundsError T.receipt_relation_material(pattern,0,before,after,[(4,1)])
 end
 
+@testset "The frozen spatial role supplies zero displacement beside a changing meter" begin
+    function scene(x,charge)
+        frame=zeros(UInt8,20,24)
+        if !isnothing(x)
+            frame[6,x+1:x+2].=0x03
+            frame[7,x+1:x+2].=0x08
+        end
+        frame[17:19,1:10].=0x0d
+        frame[18,2:9].=0x00
+        frame[18,2:charge+1].=0x0e
+        return frame
+    end
+    function entry(n,action,frames;prior=nothing)
+        command=Dict("id"=>action)
+        event=Dict("sequence"=>n,"event_id"=>"event-$n","before_ref"=>prior,"response_blob"=>"blob-$n","action"=>command)
+        observation=T.PublicObservation("game","session",frames,"NOT_FINISHED",0,1,command,[1,2],false)
+        return (;event,observation)
+    end
+    source=entry(2,0,[scene(2,8)])
+    before=entry(3,2,[scene(6,8)];prior="event-2")
+    after=entry(4,1,[scene(6,7),scene(6,7)];prior="event-3")
+    model=T.SpatialLearning()
+    meters=T.MeterContext()
+    T.observe_spatial!(model,source,before,T.observed_effects(source,before;meters))
+    current=before.observation
+    proposal=T.spatial_unbound(model,(6,5),[1],current)
+    probe=T.spatial_probe_contract(model,proposal,current,before.event["event_id"])
+    contract=(question="stationarity",spatial_probe=probe)
+    function present(response)
+        raw=T.observed_effects(before,response;meters)
+        answer=T.spatial_probe_answer(probe,current,response.observation)
+        groups=T.public_components.(response.observation.frames)
+        result=T.observe_stationary_spatial_effects(raw,[contract],Dict(contract.question=>answer),
+            T.public_components(last(current.frames)),groups)
+        return result,raw
+    end
+    output,raw=present(after)
+    @test only(raw.effects).family==:measurement
+    @test length(output.effects)==3 && output.residual==raw.residual
+    stationarity=filter(e->e.family==:translation,output.effects)
+    @test sort!(reduce(vcat,getproperty.(stationarity,:before)))==
+        sort!([(6+x,5+y,c) for (x,y,c) in model.role])
+    @test all(e->e.before==e.after && isempty(e.changed) &&
+        all(i->T.local_query_observation(output,e,i)==(0,0),0:1),stationarity)
+    @test T.local_query_observation(output,first(output.effects))==7
+    @test isempty(T.spatial_role(output,last(current.frames),last(after.observation.frames)))
+
+    corpus=T.relation_corpus([(before,after)];observations=Dict(output.event_id=>output))
+    @test only(corpus.compiled).output.effects==output.effects
+    knowledge=T.OnlineKnowledge()
+    T.register_typed_joint_sources!(knowledge.constructions,corpus.compiled,Dict(output.event_id=>(before,after)))
+    joint=only(values(knowledge.constructions.joint_problems))
+    @test length(joint.ports)==3 && joint.order==[output.event_id]
+    groups=T.public_components(last(current.frames))
+    rule=joint.model
+    parts=[T.result_model(m,last(current.frames),groups,T.enclosure_pairs(groups),output.action;meters=T.trial_meters(output))
+        for m in rule.effects]
+    @test all(!isnothing,parts)
+    parts=[p.family==:translation ? merge(p,(relative=true,contrast_binding=true)) : merge(p,(expected=7,)) for p in parts]
+    match=T.measure_joint((;model=rule,fragments=parts),last(after.observation.frames);effects=output)
+    @test T.joint_query_truth(match.assessments)==T.proven
+    @test count(==((0,0)),values(match.actual))==2 && 7 in values(match.actual)
+
+    for uncertain in ([scene(nothing,7),scene(6,7)],[scene(9,7),scene(6,7)])
+        holds,raw=present(entry(5,1,uncertain;prior="event-3"))
+        @test holds===raw
+    end
+    joined=scene(6,7)
+    joined[6,9]=0x03
+    holds,raw=present(entry(5,1,[joined,scene(6,7)];prior="event-3"))
+    @test holds===raw
+
+    follow=entry(5,1,[scene(6,7)];prior="event-4")
+    observations=Dict(output.event_id=>output)
+    T.replay_effects!(observations,[[source,before,after,follow]])
+    @test observations[output.event_id]===output && haskey(observations,"event-5")
+end
+
 @testset "Weighted input partitions share one frozen empirical carrier" begin
     row(event,fine,old,refined,action,output,weight)=(;event,fine,old,refined,action,output,weight)
     click1=(6,1,2)
