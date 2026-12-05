@@ -603,6 +603,10 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
         push!(recovered,(;question,root.event,observed_at=root.recovered_at,refutation=digest))
         delete!(state.pending,question)
     end
+    for question in get(ticket,:retired_controls,())
+        delete!(state.pending,question)
+        delete!(state.blocked,question)
+    end
     for question in ticket.blocked
         request=get(get(ticket,:repair_blocked,Dict()),question,nothing)
         if !isnothing(request)

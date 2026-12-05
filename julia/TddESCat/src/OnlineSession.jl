@@ -1196,7 +1196,7 @@ function raw_cognitive_experiment(rec,entry,state,coordinates,ready_at;click_evi
         "decision_seconds"=>(finished-started)/1e9,"confirmed_to_decision_seconds"=>(finished-ready_at)/1e9,
         "timing_seconds"=>(observation=(finished-started)/1e9,),
         "task_arbitration"=>(;ar.choice,ar.baseline,ar.candidates,ar.round,ar.ready,ar.served,ar.blocked,
-            ar.endpoint_blocked,ar.service_index),
+            ar.endpoint_blocked,ar.retired_controls,ar.service_index),
         "question_contracts"=>contracts,"pending_before"=>sort!(collect(keys(state.service.pending))),
         "adopted_proofs"=>[],"grounding_read"=>(event=before,response_blob=entry.event["response_blob"]))
     if click_evidence && 6 in obs.available_actions
@@ -1327,6 +1327,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     relation_tasks = !frozen
     session_path=store_path(rec.store,"learning","session.json")
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
+    scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
     residual_omission_version=get(session_contract,"residual_omission_contract",0)
     residual_omissions=typed_control_sources && residual_omission_version in (1,2,3,4)
@@ -1807,6 +1808,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             object_probes,policy=isnothing(relation_policy) ? nothing : relation_policy.proposal,
             continuing_policy=!isnothing(relation_policy_cursor) && isnothing(policy_gap),policy_yield,frontier,confirmation,
             comparison,endpoint,service,science_scope,qualify_control_uses=relation_tasks,spatial_use,
+            control_index=scoped_control_ranking ? knowledge.dependencies : nothing,
             literal_worker=get(backends,"factor_kernel",nothing),literal_available=relation_tasks ? obs.available_actions : nothing)
         output_distinctions=something(arbitration.output_distinctions,(;compared=Dict(),prepared=Dict(),sources=Dict()))
         prediction_started = time_ns()
@@ -2156,6 +2158,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             for id in sort!(collect(keys(arbitration.scientific_readers)))
                 union!(prediction.payload["event_reads"],arbitration.scientific_readers[id].reads)
             end
+            union!(prediction.payload["event_reads"],arbitration.control_rank_reads)
             for c in contracts
                 prediction.payload["predicted_values"]["question-" * c.question] = c
                 if hasproperty(c,:repair_probe)
@@ -2233,11 +2236,15 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             end
             decision_record["task_arbitration"] = (;arbitration.choice,arbitration.baseline,arbitration.candidates,arbitration.round,
                 arbitration.ready,arbitration.served,arbitration.blocked,arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_questions,
+                arbitration.retired_controls,
                 arbitration.history_continuations,arbitration.history_starts,arbitration.shared_context_questions,
                 arbitration.branch_continuations,
                 arbitration.shared_role_controls,
                 program_binding_questions=[b.question for b in arbitration.program_binding_offers],arbitration.service_index,
                 arbitration.scientific_questions,arbitration.literal_comparisons)
+            if !isempty(arbitration.retired_controls)
+                decision_record["task_arbitration"]=merge(decision_record["task_arbitration"],(;arbitration.ranking_ready))
+            end
             isnothing(relation_task) || (decision_record["public_relation_task"] = relation_task)
             isnothing(role_proof) || (decision_record["factor_role_proof"] = role_proof)
             isnothing(resource_proof) || (decision_record["resource_constraint_proof"] = resource_proof)
@@ -2255,6 +2262,10 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         isnothing(policy_task) || (decision_record["learned_policy"] = policy_task)
         isnothing(intervention) || (decision_record["intervention"] = intervention_record(intervention,rec.before_ref))
         isnothing(spatial_choice) || (decision_record["spatial_experiment"] = spatial_choice)
+        if scoped_control_ranking && !isnothing(spatial_use) && spatial_offer != spatial_choice &&
+                (!isnothing(spatial_use.grant) || !isnothing(control_refutation(knowledge.dependencies,spatial_use)))
+            decision_record["spatial_control_offer"] = spatial_offer
+        end
         if !isnothing(spatial_baseline) && spatial_baseline != spatial_choice
             decision_record["spatial_baseline"] = spatial_baseline
         end
@@ -2303,7 +2314,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         decision_input = (;groups=decision.groups,ranked=[(;p.action) for p in decision.ranked],state_history=live_history)
         service_ticket = (;receipt.choice,arbitration.round,arbitration.ready,arbitration.served,arbitration.blocked,
             arbitration.endpoint_blocked,arbitration.control_blocked,arbitration.repair_blocked,arbitration.repair_bindings,
-            arbitration.program_binding_offers,arbitration.scientific_readers,contracts)
+            arbitration.program_binding_offers,arbitration.scientific_readers,arbitration.retired_controls,contracts)
         ticket = (;kind=:action,before=rec.before_ref,item=receipt_action_item(item;contracts),program_selected,program_attempt,relation_policy,
         receipt.decision_record,receipt.decision_sha256,receipt.fit_format,confirmation,
         certified_repeat,comparison,experiment,intervention,spatial_choice,visual_ticket,

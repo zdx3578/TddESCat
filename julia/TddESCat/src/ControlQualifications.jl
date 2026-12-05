@@ -14,6 +14,15 @@ function active_control_grant(index,scope)
     return r.kind==:control_qualification && isnothing(r.withdrawal) && scope ∉ index.invalid ? r.grant : nothing
 end
 
+function control_refutation(index,use)
+    (isnothing(index) || isnothing(use)) && return nothing
+    entry=get(index.owners,use.scope,nothing)
+    isnothing(entry) && return nothing
+    origin=entry.origin
+    origin.kind==:control_qualification && !isnothing(origin.withdrawal) || return nothing
+    return (;use.scope,refutation=origin.withdrawal)
+end
+
 function proposed_control_use(index,definition,training)
     isempty(training) && return nothing
     scope=response_digest(definition)

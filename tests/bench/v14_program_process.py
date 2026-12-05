@@ -998,6 +998,11 @@ class Fairness:
             continued.add(p["question"])
         verify(continued==set(arb.get("branch_continuations",())), "Residual branch continuation lost its service slot")
         expected.update(continued)
+        aliases=[p for p in offers if "scientific_question" in p]
+        def vote_domain(p):
+            return p["scientific_question"], p["comparison_scope"], offer_merit(p)
+        active_votes={vote_domain(p) for p in aliases if p["question"] in expected}
+        expected_ranked=expected | {p["question"] for p in aliases if vote_domain(p) in active_votes}
         expected.update(arb.get("shared_context_questions",()))
         expected.update(arb.get("program_binding_questions",()))
         shared={p["question"] for p in candidates if p.get("repair_probe") and p["action"]==arb["choice"]["action"]}
@@ -1007,9 +1012,6 @@ class Fairness:
                  and (p.get("control_use") or {}).get("mode")=="adopt" and p["action"]==arb["choice"]["action"]}
         verify(readers==set(arb.get("shared_role_controls",())) and readers<=set(arb["served"]),
                "Selected action omitted a valid motion-role reader")
-        aliases=[p for p in offers if "scientific_question" in p]
-        def vote_domain(p):
-            return p["scientific_question"], p["comparison_scope"], offer_merit(p)
         active_votes={vote_domain(p) for p in aliases if p["question"] in expected}
         expected.update(p["question"] for p in aliases if vote_domain(p) in active_votes)
         control = {p["question"]:p["control_request"] for p in candidates if "control_request" in p and p["question"] not in current}
@@ -1021,10 +1023,14 @@ class Fairness:
                    "A blocked control use claims a dispatchable contract")
         repairs={p["question"]:p["repair_request"] for p in candidates if p["source"]=="open_repair" and not p["ready"]}
         verify(arb.get("repair_blocked",{})==repairs, "Open revision lost its blocked binding or original scope")
-        expected_parked = (self.remaining.keys() - current.keys()) | endpoint.keys() | control.keys() | repairs.keys()
+        retired={p["question"] for p in candidates if "control_refutation" in p and p["question"] not in current}
+        verify(retired==set(arb.get("retired_controls",())), "A retired control stayed available to the service round")
+        expected_parked = (self.remaining.keys() - current.keys() - retired) | endpoint.keys() | control.keys() | repairs.keys()
         verify(parked==expected_parked and expected==frozen,
                "A ready scientific question or a parked obligation disappeared")
-        choice = select_frozen_offer(offers,frozen,arb["service_index"],priority=priority)
+        if retired:
+            verify(expected_ranked==set(arb.get("ranking_ready",())), "The refutation round changed its competing questions")
+        choice = select_frozen_offer(offers,expected_ranked if retired else frozen,arb["service_index"],priority=priority)
         verify(choice==arb["choice"] and choice["action"]==event["action"],
                "The stored eligible alternatives select another public command")
         point={"event":event["event_id"],"winner":choice["question"],"round":arb["round"]}
@@ -1036,6 +1042,7 @@ class Fairness:
                 state.record("P23","unchosen_retained",dict(point,unchosen=q))
         self.blocked.update(parked)
         self.blocked.difference_update(frozen)
+        self.blocked.difference_update(retired)
         settled=check.get("question_settlement") or {}
         serve=set(arb["served"])
         if claims and {r["question"] for r in claims}==serve and {r["question"] for r in settled.get("questions",())}==serve:

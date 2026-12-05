@@ -4864,7 +4864,7 @@ def checked_scientific_questions(arbitration, event, prior, cutoff=None, relatio
 
 
 def check_ledger(decision, check, event, prior, response, preceding_pending, *, interface_recoveries=None,
-                 recovered_refutations=None, prior_sequence=None, require_literals=False):
+                 recovered_refutations=None, prior_sequence=None, require_literals=False, retired_controls=()):
     settled = check.get("question_settlement")
     if settled is None or "question_contracts" not in decision:
         return None
@@ -4877,7 +4877,7 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
         relation_task = old_task
     checked_scientific_questions(ready,event,prior,cutoff=prior_sequence,relation_task=relation_task,
                                  require_literals=require_literals)
-    if ready["choice"].get("literal_count"):
+    if ready["choice"].get("literal_count") and not retired_controls:
         from tests.bench.check_real_public import frozen_public_experiment
         if frozen_public_experiment(decision,event,prior,check) is None:
             raise ValueError("Literal distinction did not control the recorded comparison round")
@@ -4937,6 +4937,9 @@ def check_ledger(decision, check, event, prior, response, preceding_pending, *, 
     if len(recovered)!=len(expected) or {r["question"]:r for r in recovered}!=expected:
         raise ValueError("Recovered question settlement lost its original program observation")
     pending.difference_update(expected)
+    if set(retired_controls) & frozen.keys():
+        raise ValueError("The confirmed action still served a refuted control use")
+    pending.difference_update(retired_controls)
     candidate_votes = {p["question"]:p.get("scientific_question") for p in ready.get("candidates", ())
                        if p["ready"] and p["action"] == event["action"] and p["question"] in frozen}
     candidate_literals = {p["question"]:p.get("literal_count") for p in ready.get("candidates", ())
@@ -7811,6 +7814,7 @@ def audit_game(public, game):
     endpoint_waiting = {}
     qualifications = {}
     control_grants, control_groups = {}, {}
+    scoped_control_decisions = []
     before_control_outputs = []
     typed_output_feedback = {}
     residual_omission_history = set()
@@ -7825,6 +7829,10 @@ def audit_game(public, game):
     tracked = tracks_source_semantics(public)
     closure_tracked = tracks_cognitive_closure(public)
     closure_session=json.loads((public/"learning/session.json").read_bytes()) if closure_tracked else {}
+    scoped_control_ranking_version=closure_session.get("scoped_control_ranking_version",0)
+    if type(scoped_control_ranking_version) is not int or scoped_control_ranking_version not in (0,1):
+        raise ValueError("Unsupported scoped control ranking version")
+    scoped_control_ranking=scoped_control_ranking_version==1 and not closure_session.get("frozen",False)
     open_query_version = closure_session.get("open_query_rechecks_version", 0)
     if type(open_query_version) is not int or open_query_version not in (0, 1):
         raise ValueError("Unsupported open query recheck version")
@@ -8155,6 +8163,11 @@ def audit_game(public, game):
                 program_refutation=required_program_condition(public,event,decision,check,allow_readable_waiting=False)
             context_gain = None
             scoped_control = None
+            ranked_control = None
+            if scoped_control_ranking:
+                from scripts.v14_control_qualification import checked_control_ranking
+                ranked_control=checked_control_ranking(decision,check,prediction,event,prior,
+                    receipt=receipt,registry=control_grants,before_typed=before_control_outputs)
             projected_distinctions=checked_projected_distinction(decision,check,prediction,event,prior,response,receipt,
                 prepared_experiments,before_version=preparation_before,
                 after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
@@ -8211,6 +8224,9 @@ def audit_game(public, game):
                 residual_omission_history.update(residual_omission_probe(declared_by_ref[q])["scope"]
                     for q, reading in residual_omission_readings.items() if reading["actual"] is not None)
             role_control_withdrawals=checked_shared_role_control(decision,check,role_bindings,control_grants)
+            if ranked_control is not None and (ranked_control["retired"] or scoped_control or role_control_withdrawals):
+                scoped_control_decisions.append(dict(ranked_control,confirmation=scoped_control,
+                                                    shared_withdrawals=role_control_withdrawals))
             binding_visits[(raw_context, action["id"], action.get("x"), action.get("y"))] = ref
             facts = facts + endpoints
             if closure_tracked:
@@ -8247,13 +8263,14 @@ def audit_game(public, game):
                 if consumed:
                     closed["endpoint_support_experiments"] = consumed
             used_versions.update((q["version"],q["semantics"],q["port"]) for q in facts if q["adopted"] and q["status"]=="supported")
+            retired_controls=tuple(r["question"] for r in ranked_control["retired"]) if ranked_control is not None else ()
             preceding_pending = check_ledger(decision,check,event,prior,response,preceding_pending,
                                              interface_recoveries=interface_recoveries,recovered_refutations=recovered_refutations,
-                                             prior_sequence=previous[0]["sequence"],
+                                             prior_sequence=previous[0]["sequence"],retired_controls=retired_controls,
                                              require_literals=literal_distinction_version==1 and not closure_session["frozen"])
             if preceding_pending is not None:
                 ledger_events[ref] = sorted(preceding_pending)
-            if (control or scoped_control is not None) and not frozen_public_experiment(
+            if (control or scoped_control is not None) and not retired_controls and not frozen_public_experiment(
                     decision,event,prior,check,exploration_only=False):
                 raise ValueError("A claimed control was outside the frozen ready ranking")
             effects = evidence.get("effects", ())
@@ -8316,6 +8333,7 @@ def audit_game(public, game):
         "verified_support_relations":len(verified_support_relations),
         "support_prediction_uses":support_prediction_uses,
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
+        "scoped_control_decisions":scoped_control_decisions,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

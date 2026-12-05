@@ -327,6 +327,7 @@ def checked_shared_role_control(decision, check, role_bindings, registry):
         evidence = dict(event=event, scope=scope, question=question, answer=answer)
         withdrawal = dict(event=event, grant=grant["id"], evidence=digest(evidence))
         old["withdrawn"] = True
+        old["refutation"] = withdrawal
         withdrawals.append(dict(scope=scope, question=question, withdrawal=withdrawal))
     if withdrawals != check.get("role_control_withdrawals", []):
         raise ValueError("Shared role observation lost its own control withdrawal")

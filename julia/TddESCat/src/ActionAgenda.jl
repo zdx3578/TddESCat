@@ -89,7 +89,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
                           comparison=nothing,endpoint=nothing,contrast=nothing,circuit=nothing,open_questions=(),repair_offers=(),
                           distinguish_outputs=nothing,
                           service=ServiceRound(),qualify=_->true,assess_use=qualify,evidence_frame=nothing,
-                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,
+                          science_scope=nothing,qualify_control_uses=false,spatial_use=nothing,control_index=nothing,
                           literal_worker=nothing,literal_available=nothing)
     proposals = NamedTuple[]
     scientific_questions = Dict{String,NamedTuple}()
@@ -190,9 +190,19 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     tickets = Dict{Tuple{String,PublicActionKey},NamedTuple}()
     ticket_key(p) = (p.question,action_key(p.action))
     control_tickets=Dict{Tuple{String,PublicActionKey},NamedTuple}()
-    function bind_control_use(use)
+    control_rank_reads=Set{String}()
+    function bind_control_use(use,refutation=control_refutation(control_index,use))
         isnothing(use) && return
         p=last(proposals)
+        if !isnothing(refutation)
+            isnothing(use.grant) || error("A refuted control scope still has a live grant")
+            push!(control_rank_reads,refutation.refutation.event)
+            proposals[end]=merge(p,(ready=false,control=false,control_refutation=refutation))
+            return
+        end
+        if !isnothing(control_index) && !isnothing(use.grant)
+            push!(control_rank_reads,use.grant.event)
+        end
         control_tickets[ticket_key(p)]=use
         proposals[end]=merge(p,(control_use=control_use_summary(use),))
     end
@@ -268,14 +278,15 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         identity=isnothing(scope) ? use : (use,scope)
         distinction=projected_distinction_marker(g.note)
         isnothing(distinction) || (identity=(use,distinction.question,distinction.phase,distinction.digest,distinction.node))
-        isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
         scoped=get(g,:control_use,nothing)
+        refutation=control_refutation(control_index,scoped)
+        isnothing(refutation) && isnothing(scope) && !prepare_use(:public_goal,g.item,use,identity) && continue
         control=qualify_control_uses ? !isnothing(scoped) && !isnothing(scoped.grant) : g.note["status"]=="ready"
         validation=!isnothing(scoped) && isnothing(scoped.grant)
         isnothing(scoped) || (identity=(identity,scoped.scope))
         add(:public_goal,g.item.action,g.item.reason,use;identity,
             control,contrast=validation || g.note["status"] == "experimental")
-        bind_control_use(scoped)
+        bind_control_use(scoped,refutation)
         isnothing(distinction) || (proposals[end]=merge(last(proposals),(projected_distinction=distinction,)))
         isnothing(scope) || (proposals[end]=merge(last(proposals),(;program_binding_scope=scope)))
         if haskey(g.note,"preparation_query")
@@ -303,6 +314,9 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         subject=isnothing(scope) ? site : (site...,scope)
         identity=hasproperty(spatial,:survey_domain) ? (subject...,spatial.survey_domain) :
             isnothing(scope) ? subject : (subject...,action_key(action))
+        if !isnothing(control_index) && !isnothing(spatial_use)
+            identity=(identity,spatial_use.scope)
+        end
         control=qualify_control_uses ? !isnothing(spatial_use) && !isnothing(spatial_use.grant) :
             continuing_contact || get(spatial,:effect_gain,0)>0 || !isnothing(get(spatial,:pose,nothing))
         add(:spatial,action,spatial.reason,subject;identity,
@@ -436,6 +450,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     end
     available = filter(p->p.ready,proposals)
     questions = Set(p.question for p in available)
+    retired_controls=Set(p.question for p in proposals if hasproperty(p,:control_refutation) && p.question ∉ questions)
     active = intersect(questions,service.remaining)
     endpoint_pending=Set(id for (id,row) in service.pending if row.source==:endpoint && hasproperty(row,:observation))
     for id in setdiff(endpoint_pending,questions)
@@ -445,7 +460,8 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
     for id in intersect(keys(control_blocked),questions)
         delete!(control_blocked,id)
     end
-    blocked=sort!(collect(union(setdiff(service.remaining,questions),keys(endpoint_blocked),keys(control_blocked),keys(repair_blocked))))
+    blocked=sort!(collect(union(setdiff(service.remaining,questions,retired_controls),keys(endpoint_blocked),
+        keys(control_blocked),keys(repair_blocked))))
     fresh = isempty(active)
     # Previously blocked questions rejoin a finite round when their producer
     # can supply a public command again. New questions wait for its boundary.
@@ -595,10 +611,12 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         if p.question in served && hasproperty(p,:scientific_question) && haskey(scientific_tests,p.scientific_question))
     return (;choice,baseline,candidates=proposals,repair_bindings,repair_blocked,repair_questions,frontier_task,experiment_offer,sources,relation_offer,intervention_offer,service_index,program_offer=lookup(program_ticket),
         goal_offer=lookup(goal_ticket),output_distinctions,round=service.number+fresh,
-        ready=sort!(collect(ready)),history_continuations=sort!(collect(history_continuations)),
+        ready=sort!(collect(ready)),ranking_ready=isempty(retired_controls) ? String[] : sort!(collect(round_ready)),
+        history_continuations=sort!(collect(history_continuations)),
         branch_continuations=sort!(collect(branch_continuations)),
         history_starts=sort!(collect(history_starts)),shared_context_questions,shared_role_controls,
-        blocked,endpoint_blocked,control_blocked,program_binding_offers,
+        blocked,endpoint_blocked,control_blocked,retired_controls=sort!(collect(retired_controls)),
+        control_rank_reads=sort!(collect(control_rank_reads)),program_binding_offers,
         served,scientific_questions,scientific_readers,
         literal_comparisons=Dict(k=>v for (k,v) in literal_evaluations if !isnothing(v)),
         control_use=get(control_tickets,ticket_key(choice),nothing),

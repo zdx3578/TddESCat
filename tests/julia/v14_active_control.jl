@@ -434,6 +434,122 @@ end
     end
 end
 
+@testset "A public counterexample affects the next scoped control choice" begin
+    command(id)=Dict("id"=>id)
+    entries=NamedTuple[]
+    packets=NamedTuple[]
+    function enter(ref,id,x;level=0,color=2)
+        pixels=zeros(UInt8,6,6)
+        pixels[2,x+1]=0x01
+        pixels[5,5]=color
+        action=command(id)
+        observation=T.PublicObservation("scoped-choice","one-session",[pixels],
+            "NOT_FINISHED",level,2,action,[1,2],false)
+        raw=(;observation.game_id,observation.guid,observation.state,observation.levels_completed,
+            observation.available_actions,observation.full_reset,action_input=action,
+            frame=[[collect(row) for row in eachrow(pixels)]])
+        before=isempty(entries) ? nothing : last(entries).event["event_id"]
+        descriptor=Dict("event_id"=>ref,"command_ref"=>"command-"*ref,"before_ref"=>before,"action"=>action,
+            "sequence"=>length(entries)+1,"completion"=>"confirmed","response_blob"=>T.content_hash(T.JSON.json(raw)))
+        row=(event=descriptor,response=raw,observation=observation)
+        push!(entries,row)
+        return row
+    end
+    enter("start",0,1)
+    enter("formation",2,2)
+    index=T.DependencyIndex()
+    spatial=T.SpatialLearning()
+    spatial.role=T.ColorCell[(0,0,0x01)]
+    append!(spatial.role_reads,["start","formation"])
+    field=T.VisualField(T.Window(4,4,1,1),0x00,1)
+    spatial_offer=(id=2,reason="experiment_on_unknown_visual_effect",reads=copy(spatial.role_reads),
+        role=(1,1),destination=(2,1),frontier=(2,1),expected=T.VisualValue(1,1,0x0000000000000001,0x04))
+    goal=Dict("relation"=>"public_advancement","definition"=>"advance","goal_action"=>command(2),
+        "preparation"=>(kind=:role_output,role=T.ColorCell[(1,1,0x01)]))
+    note=Dict("goal"=>goal,"operation"=>"apply_public_goal_producer","status"=>"ready","event_reads"=>["formation"])
+
+    function intervene(ref,which,x;show_spatial=which==:spatial,show_goal=which==:public_goal,level=0,color=4)
+        prior=last(entries)
+        obs=prior.observation
+        service=T.ServiceRound()
+        spatial_use=show_spatial ? T.spatial_control_use(index,spatial,spatial_offer,field,obs) : nothing
+        item=(action=command(2),reason=note["operation"])
+        offer=(;item,note,cursor=nothing)
+        goal_use=show_goal ? T.goal_control_use(index,offer,obs) : nothing
+        baseline=(action=command(1),reason="uncovered")
+        function choose()
+            T.task_arbitration(baseline,show_spatial ? spatial_offer : nothing,nothing,nothing,nothing;
+                program=false,continuing_contact=false,conditional=false,object_probes=false,service,
+                goal_offers=show_goal ? (merge(offer,(control_use=goal_use,)),) : (),
+                qualify_control_uses=true,spatial_use,control_index=index)
+        end
+        available=choose().candidates
+        refuted=[p.question for p in available if hasproperty(p,:control_refutation)]
+        selected=only(p for p in available if p.source==which && p.ready)
+        union!(service.remaining,[selected.question;refuted])
+        for q in refuted
+            service.pending[q]=(;source=:spatial,reason=:needs_observation)
+            service.blocked[q]=(;reason=:preconditions_unavailable)
+        end
+        arbitration=choose()
+        @test arbitration.choice==selected
+        actual=merge(item,(reason=selected.reason,))
+        use=T.freeze_control_use(arbitration.control_use,selected,actual,prior.event["event_id"],
+            prior.event["sequence"],nothing)
+        contracts=T.freeze_question_contracts(arbitration,actual,prior.event["event_id"],(),nothing;control_use=use)
+        after=enter(ref,2,x;level,color)
+        measured=T.settle_control_use!(index,use,obs,after.observation,after.event,prior.event["sequence"],Dict())
+        settlement=T.settle_service!(service,merge(arbitration,(;contracts)),after.event;
+            observations=(;control_answer=measured))
+        coverage=(;domain=(available=obs.available_actions,level=obs.levels_completed,parameter_count=2),
+            intervention=ref,before=prior.event["event_id"],action=command(2),
+            ordered_frames=[(ordinal=0,blob=after.event["response_blob"],shape=[6,6])],
+            unexplained_pixels=0,role_alternatives=[],queries=[])
+        check=(action=command(2),control_qualification=measured,effect_query_checks=(),question_settlement=settlement,
+            coverage,evidence=(;alternatives=[],residual=[]))
+        prediction=(event_reads=sort!(union([prior.event["event_id"]],use.training,arbitration.control_rank_reads)),
+            predicted_values=Dict("question-"*c.question=>c for c in contracts))
+        decision=(task_arbitration=(;arbitration.choice,arbitration.candidates,arbitration.round,arbitration.ready,
+            arbitration.served,arbitration.blocked,arbitration.retired_controls,arbitration.ranking_ready,arbitration.service_index,
+            arbitration.scientific_questions),
+            question_contracts=contracts,pending_before=settlement.before,
+            spatial_experiment=show_spatial ? spatial_offer : nothing,
+            policy=show_goal ? note : nothing)
+        push!(packets,(;event=after.event,prior=prior.response,response=after.response,decision,check,prediction))
+        return (;measured,arbitration,settlement,service,
+            control=T.confirmed_control_outputs(Dict("control_qualification"=>measured),(),selected,()))
+    end
+
+    enter("before-first",1,1)
+    first=intervene("first-grant",:spatial,2)
+    @test first.measured.admitted.event=="first-grant" && isempty(first.control)
+    enter("before-adoption",1,1)
+    adopted=intervene("adopted",:spatial,2)
+    @test adopted.measured.grant==first.measured.admitted && adopted.control==[first.measured.scope]
+    enter("before-alternative-grant",1,1)
+    other=intervene("alternate-grant",:public_goal,2;level=1)
+    @test other.measured.admitted.event=="alternate-grant" && isempty(other.control)
+    enter("reset",0,1)
+    enter("before-refutation",1,1)
+    bad=intervene("counterexample",:spatial,3)
+    @test bad.measured.withdrawal.grant==first.measured.admitted.id && isempty(bad.control)
+    index=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(index))))
+    enter("next-before",1,1)
+    next=intervene("next-confirmed",:public_goal,2;show_spatial=true,level=1)
+    retired=only(p for p in next.arbitration.candidates if hasproperty(p,:control_refutation))
+    @test retired.action==next.arbitration.choice.action && retired.question!=next.arbitration.choice.question
+    @test !retired.ready && !retired.control && next.arbitration.retired_controls==[retired.question]
+    @test retired.control_refutation.refutation==bad.measured.withdrawal
+    @test retired.question in next.settlement.before && retired.question ∉ next.settlement.after
+    @test !haskey(next.service.blocked,retired.question) && retired.question ∉ next.service.remaining
+    @test Set(next.arbitration.control_rank_reads)==Set(["counterexample","alternate-grant"])
+    @test next.measured.grant==other.measured.admitted && next.control==[other.measured.scope]
+    path=get(ENV,"TD_TEST_SCOPED_CONTROL_RANKING",nothing)
+    if !isnothing(path)
+        T.atomic_json(path,(;entries=[(;e.event,e.response) for e in entries],packets))
+    end
+end
+
 @testset "A co-served base forecast freezes all its own ports without control credit" begin
     action=Dict("id"=>2)
     parts=[(;family=:translation,value=(x,2),expected=(0,1)) for x in (3,5)]

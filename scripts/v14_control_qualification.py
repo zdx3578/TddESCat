@@ -1,6 +1,8 @@
 """Re-read a scoped control validation or use on the original public response."""
 
 from collections import Counter
+from hashlib import sha256
+import json
 
 from tests.bench.v14_computation_process import action_key, digest, response_context
 from tests.bench.v14_numeric_process import components, shape
@@ -185,6 +187,129 @@ def checked_control_ports(use, choice, decision, check, facts, windows):
     return results,positive
 
 
+def control_context(definition, decision, event, previous, prior, receipt):
+    state = decision.get("state_definition") if definition["context"]["history"] is not None else None
+    history = history_evidence(state,prior,event["before_ref"],receipt)
+    return dict(game_id=prior["game_id"],guid=prior["guid"],scene=response_context(prior),
+                previous=action_key(previous["action"]),history=history)
+
+
+def checked_control_ranking(decision, check, prediction, event, prior, *, receipt, registry, before_typed=()):
+    from scripts.v14_public_validation import spatial_role_binding
+    from tests.bench.check_real_public import frozen_history_priority
+    from tests.bench.v14_program_process import select_frozen_offer
+
+    arb = decision["task_arbitration"]
+    choice, ready = arb["choice"], set(arb["ready"])
+    ranked = set(arb["ranking_ready"]) if arb.get("retired_controls") else ready
+    previous = receipt(event["before_ref"])[0]
+    reads = set(prediction["event_reads"])
+    retired, alternatives = [], []
+
+    def check_scope(offer, scope, old):
+        definition = old["definition"]
+        source, subject = offer["source"], offer["subject"]
+        target = definition["target"]
+        context = control_context(definition,decision,event,previous,prior,receipt)
+        if (definition["action"] != offer["action"] or definition["owner"] != source
+                or definition["context"] != context):
+            raise ValueError("Control candidate changed its original public use")
+        qualified = True
+        if source == "public_goal":
+            if subject != [target["goal"],target["operation"],action_key(definition["action"])]:
+                raise ValueError("Control candidate changed its original public goal")
+            marker = offer.get("projected_distinction")
+            binding = offer.get("program_binding_scope")
+            identity = subject if binding is None else [subject,binding]
+            if marker is not None:
+                identity = [subject,marker["question"],marker["phase"],marker["digest"],marker["node"]]
+            identity = [identity,scope]
+            state = preparation_value(target["preparation"],prior,previous["action"],
+                                      history=context["history"],typed=before_typed)
+            expected = PROVEN if target["operation"]=="apply_public_goal_producer" else REFUTED
+            if state not in (expected,UNKNOWN):
+                raise ValueError("Public goal candidate changed its required preparation")
+            qualified = state == expected
+        elif source == "spatial":
+            verb = decision.get("spatial_control_offer") or decision.get("spatial_experiment")
+            if verb is None:
+                raise ValueError("Spatial control candidate lost its original proposal")
+            site = [verb["reason"],verb.get("frontier")]
+            probe = verb.get("probe_scope")
+            identity = site if probe is None else [*site,probe,action_key(offer["action"])]
+            signal = verb.get("expected")
+            frame = prior["frame"][-1]
+            field = target["signal"]
+            role = spatial_role_binding(frame,[target["role"],*target["orientations"]])[1]
+            if (subject != (site if probe is None else [*site,probe]) or offer["action"] != {"id":verb["id"]}
+                    or role != target["binding"] or role["point"] != verb["role"]
+                    or target["destination"] != verb["destination"]
+                    or target["orientation"] != (verb.get("pose") or {}).get("after")
+                    or (None if signal is None else dict(signal,mask=str(signal["mask"]))) != (field or {}).get("expected")
+                    or field is not None and visual_value(frame,field["field"]) is None):
+                raise ValueError("Spatial control candidate changed its original outputs")
+            identity = [identity,scope]
+        elif source == "relation":
+            if (offer.get("role_binding_probe") or {}).get("scope") != target["binding"]:
+                raise ValueError("Role control candidate changed its original binding")
+            identity = [subject[0],scope]
+        else:
+            raise ValueError("Unsupported scoped control candidate")
+        key = json.dumps([source,identity],ensure_ascii=False,separators=(",",":")).encode()
+        if sha256(key).hexdigest() != offer["question"]:
+            raise ValueError("Control candidate changed its original service question")
+        return qualified
+
+    for p in arb["candidates"]:
+        retired_use = p.get("control_refutation")
+        offer = p.get("control_use")
+        if retired_use is not None:
+            scope = retired_use["scope"]
+            old = registry.get(scope)
+            proof = retired_use["refutation"]
+            if (old is None or not old["withdrawn"] or proof != old.get("refutation")
+                    or offer is not None or p["ready"] or p["control"] or p["question"] in ready
+                    or proof["event"] not in reads or receipt(proof["event"])[0]["sequence"] >= event["sequence"]):
+                raise ValueError("Refuted control escaped its original public counterexample")
+            check_scope(p,scope,old)
+            retired.append(dict(question=p["question"],source=p["source"],action=p["action"],
+                                scope=scope,refutation=proof))
+        if offer is None:
+            continue
+        scope = offer["scope"]
+        old = registry.get(scope)
+        if old is not None and old["withdrawn"]:
+            raise ValueError("A previously refuted control scope re-entered arbitration")
+        grant = old["grant"] if old is not None else None
+        if (offer["mode"] != ("adopt" if grant else "validate")
+                or offer["grant"] != (grant["id"] if grant else None) or p["control"] is not bool(grant)):
+            raise ValueError("Control candidate changed its active grant")
+        if grant is None:
+            continue
+        qualified = check_scope(p,scope,old)
+        if grant["event"] not in reads or grant["sequence"] > previous["sequence"]:
+            raise ValueError("Control ranking did not read its original grant")
+        if p["ready"] and p["question"] in ranked and old["verified"] and qualified:
+            alternatives.append(dict(question=p["question"],source=p["source"],action=p["action"],
+                                     scope=scope,grant=grant["id"],grant_event=grant["event"]))
+    if sorted({p["question"] for p in retired}) != arb.get("retired_controls"):
+        raise ValueError("Retired control was lost from the original service round")
+    if retired:
+        offers = [p for p in arb["candidates"] if p["ready"]]
+        offered = {p["question"] for p in offers}
+        priority = frozen_history_priority(dict(arb,ready=arb["ranking_ready"]))
+        if (len(ranked) != len(arb["ranking_ready"]) or not ranked <= (ready & offered) - set(arb["blocked"])
+                or choice["question"] not in ranked or choice["question"] not in arb["served"]
+                or choice["action"] != event["action"] or choice["action"] != check["action"]
+                or event["completion"] != "confirmed"
+                or any(p["action"]["id"] not in prior["available_actions"] for p in offers if p["question"] in ranked)
+                or choice != select_frozen_offer(offers,ranked,arb["service_index"],priority=priority)):
+            raise ValueError("Refutation follow-up did not select its recorded public action")
+    return dict(event=event["event_id"],before=event["before_ref"],retired=retired,
+                available=alternatives,selected=dict(question=choice["question"],source=choice["source"],
+                    action=choice["action"],control_use=choice.get("control_use")))
+
+
 def checked_control_use(decision, check, prediction, event, prior, response, facts, windows, *, receipt,
                         registry, groups, before_typed, typed, role_bindings=None, frozen=False, required=False):
     from scripts.v14_public_validation import checked_spatial_templates, outside_confirmation_sources
@@ -204,10 +329,8 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
     d=use["definition"]
     ref, scope = event["event_id"], use["scope"]
     previous=receipt(event["before_ref"])[0]
-    prior_history=decision.get("state_definition") if d["context"]["history"] is not None else None
-    history=history_evidence(prior_history,prior,event["before_ref"],receipt)
-    context=dict(game_id=prior["game_id"],guid=prior["guid"],scene=response_context(prior),
-                 previous=action_key(previous["action"]),history=history)
+    context=control_context(d,decision,event,previous,prior,receipt)
+    history=context["history"]
     training=use["training"]
     if (not training or training!=sorted(set(training)) or any(receipt(r)[0]["sequence"]>previous["sequence"] for r in training)
             or scope!=digest(d) or use["cutoff"]!=previous["sequence"] or use["before_ref"]!=event["before_ref"]
@@ -281,13 +404,14 @@ def checked_control_use(decision, check, prediction, event, prior, response, fac
         material=dict(scope=scope,event=ref,before=use["before_ref"],sequence=event["sequence"],
                       group=group,response=event["response_blob"],proof=digest(outcome))
         admitted=dict(material,id=digest(material))
-        registry[scope]=dict(grant=admitted,withdrawn=False,verified=verified)
+        registry[scope]=dict(grant=admitted,withdrawn=False,verified=verified,definition=d)
     elif not frozen and old is None and status=="refuted":
         rejection=dict(event=ref,evidence=digest(outcome))
-        registry[scope]=dict(grant=None,withdrawn=True,verified=verified)
+        registry[scope]=dict(grant=None,withdrawn=True,verified=verified,definition=d,refutation=rejection)
     elif not frozen and grant is not None and status=="refuted":
         withdrawal=dict(event=ref,grant=grant["id"],evidence=digest(outcome))
         old["withdrawn"]=True
+        old["refutation"]=withdrawal
     expected=dict(outcome,grant=grant,admitted=admitted,rejection=rejection,withdrawal=withdrawal)
     if reported!=expected:
         raise ValueError("Control qualification did not follow the original receipt and scoped observations")
