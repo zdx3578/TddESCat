@@ -231,6 +231,84 @@ def observable_successor(raw):
     return dict(frame=frame_digest(frame), shape=[len(frame), len(frame[0])], actions=sorted(raw["available_actions"]))
 
 
+def checked_projected_successor_reviews(decision,prediction,event,prior,receipt,refutations,before_version):
+    from scripts.v14_public_validation import transition_condition_continuous
+    public = observable_successor(prior)
+
+    def disproved(action,history,history_version,outcome):
+        for ref,fact in sorted(refutations.items()):
+            if fact["action"]!=action or fact["game"]!=prior["game_id"] or fact["level"]!=prior["levels_completed"]:
+                continue
+            for scope in fact["scopes"]:
+                expected_history=scope["history"]
+                if ({k:scope[k] for k in ("frame","shape","actions")}==public
+                        and (not expected_history or history[-len(expected_history):]==expected_history)
+                        and (scope["history_version"] is None or scope["history_version"]==history_version)
+                        and scope["versions"].get(outcome["rule"])==outcome["mechanism"]
+                        and outcome["successor"] in scope["successors"]):
+                    return ref
+        return None
+
+    def check(review):
+        history,action=review["history"],review["action"]
+        command=[action["id"],action.get("x",-1),action.get("y",-1)]
+        if (review["before"]!=public["frame"] or review["shape"]!=public["shape"] or review["actions"]!=public["actions"]
+                or review["game"]!=prior["game_id"] or review["level"]!=prior["levels_completed"]
+                or review["history_version"] not in (None,before_version)
+                or history!=projected_public_history(event["before_ref"],len(history),receipt)
+                or not projected_command_legal(public,command)):
+            raise ValueError("Successor review changed its public input or command")
+        for outcome in review["outcomes"]:
+            source=disproved(action,history,review["history_version"],outcome)
+            if outcome["event"]!=source:
+                raise ValueError("Successor exclusion lacks its matching confirmed contradiction")
+        excluded={row["event"] for row in review["outcomes"] if row["event"] is not None}
+        if not excluded or not excluded <= set(prediction["event_reads"]):
+            raise ValueError("Successor review omitted its preceding counterexample reads")
+        surviving=[row for row in review["outcomes"] if row["event"] is None]
+        selected=review["selected"]
+        if selected is not None and (selected not in surviving or
+                                     any(row["successor"]!=selected["successor"] for row in surviving)):
+            raise ValueError("Projection used an excluded or contested successor")
+
+    reviews=decision.get("projected_successor_reviews", ())
+    for review in reviews:
+        check(review)
+    claim=decision.get("projection") or {}
+    coverage=claim.get("coverage") or {}
+    if coverage.get("frame_complete") and coverage.get("action_complete"):
+        successor=dict(frame=claim["projected_sha256"],shape=public["shape"],actions=coverage["next_actions"])
+        selected=dict(rule=claim["rule"],mechanism=claim["mechanism"],successor=successor,event=None)
+        if disproved(event["action"],claim["history"],before_version,selected) is not None:
+            raise ValueError("Projection reused a refuted whole successor")
+        if review := claim.get("successor_review"):
+            check(review)
+            if review["action"]!=event["action"] or review["selected"]!=selected:
+                raise ValueError("Frozen projection changed its surviving proof")
+            reads=set(coverage["reads"])
+            if not reads <= set(prediction["event_reads"]):
+                raise ValueError("Surviving successor omitted its positive receipt reads")
+            history=(claim.get("receipt_successor") or claim)["history"]
+            observed=[]
+            for ref in reads:
+                descriptor,after=receipt(ref)
+                if descriptor["sequence"]>=event["sequence"]:
+                    raise ValueError("Surviving successor read a future receipt")
+                source_ref=descriptor["before_ref"]
+                if source_ref not in reads or descriptor["action"]!=event["action"]:
+                    continue
+                _,source=receipt(source_ref)
+                if (source["game_id"]!=prior["game_id"] or source["levels_completed"]!=prior["levels_completed"]
+                        or observable_successor(source)!=public
+                        or projected_public_history(source_ref,len(history),receipt)!=history):
+                    continue
+                observed.append(transition_condition_continuous(descriptor,source,after)
+                    and after["state"]=="NOT_FINISHED" and observable_successor(after)==successor)
+            if not observed or not all(observed):
+                raise ValueError("Surviving successor lacks consistent positive receipts")
+    return reviews
+
+
 def successor_key(row):
     return row["frame"], tuple(row["shape"]), tuple(row["actions"])
 
@@ -341,7 +419,7 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
     root, target = proof["root"], proof["target"]
     comparison = (note.get("comparisons") or [note])[0]
     version = proof.get("receipt_transition_contract", 0)
-    if type(version) is not int or version not in (0, 1):
+    if type(version) is not int or version not in (0, 1, 2):
         raise ValueError("Unknown preparation receipt contract")
     if (proof["scope"] != "declared_projected_model" or proof["level"] != prior["levels_completed"]
             or len(states) != len(proof["states"]) or list(nodes) != list(range(1, len(proof["nodes"]) + 1))
@@ -482,8 +560,9 @@ def checked_projected_continuations(decision, event, prior, receipt, prepared, b
 
 
 def checked_projected_distinction(decision, check, prediction, event, prior, response, receipt, prepared, *,
-                                  before_version=None, after_version=None, required=False, require_successors=False):
-    from scripts.v14_public_validation import transition_condition_continuous
+                                  before_version=None, after_version=None, required=False, require_successors=False,
+                                  refutations=None):
+    from scripts.v14_public_validation import receipt_boundary, transition_condition_continuous
     note = decision.get("policy") or {}
     observable_version = note.get("observable_successor_version", 0)
     control_comparison = note.get("operation") == "test_control_abstraction"
@@ -502,6 +581,22 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     origin, previous = mark["origin"], mark["previous"]
     action = event["action"]
     command = [action["id"], action.get("x", -1), action.get("y", -1)]
+
+    def register(scopes):
+        if refutations is not None:
+            refutations[event["event_id"]] = dict(action=action,game=prior["game_id"],
+                level=prior["levels_completed"],scopes=scopes)
+
+    def checked_observable():
+        found = check.get("abstraction_feedback")
+        resolved, _ = checked_observable_distinction(note,found,event,prior,response,receipt,before_version)
+        if found is not None and found["verdicts"][0]=="counterexample" and found["successor"] is not None:
+            source = note["comparisons"][0]
+            register([dict(frame=source["before"],shape=source["source_shape"],actions=source["source_actions"],
+                           history=source["history"],history_version=source["source_history_version"],
+                           versions=source["versions"],successors=source["successors"])])
+        return resolved
+
     use = [note["goal"]["definition"], note["operation"], command]
     identity = [use, mark["question"], mark["phase"], mark["digest"], mark["node"]]
     arb = decision["task_arbitration"]
@@ -522,8 +617,7 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         refs = checked_abstraction_comparisons(note, event, prior, receipt)
         if not refs <= set((prediction or {}).get("event_reads", ())):
             raise ValueError("Direct distinction lost its original event reads")
-        resolved, _ = checked_observable_distinction(note, check.get("abstraction_feedback"), event, prior,
-                                                     response, receipt, before_version)
+        resolved = checked_observable()
         return {contract["question"]: ("resolved", "direct_distinction_observed") if resolved
             else ("pending", "direct_distinction_unread")}
     if origin is None:
@@ -544,12 +638,13 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                 any(v != note.get(k) for k, v in original.items()
                     if k not in ("preparation", "phase", "event_reads", "preparation_node"))):
             raise ValueError("Distinction did not continue its own confirmed preparation")
-        input_scope = prepared[previous][-1] if proof.get("receipt_transition_contract") == 1 else nodes[mark["node"]]["belief"]
+        input_scope = prepared[previous][-1] if proof.get("receipt_transition_contract") in (1,2) else nodes[mark["node"]]["belief"]
         refs = refs | {origin, previous}
     if semantic_digest(proof) != mark["digest"] or not refs <= set((prediction or {}).get("event_reads", ())):
         raise ValueError("Distinction changed its frozen preparation or original event reads")
     node = nodes[mark["node"]]
-    conditioned = proof.get("receipt_transition_contract") == 1
+    version = proof.get("receipt_transition_contract",0)
+    conditioned = version in (1,2)
 
     def measured(s, ref, raw, version):
         if not projected_state_observed(states[s], ref, raw, receipt):
@@ -570,7 +665,8 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         possible = {t for row in node["scopes"] if readings.get(row["state"], False) is not False for t in row["targets"]}
         certain = {t for row in node["scopes"] if row["state"] in inputs for t in row["targets"]}
         matches = defaultdict(set)
-        unknown = False
+        boundary = receipt_boundary(event,prior,response)
+        unknown = version>=2 and boundary not in ("continuous","level_boundary")
         if live and response["state"] == "NOT_FINISHED":
             for branch in node["branches"]:
                 next_node = branch["next"]
@@ -590,8 +686,14 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                         frame=frame_digest(frame), actions=sorted(response["available_actions"]), status=status)
         if conditioned:
             expected["next_states"] = successor_scope
+        if version>=2:
+            expected.update(action=action,before=frame_digest(prior["frame"][-1]),boundary=boundary)
         if found != expected:
             raise ValueError("Preparation feedback disagrees with the confirmed public successor")
+        if version>=2 and status=="refuted":
+            register([dict(states[row["state"]],versions=row["versions"],
+                           successors=[{k:states[t][k] for k in ("frame","shape","actions")} for t in row["targets"]])
+                      for row in node["scopes"] if row["state"] in inputs])
         prepared[event["event_id"]] = (proof, states, nodes, refs, original, origin, successor, successor_scope)
         outcome = ("pending" if status == "unread" else "resolved", "experiment_preparation_" + status)
     else:
@@ -599,7 +701,7 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
                 or conditioned and proof["target"] not in inputs):
             raise ValueError("Prepared experiment ran before reaching its original target")
         if control_comparison and observable_version == 1:
-            resolved, _ = checked_observable_distinction(note, found, event, prior, response, receipt, before_version)
+            resolved = checked_observable()
             return {contract["question"]: ("resolved", "prepared_distinction_observed") if resolved
                 else ("pending", "prepared_distinction_unread")}
         actual = frame_digest(frame)

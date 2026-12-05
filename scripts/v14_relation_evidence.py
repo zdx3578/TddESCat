@@ -16,7 +16,7 @@ ORIGINAL = "59f6d1eeb2820c8a396f2c214b47140ebfd84d9e"
 DESIGN = "c9f5aedaa3f4d5703222038bdbf920018c69ea4c"
 REVIEW = "ae8e9e5af4014a6d7e47dd5975172bb8eb71233a"
 REVIEWED_SOURCE = "393034b21c5cbfbdeeec9d1dce5b751a3508fc3b"
-IMPLEMENTATION = "123c36189b293c32e495059da845fbc0b9d2ab71"
+IMPLEMENTATION = "97a33c8bab68aedbf8e73f7269ad1aa01ea56061"
 REVIEW_DIR = "docs/changelog/2026-12-04-全景脑图语义与实现审查"
 CONTROL = "scripts/v14_effect_control_evidence.py"
 CHECK = "scripts/v14_public_validation.py"
@@ -112,7 +112,11 @@ CURRENT = {
     1195: (SESSION, "        decision_record[\"adopted_proofs\"] = adopted_control_proofs("),
     1196: (CONTRACTS, "function settle_service!("),
     1206: (SESSION, "            \"policy\"=>policy_note,\"program\"=>program_note,\"projection\"=>projection_feedback,"),
+    1212: (SESSION, "        receipt_effect_reads(claims,query_checks,decision_record[\"adopted_proofs\"],arbitration.contracts,event;"),
     1217: (CHECK, "    def check(self, event, decision, check, reads, verified, groups,"),
+    1220: (DEPENDENCIES, "        push!(reports,(;id,read...))"),
+    1234: (PREDICTION, "            effect_choice_rechecks(knowledge.dependencies,pending_choices,rechecked_queries,chosen;"),
+    1235: (PLANNING, "    effect_change=projected_qualification_change(cursor,knowledge.query_feedback,sequences)"),
     1251: (PLANNING, "function abstraction_followup("),
     1257: (CHECK, "def checked_open_query_recomputations("),
     1270: (CONTROL, "    def observe("),

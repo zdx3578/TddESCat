@@ -8418,7 +8418,8 @@ def audit_game(public, game):
     )
     from tests.bench.v14_program_process import CoverageHistory
     from tests.bench.v14_policy_evidence import (
-        checked_projected_continuations, checked_projected_distinction, preparation_history_version,
+        checked_projected_continuations, checked_projected_distinction, checked_projected_successor_reviews,
+        preparation_history_version,
     )
 
     paths = sorted((public / "events").glob("*.json"), key=lambda p: int(p.stem.rsplit("-c",1)[-1]))
@@ -8543,9 +8544,10 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2,3,4):
         raise ValueError("Unsupported projected distinction version")
     resume_projected_distinctions=projected_distinction_version>=3 and not closure_session["frozen"]
+    review_projected_successors=projected_distinction_version>=4
     role_binding_version=closure_session.get("role_binding_version",0)
     if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
         raise ValueError("Unsupported motion-role experiment version")
@@ -8560,6 +8562,8 @@ def audit_game(public, game):
         raise ValueError("Unsupported literal distinction version")
     prepared_experiments={}
     projected_continuations=[]
+    projected_refutations={} if review_projected_successors else None
+    projected_successor_reviews=[]
     final_progress = None
     if closure_tracked:
         head = json.loads(read_public_file(public,Path("learning/cognitive-current.json"))[0])
@@ -8710,8 +8714,10 @@ def audit_game(public, game):
             projected_candidates=resume_projected_distinctions and any(
                 (p.get("projected_distinction") or {}).get("previous") is not None
                 for p in (decision.get("task_arbitration") or {}).get("candidates", ()))
+            projected_review=review_projected_successors and (
+                decision.get("projected_successor_reviews") or projected_refutations and decision.get("projection"))
             preparation_before=(preparation_history_version(prior,frontier_coverage,frontier_scopes)
-                                if projected_preparation or projected_candidates else None)
+                                if projected_preparation or projected_candidates or projected_review else None)
             if frontier_coverage is not None:
                 scope=frontier_scopes.get(raw_context,{"width":1,"receipts":False})
                 frozen_coverage=decision.get("context_coverage")
@@ -8890,11 +8896,16 @@ def audit_game(public, game):
             if resume_projected_distinctions:
                 projected_continuations.extend(checked_projected_continuations(decision,event,prior,receipt,
                     prepared_experiments,preparation_before))
+            if review_projected_successors:
+                reviews=checked_projected_successor_reviews(decision,prediction,event,prior,receipt,
+                    projected_refutations,preparation_before)
+                projected_successor_reviews.extend(dict(event=ref,review=row) for row in reviews)
             projected_distinctions=checked_projected_distinction(decision,check,prediction,event,prior,response,receipt,
                 prepared_experiments,before_version=preparation_before,
                 after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
                                if projected_preparation else None),
-                required=projected_distinction_version>=1,require_successors=projected_distinction_version>=2)
+                required=projected_distinction_version>=1,require_successors=projected_distinction_version>=2,
+                refutations=projected_refutations)
             if projected_distinctions and not check.get("question_settlement"):
                 raise ValueError("A prepared distinction lost its question settlement")
             if role_bindings and not check.get("question_settlement"):
@@ -9068,6 +9079,7 @@ def audit_game(public, game):
         "effect_dependency_audit":None if effect_impact_audit is None else effect_impact_audit.result(),
         "scoped_control_decisions":scoped_control_decisions,
         "projected_distinction_continuations":projected_continuations,
+        "projected_successor_reviews":projected_successor_reviews,
         "history_input_recomputations":history_partitions,
         "cognitive_closure":dict(counts=dict(closure_counts),fixed_cut=action_closure_totals(closure_counts),verdicts=closure_verdicts) if closure_tracked else None,
         "grouped_interventions": len({x["event"] for x in obligations}),

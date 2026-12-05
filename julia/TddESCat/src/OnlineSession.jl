@@ -1524,8 +1524,9 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         receipt_successors=read_projected_receipts ? receipt_successor_reader(relations,
             ref->experiment_event(rec.store,ref),e->experiment_entry(rec.store,e),rec.next_sequence,goal_history_width(knowledge)) : nothing
         effect_evidence=(;sequence_by_event=rec.sequence_by_event,
+            review_successors=projected_distinction_version>=4,
             confirmation_groups=typed_control_sources ? confirmations.seen : nothing,prediction_training,receipt_successors)
-        projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;)
+        projected_effect_evidence=qualify_projected_effects ? effect_evidence : (;effect_evidence.review_successors)
         projected_guard_source=qualify_projected_effects ? guard_source : nothing
         decision = ranked_public_actions(knowledge,obs,history,attempts,coordinates;effect_evidence...,
             guard_source,state_history=live_history,composing,programs_pending,program_cursor,meters,object_probes,regions=knowledge.receipt,competition,
@@ -1964,7 +1965,13 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         plan_reads = isnothing(goal_cursor) ? String[] : reduce(vcat,
             (recovery_reads(rec,model) for model in knowledge.active if haskey(goal_cursor.node.dependencies,model.rule.id));
             init=String[])
+        reviews=[it.successor_review for it in decision.ranked if !isnothing(it.successor_review)]
+        for review in reviews
+            union!(plan_reads,projection_review_reads(review))
+        end
         if !isnothing(goal_cursor) && qualify_projected_effects
+            union!(plan_reads,[ref for ref in keys(goal_cursor.node.dependencies)
+                if haskey(knowledge.projections.abstraction_trials,ref)])
             trace=isnothing(learned_preparation) ? projected_trace(goal_cursor) : policy_note["steps"]
             if !isnothing(policy_note)
                 policy_note["projected_state"]=goal_cursor.state
@@ -2069,14 +2076,22 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
         projection_choice = item.chosen
         if isnothing(projected) && !isnothing(item.projection_probe)
             projection_choice,projected = item.projection_probe
-        elseif isnothing(projected) && !isnothing(projection_choice) &&
+        elseif isnothing(projected) && isnothing(get(item,:successor_review,nothing)) && !isnothing(projection_choice) &&
                 (composing || !isnothing(spatial) || programs_pending)
             projected = projected_contract(knowledge.projections,projection_choice,last(obs.frames),history;action=item.action,public_input=obs)
+            if effect_evidence.review_successors && projection_allowed(projected;require_actions=true)
+                source=ProjectedState(last(obs.frames),sort(obs.available_actions),history)
+                refuted=disproved_projection(knowledge.projections,obs,source,action_key(item.action),projected.rule,
+                    projected.mechanism,projected.frame;next_actions=projected.coverage.next_actions,
+                    state_history=live_history,verified=true)
+                isnothing(refuted) || (projected=nothing)
+            end
         end
         if !isnothing(projected)
             observable_successors && (projected=merge(projected,(observable_successor_version=1,)))
             append!(plan_reads,[projected.training;projected.reads])
-            hasproperty(projected,:receipt_successor) && append!(plan_reads,projected.coverage.reads)
+            (hasproperty(projected,:receipt_successor) || hasproperty(projected,:successor_review)) &&
+                append!(plan_reads,projected.coverage.reads)
         end
         residual_omissions && (item=freeze_residual_omissions(item,knowledge,obs,decision.groups))
         compare_parent_predictions && (item=freeze_parent_predictions(item,prediction_training))
@@ -2156,6 +2171,7 @@ function run_online_recorded!(rec, entry, config, repo_root; session_contract,kn
             "coordinate_domain"=>Dict("visible_candidates"=>decision.click_count,
                 "protocol_points"=>6 in obs.available_actions ? 4096 : 0,
                 "attempted"=>sum(key[1] == 6 for key in keys(attempts);init=0)))
+        isempty(reviews) || (decision_record["projected_successor_reviews"]=reviews)
         if relation_tasks
             decision_record["context_coverage"] = frozen_context_coverage(exploration_frontier,relations,obs)
             history_prediction = freeze_history_prediction(responses,relations,context,item.action,rec.before_ref,id;

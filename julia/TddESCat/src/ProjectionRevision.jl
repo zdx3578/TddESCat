@@ -492,6 +492,7 @@ function projection_record(projection,before)
         record["receipt_successor"]=projection.receipt_successor
         record["receipt_control_proofs"]=projection.receipt_control_proofs
     end
+    hasproperty(projection,:successor_review) && (record["successor_review"]=projection.successor_review)
     return record
 end
 

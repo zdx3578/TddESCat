@@ -34,14 +34,14 @@ const M = TddESCat
         return M.GoalProjection(model,states,Dict(),Set([1+offset]),[gap],0,0)
     end
     sem=M.ObservedGoal(0x01,[(0,0)],[(2,2,0x07)],nothing,0)
-    function raw(state,a;level=0)
-        return (;game_id="observable",guid="public-session",levels_completed=level,full_reset=a==0,
+    function raw(state,a;level=0,guid="public-session")
+        return (;game_id="observable",guid,levels_completed=level,full_reset=a==0,
             frames=[state.frame],available_actions=state.actions,state="NOT_FINISHED",action=Dict("id"=>a))
     end
     decision(a)=(;ranked=[(action=Dict("id"=>a),reason="ordinary")])
     @test isnothing(M.abstraction_experiment(projection(false),decision(5),sem))
-    function packet(id,parent,state,a,seq;level=0)
-        observation=raw(state,a;level)
+    function packet(id,parent,state,a,seq;level=0,guid="public-session")
+        observation=raw(state,a;level,guid)
         o=observation
         event=Dict("event_id"=>id,"before_ref"=>parent,"action"=>o.action,"sequence"=>seq,"completion"=>"confirmed")
         response=(;o.game_id,o.guid,o.levels_completed,o.state,o.full_reset,o.available_actions,action_input=o.action,
@@ -131,6 +131,55 @@ const M = TddESCat
     @test isnothing(M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,second_result.frame;next_actions=[2]))
     @test isnothing(M.disproved_projection(isolated,ready.observation,right,key(5),rule.id,version,first_result.frame;next_actions=[1]))
     @test isnothing(M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,reshape(first_result.frame,2,6);next_actions=[1]))
+
+    other_rule=M.JointMechanism("independent-rule",5,[paint],String[],"right-witness",
+        [(0,0)],[(0,0)],UInt8[0],nothing,nothing)
+    independent=M.ActiveMechanism(other_rule,guards,String[],String[])
+    action=Dict("id"=>5)
+    function projection_choice(model,target,obs;reads=["left-input","left-witness"])
+        coverage=(frame_complete=true,action_complete=true,next_actions=target.actions,
+            known_pixels=M.Pixel[],reads,open_models=String[])
+        receipt_successor=(;action,game=obs.game_id,context=M.relation_context(obs),
+            before=M.frame_key(left.frame),history=[1])
+        receipt_projection=(frame=target.frame,rule=model.rule.id,mechanism=M.active_id(model),
+            status="witnessed_receipt",coverage,receipt_successor)
+        return (;model,expected=Dict("effect"=>3),receipt_projection)
+    end
+    observation=ready.observation
+    old=projection_choice(active,first_result,observation)
+    alternative=projection_choice(independent,second_result,observation;reads=["independent-input","independent-support"])
+    function review(choices;public_input=observation,recheck=true,forecasts=())
+        M.compatible_frame_projection(choices,old.expected,left.frame;memory=isolated,history=[0,1],action,
+            public_input,review_successors=recheck,forecasts)
+    end
+    @test !M.projection_allowed(review([old,alternative];recheck=false).contract;require_actions=true)
+    @test M.projection_refutation_actions(isolated,observation)==Set([key(5)])
+    retained=review([old,alternative])
+    @test retained.choice===alternative && M.projection_allowed(retained.contract;require_actions=true)
+    @test retained.contract.coverage.next_actions==[2] && M.projection_review_reads(retained.review)==["direct-observation"]
+    @test only(filter(r->!isnothing(r.event),retained.review.outcomes)).rule==rule.id
+    withdrawn=review([old])
+    @test isnothing(withdrawn.contract) && isnothing(withdrawn.review.selected) && withdrawn.choice===old
+    partial=Base.structdiff(alternative,(receipt_projection=nothing,))
+    @test !M.projection_allowed(review([old,alternative,partial]).contract;require_actions=true)
+    @test isnothing(review([projection_choice(active,first_result,raw(right,1))];public_input=raw(right,1)).review)
+
+    reset_for_support=packet("independent-start","direct-observation",root,0,10)
+    support_input=packet("independent-input","independent-start",left,1,11)
+    support=packet("independent-support","independent-input",second_result,5,12)
+    restart=packet("restart","independent-support",root,0,13)
+    next_input=packet("review-input","restart",left,1,14)
+    used=packet("alternate-use","review-input",second_result,5,15)
+    retained_claim=(;rule=retained.contract.rule,mechanism=retained.contract.mechanism,
+        projected_sha256=M.frame_key(retained.frame),history=[0,1],retained.contract.coverage,successor_review=retained.review)
+    reuse_evidence=(raw=[reset_for_support,support_input,support,restart,next_input,used],
+        prediction=(event_reads=["direct-observation","independent-input","independent-support"],),
+        decision=(projected_successor_reviews=[retained.review],projection=retained_claim))
+
+    session_changed=packet("preparation-unread","fresh-root",left,1,8;guid="other-session")
+    boundary_step,boundary_answer=confirm!(M.ProjectionMemory(),offer,origin,session_changed,[0])
+    @test boundary_step.check.abstraction_feedback["boundary"]=="different_session"
+    @test boundary_answer.reason==:experiment_preparation_unread
     changed_level=packet("left-scene","confirmed-preparation",second_result,5,9;level=1)
     boundary, answer=confirm!(M.ProjectionMemory(),direct_start,ready,changed_level,[0,1])
     @test answer.reason==:direct_distinction_unread && isnothing(boundary.check.abstraction_feedback)
@@ -146,7 +195,9 @@ const M = TddESCat
             unserved=(raw=wire(other),decision=held),continuation_readiness=true,
             direct=(raw=[base;wire(direct)],steps=[during]),
             unread=(raw=[base;wire(direct)],steps=[unread]),
-            boundary=(raw=[base;wire(changed_level)],steps=[boundary]),observable=true))
+            boundary=(raw=[base;wire(changed_level)],steps=[boundary]),
+            preparation_boundary=(raw=[wire.([original;origin]);wire(session_changed)],steps=[boundary_step]),
+            successor_review=merge(reuse_evidence,(raw=wire.(reuse_evidence.raw),)),observable=true))
     end
 end
 
@@ -198,6 +249,35 @@ end
     @test used.claim["coverage"].frame_complete && used.claim["coverage"].next_actions==[2] && used.feedback.matching
     other=item("other-before","menu-adopted",before,0,[1],7)
     contrary=item("menu-refuted","other-before",after,1,[3],8)
+    knowledge=M.OnlineKnowledge()
+    push!(knowledge.active,active)
+    knowledge.projections=memory
+    function compare(source_actions,successor_actions)
+        return Dict("before"=>M.frame_key(before),"source_shape"=>size(before),"source_actions"=>source_actions,
+            "source_history_version"=>nothing,"history"=>[0],"public_roles"=>Dict(),"complete"=>true,
+            "domain"=>"proven","versions"=>Dict(rule.id=>M.active_id(active)),
+            "successors"=>[M.observable_successor(after,successor_actions)])
+    end
+    note=Dict("operation"=>"test_control_abstraction","phase"=>"intervention","command"=>M.action_key(action),
+        "question"=>"menu-effect","observable_successor_version"=>1,
+        "comparisons"=>[compare([1],[2]),compare([1,2],[3])])
+    rejected=M.observe_abstraction_trial!(memory,note,action,"menu-refuted",other.observation,contrary.observation,[0])
+    @test rejected["verdicts"]==["counterexample","compatible"]
+    function rank(obs;review_successors,composing=false)
+        result=M.ranked_public_actions(knowledge,obs,[0],Dict{M.ConcreteAction,Int}(),0;review_successors,composing)
+        return only(p for p in result.ranked if p.action==action)
+    end
+    ordinary=item("new-before","menu-refuted",before,0,[1],9).observation
+    legacy=rank(ordinary;review_successors=false,composing=true)
+    @test legacy.projection_contract.coverage.next_actions==[2]
+    local_use=rank(ordinary;review_successors=true)
+    @test local_use.chosen.expected==legacy.chosen.expected && isnothing(local_use.projection)
+    @test local_use.successor_review.selected===nothing
+    @test only(M.projection_review_reads(local_use.successor_review))=="menu-refuted"
+    planned=rank(ordinary;review_successors=true,composing=true)
+    @test isnothing(planned.projection_contract) && planned.successor_review==local_use.successor_review
+    other_menu=item("another-input-menu","menu-refuted",before,0,[1,2],9).observation
+    @test isnothing(rank(other_menu;review_successors=true).successor_review)
     failed=check(other,contrary)
     @test failed.claim["coverage"].next_actions==[2] && failed.feedback.outcome=="unchanged" && !failed.feedback.matching
     last_scope=check(item("last-before","menu-refuted",before,0,[1],9),

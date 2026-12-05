@@ -5,10 +5,13 @@ from pathlib import Path
 import sys
 
 from scripts.v14_public_validation import checked_question_outcomes, semantic_digest
-from tests.bench.v14_policy_evidence import checked_projected_continuations, checked_projected_distinction
+from tests.bench.v14_policy_evidence import (
+    checked_projected_continuations, checked_projected_distinction, checked_projected_successor_reviews,
+    observable_successor,
+)
 
 
-def replay(run, *, require_successors=False, continuations=None, prepared=None):
+def replay(run, *, require_successors=False, continuations=None, prepared=None, refutations=None):
     raw = {row["event"]["event_id"]: (row["event"], row["response"]) for row in run["raw"]}
     prepared = {} if prepared is None else prepared
     results = []
@@ -20,7 +23,7 @@ def replay(run, *, require_successors=False, continuations=None, prepared=None):
             continuations.extend(checked_projected_continuations(decision,event,prior,raw.__getitem__,prepared,None))
         outcomes = checked_projected_distinction(decision, check, prediction, event, prior, after,
                                                   raw.__getitem__, prepared, required=True,
-                                                  require_successors=require_successors)
+                                                  require_successors=require_successors,refutations=refutations)
         answer = checked_question_outcomes(decision, check, event, prior, after, (), [], receipt=raw.__getitem__,
                                             prediction=prediction, projected_distinctions=outcomes)
         results.append((event["event_id"], answer[step["question"]][1]))
@@ -78,7 +81,9 @@ def observable_successor_cases(packet):
     prepared = {}
     assert replay(packet["prepared"], require_successors=True, continuations=continuations, prepared=prepared) == [
         ("confirmed-preparation", "experiment_preparation_confirmed"), ("prepared-observation", "prepared_distinction_observed")]
-    assert replay(packet["direct"], require_successors=True) == [("direct-observation", "direct_distinction_observed")]
+    refutations={}
+    assert replay(packet["direct"], require_successors=True, refutations=refutations) == [
+        ("direct-observation", "direct_distinction_observed")]
     assert replay(packet["unread"], require_successors=True) == [("direct-observation", "direct_distinction_unread")]
     assert replay(packet["boundary"], require_successors=True) == [("left-scene", "direct_distinction_unread")]
 
@@ -160,7 +165,61 @@ def observable_successor_cases(packet):
                 continue
             raise
         raise AssertionError(f"Accepted mutation of {reason}")
-    return dict(result, continuations=[served, unserved], mutations_rejected=len(mutations)+len(additional))
+    result=dict(result, continuations=[served, unserved], mutations_rejected=len(mutations)+len(additional))
+    if "successor_review" in packet:
+        result.update(successor_review_cases(packet,refutations))
+    return result
+
+
+def successor_review_cases(packet,refutations):
+    unknown={}
+    assert replay(packet["preparation_boundary"],require_successors=True,refutations=unknown)==[
+        ("preparation-unread","experiment_preparation_unread")]
+    assert not unknown
+    use=packet["successor_review"]
+    raw={row["event"]["event_id"]:(row["event"],row["response"]) for row in
+         packet["direct"]["raw"]+use["raw"]}
+    event,after=raw["alternate-use"]
+    prior=raw[event["before_ref"]][1]
+
+    def verify(decision,prediction):
+        return checked_projected_successor_reviews(decision,prediction,event,prior,raw.__getitem__,refutations,None)
+
+    review,=verify(use["decision"],use["prediction"])
+    assert review["selected"]["successor"]==observable_successor(after)
+    assert [o["event"] for o in review["outcomes"] if o["event"] is not None]==["direct-observation"]
+    changes=[]
+    wrong_boundary=deepcopy(use)
+    wrong_boundary["decision"]["projected_successor_reviews"][0]["actions"]=[5]
+    changes.append((wrong_boundary,"public input or command"))
+    wrong_output=deepcopy(use)
+    wrong_output["decision"]["projected_successor_reviews"][0]["outcomes"][0]["successor"]["actions"]=[2]
+    changes.append((wrong_output,"matching confirmed contradiction"))
+    omitted=deepcopy(use)
+    omitted["prediction"]["event_reads"].clear()
+    changes.append((omitted,"preceding counterexample reads"))
+    stale=deepcopy(use)
+    rejected=review["outcomes"][0]
+    claim=stale["decision"]["projection"]
+    claim.update(rule=rejected["rule"],mechanism=rejected["mechanism"],projected_sha256=rejected["successor"]["frame"])
+    claim["coverage"]["next_actions"]=rejected["successor"]["actions"]
+    changes.append((stale,"refuted whole successor"))
+    false_selection=deepcopy(use)
+    false_selection["decision"]["projected_successor_reviews"][0]["selected"]=rejected
+    changes.append((false_selection,"excluded or contested successor"))
+    no_positive=deepcopy(use)
+    no_positive["decision"]["projection"]["coverage"]["reads"].clear()
+    changes.append((no_positive,"consistent positive receipts"))
+    for changed,reason in changes:
+        try:
+            verify(changed["decision"],changed["prediction"])
+        except ValueError as error:
+            if reason in str(error):
+                continue
+            raise
+        raise AssertionError(f"Accepted mutation of {reason}")
+    return dict(scope_review_mutations_rejected=len(changes), surviving_rule=review["selected"]["rule"],
+                refutation="direct-observation", actual_action=event["action"])
 
 
 def projection_roster_cases(packet):

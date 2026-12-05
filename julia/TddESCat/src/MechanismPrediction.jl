@@ -698,7 +698,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         object_probes=false, regions=nothing,competition=nothing,guard_source=nothing,state_history=nothing,
         observe_unseen_outputs=true,confirmation_groups=nothing,trace_effect_choices=false,complete_effect_choices=false,
         compare_residual_omissions=false,prediction_training=nothing,committed_effect_refits=nothing,
-        receipt_successors=nothing)
+        receipt_successors=nothing,review_successors=false)
     qualified_state_history=qualified_history_read(state_history)
     values = public_action_candidates(observation,max_action_coordinates;object_probes,regions)
     transients = isnothing(regions) ? receipt_transient_colors(observation.frames) : regions.transients
@@ -739,6 +739,8 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
     slice_cache = Dict{String,Any}()
     output_plans = Dict{String,Any}()
     output_domain = hasproperty(observation,:game_id) && hasproperty(observation,:levels_completed) ? trial_domain(observation) : nothing
+    refuted_actions=review_successors && !isnothing(output_domain) ?
+        projection_refutation_actions(knowledge.projections,observation) : Set{ConcreteAction}()
     before=guard_source isa GuardQueryFrame ? guard_source.event : guard_source
     inspect_unseen=observe_unseen_outputs && !isnothing(output_domain) && before isa AbstractString && !composing
     read_joint_observations=!isnothing(output_domain) &&
@@ -869,25 +871,35 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
         projection = nothing
         projection_contract = nothing
         projection_probe = nothing
+        successor_review = nothing
         projection_conflicts = NamedTuple[]
-        if composing && !isnothing(chosen)
-            agreed = all(other->issubset(keys(other.expected),keys(chosen.expected)),supports)
-            if agreed
+        if (composing || key in refuted_actions) && !isnothing(chosen)
+            if all(other->issubset(keys(other.expected),keys(chosen.expected)),supports)
                 evaluated = compatible_frame_projection(supports,chosen.expected,values.frame;
-                    memory=knowledge.projections,history,action,public_input=observation,forecasts)
-                projection_probe = evaluated.probe
-                projection_conflicts = get(evaluated,:conflicts,NamedTuple[])
-                if evaluated.conflict
-                    agreed = false
-                    reason = "competing_frame_projections"
-                elseif isnothing(evaluated.choice)
-                    agreed = false
-                    reason = isnothing(projection_probe) ? "unproved_frame_projection" : last(projection_probe).status
-                else
-                    chosen,projection = evaluated.choice,evaluated.frame
-                    projection_contract = evaluated.contract
+                    memory=knowledge.projections,history,action,public_input=observation,forecasts,
+                    review_successors=key in refuted_actions,state_history)
+                successor_review=evaluated.review
+                if composing
+                    projection_probe = evaluated.probe
+                    projection_conflicts = evaluated.conflicts
+                    if evaluated.conflict
+                        agreed = false
+                        reason = "competing_frame_projections"
+                    elseif isnothing(evaluated.choice)
+                        agreed = false
+                        reason = isnothing(projection_probe) ? "unproved_frame_projection" : last(projection_probe).status
+                    else
+                        chosen,projection = evaluated.choice,evaluated.frame
+                        projection_contract = evaluated.contract
+                    end
+                elseif !isnothing(successor_review)
+                    if projection_allowed(evaluated.contract;require_actions=true)
+                        chosen,projection = evaluated.choice,evaluated.frame
+                        projection_contract = evaluated.contract
+                    end
                 end
-            else
+            elseif composing
+                agreed = false
                 reason = "uncombined_effect_scopes"
             end
             agreed || (chosen = nothing)
@@ -924,7 +936,7 @@ function ranked_public_actions(knowledge, observation, history, attempts, max_ac
                 complete_uses=complete_effect_choices,revision_inputs)
         item=(;action,chosen,reason,rejected,follow,experiment,forecasts,effect_sources=supports,meter_predictions,state_history=qualified_state_history,
             separation,unvisited=trial_count==0,projection,projection_contract,
-            projection_probe,projection_conflicts,relation_reads,output_observations,
+            projection_probe,projection_conflicts,relation_reads,output_observations,review_successors,successor_review,
             role_comparisons=role_index.comparisons[first_comparison:end],
             rank=(priority,trial_count),effect_rechecks)
         return compare_residual_omissions && !isnothing(output_domain) ?
