@@ -1324,6 +1324,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     effect_dependency_version=get(session_contract,"effect_read_dependencies_version",0)
     alternate_effect_controls=relation_tasks && effect_dependency_version>=4
     complete_effect_choices=get(session_contract,"effect_choice_rechecks_version",0)>=2
+    observable_successors=get(session_contract,"projected_distinction_version",0)>=2
     role_version=get(session_contract,"role_binding_version",0)
     scoped_role_controls=role_version>=2
     click_evidence=get(session_contract,"click_binding_version",0)==1
@@ -1489,7 +1490,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         goal_cursor = nothing
         if composing
             selection = choose_observed_goal_step(rec,knowledge,goal,history,decision,goal_pending,coordinates;
-                meters,history_agenda=relations)
+                meters,history_agenda=relations,observable_successors)
             item = isnothing(selection.item) ? item : selection.item
             if isnothing(goal)
                 request = argmin(candidate->(get(attempts,action_key(candidate.action),0),
@@ -1537,7 +1538,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             public_preparations(relations,obs,learned_goal,contact_domain;access=knowledge.access) : PublicPreparation[]
         remaining = remaining_public_actions(rec)
         goal_offers = public_goal_offers(shared_goals,relations,knowledge,obs,history,decision,
-            coordinates,meters,remaining;before_ref=rec.before_ref)
+            coordinates,meters,remaining;before_ref=rec.before_ref,observable_successors)
         if composing && !isnothing(get(selection,:distinction,nothing))
             push!(goal_offers,selection.distinction)
         end
@@ -1624,7 +1625,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
                 repair=isnothing(interface) ? cursor.repair : interface.revision
                 if !isnothing(repair)
                     append!(goal_offers,program_repair_offers(cursor,relations,knowledge,obs,history,decision,
-                        coordinates,meters,remaining;repair))
+                        coordinates,meters,remaining;repair,observable_successors))
                     ready=isnothing(interface) ? program_repair_ready(cursor,last(obs.frames)) : interface.ready
                     if !ready
                         isempty(program_repair_guards(repair)) && append!(goal_offers,program_binding_offers(cursor,decision))
@@ -1958,6 +1959,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
             projected = projected_contract(knowledge.projections,projection_choice,last(obs.frames),history;action=item.action,public_input=obs)
         end
         if !isnothing(projected)
+            observable_successors && (projected=merge(projected,(observable_successor_version=1,)))
             append!(plan_reads,[projected.training;projected.reads])
         end
         claims = [q for group in item.forecasts for q in group.claims]

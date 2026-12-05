@@ -658,8 +658,12 @@ function settle_service!(state,ticket,event;checks=(),observations=(;confirmatio
                 value=="confirmed" ? (:resolved,:experiment_preparation_confirmed) :
                     value=="refuted" ? (:resolved,:experiment_preparation_refuted) : (:pending,:experiment_preparation_unread)
             else
-                !isnothing(outcome) && outcome["question"]==projected.question && outcome["status"]=="resolved" ?
-                    (:resolved,:prepared_distinction_observed) : (:pending,:prepared_distinction_unread)
+                resolved=!isnothing(outcome) && outcome["question"]==projected.question && outcome["status"]=="resolved"
+                if isnothing(projected.digest)
+                    resolved ? (:resolved,:direct_distinction_observed) : (:pending,:direct_distinction_unread)
+                else
+                    resolved ? (:resolved,:prepared_distinction_observed) : (:pending,:prepared_distinction_unread)
+                end
             end
         elseif !isnothing(measured)
             measured.status,measured.reason

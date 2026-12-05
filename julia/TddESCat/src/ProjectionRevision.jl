@@ -378,7 +378,7 @@ function projection_changes(before,after)
 end
 
 function projection_record(projection,before)
-    return Dict(
+    record=Dict(
         "contract"=>projection.id,"version"=>projection.version,"status"=>projection.status,
         "rule"=>projection.rule,"rule_training_event"=>projection.training,"mechanism"=>projection.mechanism,
         "mechanism_patch"=>projection.body,
@@ -392,16 +392,24 @@ function projection_record(projection,before)
         "base_writes"=>projection_changes(before,projection.base),
         "projected_writes"=>projection_changes(before,projection.frame),
         "base_sha256"=>frame_key(projection.base),"projected_sha256"=>frame_key(projection.frame))
+    version=get(projection,:observable_successor_version,0)
+    version==0 || (record["observable_successor_version"]=version)
+    return record
 end
 
-function projection_outcome(projection,before,after,local_supported,complete,public_changes)
+function projection_outcome(projection,before,after,local_supported,complete,public_changes;observed_actions=nothing)
+    observable=get(projection,:observable_successor_version,0)==1
+    scene_changes=observable ? filter(!=("available_actions"),public_changes) : public_changes
+    # The frame patch and the legal menu have different public readers.
+    expected_actions=observable ? projection.coverage.next_actions : nothing
+    action_match=isnothing(expected_actions) ? "available_actions" ∉ public_changes : expected_actions==observed_actions
     discrepancy = projection_changes(projection.frame,after)
     base_changes = projection_changes(projection.base,after)
     correction = NTuple{5,Int}[]
-    if !isnothing(base_changes) && local_supported && complete && isempty(public_changes)
+    if !isnothing(base_changes) && local_supported && complete && isempty(scene_changes)
         correction = [(x,y,Int(before[y+1,x+1]),expected,actual) for (x,y,expected,actual) in base_changes]
     end
-    outcome = if isnothing(base_changes) || !local_supported || !complete || !isempty(public_changes)
+    outcome = if isnothing(base_changes) || !local_supported || !complete || !isempty(scene_changes)
         "unresolved"
     elseif isempty(correction)
         "unchanged"
@@ -410,7 +418,7 @@ function projection_outcome(projection,before,after,local_supported,complete,pub
     end
     declared = Set(projection.writes)
     discrepancy = something(discrepancy,NTuple{4,Int}[])
-    matching = size(projection.frame) == size(after) && isempty(discrepancy) && isempty(public_changes)
+    matching = size(projection.frame) == size(after) && isempty(discrepancy) && isempty(scene_changes) && action_match
     return (;outcome,correction,matching,
         inside_writes=[row for row in discrepancy if (row[1],row[2]) in declared],
         outside_writes=[row for row in discrepancy if (row[1],row[2]) ∉ declared],
@@ -430,7 +438,8 @@ function check_projection!(memory, projection, before, after, effects, assessmen
     supported = joint_query_truth(assessment.assessments) == proven
     eligible = effects.complete && isempty(effects.residual)
     changes = [key for key in keys(effects.public_delta) if key != "response_trace"]
-    observed = projection_outcome(projection,before,after,supported,eligible,changes)
+    actions=isnothing(next) ? nothing : sort(next.available_actions)
+    observed = projection_outcome(projection,before,after,supported,eligible,changes;observed_actions=actions)
     revision = nothing
     if !frozen
         old = get(memory.scopes,projection.id,nothing)
@@ -510,9 +519,14 @@ function replay_projection_feedback!(memory,directory,events,observations,histor
         effects = observations[ref]
         complete = effects.complete && isempty(effects.residual)
         changes = [key for key in keys(effects.public_delta) if key != "response_trace"]
-        definition = (frame=forecast,base,writes=Tuple.(claim["writes"]))
+        version=get(claim,"observable_successor_version",0)
+        version in (0,1) || error("Unknown projected successor contract")
+        expected=version==1 ? claim["coverage"]["next_actions"] : nothing
+        definition = (frame=forecast,base,writes=Tuple.(claim["writes"]),observable_successor_version=version,
+            coverage=(next_actions=expected,))
         observed = projection_outcome(definition,before,after,
-            !isnothing(feedback) && feedback["local_supported"],complete,changes)
+            !isnothing(feedback) && feedback["local_supported"],complete,changes;
+            observed_actions=sort(current.observation.available_actions))
         if !isnothing(feedback)
             keys_to_check = ("outcome","matching","inside_writes","outside_writes","public_changes","correction")
             all(semantic_hash(getproperty(observed,Symbol(key))) == semantic_hash(feedback[key])

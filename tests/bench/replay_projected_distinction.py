@@ -8,7 +8,7 @@ from scripts.v14_public_validation import checked_question_outcomes, semantic_di
 from tests.bench.v14_policy_evidence import checked_projected_distinction
 
 
-def replay(run):
+def replay(run, *, require_successors=False):
     raw = {row["event"]["event_id"]: (row["event"], row["response"]) for row in run["raw"]}
     prepared, results = {}, []
     events = list(raw.values())[-len(run["steps"]):]
@@ -16,7 +16,8 @@ def replay(run):
         prior = raw[event["before_ref"]][1]
         decision, check, prediction = (step[k] for k in ("decision", "check", "prediction"))
         outcomes = checked_projected_distinction(decision, check, prediction, event, prior, after,
-                                                  raw.__getitem__, prepared, required=True)
+                                                  raw.__getitem__, prepared, required=True,
+                                                  require_successors=require_successors)
         answer = checked_question_outcomes(decision, check, event, prior, after, (), [], receipt=raw.__getitem__,
                                             prediction=prediction, projected_distinctions=outcomes)
         results.append((event["event_id"], answer[step["question"]][1]))
@@ -69,8 +70,93 @@ def mutation_checks(run):
     return 6
 
 
+def observable_successor_cases(packet):
+    assert replay(packet["prepared"], require_successors=True) == [
+        ("confirmed-preparation", "experiment_preparation_confirmed"), ("prepared-observation", "prepared_distinction_observed")]
+    assert replay(packet["direct"], require_successors=True) == [("direct-observation", "direct_distinction_observed")]
+    assert replay(packet["unread"], require_successors=True) == [("direct-observation", "direct_distinction_unread")]
+    assert replay(packet["boundary"], require_successors=True) == [("left-scene", "direct_distinction_unread")]
+
+    def replace_candidate_support(run):
+        step = run["steps"][0]
+        decision = step["decision"]
+        note = decision["policy"]
+        note["comparisons"][0]["successors"][0]["actions"] = [4]
+        note["question"] = semantic_digest([note["goal"]["definition"], note["command"], note["comparisons"]])
+        contract, = [c for c in decision["question_contracts"] if c.get("projected_distinction")]
+        old = contract["question"]
+        marker = contract["projected_distinction"]
+        marker["question"] = note["question"]
+        contract["question"] = semantic_digest(["public_goal",
+            [contract["subject"], marker["question"], marker["phase"], marker["digest"], marker["node"]]])
+        for p in decision["task_arbitration"]["candidates"]:
+            if p["question"] == old:
+                p.update(question=contract["question"], projected_distinction=marker)
+
+    mutations = [
+        ("direct", lambda r: r["raw"][-1]["response"].update(available_actions=[1]), "public successor and legal actions"),
+        ("direct", lambda r: r["steps"][0]["check"]["abstraction_feedback"]["successor"].update(actions=[1]),
+         "public successor and legal actions"),
+        ("direct", replace_candidate_support, "support of a competing prediction"),
+        ("direct", lambda r: r["steps"][0]["prediction"]["event_reads"].remove("left-witness"), "original event reads"),
+        ("direct", lambda r: r["steps"][0]["decision"]["question_contracts"].clear(), "lost its frozen service question"),
+        ("unread", lambda r: r["steps"][0]["check"]["abstraction_feedback"].update(status="resolved"),
+         "public successor and legal actions"),
+    ]
+    for case, mutate, reason in mutations:
+        changed = deepcopy(packet[case])
+        mutate(changed)
+        try:
+            replay(changed, require_successors=True)
+        except ValueError as error:
+            if reason in str(error):
+                continue
+            raise
+        raise AssertionError(f"Accepted mutation of {reason}")
+    return dict(cases=4, projected_distinctions=2, pending=2, mutations_rejected=len(mutations))
+
+
+def projection_roster_cases(packet):
+    from tests.bench.program_audit import audit_projection_record
+    from tests.bench.autonomous_audit import require
+
+    events = {r["event"]["event_id"]: (r["event"], r["raw"]) for r in packet["events"]}
+
+    def audit(step):
+        event, response = events[step["ref"]]
+        _, before = events[event["before_ref"]]
+        audit_projection_record(step["claim"], step["feedback"], before, response, events, event)
+
+    for step in packet["steps"]:
+        audit(step)
+    _, correct, contrary = packet["steps"]
+    require(correct["feedback"]["matching"] and not contrary["feedback"]["matching"], "observed_menu_result")
+    for modify, reason in (
+        (lambda step: step["claim"]["coverage"].update(next_actions=[3]), "projection_action_read"),
+        (lambda step: step["feedback"].update(outcome="unresolved"), "projection_separate_frame_evidence"),
+        (lambda step: step["feedback"].update(matching=True), "projection_observed_difference"),
+    ):
+        changed = deepcopy(contrary)
+        modify(changed)
+        try:
+            audit(changed)
+        except (AssertionError, ValueError) as error:
+            if reason in str(error):
+                continue
+            raise
+        raise AssertionError(reason)
+    return dict(successor_receipts=3, mutations_rejected=3)
+
+
 def main(path):
-    passed, refuted, *conditional = json.loads(Path(path).read_text())
+    packet = json.loads(Path(path).read_text())
+    if isinstance(packet, dict) and packet.get("observable"):
+        print(json.dumps(observable_successor_cases(packet)))
+        return
+    if isinstance(packet, dict) and packet.get("projection_roster"):
+        print(json.dumps(projection_roster_cases(packet)))
+        return
+    passed, refuted, *conditional = packet
     assert [reason for _, reason in replay(passed)] == ["experiment_preparation_confirmed"] * 3 + [
         "prepared_distinction_observed"]
     assert replay(refuted) == [("prepare-refuted", "experiment_preparation_refuted")]

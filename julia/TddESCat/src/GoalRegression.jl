@@ -297,7 +297,8 @@ end
 
 
 """Offer producers of a witnessed public preparation and the legal command that consumes it."""
-function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;before_ref=nothing)
+function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
+                            before_ref=nothing,observable_successors=false)
     offers = NamedTuple[]
     width = goal_history_width(knowledge)
     can_plan=nothing
@@ -344,7 +345,7 @@ function public_goal_offers(goals,agenda,knowledge,obs,history,decision,coordina
         can_plan || continue
         result = search_observed_goal(knowledge,obs,history,goal,width,coordinates,goal.definition;
             meters,state_history,history_agenda=agenda)
-        witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs,remaining)
+        witness = abstraction_experiment(result.projection,decision,goal;knowledge,obs,remaining,observable_successors)
         isnothing(witness) || push!(offers,witness)
         isnothing(result.cursor) && continue
         trace = projected_trace(result.cursor)

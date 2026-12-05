@@ -2239,7 +2239,8 @@ function reopen_program_interface!(cursor,obs,judgment,scope;
     return publish_program_interface!(cursor.program,programs,cursor.repair)
 end
 
-function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;repair=cursor.repair)
+function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coordinates,meters,remaining;
+                               repair=cursor.repair,observable_successors=false)
     isnothing(repair) && return NamedTuple[]
     step = cursor.program.steps[cursor.next_step]
     target = step["action"]
@@ -2266,10 +2267,12 @@ function program_repair_offers(cursor,agenda,knowledge,obs,history,decision,coor
             available_actions=obs.available_actions,state_history=get(decision,:state_history,nothing))
         only(facts)==proven && continue
         # Read only qualified scene projections on the normal planning path.
-        plans = public_goal_offers([g],agenda,knowledge,obs,history,decision,coordinates,meters,remaining)
+        plans = public_goal_offers([g],agenda,knowledge,obs,history,decision,coordinates,meters,remaining;observable_successors)
         for offer in plans
-            note = merge(offer.note,Dict("operation"=>"repair_program_interface","scope"=>repair.scope,
-                "step"=>repair.step,"program"=>cursor.program.definition))
+            note = merge(offer.note,Dict("scope"=>repair.scope,"step"=>repair.step,"program"=>cursor.program.definition))
+            if !(note["operation"] in ("test_control_abstraction","test_joint_interface"))
+                note["operation"]="repair_program_interface"
+            end
             push!(offers,merge(offer,(;note,repair_cursor=cursor)))
         end
         template = if c.kind == :template_membership

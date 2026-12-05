@@ -7313,7 +7313,7 @@ def audit_game(public, game):
     if type(frontier_preparation_version) is not int or frontier_preparation_version not in (0,1):
         raise ValueError("Unsupported frontier preparation version")
     projected_distinction_version=closure_session.get("projected_distinction_version",0)
-    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1):
+    if type(projected_distinction_version) is not int or projected_distinction_version not in (0,1,2):
         raise ValueError("Unsupported projected distinction version")
     role_binding_version=closure_session.get("role_binding_version",0)
     if type(role_binding_version) is not int or role_binding_version not in (0,1,2,3):
@@ -7591,7 +7591,7 @@ def audit_game(public, game):
                 prepared_experiments,before_version=preparation_before,
                 after_version=(preparation_history_version(response,frontier_coverage,frontier_scopes)
                                if projected_preparation else None),
-                required=projected_distinction_version==1)
+                required=projected_distinction_version>=1,require_successors=projected_distinction_version>=2)
             if projected_distinctions and not check.get("question_settlement"):
                 raise ValueError("A prepared distinction lost its question settlement")
             if role_bindings and not check.get("question_settlement"):

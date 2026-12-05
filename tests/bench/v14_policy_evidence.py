@@ -226,6 +226,114 @@ def projected_command_legal(state, command):
             (0 <= x < 64 and 0 <= y < 64 if verb == 6 else x == y == -1))
 
 
+def observable_successor(raw):
+    frame = raw["frame"][-1]
+    return dict(frame=frame_digest(frame), shape=[len(frame), len(frame[0])], actions=sorted(raw["available_actions"]))
+
+
+def successor_key(row):
+    return row["frame"], tuple(row["shape"]), tuple(row["actions"])
+
+
+def comparison_outcomes(row):
+    return {successor_key(s) for s in row["successors"]} if "successors" in row else set(row["frames"])
+
+
+def comparison_input_matches(row, ref, raw, receipt):
+    observed = observable_successor(raw)
+    return (row["before"] == observed["frame"]
+            and projected_public_history(ref, len(row["history"]), receipt) == row["history"]
+            and ("source_shape" not in row or row["source_shape"] == observed["shape"]
+                 and row["source_actions"] == observed["actions"]))
+
+
+def checked_abstraction_comparisons(note, event, prior, receipt):
+    from scripts.v14_public_validation import transition_condition_continuous
+    left, right = note["comparisons"]
+    modern = note.get("observable_successor_version", 0) == 1
+    if modern:
+        for row in (left, right):
+            if not {"source_shape", "source_actions", "source_history_version", "successors"} <= row.keys() or "frames" in row:
+                raise ValueError("Distinction lost its complete public successor contract")
+            outcomes = [successor_key(s) for s in row["successors"]]
+            if outcomes != sorted(set(outcomes)) or not projected_command_legal(
+                    {"actions": row["source_actions"]}, note["command"]):
+                raise ValueError("Distinction changed its canonical successors or legal input")
+    a, b = map(comparison_outcomes, (left, right))
+    if (not a or not b or any(r["domain"] != "proven" for r in (left, right))
+            or not (left["complete"] and b-a or right["complete"] and a-b)
+            or note["question"] != semantic_digest([note["goal"]["definition"], note["command"], note["comparisons"]])):
+        raise ValueError("Experiment lacks a frozen distinguishable prediction")
+    sources = set()
+    for row, declared in zip((left, right), (a, b), strict=True):
+        observed = set()
+        for ref, version in row["versions"].items():
+            if ref != version:
+                continue
+            witness, after = receipt(ref)
+            if witness["sequence"] >= event["sequence"]:
+                raise ValueError("Distinction read a future prediction source")
+            sources.add(ref)
+            if not witness["before_ref"]:
+                continue
+            _, before = receipt(witness["before_ref"])
+            action = witness["action"]
+            command = [action["id"], action.get("x", -1), action.get("y", -1)]
+            if (command != note["command"] or before["game_id"] != prior["game_id"]
+                    or before["levels_completed"] != prior["levels_completed"]
+                    or not comparison_input_matches(row, witness["before_ref"], before, receipt)
+                    or not transition_condition_continuous(witness, before, after)):
+                continue
+            if modern:
+                if after["state"] == "NOT_FINISHED":
+                    observed.add(successor_key(observable_successor(after)))
+            else:
+                observed.add(frame_digest(after["frame"][-1]))
+        if not declared <= observed or modern and row["complete"] and declared != observed:
+            raise ValueError("Distinction changed the support of a competing prediction")
+    return sources
+
+
+def abstraction_separator(left, right):
+    a, b = left["history"], right["history"]
+    for n in range(1, max(len(a), len(b)) + 1):
+        if a[-n:] != b[-n:]:
+            return dict(kind="history_suffix", width=n, value=a[-n:])
+    if left["source_actions"] != right["source_actions"]:
+        return dict(kind="legal_actions", value=left["source_actions"])
+    a, b = left["public_roles"], right["public_roles"]
+    for role in sorted(a.keys() | b.keys()):
+        if a.get(role, []) != b.get(role, []):
+            return dict(kind="role_anchors", role=role, value=a.get(role, []))
+    return None
+
+
+def checked_observable_distinction(note, found, event, prior, response, receipt, before_version):
+    from scripts.v14_public_validation import transition_condition_continuous
+    if not transition_condition_continuous(event, prior, response):
+        if found is not None:
+            raise ValueError("Distinction settled outside its public scene")
+        return False, False
+    left, right = note["comparisons"]
+    frozen_history = left["source_history_version"]
+    matched = (comparison_input_matches(left, event["before_ref"], prior, receipt)
+               and (frozen_history is None or before_version == frozen_history))
+    successor = observable_successor(response) if response["state"] == "NOT_FINISHED" else None
+    key = None if successor is None else successor_key(successor)
+    verdicts = [("unknown" if not matched or key is None or row["domain"] != "proven"
+                 else "compatible" if key in comparison_outcomes(row)
+                 else "counterexample" if row["complete"] else "unknown") for row in (left, right)]
+    resolved = "counterexample" in verdicts and "unknown" not in verdicts
+    expected = dict(question=note["question"], game=prior["game_id"], level=prior["levels_completed"],
+        event=event["event_id"], before=frame_digest(prior["frame"][-1]), after=frame_digest(response["frame"][-1]),
+        command=note["command"], history=left["history"], comparisons=note["comparisons"], verdicts=verdicts,
+        status="resolved" if resolved else "open", successor=successor,
+        separator=abstraction_separator(left, right) if resolved and verdicts[0] == "compatible" else None)
+    if found != expected:
+        raise ValueError("Distinction verdict disagrees with the public successor and legal actions")
+    return resolved, matched
+
+
 def checked_experiment_policy(proof, note, event, prior, receipt):
     from scripts.v14_public_validation import transition_condition_continuous
     states = {s["id"]: s for s in proof["states"]}
@@ -241,6 +349,11 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
             or states[target]["frame"] != comparison["before"] or states[target]["history"] != comparison["history"]
             or not projected_command_legal(states[target], note["command"])):
         raise ValueError("Distinction policy lost the original target, input or public command")
+    if note.get("observable_successor_version")==1 and (
+            comparison.get("source_shape") != states[target]["shape"]
+            or comparison.get("source_actions") != states[target]["actions"]
+            or comparison.get("source_history_version") != states[target]["history_version"]):
+        raise ValueError("Preparation changed the observable distinction target")
     pending = [root]
     visited, sources, used_states = set(), set(), set()
     while pending:
@@ -296,33 +409,7 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
     if visited != nodes.keys() or used_states != states.keys():
         raise ValueError("Preparation proof contains unused nodes or states")
     if note["operation"] == "test_control_abstraction":
-        left, right = note["comparisons"]
-        a, b = set(left["frames"]), set(right["frames"])
-        if (not all(r["domain"] == "proven" and r["frames"] for r in (left,right)) or
-                not (left["complete"] and b-a or right["complete"] and a-b) or
-                note["question"] != semantic_digest([note["goal"]["definition"], note["command"], note["comparisons"]])):
-            raise ValueError("Prepared experiment lacks a frozen distinguishable prediction")
-        for row in (left, right):
-            observed = set()
-            for ref, version in row["versions"].items():
-                if ref != version:
-                    continue
-                witness, after = receipt(ref)
-                if witness["sequence"] >= event["sequence"]:
-                    raise ValueError("Distinction read a future prediction source")
-                sources.add(ref)
-                if not witness["before_ref"]:
-                    continue
-                _, before = receipt(witness["before_ref"])
-                action = witness["action"]
-                if ([action["id"], action.get("x", -1), action.get("y", -1)] == note["command"]
-                        and frame_digest(before["frame"][-1]) == row["before"]
-                        and before["game_id"] == prior["game_id"] and before["levels_completed"] == proof["level"]
-                        and projected_public_history(witness["before_ref"], len(row["history"]), receipt) == row["history"]
-                        and transition_condition_continuous(witness, before, after)):
-                    observed.add(frame_digest(after["frame"][-1]))
-            if not set(row["frames"]) <= observed:
-                raise ValueError("Distinction changed the support of a competing prediction")
+        sources.update(checked_abstraction_comparisons(note, event, prior, receipt))
     elif note["operation"] == "test_joint_interface":
         x, y = note["point"]
         height, width = states[target]["shape"]
@@ -339,12 +426,17 @@ def checked_experiment_policy(proof, note, event, prior, receipt):
 
 
 def checked_projected_distinction(decision, check, prediction, event, prior, response, receipt, prepared, *,
-                                  before_version=None, after_version=None, required=False):
+                                  before_version=None, after_version=None, required=False, require_successors=False):
     from scripts.v14_public_validation import transition_condition_continuous
     note = decision.get("policy") or {}
+    observable_version = note.get("observable_successor_version", 0)
+    control_comparison = note.get("operation") == "test_control_abstraction"
+    if (type(observable_version) is not int or observable_version not in (0, 1)
+            or control_comparison and require_successors and observable_version != 1):
+        raise ValueError("Distinction lost its observable successor version")
     contracts = [c for c in decision.get("question_contracts", ()) if c.get("projected_distinction")]
     if not contracts:
-        if required and ("preparation_sha256" in note or
+        if required and ("preparation_sha256" in note or control_comparison and observable_version == 1 or
                          note.get("operation") in ("test_joint_interface", "test_control_abstraction")
                          and note.get("phase") == "preparation"):
             raise ValueError("Preparation lost its frozen service question")
@@ -360,12 +452,24 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
     if (contract["source"] != "public_goal" or contract["subject"] != use or
             contract["question"] != semantic_digest(["public_goal", identity]) or
             contract["action"] != action or contract["before_ref"] != event["before_ref"] or
-            mark != dict(question=note["question"], phase=note["phase"], node=note["preparation_node"],
-                         digest=note["preparation_sha256"], origin=note.get("preparation_origin"),
+            mark != dict(question=note["question"], phase=note["phase"], node=note.get("preparation_node"),
+                         digest=note.get("preparation_sha256"), origin=note.get("preparation_origin"),
                          previous=note.get("preparation_previous")) or not any(
                              p["question"] == contract["question"] and p["action"] == action and p["ready"]
                              and p.get("projected_distinction") == mark for p in arb["candidates"])):
         raise ValueError("Distinction changed its own frozen question or actual command")
+    if mark["digest"] is None:
+        if (not control_comparison or observable_version != 1 or mark["phase"] != "intervention"
+                or any(mark[k] is not None for k in ("origin", "previous", "node")) or command != note["command"]
+                or not projected_command_legal({"actions": prior["available_actions"]}, command)):
+            raise ValueError("Invalid direct distinction dispatch")
+        refs = checked_abstraction_comparisons(note, event, prior, receipt)
+        if not refs <= set((prediction or {}).get("event_reads", ())):
+            raise ValueError("Direct distinction lost its original event reads")
+        resolved, _ = checked_observable_distinction(note, check.get("abstraction_feedback"), event, prior,
+                                                     response, receipt, before_version)
+        return {contract["question"]: ("resolved", "direct_distinction_observed") if resolved
+            else ("pending", "direct_distinction_unread")}
     if origin is None:
         proof = note["preparation"]
         if previous is not None or mark["phase"] != "preparation" or mark["node"] != proof["root"]:
@@ -438,6 +542,10 @@ def checked_projected_distinction(decision, check, prediction, event, prior, res
         if (mark["phase"] != "intervention" or node["action"] is not None or command != note["command"]
                 or conditioned and proof["target"] not in inputs):
             raise ValueError("Prepared experiment ran before reaching its original target")
+        if control_comparison and observable_version == 1:
+            resolved, _ = checked_observable_distinction(note, found, event, prior, response, receipt, before_version)
+            return {contract["question"]: ("resolved", "prepared_distinction_observed") if resolved
+                else ("pending", "prepared_distinction_unread")}
         actual = frame_digest(frame)
         if note["operation"] == "test_control_abstraction":
             verdicts = ["unknown" if r["domain"] != "proven" else "compatible" if actual in r["frames"]
@@ -570,21 +678,32 @@ def inspect_plans(public, sequence, state):
                and row["before"]==frame_digest(before["frame"][-1]) and row["after"]==frame_digest(after["frame"][-1])
                and row["command"]==[action["id"],action.get("x",-1),action.get("y",-1)],
                "Abstract experiment was graded under a different intervention")
-        source=comparisons[0]; history=[]; cursor=event["before_ref"]
-        while cursor and len(history)<len(source["history"]):
-            previous=read(public/"events"/(cursor+".json"))
-            if not previous["action"]["id"]:
-                break
-            history.append(previous["action"]["id"]); cursor=previous["before_ref"]
-        matched=source["before"]==row["before"] and list(reversed(history))==source["history"]
-        expect=["unknown" if not matched or r["domain"]!="proven" else "compatible" if row["after"] in r["frames"]
-                else "counterexample" if r["complete"] else "unknown" for r in comparisons]
-        verify(row["verdicts"]==expect,"Held-out public observation disagrees with abstraction feedback")
+        def receipt(source):
+            observed=read(public/"events"/(source+".json"))
+            return observed, public_response(public,observed)
+        if note.get("observable_successor_version",0)==1:
+            cell=decision.get("state_definition") or {}
+            version=(semantic_digest([cell["definition"],cell["value"]]) if cell.get("qualification") in
+                     ("observed_public_prefix","witnessed_successor") else None)
+            checked_abstraction_comparisons(note,event,before,receipt)
+            _,matched=checked_observable_distinction(note,row,event,before,after,receipt,version)
+            expect=row["verdicts"]
+        else:
+            source=comparisons[0]; history=[]; cursor=event["before_ref"]
+            while cursor and len(history)<len(source["history"]):
+                previous=read(public/"events"/(cursor+".json"))
+                if not previous["action"]["id"]:
+                    break
+                history.append(previous["action"]["id"]); cursor=previous["before_ref"]
+            matched=source["before"]==row["before"] and list(reversed(history))==source["history"]
+            expect=["unknown" if not matched or r["domain"]!="proven" else "compatible" if row["after"] in r["frames"]
+                    else "counterexample" if r["complete"] else "unknown" for r in comparisons]
+            verify(row["verdicts"]==expect,"Held-out public observation disagrees with abstraction feedback")
         events=note.get("event_reads") or []
         if not events or not all(e in sequence and sequence[e]<sequence[ref] for e in events):
             continue
         point={"event":ref,"question":note["question"],"sources":events,"verdicts":expect}
-        if matched and len(comparisons)>=2 and comparisons[0]["history"]!=comparisons[1]["history"] and set(comparisons[0]["frames"])!=set(comparisons[1]["frames"]):
+        if matched and len(comparisons)>=2 and comparisons[0]["history"]!=comparisons[1]["history"] and comparison_outcomes(comparisons[0])!=comparison_outcomes(comparisons[1]):
             state.record("P33","history_similarity",point)
         if row["status"]=="resolved" and "counterexample" in expect and "unknown" not in expect:
             state.record("P33","heldout_counterexample",point); failed[ref]=row

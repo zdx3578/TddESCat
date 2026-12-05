@@ -43,7 +43,7 @@ def audit_projection_record(claim, feedback, before, response, events, event):
     expected = replay_writes(
         first, claim["projected_writes"], claim["projected_sha256"]
     )
-    replay_writes(first, claim["base_writes"], claim["base_sha256"])
+    base = replay_writes(first, claim["base_writes"], claim["base_sha256"])
     require(
         feedback["contract"] == claim["contract"]
         and feedback["version"] == claim["version"]
@@ -66,10 +66,42 @@ def audit_projection_record(claim, feedback, before, response, events, event):
         else []
     )
     writes = set(map(tuple, claim["writes"]))
-    changed = any(
-        before.get(key) != response.get(key)
-        for key in ("state", "levels_completed", "win_levels", "available_actions")
-    )
+    public_fields = ("state", "levels_completed", "win_levels", "available_actions")
+    changed = any(before.get(key) != response.get(key) for key in public_fields)
+    if claim.get("observable_successor_version", 0) == 1:
+        from scripts.v14_public_validation import semantic_digest, transition_condition_continuous
+        from tests.bench.v14_policy_evidence import projected_public_history
+
+        coverage = claim["coverage"]
+        expected_actions = coverage["next_actions"]
+        reads = set(coverage["reads"])
+        require(all(events[ref][0]["sequence"] < event["sequence"] for ref in reads), "projection_action_read_cutoff")
+        matches = []
+        for ref in reads:
+            witness, observed = events[ref]
+            if witness["before_ref"] not in reads or witness["action"] != event["action"]:
+                continue
+            _, source = events[witness["before_ref"]]
+            if (source["frame"][-1] == first and source["game_id"] == before["game_id"]
+                    and source["levels_completed"] == before["levels_completed"]
+                    and sorted(source["available_actions"]) == sorted(before["available_actions"])
+                    and projected_public_history(witness["before_ref"], len(claim["history"]), events.__getitem__) == claim["history"]):
+                matches.append((transition_condition_continuous(witness, source, observed)
+                                and observed["state"] == "NOT_FINISHED", sorted(observed["available_actions"])))
+        known = bool(matches) and all(ok and actions == matches[0][1] for ok, actions in matches)
+        require(coverage["action_complete"] is known and expected_actions == (matches[0][1] if known else None),
+                "projection_action_read")
+        changed = any(k != "available_actions" for k in feedback["public_changes"])
+        require(("available_actions" in feedback["public_changes"]) ==
+                (before["available_actions"] != response["available_actions"]), "projection_public_legal_changes")
+        frame_readable = valid and feedback["local_supported"] and feedback["hypothesis_complete"] and not changed
+        correction = ([[x, y, first[y][x], old, new]
+                       for y, (a, b) in enumerate(zip(base, actual, strict=True))
+                       for x, (old, new) in enumerate(zip(a, b, strict=True)) if old != new] if frame_readable else [])
+        outcome = ("unresolved" if not frame_readable else semantic_digest(correction) if correction else "unchanged")
+        require(feedback["outcome"] == outcome and feedback["correction"] == correction, "projection_separate_frame_evidence")
+        changed |= (expected_actions != sorted(response["available_actions"]) if known
+                    else "available_actions" in feedback["public_changes"])
     require(
         feedback["dimensions_match"] == valid
         and feedback["inside_writes"]

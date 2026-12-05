@@ -366,7 +366,7 @@ function project_goal_model(knowledge,obs,history,goal,history_width,max_action_
                 end
                 rule = choice.model.rule.id
                 failed = disproved_projection(knowledge.projections,obs,state,action,rule,model_versions[rule],predicted;
-                    state_history=current_history)
+                    next_actions=contract.coverage.next_actions,state_history=current_history)
                 if !isnothing(failed)
                     model_versions[failed] = failed
                     effects[(index,action)] = SuccessorScope(Set{Int}(),unknown_truth,false,Set([rule,failed]))
@@ -721,11 +721,28 @@ function experiment_preparation_reads(proof)
         for (ref,version) in scope["versions"] if ref==version]))
 end
 
+observable_successor(frame,actions) = (frame=frame_key(frame),shape=size(frame),actions=sort(actions))
+
+successor_key(row) = (response_field(row,:frame),Tuple(response_field(row,:shape)),Tuple(response_field(row,:actions)))
+
+function comparison_outcomes(row)
+    return haskey(row,"successors") ? Set(successor_key.(row["successors"])) : Set(row["frames"])
+end
+
+function comparison_source_matches(row,frame,actions,history,state_history)
+    frame_key(frame)==row["before"] && last(history,min(length(history),length(row["history"])))==row["history"] ||
+        return false
+    haskey(row,"source_shape") || return true
+    size(frame)==Tuple(row["source_shape"]) && sort(actions)==row["source_actions"] || return false
+    version=row["source_history_version"]
+    return isnothing(version) || !isnothing(qualified_history_read(state_history)) && planning_history_version(state_history)==version
+end
+
 """Lift an intervention witness (or its first required preparation) to a legal
 candidate at the current dispatch point. No cursor is consumed during preview.
 """
 function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=nothing,
-                                reachability=NamedTuple[],remaining=nothing)
+                                reachability=NamedTuple[],remaining=nothing,observable_successors=false)
     for gap in projection.gaps
         gap.reason=="joint_interface_recheck" && gap.issue.reason==:contradictory_pixel_writes || continue
         issue=gap.issue
@@ -754,11 +771,21 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         states = (witness.state,witness.other)
         comparisons = [begin
             scope = transition_view(projection.model,s,witness.action)
-            Dict("state"=>s,"before"=>frame_key(projection.states[s].frame),"history"=>projection.states[s].history,
+            source=experiment_state(projection,s)
+            row=Dict{String,Any}("state"=>s,"before"=>source.frame,"history"=>source.history,
                 "public_roles"=>projected_roles(projection.states[s].frame).roles,"domain"=>string(scope.domain),
                 "versions"=>Dict(ref=>projection.model.versions[ref] for ref in scope.dependencies),
-                "complete"=>scope.complete,"reads"=>sort!(collect(scope.dependencies)),
-                "frames"=>sort!(unique([frame_key(projection.states[t].frame) for t in scope.states])))
+                "complete"=>scope.complete,"reads"=>sort!(collect(scope.dependencies)))
+            if observable_successors
+                row["source_shape"]=source.shape
+                row["source_actions"]=source.actions
+                row["source_history_version"]=source.history_version
+                futures=[observable_successor(projection.states[t].frame,projection.states[t].actions) for t in scope.states]
+                row["successors"]=sort!(unique(futures);by=successor_key)
+            else
+                row["frames"]=sort!(unique([frame_key(projection.states[t].frame) for t in scope.states]))
+            end
+            row
         end for s in states]
         obligation = Dict{String,Any}(goal_query_record(goal))
         get!(() -> semantic_hash(obligation),obligation,"definition")
@@ -769,9 +796,10 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
         end
         question = semantic_hash([obligation["definition"],witness.action,comparisons])
         first_case,second_case=comparisons
-        comparable=all(c->c["domain"]==string(proven) && !isempty(c["frames"]),comparisons)
-        separated=(first_case["complete"] && !issubset(second_case["frames"],first_case["frames"])) ||
-            (second_case["complete"] && !issubset(first_case["frames"],second_case["frames"]))
+        first_outcomes,second_outcomes=comparison_outcomes.(comparisons)
+        comparable=all(c->c["domain"]==string(proven),comparisons) && !isempty(first_outcomes) && !isempty(second_outcomes)
+        separated=(first_case["complete"] && !issubset(second_outcomes,first_outcomes)) ||
+            (second_case["complete"] && !issubset(first_outcomes,second_outcomes))
         if !comparable || !separated
             push!(reachability,(;question,target=witness.state,command=witness.action,status="predictions_not_distinguishable"))
             continue
@@ -786,6 +814,7 @@ function abstraction_experiment(projection,decision,goal;knowledge=nothing,obs=n
                 "definition_reads"=>reads,"question"=>question,
                 "witness_state"=>witness.state,"competing_state"=>witness.other,"command"=>witness.action,
                 "comparisons"=>comparisons)
+        observable_successors && (note["observable_successor_version"]=1)
         offer=abstraction_experiment_offer(projection,decision,witness.state,note,reachability;remaining)
         isnothing(offer) || return offer
     end
@@ -795,7 +824,11 @@ end
 function projected_distinction_marker(note)
     isnothing(note) && return nothing
     digest=get(note,"preparation_sha256",nothing)
-    isnothing(digest) && return nothing
+    if isnothing(digest)
+        get(note,"observable_successor_version",0)==1 && note["operation"]=="test_control_abstraction" &&
+            note["phase"]=="intervention" || return nothing
+        return (;question=note["question"],phase="intervention",node=nothing,digest,origin=nothing,previous=nothing)
+    end
     return (;question=note["question"],phase=note["phase"],node=note["preparation_node"],digest,
         origin=get(note,"preparation_origin",nothing),previous=get(note,"preparation_previous",nothing))
 end
@@ -969,7 +1002,8 @@ function abstraction_followup(knowledge,decision,obs,history,before_ref;remainin
     return (;item=merge(decision.ranked[selected],(;reason)),cursor=nothing,note)
 end
 
-function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,max_action_coordinates;meters=(),history_agenda=nothing)
+function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,max_action_coordinates;
+                                   meters=(),history_agenda=nothing,observable_successors=false)
     note = Dict{String,Any}("operation"=>"search_observed_goal","status"=>"unbound_observed_goal")
     isnothing(goal) && return (item=nothing,cursor=nothing,note)
     if !isnothing(pending)
@@ -993,7 +1027,7 @@ function choose_observed_goal_step(rec,knowledge,goal,history,decision,pending,m
     proof["history_width"] = history_width
     reachability=NamedTuple[]
     distinction = abstraction_experiment(result.projection,decision,goal;knowledge,obs=rec.observation,
-        reachability,remaining=remaining_public_actions(rec))
+        reachability,remaining=remaining_public_actions(rec),observable_successors)
     isempty(reachability) || (proof["experiment_reachability"]=reachability)
     atomic_json(store_path(rec.store,"plans",id * ".json"),proof)
     note["status"] = result.status
@@ -1023,6 +1057,9 @@ function abstraction_separator(rows)
         u,v = last(a,min(length(a),k)),last(b,min(length(b),k))
         u == v || return Dict("kind"=>"history_suffix","width"=>k,"value"=>u)
     end
+    if haskey(left,"source_actions") && left["source_actions"]!=right["source_actions"]
+        return Dict("kind"=>"legal_actions","value"=>left["source_actions"])
+    end
     # A relative role correspondence can still have multiple public anchors.
     # Preserve the complete anchor set of the first observable distinction.
     for role in sort!(collect(union(keys(left["public_roles"]),keys(right["public_roles"]))))
@@ -1036,7 +1073,7 @@ end
 function observe_abstraction_trial!(memory, note, command, event, before, after, history;
         before_ref=nothing,before_history=nothing)
     marker=projected_distinction_marker(note)
-    if !isnothing(marker) && marker.phase=="intervention"
+    if !isnothing(marker) && !isnothing(marker.digest) && marker.phase=="intervention"
         proof=declared_experiment_policy(memory,note)
         !isnothing(proof) && semantic_hash(proof)==marker.digest || error("Changed the frozen preparation policy")
         if get(proof,"receipt_transition_contract",0)!=0
@@ -1071,15 +1108,22 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
         get(note,"phase","")!="intervention" || Tuple(note["command"])!=action_key(command)) && return nothing
     comparisons = note["comparisons"]
     actual = frame_key(last(after.frames))
+    modern=get(note,"observable_successor_version",0)==1
+    modern && receipt_query_boundary(before,after).reason!=:continuous && return nothing
+    successor=modern && after.state=="NOT_FINISHED" ? observable_successor(last(after.frames),after.available_actions) : nothing
     record = get!(memory.abstraction_trials,event) do
         source = first(comparisons)
         public_before = frame_key(last(before.frames))
         context = collect(source["history"])
-        prefix = last(history,min(length(history),length(context)))
+        matched=if modern
+            comparison_source_matches(source,last(before.frames),before.available_actions,history,before_history)
+        else
+            public_before==source["before"] && last(history,min(length(history),length(context)))==context
+        end
         verdicts = [begin
-            if public_before != source["before"] || prefix != context || row["domain"] != string(proven)
+            if !matched || row["domain"] != string(proven) || modern && isnothing(successor)
                 "unknown"
-            elseif actual in row["frames"]
+            elseif (modern ? successor_key(successor) : actual) in comparison_outcomes(row)
                 "compatible"
             elseif row["complete"]
                 "counterexample"
@@ -1089,10 +1133,12 @@ function observe_abstraction_trial!(memory, note, command, event, before, after,
         end for row in comparisons]
         resolved = "counterexample" in verdicts && "unknown" ∉ verdicts
         separator = resolved && verdicts[1] == "compatible" ? abstraction_separator(comparisons) : nothing
-        Dict{String,Any}("question"=>note["question"],"game"=>before.game_id,"level"=>before.levels_completed,
+        evidence=Dict{String,Any}("question"=>note["question"],"game"=>before.game_id,"level"=>before.levels_completed,
             "event"=>event,"before"=>public_before,"after"=>actual,"command"=>collect(note["command"]),
             "history"=>context,"comparisons"=>deepcopy(comparisons),"verdicts"=>verdicts,
             "status"=>resolved ? "resolved" : "open","separator"=>separator)
+        modern && (evidence["successor"]=successor)
+        evidence
     end
     return record
 end
@@ -1112,6 +1158,8 @@ function abstraction_queries(memory,obs,states)
             query[i] = if feature["kind"]=="history_suffix"
                 width = feature["width"]
                 last(state.history,min(width,length(state.history))) == feature["value"]
+            elseif feature["kind"]=="legal_actions"
+                sort(state.actions)==feature["value"]
             else
                 anchors = get(projected_roles(state.frame).roles,feature["role"],Pixel[])
                 Tuple.(anchors) == Tuple.(feature["value"])
@@ -1123,7 +1171,7 @@ function abstraction_queries(memory,obs,states)
     return (;queries,reads)
 end
 
-function disproved_projection(memory,obs,state,action,rule,version,frame;state_history=nothing)
+function disproved_projection(memory,obs,state,action,rule,version,frame;next_actions=nothing,state_history=nothing)
     for (event,row) in memory.abstraction_trials
         if get(row,"phase",nothing)=="preparation"
             row["status"]=="refuted" && row["game"]==obs.game_id && row["level"]==obs.levels_completed || continue
@@ -1140,7 +1188,8 @@ function disproved_projection(memory,obs,state,action,rule,version,frame;state_h
                 history=source["history_version"]
                 isnothing(history) || !isnothing(qualified_history_read(state_history)) &&
                     history==planning_history_version(state_history) || continue
-                any(t->states[t]["frame"]==frame_key(frame) && Tuple(states[t]["shape"])==size(frame),scope["targets"]) &&
+                any(t->states[t]["frame"]==frame_key(frame) && Tuple(states[t]["shape"])==size(frame) &&
+                    (isnothing(next_actions) || states[t]["actions"]==sort(next_actions)),scope["targets"]) &&
                     return event
             end
             continue
@@ -1150,9 +1199,15 @@ function disproved_projection(memory,obs,state,action,rule,version,frame;state_h
         row["game"]==obs.game_id && row["level"]==obs.levels_completed && action==Tuple(row["command"]) || continue
         source = first(row["comparisons"])
         get(source["versions"],rule,nothing) == version || continue
-        past = row["history"]
-        frame_key(state.frame) == row["before"] && last(state.history,min(length(state.history),length(past)))==past &&
-            frame_key(frame) in source["frames"] && return event
+        if haskey(source,"successors")
+            isnothing(next_actions) && continue
+            comparison_source_matches(source,state.frame,state.actions,state.history,state_history) || continue
+            successor_key(observable_successor(frame,next_actions)) in comparison_outcomes(source) && return event
+        else
+            past = row["history"]
+            frame_key(state.frame) == row["before"] && last(state.history,min(length(state.history),length(past)))==past &&
+                frame_key(frame) in source["frames"] && return event
+        end
     end
     return nothing
 end

@@ -1,6 +1,189 @@
 using Test, TddESCat
 const M = TddESCat
 
+@testset "A projected distinction reads the complete public successor" begin
+    key(a)=(a,-1,-1)
+    raw_frame=[fill(UInt8(i),3,4) for i in 1:3]
+    root=M.ProjectedState(raw_frame[1],[1],[0])
+    left=M.ProjectedState(raw_frame[2],[5],[1])
+    right=M.ProjectedState(raw_frame[2],[4,5],[1])
+    first_result=M.ProjectedState(raw_frame[3],[1],[5])
+    second_result=M.ProjectedState(raw_frame[3],[2],[5])
+    role=M.ColorCell[(0,0,0x02)]
+    paint=M.EffectModel(:pigment,M.shape_template(role),nothing,[2,3],M.ColorCell[],false)
+    rule=M.JointMechanism("original-rule",5,[paint],String[],"left-witness",[(0,0)],[(0,0)],UInt8[0],nothing,nothing)
+    guards=M.GuardSearch(M.MotionPredicate[],["left-witness"],String[],String[],true,true,1)
+    active=M.ActiveMechanism(rule,guards,String[],String[])
+    version=M.active_id(active)
+    context=M.OnlineKnowledge()
+    push!(context.active,active)
+    function projection(prepared;complete=true)
+        offset=Int(prepared)
+        states=prepared ? [root,left,right,first_result,second_result] : [left,right,first_result,second_result]
+        enabled=Dict(i=>Set(key.(s.actions)) for (i,s) in enumerate(states))
+        versions=Dict("left-witness"=>"left-witness","right-witness"=>"right-witness",
+            "left-input"=>"left-input",rule.id=>version)
+        scopes=Dict((1+offset,key(5))=>M.SuccessorScope(Set([3+offset]),M.proven,complete,Set(["left-witness",rule.id])),
+            (2+offset,key(5))=>M.SuccessorScope(Set([4+offset]),M.proven,true,Set(["right-witness"])))
+        if prepared
+            scopes[(1,key(1))]=M.SuccessorScope(Set([2]),M.proven,true,Set(["left-input"]))
+        end
+        labels=Dict(i=>Set([M.frame_key(s.frame)]) for (i,s) in enumerate(states))
+        model=M.PlanningModel(Set(eachindex(states)),enabled,scopes,labels,versions)
+        gap=(state=1+offset,action=key(5),reason="abstract_intervention_disagreement",other=2+offset)
+        return M.GoalProjection(model,states,Dict(),Set([1+offset]),[gap],0,0)
+    end
+    sem=M.ObservedGoal(0x01,[(0,0)],[(2,2,0x07)],nothing,0)
+    function raw(state,a;level=0)
+        return (;game_id="observable",guid="public-session",levels_completed=level,full_reset=a==0,
+            frames=[state.frame],available_actions=state.actions,state="NOT_FINISHED",action=Dict("id"=>a))
+    end
+    decision(a)=(;ranked=[(action=Dict("id"=>a),reason="ordinary")])
+    @test isnothing(M.abstraction_experiment(projection(false),decision(5),sem))
+    function packet(id,parent,state,a,seq;level=0)
+        observation=raw(state,a;level)
+        o=observation
+        event=Dict("event_id"=>id,"before_ref"=>parent,"action"=>o.action,"sequence"=>seq,"completion"=>"confirmed")
+        response=(;o.game_id,o.guid,o.levels_completed,o.state,o.full_reset,o.available_actions,action_input=o.action,
+            frame=[collect.(eachrow(f)) for f in o.frames])
+        return (;event,observation,response)
+    end
+    original=[packet("seed-left",nothing,root,0,1),packet("left-input","seed-left",left,1,2),
+        packet("left-witness","left-input",first_result,5,3),packet("seed-right","left-witness",root,0,4),
+        packet("right-input","seed-right",right,1,5),packet("right-witness","right-input",second_result,5,6)]
+    function confirm!(memory,proposal,prior,current,history)
+        item=proposal.item
+        service=M.ServiceRound()
+        arb=M.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+            conditional=false,object_probes=false,goal_offers=[proposal],service)
+        @test arb.goal_offer===proposal && arb.choice.action==current.event["action"]
+        e=current.event
+        contracts=M.freeze_question_contracts(arb,item,e["before_ref"],(),nothing)
+        q=only(c for c in contracts if hasproperty(c,:projected_distinction))
+        marker=q.projected_distinction
+        feedback=if marker.phase=="preparation"
+            M.settle_experiment_preparation!(memory,proposal.note,marker,e,prior.observation,current.observation,history)
+        else
+            M.observe_abstraction_trial!(memory,proposal.note,item.action,e["event_id"],prior.observation,
+                current.observation,history;before_ref=e["before_ref"])
+        end
+        public=(;event=e["event_id"],window=:final,current.observation.state,current.observation.available_actions,advanced=false)
+        result=M.settle_service!(service,merge(arb,(;contracts)),e;observations=(;abstraction=feedback,public))
+        answer=only(x for x in result.questions if x.question==q.question)
+        d=(;policy=proposal.note,question_contracts=contracts,task_arbitration=(;arb.choice,arb.candidates,arb.served))
+        return (;decision=d,check=(;abstraction_feedback=feedback,question_settlement=result),
+            prediction=(event_reads=proposal.note["event_reads"],),question=q.question),answer
+    end
+    origin=packet("fresh-root","right-witness",root,0,7)
+    ready=packet("confirmed-preparation","fresh-root",left,1,8)
+    prepared=packet("prepared-observation","confirmed-preparation",first_result,5,9)
+    offer=M.abstraction_experiment(projection(true),decision(1),sem;knowledge=context,observable_successors=true)
+    step1, answer=confirm!(context.projections,offer,origin,ready,[0])
+    @test answer.reason==:experiment_preparation_confirmed
+    context.projections=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(context.projections))))
+    next=M.abstraction_followup(context,decision(5),ready.observation,[0,1],"confirmed-preparation")
+    step2, answer=confirm!(context.projections,next,ready,prepared,[0,1])
+    @test answer.reason==:prepared_distinction_observed
+    @test step2.check.abstraction_feedback["verdicts"]==["compatible","counterexample"]
+    @test step2.check.abstraction_feedback["separator"]==Dict("kind"=>"legal_actions","value"=>[5])
+    @test only(M.abstraction_queries(context.projections,ready.observation,[left,right]).queries)==Dict(1=>true,2=>false)
+
+    direct_start=M.abstraction_experiment(projection(false),decision(5),sem;observable_successors=true)
+    @test isnothing(M.projected_distinction_marker(direct_start.note).digest)
+    direct=packet("direct-observation","confirmed-preparation",second_result,5,9)
+    isolated=M.ProjectionMemory()
+    during, answer=confirm!(isolated,direct_start,ready,direct,[0,1])
+    @test answer.reason==:direct_distinction_observed
+    @test during.check.abstraction_feedback["verdicts"]==["counterexample","compatible"]
+    isolated=M.unpack_cognition(M.parse_json(M.JSON.json(M.pack_cognition(isolated))))
+    @test M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,first_result.frame;next_actions=[1])=="direct-observation"
+    @test isnothing(M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,second_result.frame;next_actions=[2]))
+    @test isnothing(M.disproved_projection(isolated,ready.observation,right,key(5),rule.id,version,first_result.frame;next_actions=[1]))
+    @test isnothing(M.disproved_projection(isolated,ready.observation,left,key(5),rule.id,version,reshape(first_result.frame,2,6);next_actions=[1]))
+    changed_level=packet("left-scene","confirmed-preparation",second_result,5,9;level=1)
+    boundary, answer=confirm!(M.ProjectionMemory(),direct_start,ready,changed_level,[0,1])
+    @test answer.reason==:direct_distinction_unread && isnothing(boundary.check.abstraction_feedback)
+    open=M.abstraction_experiment(projection(false;complete=false),decision(5),sem;observable_successors=true)
+    unread, answer=confirm!(M.ProjectionMemory(),open,ready,direct,[0,1])
+    @test answer.reason==:direct_distinction_unread && unread.check.abstraction_feedback["verdicts"]==["unknown","compatible"]
+
+    if haskey(ENV,"TD_TEST_OBSERVABLE_DISTINCTION")
+        wire(p)=(;p.event,p.response)
+        base=wire.([original;origin;ready])
+        M.atomic_json(ENV["TD_TEST_OBSERVABLE_DISTINCTION"],(;
+            prepared=(raw=[base;wire(prepared)],steps=[step1,step2]),
+            direct=(raw=[base;wire(direct)],steps=[during]),
+            unread=(raw=[base;wire(direct)],steps=[unread]),
+            boundary=(raw=[base;wire(changed_level)],steps=[boundary]),observable=true))
+    end
+end
+
+@testset "Changing the legal menu retains independently observed frame coverage" begin
+    before=zeros(UInt8,5,5)
+    before[2,2:3].=0x02
+    after=copy(before)
+    after[2,2:3].=0x03
+    action=Dict("id"=>1)
+    function item(id,parent,frame,verb,available,sequence)
+        o=M.PublicObservation("projection","session",[frame],"NOT_FINISHED",0,1,Dict("id"=>verb),available,verb==0)
+        e=Dict("event_id"=>id,"before_ref"=>parent,"action"=>o.action,"sequence"=>sequence,"completion"=>"confirmed")
+        return (;event=e,observation=o)
+    end
+    origin=item("first-before",nothing,before,0,[1],1)
+    training=item("frame-source","first-before",after,1,[1],2)
+    effects=M.observed_effects(origin,training)
+    pigment=only(effects.effects)
+    anchor=M.anchor(pigment.before)
+    patch=M.frame_patch(effects,before,after,[anchor])
+    @test !isnothing(patch)
+    paint=M.EffectModel(:pigment,M.shape_template(pigment.before),anchor,pigment.values,M.ColorCell[],false)
+    rule=M.JointMechanism("frame-rule",1,[paint],String[],"frame-source",[anchor],[(0,0)],UInt8[0],nothing,patch)
+    guards=M.GuardSearch(M.MotionPredicate[],["frame-source"],String[],String[],true,true,1)
+    active=M.ActiveMechanism(rule,guards,String[],String[])
+    memory=M.ProjectionMemory()
+    function check(prior,next)
+        current=prior.observation
+        groups=M.public_components(before)
+        fragment=M.result_model(paint,before,groups,[],action)
+        choice=(;model=active,fragments=[fragment])
+        projection=M.projected_contract(memory,choice,before,[0];action,public_input=current)
+        @test !isnothing(projection) && projection.frame==after
+        contract=merge(projection,(observable_successor_version=1,))
+        port=M.measure_joint((model=rule,fragments=[fragment]),after;effects=M.observed_effects(prior,next),
+            boundary=M.receipt_query_boundary(current,next.observation))
+        feedback=M.check_projection!(memory,contract,before,after,M.observed_effects(prior,next),port,[1];
+            frozen=false,previous=current,next=next.observation)
+        return (;claim=M.projection_record(contract,before),feedback)
+    end
+    prior=item("changing-before","frame-source",before,0,[1],3)
+    changed=item("menu-witness","changing-before",after,1,[2],4)
+    measured=check(prior,changed)
+    @test !measured.claim["coverage"].action_complete && measured.feedback.outcome=="unchanged" && !measured.feedback.matching
+    @test measured.feedback.public_changes==["available_actions"] && isnothing(measured.feedback.revision)
+    again=item("reuse-before","menu-witness",before,0,[1],5)
+    later=item("menu-adopted","reuse-before",after,1,[2],6)
+    used=check(again,later)
+    @test used.claim["coverage"].frame_complete && used.claim["coverage"].next_actions==[2] && used.feedback.matching
+    other=item("other-before","menu-adopted",before,0,[1],7)
+    contrary=item("menu-refuted","other-before",after,1,[3],8)
+    failed=check(other,contrary)
+    @test failed.claim["coverage"].next_actions==[2] && failed.feedback.outcome=="unchanged" && !failed.feedback.matching
+    last_scope=check(item("last-before","menu-refuted",before,0,[1],9),
+        item("last-response","last-before",after,1,[2],10)).claim["coverage"]
+    @test last_scope.frame_complete && !last_scope.action_complete && isnothing(last_scope.next_actions)
+    if haskey(ENV,"TD_TEST_PROJECTION_ACTION_ROSTER")
+        function wire(x)
+            o=x.observation
+            raw=(;o.game_id,o.guid,o.levels_completed,o.win_levels,o.state,o.full_reset,o.available_actions,
+                action_input=o.action,frame=[collect.(eachrow(f)) for f in o.frames])
+            return (;x.event,raw)
+        end
+        M.atomic_json(ENV["TD_TEST_PROJECTION_ACTION_ROSTER"],(;projection_roster=true,
+            events=wire.([origin,training,prior,changed,again,later,other,contrary]),
+            steps=[(;ref="menu-witness",measured...), (;ref="menu-adopted",used...), (;ref="menu-refuted",failed...)]))
+    end
+end
+
 @testset "Preimages agree with independent per-input enumeration" begin
     states = Set(0:4)
     rows = [(0,2,["a"]), (0,3,["b"]), (1,3,["c"]), (2,1,["d"]), (4,3,["e"])]
