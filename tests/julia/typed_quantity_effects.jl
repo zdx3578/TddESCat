@@ -157,6 +157,49 @@ function quantity_trace(knowledge,model,pair,context;ranked=false,service=nothin
         decision,prediction=(;predicted_values=frozen),check)
 end
 
+function quantity_control_validation!(knowledge,model,pair,context,groups;confirmation=nothing)
+    prior,result=pair
+    before_ref=prior.event["event_id"]
+    action=result.observation.action
+    event=result.event["event_id"]
+    ranking=T.ranked_public_actions(knowledge,prior.observation,[prior.observation.action["id"]],Dict(),0;
+        meters=collect(values(context.bindings)),guard_source=before_ref,confirmation_groups=groups)
+    item=only(r for r in ranking.ranked if r.action==action)
+    refs=Set(q.query_ref for f in item.forecasts if f.choice.model.id==model.rule.id for q in f.claims)
+    offers(other_confirmation)=filter(T.open_effect_questions(ranking,knowledge.query_feedback;
+            control_validation=true,confirmation_groups=groups,confirmation=other_confirmation)) do q
+        get(q,:reason,nothing)=="validate_typed_effect_control" && all(in(refs),q.validation_queries)
+    end
+    options=offers(nothing)
+    if !isnothing(confirmation)
+        @test length(options)==1 && isempty(offers(confirmation))
+    end
+    service=T.ServiceRound()
+    arb=T.task_arbitration(item,nothing,nothing,nothing,nothing;program=false,continuing_contact=false,
+        conditional=false,object_probes=false,open_questions=options,service)
+    @test arb.choice.action==action
+    contracts=T.freeze_question_contracts(arb,item,before_ref,NamedTuple[],nothing)
+    proofs=T.adopted_control_proofs(arb.choice,item,before_ref,nothing,nothing)
+    compact=T.receipt_action_item(item;contracts)
+    after=last(result.observation.frames)
+    effects=T.observed_effects(prior,result;meters=context)
+    gains=NamedTuple[]
+    checks=T.settle_effect_queries!(knowledge,compact.forecasts,after,effects,T.public_components(after);
+        boundary=T.receipt_query_boundary(prior.observation,result.observation),sequence=result.event["sequence"],
+        confirmation_groups=groups,typed_control_gains=gains)
+    answers=T.settle_typed_control_validations(contracts,compact.forecasts,checks,knowledge.query_feedback,groups,event)
+    settlement=T.settle_service!(service,merge(arb,(;contracts)),result.event;checks,
+        observations=(;typed_control_validations=answers))
+    question=findfirst(c->c.reason=="validate_typed_effect_control",contracts)
+    if !isnothing(question)
+        contract=contracts[question]
+        @test length(contract.queries)==length(model.rule.effects) && Set(contract.queries)⊆refs
+        @test isempty(proofs) && !only(p.control for p in arb.candidates if p.question==contract.question)
+        @test only((r.status,r.reason) for r in settlement.questions if r.question==contract.question)==answers[contract.question]
+    end
+    return (;event,proofs,gains,answers)
+end
+
 function check_new_quantity_class(knowledge,entry,frame,context,directory,limits,game)
     malformed=game=="count" ? copy(frame(3)[1:end-1,:]) : copy(frame(3))
     game=="measurement" && (malformed[3,3]=13)
@@ -429,6 +472,26 @@ end
         partial=quantity_pair(game,7,2,joint_quantity_frame(1,6),dirty)
         held=quantity_pair(game,8,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
         next=quantity_pair(game,9,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        validated=T.unpack_cognition(T.parse_json(T.JSON.json(T.pack_cognition(restored))))
+        held_ref=last(held).event["event_id"]
+        training_group=compound.rule.training_event
+        validation_groups=Dict(held_ref=>training_group)
+        training_repeat=quantity_control_validation!(validated,compound,held,context,validation_groups;
+            confirmation=(group=training_group,action=Dict("id"=>1)))
+        @test isempty(training_repeat.gains) && isempty(training_repeat.proofs)
+        @test only(values(training_repeat.answers))==(:pending,:effect_control_training_group)
+        unread_validation=quantity_control_validation!(validated,compound,partial,context,validation_groups)
+        @test isempty(unread_validation.gains) && isempty(unread_validation.proofs)
+        @test only(values(unread_validation.answers))==(:pending,:effect_control_unread)
+        independent_validation=quantity_control_validation!(validated,compound,next,context,validation_groups)
+        @test isempty(independent_validation.proofs)
+        @test only(values(independent_validation.answers))==(:resolved,:effect_control_validated)
+        @test count(g->!isnothing(g.current) && g.current.event==independent_validation.event,
+            independent_validation.gains)>=2
+        following=quantity_pair(game,17,2,joint_quantity_frame(1,6),joint_quantity_frame(2,5))
+        adopted=quantity_control_validation!(validated,compound,following,context,validation_groups)
+        @test isempty(adopted.answers) && length(adopted.proofs)==2
+        @test all(p->p.control_validation.event==independent_validation.event,adopted.proofs)
         blocked=joint_quantity_frame(1,6)
         blocked[3,3]=13
         groups=T.public_components(blocked)

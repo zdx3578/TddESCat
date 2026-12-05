@@ -159,6 +159,13 @@ function freeze_question_contracts(arbitration,item,before_ref,proofs,relation_t
             q.before_ref==before_ref && q.action==item.action && residual_omission_probe(q)==probe ||
                 error("Residual omission question changed its original bound predictions")
             [q.query_ref]
+        elseif p.source == :effect_discrimination && p.reason=="validate_typed_effect_control"
+            any(f->any(binding->getproperty.(binding,:query_ref)==p.validation_queries &&
+                typed_control_validation_identity(binding)==p.subject &&
+                all(q->q.before_ref==before_ref && q.action==item.action,binding),
+                typed_control_validation_bindings(f.choice.model,f.claims)),item.forecasts) ||
+                error("Typed effect validation lost its original complete binding")
+            p.validation_queries
         elseif p.source == :effect_discrimination && p.reason=="test_joint_effect_output"
             definitions=Set(p.subject)
             queries=[q for f in get(item,:forecasts,()) for q in f.claims if q.definition in definitions &&
@@ -379,6 +386,38 @@ function control_role_reading(evidence,before,after)
         [final[y+1,x+1] for (x,y,_) in r.support] : nothing) for r in evidence.roles]
 end
 
+function settle_typed_control_validations(contracts,forecasts,checks,feedback,groups,event)
+    results=Dict{String,Tuple{Symbol,Symbol}}()
+    served=filter(c->c.source==:effect_discrimination && c.reason=="validate_typed_effect_control",contracts)
+    isempty(served) && return results
+    declarations=Dict(q.query_ref=>q for f in forecasts for q in f.claims)
+    observed=Dict(r.query_ref=>r for r in checks)
+    for c in served
+        claims=[declarations[r] for r in c.queries]
+        rows=[observed[q.query_ref] for q in claims]
+        all(r->r.event==event,rows) || error("Typed effect validation changed its confirmed receipt")
+        matches=all(r->r.status==:supported,rows) &&
+            (length(rows)==1 || all(r->r.joint_status==:established,rows))
+        validated=all(claims) do q
+            evidence=get(feedback,(q.definition,q.qualification),nothing)
+            validation=isnothing(evidence) ? nothing : get(evidence,:control_validation,nothing)
+            !isnothing(validation) && validation.event==event && validation.query==q.query_ref
+        end
+        results[c.question]=if any(r->r.status==:refuted,rows)
+            (:resolved,:effect_control_refuted)
+        elseif !matches
+            (:pending,:effect_control_unread)
+        elseif any(q->!outside_confirmation_sources(groups,event,control_training_reads(q)),claims)
+            (:pending,:effect_control_training_group)
+        elseif validated
+            (:resolved,:effect_control_validated)
+        else
+            (:pending,:effect_control_unread)
+        end
+    end
+    return results
+end
+
 function question_result(contract,checks,observations;event=nothing)
     source = contract.source
     if hasproperty(contract,:observation)
@@ -463,6 +502,8 @@ function question_result(contract,checks,observations;event=nothing)
         isnothing(answer.actual) || return (:resolved,:residual_omission_observed)
         training=all(r->r.status==:training_group,answer.results)
         return (:pending,training ? :residual_omission_training_group : :residual_omission_unread)
+    elseif source == :effect_discrimination && contract.reason=="validate_typed_effect_control"
+        return observations.typed_control_validations[contract.question]
     elseif source == :effect_discrimination && contract.reason=="test_constructed_effect_output"
         if !isempty(rows) && length(rows)==length(contract.queries) && all(s->s in (:supported,:refuted),verdicts)
             return (:resolved,:constructed_output_observed)

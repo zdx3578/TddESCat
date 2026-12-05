@@ -155,6 +155,7 @@ function task_arbitration(item,spatial,intervention,relation,experiment;
         probe=get(q,:residual_omission_probe,nothing)
         add(:effect_discrimination,q.action,get(q,:reason,"test_constructed_effect_output"),get(q,:definitions,[q.definition]);
             contrast=true,measure=q.definition,identity=q.identity,separation=Int(!isnothing(probe)))
+        hasproperty(q,:validation_queries) && (proposals[end]=merge(last(proposals),(;q.validation_queries)))
         hasproperty(q,:output_observation) && (proposals[end]=merge(last(proposals),(;q.output_observation)))
         isnothing(probe) || (proposals[end]=merge(last(proposals),(;q.residual_omission_probe)))
         hasproperty(q,:prepared_residual_omission) && (proposals[end]=merge(last(proposals),(;q.prepared_residual_omission)))
@@ -663,7 +664,35 @@ function open_repair_offers(knowledge,decision,obs,history,meters,before)
     return offers
 end
 
-function open_effect_questions(decision,feedback;residual_observations=nothing,prepared_residual=nothing)
+function typed_control_validation_bindings(rule,claims)
+    bindings=Vector{NamedTuple}[]
+    all(e->!isnothing(e.output_relation),rule.effects) || return bindings
+    width=length(rule.effects)
+    width>1 && !all(e->!isnothing(typed_joint_proof(e)),rule.effects) && return bindings
+    guards=Dict{String,Vector{NamedTuple}}()
+    for q in claims
+        q.semantics==:sufficient && q.guard=="proven" && q.holds===true &&
+            hasproperty(q,:qualification_origin) || continue
+        push!(get!(Vector{NamedTuple},guards,q.predicate),q)
+    end
+    for predicate in sort!(collect(keys(guards)))
+        group=sort!(guards[predicate];by=q->q.port)
+        getproperty.(group,:port)==collect(1:width) || continue
+        if width>1
+            prediction=get(first(group),:joint_prediction,nothing)
+            !isnothing(prediction) && hasproperty(prediction,:row) && !joint_alternatives(prediction) &&
+                all(q->get(q,:joint_prediction,nothing)==prediction,group) || continue
+        end
+        push!(bindings,group)
+    end
+    return bindings
+end
+
+typed_control_validation_identity(claims) =
+    ("typed_effect_control",[(q.port,q.definition,q.qualification) for q in claims])
+
+function open_effect_questions(decision,feedback;residual_observations=nothing,prepared_residual=nothing,
+                               control_validation=false,confirmation_groups=nothing,confirmation=nothing)
     questions = NamedTuple[]
     residual_questions=Dict{String,NamedTuple}()
     for row in decision.ranked, forecast in row.forecasts
@@ -679,12 +708,30 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
                 reason="test_joint_effect_output"))
             continue
         end
+        rule=forecast.choice.model
+        bindings=control_validation ? typed_control_validation_bindings(rule,claims) : ()
+        covered=Set(q.query_ref for binding in bindings for q in binding)
+        if !isempty(bindings)
+            qualified=qualified_control_claims(rule,reduce(vcat,bindings),feedback;confirmation_groups)
+            if length(Set(q.port for q in qualified))<length(rule.effects)
+                for binding in bindings
+                    if !isnothing(confirmation) && confirmation.action==row.action &&
+                            any(q->!outside_confirmation_sources(confirmation_groups,confirmation.group,control_training_reads(q)),binding)
+                        continue
+                    end
+                    identity=typed_control_validation_identity(binding)
+                    push!(questions,(;row.action,definition=first(binding).definition_version,identity,definitions=identity,
+                        reason="validate_typed_effect_control",validation_queries=getproperty.(binding,:query_ref)))
+                    break
+                end
+            end
+        end
         for q in claims
-            output = forecast.choice.model.effects[q.port].output_relation
+            output = rule.effects[q.port].output_relation
             isnothing(output) && continue
             q.holds===true || continue
             if !isnothing(residual_observations) && hasproperty(q,:residual_omissions) &&
-                    (length(forecast.choice.model.effects)==1 || independent_effect_port(q))
+                    (length(rule.effects)==1 || independent_effect_port(q))
                 probe=residual_omission_probe(q)
                 if !haskey(residual_observations,probe.scope)
                     existing=get(residual_questions,probe.scope,nothing)
@@ -704,6 +751,7 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
                     continue
                 end
             end
+            q.query_ref in covered && continue
             prior=get(feedback,(q.definition,q.qualification),nothing)
             pending=get(q,:output_revalidation,())
             !isnothing(prior) && (prior.status==:refuted || isempty(pending)) && continue
@@ -714,6 +762,8 @@ function open_effect_questions(decision,feedback;residual_observations=nothing,p
             push!(questions,(;row.action,definition=q.definition,identity))
         end
     end
+    reserved=Set(p.residual_omission_probe.query for p in values(residual_questions))
+    filter!(q->!hasproperty(q,:validation_queries) || all(r->r ∉ reserved,q.validation_queries),questions)
     append!(questions,(residual_questions[k] for k in sort!(collect(keys(residual_questions)))))
     for row in decision.ranked, o in get(row,:output_observations,())
         p=o.probe

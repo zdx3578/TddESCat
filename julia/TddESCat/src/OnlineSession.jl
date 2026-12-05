@@ -364,6 +364,8 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         learn=!frozen,boundary,before_frame=sample.before,original_program_outputs,sequence=event["sequence"],joint_output_gains,
         dependency_updates=effect_updates,learning_changes,confirmation_groups=confirmations.seen,typed_control_gains,
         residual_omission_queries,remember_residual_omissions=get(ticket,:residual_omission_experiments,false))
+    typed_control_validations=settle_typed_control_validations(arbitration.contracts,item.forecasts,query_checks,
+        knowledge.query_feedback,confirmations.seen,sample.event_id)
     claims = Iterators.flatten(f.claims for f in item.forecasts)
     effect_reads=compact_fit && !frozen ?
         receipt_effect_reads(claims,query_checks,decision_record["adopted_proofs"],arbitration.contracts,event;
@@ -843,7 +845,7 @@ Base.@nospecializeinfer function ingest_confirmed_intervention!(store,before,res
         recovered_validations,recovered_refutations=getproperty.(required_recovered_programs,:refutation),
         observations=(;public=public_results,goal_readings,confirmation=confirmation_feedback,circuit=circuit_feedback,history=history_feedback,spatial_probes,role_readings,repair_readings,output_observations,control_answer,
             history_routes,frontier_preparations,scientific=scientific.responses,abstraction=abstraction_feedback,
-            role_bindings,
+            role_bindings,typed_control_validations,
             program_bindings=Dict(b.question=>b.result for b in program_binding_observations),
             goal=isnothing(policy_note) ? nothing : get(policy_note,"public_goal_feedback",nothing),
             program=isnothing(program_note) ? nothing : get(program_note,"feedback",nothing),
@@ -1334,6 +1336,7 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
     session_contract=isfile(session_path) ? read_json(session_path) : Dict{String,Any}()
     scoped_control_ranking=relation_tasks && get(session_contract,"scoped_control_ranking_version",0)==1
     typed_control_sources=relation_tasks && get(session_contract,"cognitive_closure_version",0)>=30
+    control_validation=typed_control_sources && get(session_contract,"typed_control_validation_version",0)==1
     prediction_training=typed_control_sources && get(session_contract,"typed_prediction_training_version",0)==1 ?
         typed_prediction_training_reader(store_path(rec.store,"publication")) : nothing
     compare_parent_predictions=!isnothing(prediction_training) && get(session_contract,"parent_prediction_comparison_version",0)==1
@@ -1781,7 +1784,8 @@ function run_online_recorded!(rec, entry, config, repo_root; knowledge=OnlineKno
         residual_observations=residual_omission_experiments ? knowledge.constructions.residual_omission_observations : nothing
         prepared_residual=residual_preparations && !isnothing(exploration_frontier) ?
             terminal_residual_omission_route(exploration_frontier,relations,obs,rec.before_ref) : nothing
-        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;residual_observations,prepared_residual) : ()
+        open_questions = relation_tasks ? open_effect_questions(decision,knowledge.query_feedback;
+            residual_observations,prepared_residual,control_validation,confirmation_groups=confirmations.seen,confirmation) : ()
         frontier = if relation_tasks && !isnothing(exploration_frontier)
             residual_search=if residual_preparations
                 observations=Dict{String,NamedTuple}()

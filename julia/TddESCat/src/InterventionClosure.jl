@@ -476,7 +476,7 @@ function required_open_effect_repairs(knowledge,forecasts,checks,proofs,choice,c
     for contract in contracts
         response_field(contract,:question)==response_field(choice,:question) || continue
         reason=response_field(contract,:reason)
-        if reason=="test_constructed_effect_output"
+        if reason in ("test_constructed_effect_output","validate_typed_effect_control")
             union!(active,response_field(contract,:queries))
         elseif reason=="test_residual_omission"
             queries=response_field(contract,:queries)

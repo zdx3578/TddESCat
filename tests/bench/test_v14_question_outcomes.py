@@ -38,6 +38,55 @@ from tests.bench.v14_surprise_evidence import checked_numeric_effect_errors, lit
 
 
 class QuestionEvidenceTest(unittest.TestCase):
+    def test_typed_control_validation_requires_one_held_out_receipt_for_all_ports(self):
+        from scripts.v14_public_validation import checked_typed_control_validations
+
+        marker = dict(version=1, definitions=["motion", "resource"])
+        joint = dict(row=[0, -5, 40])
+        claims = [dict(port=port, definition=definition, qualification="scope", query_ref=f"output-{port}",
+                       expression=dict(joint_output=marker), joint_prediction=joint, output_reads=[{}],
+                       semantics="sufficient", guard="proven", holds=True, output_revalidation=[],
+                       qualification_origin=dict(read_count=1), reads=["training"], context="scene",
+                       definition_version="joint", semantic_digest="joint-version", predicate="guard",
+                       action=self.action, before_ref=self.event["before_ref"])
+                  for port, definition in enumerate(marker["definitions"], 1)]
+        queries = {q["query_ref"]: q for q in claims}
+        subject = ["typed_effect_control", [[q["port"], q["definition"], q["qualification"]] for q in claims]]
+        reason = "validate_typed_effect_control"
+        question = semantic_digest(["effect_discrimination", subject])
+        contract = dict(question=question, source="effect_discrimination", subject=subject, reason=reason,
+                        queries=list(queries), action=self.action, before_ref=self.event["before_ref"])
+        offer = dict(contract, control=False, validation_queries=list(queries))
+        decision = dict(question_contracts=[contract], task_arbitration=dict(candidates=[offer]))
+        ref = self.event["event_id"]
+        updates = {(q["definition"], q["qualification"]): dict(status="supported", event=ref,
+                    control_validation=dict(event=ref, query=q["query_ref"])) for q in claims}
+
+        def audit(updates, groups=None):
+            results = {}
+            checked_typed_control_validations(decision, queries, {}, updates, self.event,
+                                              {} if groups is None else groups, results)
+            return results[question]
+
+        validated = ("resolved", "effect_control_validated")
+        unread = ("pending", "effect_control_unread")
+        self.assertEqual(audit(updates), validated)
+        self.assertEqual(audit({("motion", "scope"): updates["motion", "scope"]}), unread)
+        self.assertEqual(audit(updates, {ref: "training"}), ("pending", "effect_control_training_group"))
+        wrong = dict(updates)
+        wrong["resource", "scope"] = dict(event=ref, status="refuted")
+        self.assertEqual(audit(wrong), ("resolved", "effect_control_refuted"))
+        report = dict(contract, event=ref, attempted=True, status=validated[0], reason=validated[1])
+        check = dict(question_settlement=dict(questions=[report]))
+        args = (decision, check, self.event, self.prior, self.response, (), ())
+        self.assertEqual(checked_question_outcomes(*args, typed_control_validations={question: validated}),
+                         {question: validated})
+        with self.assertRaisesRegex(ValueError, "contradicts its own public observations"):
+            checked_question_outcomes(*args, typed_control_validations={question: unread})
+        contract["queries"] = ["output-1"]
+        with self.assertRaisesRegex(ValueError, "necessary outputs"):
+            audit(updates)
+
     def test_typed_control_needs_an_original_earlier_outside_group_receipt(self):
         from scripts.v14_public_validation import checked_typed_control_source
 

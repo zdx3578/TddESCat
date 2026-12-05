@@ -1520,12 +1520,69 @@ def checked_residual_omission_offers(decision, event, prior, observed, *, residu
     return bool(contracts)
 
 
+def checked_typed_control_validations(decision, queries, feedback, updates, event, groups, results):
+    reason = "validate_typed_effect_control"
+    arbitration = decision.get("task_arbitration") or {}
+    offers = [p for p in arbitration.get("candidates", ()) if p.get("reason") == reason]
+    contracts = [c for c in decision.get("question_contracts", ()) if c.get("reason") == reason]
+    if not (offers or contracts):
+        return
+    if results is None or groups is None or feedback is None:
+        raise ValueError("Typed effect validation has no independent control evidence ledger")
+    if any(p["source"] != "effect_discrimination" or p["control"] is not False for p in offers):
+        raise ValueError("A typed effect validation experiment was offered as qualified control")
+    for contract in contracts:
+        refs = contract["queries"]
+        if not refs or refs != sorted(set(refs)) or not set(refs) <= queries.keys():
+            raise ValueError("Typed effect validation lacks its complete frozen binding")
+        claims = sorted((queries[r] for r in refs), key=lambda q: q["port"])
+        first = claims[0]
+        marker = (first.get("expression") or {}).get("joint_output")
+        joint = first.get("joint_prediction")
+        ports = list(joint_required_ports(marker)) if marker else [1]
+        identity = ["typed_effect_control", [[q[k] for k in ("port","definition","qualification")] for q in claims]]
+        matched = [p for p in offers if p["question"] == contract["question"] and p["action"] == event["action"]]
+        if (contract["source"] != "effect_discrimination" or contract["action"] != event["action"] or
+                contract["before_ref"] != event["before_ref"] or contract["subject"] != identity or
+                contract["question"] != semantic_digest(["effect_discrimination", identity]) or
+                not any(p["subject"] == identity and p.get("validation_queries") == [q["query_ref"] for q in claims]
+                        for p in matched) or [q["port"] for q in claims] != ports or
+                (marker and (not joint or "row" not in joint or "alternatives" in joint)) or
+                any(q["semantics"] != "sufficient" or q["guard"] != "proven" or q["holds"] is not True or
+                    not q.get("qualification_origin") or not q.get("output_reads") or
+                    (q.get("expression") or {}).get("joint_output") != marker or q.get("joint_prediction") != joint or
+                    any(q[k] != first[k] for k in ("definition_version","semantic_digest","predicate","context")) or
+                    q["before_ref"] != event["before_ref"] or q["action"] != event["action"] for q in claims)):
+            raise ValueError("Typed effect validation changed its prediction, command or necessary outputs")
+        keys = [(q["definition"], q["qualification"]) for q in claims]
+        old = [(feedback.get(key) or {}).get("control_validation") for key in keys]
+        if (all(old) and not any(q["output_revalidation"] for q in claims) and
+                len({o["event"] for o in old}) == 1):
+            raise ValueError("A typed effect validation experiment already had scoped control evidence")
+        ref = event["event_id"]
+        current = [updates.get(key) or {} for key in keys]
+        training = [q["reads"][:q["qualification_origin"]["read_count"]] for q in claims]
+        if any(r.get("event") == ref and r.get("status") == "refuted" for r in current):
+            result = ("resolved", "effect_control_refuted")
+        elif not all(r.get("event") == ref and r.get("status") == "supported" for r in current):
+            result = ("pending", "effect_control_unread")
+        elif any(not outside_confirmation_sources(groups, ref, reads) for reads in training):
+            result = ("pending", "effect_control_training_group")
+        elif all((v := r.get("control_validation")) and v["event"] == ref and v["query"] == q["query_ref"]
+                 for q, r in zip(claims, current)):
+            result = ("resolved", "effect_control_validated")
+        else:
+            result = ("pending", "effect_control_unread")
+        results[contract["question"]] = result
+
+
 def checked_query_contracts(decision, check, prediction, event, prior, response, earlier, *, question_effects=None,
                             require_image=False, require_base_outputs=False, typed_output_feedback=None,
                             require_typed_output_reads=False, learn_typed_outputs=True, read_joint_certificate=None,
                             joint_output_gains=None, control_groups=None, read_training=None, typed_control_gains=None,
                             require_training_ancestry=False, require_parent_comparisons=False,
-                            residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None):
+                            residual_receipt=None, validate_residual_proof=None, residual_omission_readings=None,
+                            typed_control_validations=None):
     if "adopted_proofs" not in decision:
         if check.get("joint_output_gains"):
             raise ValueError("Joint learning lacks its frozen dispatch declarations")
@@ -1777,6 +1834,10 @@ def checked_query_contracts(decision, check, prediction, event, prior, response,
             joint_output_gains.extend(gains)
     if typed_output_feedback is not None:
         typed_updates.update(joint_updates[ref] for ref in joint if ref in joint_updates)
+    if typed_control_validations is not None:
+        checked_typed_control_validations(decision, queries, typed_output_feedback, typed_updates, event, control_groups,
+                                          typed_control_validations)
+    if typed_output_feedback is not None:
         typed_output_feedback.update(typed_updates)
     if control_groups is not None or "typed_control_gains" in check:
         verified = [row for row in control_changes if row["query_ref"] not in joint_updates or row["query_ref"] in joint]
@@ -4565,7 +4626,7 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
                               decision_at=None, open_waiting=None, interface_confirmation=None, program_refutation=None,
                               output_proofs=None, output_observations=None, joint_certificate=None, output_learning=None,
                               control_use=None, frontier_preparations=None, projected_distinctions=None,
-                              role_bindings=None, residual_omission_readings=None):
+                              role_bindings=None, residual_omission_readings=None, typed_control_validations=None):
     """Only return question results that can be recomputed from the public evidence."""
     contracts = {c["question"]: c for c in decision.get("question_contracts", ())}
     settled = check.get("question_settlement") or {}
@@ -4827,6 +4888,10 @@ def checked_question_outcomes(decision, check, event, prior, response, endpoint_
             if row.get("observed") is not actual:
                 raise ValueError("Scientific answer contradicts the original public receipt")
             expected = ("resolved", "public_result_observed")
+        elif source == "effect_discrimination" and c["reason"] == "validate_typed_effect_control":
+            expected = (typed_control_validations or {}).get(c["question"])
+            if not legal or expected is None:
+                raise ValueError("Typed effect validation lacks its independently checked settlement")
         elif source == "effect_discrimination" and c["reason"]=="test_constructed_effect_output":
             refs=set(c["queries"])
             if refs and refs<=facts.keys() and all(isinstance(declarations[r].get("expression"),dict)
@@ -5708,7 +5773,8 @@ def required_open_refutations(public, event, decision, check):
     chosen=(decision.get("task_arbitration") or {}).get("choice",{})
     active={p["query_ref"] for p in decision.get("adopted_proofs",())}
     experiment_ports={q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
-                      and c["reason"]=="test_constructed_effect_output" for q in c["queries"]}
+                      and c["reason"] in ("test_constructed_effect_output","validate_typed_effect_control")
+                      for q in c["queries"]}
     omission_ports={q for c in decision["question_contracts"] if c["question"]==chosen.get("question")
                     and c["reason"]=="test_residual_omission" for q in c["queries"]}
     active.update(experiment_ports | omission_ports)
@@ -8030,6 +8096,9 @@ def audit_game(public, game):
     if type(typed_outputs_version) is not int or typed_outputs_version not in (0,1):
         raise ValueError("Unsupported typed output revalidation version")
     typed_control_sources=closure_session.get("cognitive_closure_version",0)>=30 and not closure_session["frozen"]
+    typed_control_validation_version=closure_session.get("typed_control_validation_version",0)
+    if type(typed_control_validation_version) is not int or typed_control_validation_version not in (0,1):
+        raise ValueError("Unsupported typed effect control validation version")
     typed_prediction_training_version=closure_session.get("typed_prediction_training_version",0)
     if type(typed_prediction_training_version) is not int or typed_prediction_training_version not in (0,1):
         raise ValueError("Unsupported typed prediction training version")
@@ -8306,6 +8375,7 @@ def audit_game(public, game):
                         raise ValueError("Control validation changed its original confirmation group")
                 control_groups[ref]=group
             residual_omission_readings = {} if residual_omission_experiments else None
+            typed_control_validations = {} if typed_control_sources and typed_control_validation_version == 1 else None
             omission_service = checked_residual_omission_offers(decision,event,prior,
                 residual_omission_history if residual_omission_experiments else None,
                 residual_routes=residual_routes,prediction=prediction)
@@ -8319,7 +8389,9 @@ def audit_game(public, game):
                 read_training=read_output_proof if typed_control_sources else None,typed_control_gains=typed_control_gains,
                 require_training_ancestry=require_training_ancestry,require_parent_comparisons=require_parent_comparisons,
                 residual_receipt=receipt if residual_omissions else None,validate_residual_proof=validate_residual_proof,
-                residual_omission_readings=residual_omission_readings)
+                residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
+            if typed_control_validations and not check.get("question_settlement"):
+                raise ValueError("Typed effect control validation lost its question settlement")
             checked_stationary_spatial_effects(decision,check,prediction,event,prior,response,receipt,
                 enabled=stationary_spatial_version==1 and not closure_session["frozen"])
             effect_reads=None
@@ -8410,7 +8482,7 @@ def audit_game(public, game):
                     output_learning=(output_learning_history,output_observation_gains) if observation_learning else None,
                     control_use=scoped_control,frontier_preparations=frontier_preparations,
                     projected_distinctions=projected_distinctions,role_bindings=role_bindings,
-                    residual_omission_readings=residual_omission_readings)
+                    residual_omission_readings=residual_omission_readings,typed_control_validations=typed_control_validations)
                 for question in check["question_settlement"]["questions"]:
                     outcome = verified.get(question["question"])
                     if outcome is None:
